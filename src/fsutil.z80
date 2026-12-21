@@ -33,6 +33,22 @@
 ; Argument form is silent on success (-v restores the
 ; banner and DONE); errors always print.  No arguments
 ; runs the interactive prompts.  -V prints the banner.
+;
+; TOS standard-name presets (2026-12-21, TOS standard
+; set): assembling with --equ FSUTIL_PRESET=1..4 makes
+; the same body the standalone PWD (1) / CWD (2, also
+; packed as CD) / MKDIR (3) / DELDIR (4) command: the
+; subcommand is baked in and the arguments are just
+; [-v] [0|1|2] [PATH].  PWD and CWD with no PATH print
+; the current directory; MKDIR / DELDIR with no PATH
+; print usage (no interactive prompt in preset form).
+; DELDIR is also accepted as an FSUTIL subcommand, the
+; symmetric name of rmdir.  On a flat FS0/FS1 (ver.0)
+; volume, which has no directories, pwd prints the
+; drive root (FD0:/) and cd to the root forms (empty,
+; ".", "..", "/", FD0:/) succeeds; mkdir / deldir
+; refuse explicitly (NOT AN FS2 VOLUME), because the
+; one-level FS1 hierarchy is not implemented yet.
 IOCS_BASE       equ     0e400h
 DIRBUF          equ     06800h
 IDXBUF          equ     06900h
@@ -124,6 +140,12 @@ fu_ask_new:
         or      a
         ret     z
 fu_run:
+        ld      a, (cmdbuf)
+        or      a
+        jr      nz, fu_run_cmd
+        scf                     ; usage already printed
+        ret
+fu_run_cmd:
         ; argument form without an explicit drive
         ; defaults to the current drive (interactive
         ; form keeps the drive prompt's answer)
@@ -153,6 +175,14 @@ fu_run_go:
         cp      'M'
         jr      z, fu_mr
         cp      'R'
+        jr      z, fu_mr
+        cp      'D'
+        jp      nz, fu_usage
+        ; DELDIR: the symmetric name of rmdir; only
+        ; the full name counts (a bare D is usage)
+        ld      a, (cmdbuf + 1)
+        call    upcase
+        cp      'E'
         jp      nz, fu_usage
 fu_mr:
         call    fu_setdrv_path
@@ -295,11 +325,14 @@ fu_link:
 ; prefix retargets fs_drv first), store its head
 ; block as that drive's cwd through the ENV service.
 fu_cd:
+        ld      a, (pathbuf)
+        or      a
+        jp      z, fu_pwd       ; CWD alone: print cwd
         call    fu_setdrv_path
         jp      c, fu_badname
         ld      a, (fs_drv)
         call    f2_is_ver1
-        jp      c, fu_notver1
+        jp      c, fu_cd_flat
         ld      hl, pathbuf
         ld      a, (fs_drv)
         call    f2_path
@@ -343,6 +376,77 @@ fu_cd_set:
         ld      a, (F2PB + F2_DRV)      ; cd also selects
         ld      (CUR_DRV), a            ; the drive
         jp      fu_done
+; fu_cd_flat: a flat FS0/FS1 (ver.0) volume has only
+; its root: the root forms (".", "..", "/", and the
+; same past a drive prefix) select that drive with
+; cwd = root; anything else is NOT FOUND (there are
+; no directories to enter).  An unreadable volume
+; keeps the explicit NOT AN FS2 VOLUME refusal.
+fu_cd_flat:
+        call    fu_is_flat
+        jp      c, fu_notver1
+        ld      hl, pathbuf
+        call    fu_pfx
+        cp      0ffh
+        jr      z, fcf_chk
+        ld      hl, pathbuf + 4  ; past "FD0:"
+fcf_chk:
+        ld      a, (hl)
+        or      a
+        jr      z, fcf_root
+        cp      '/'
+        jr      z, fcf_slash
+        cp      '.'
+        jp      nz, fu_notfound
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      z, fcf_root     ; "."
+        cp      '.'
+        jp      nz, fu_notfound
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      z, fcf_root     ; ".."
+        cp      '/'
+        jp      nz, fu_notfound
+fcf_slash:
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jp      nz, fu_notfound
+fcf_root:
+        xor     a
+        ld      (fu_cwdblk), a
+        ld      (fu_cwdblk + 1), a
+        ld      (fu_cwdblk + 2), a
+        ld      (fu_cwdblk + 3), a
+        ld      a, (fs_drv)
+        ld      b, a
+        ld      hl, fu_cwdblk
+        ld      a, 5
+        rst     008h
+        db      05fh            ; ENV set cwd
+        jp      c, fu_ioerr
+        ld      a, (fs_drv)     ; cd also selects
+        ld      (CUR_DRV), a    ; the drive
+        jp      fu_done
+; fu_is_flat: carry clear when (fs_drv) is a readable
+; flat FS0/FS1 (ver.0) TOSD volume (MINFO answers and
+; the descriptor generation is not 3/FS2).
+fu_is_flat:
+        ld      hl, DIRBUF
+        ld      a, (fs_drv)
+        call    C_MINFO
+        ret     c
+        ld      a, (DIRBUF + 4)
+        cp      3
+        jr      z, fif_no
+        or      a
+        ret
+fif_no:
+        scf
+        ret
 ; fu_pwd: print FD0:/A/B for fs_drv's cwd, rebuilt by
 ; walking ".." parents and ENUM-ing each parent for
 ; the child's name (no display string is stored).
@@ -378,7 +482,15 @@ fu_pwd_pfx:
 fu_pwd_go:
         ld      a, (fs_drv)
         call    f2_is_ver1
+        jr      nc, fu_pwd_ver1
+        ; flat FS0/FS1 volume: the root is the only
+        ; directory there is, so that is the cwd
+        call    fu_is_flat
         jp      c, fu_notver1
+        xor     a
+        ld      (fu_depth), a
+        jp      fu_pwd_print
+fu_pwd_ver1:
         ld      a, (fs_drv)
         ld      b, a
         call    pl_cwd                  ; hl = cwd cell
@@ -428,6 +540,9 @@ fu_pwd_print:
         ld      a, (fs_drv)
         or      a
         ld      hl, msg_fd0
+        jr      z, fu_pwd_drv
+        cp      2
+        ld      hl, msg_rd1
         jr      z, fu_pwd_drv
         ld      hl, msg_rd0
 fu_pwd_drv:
@@ -712,6 +827,18 @@ fu_usage:
         call    C_PRTMSG
         scf
         ret
+; fu_args_usage: usage from argument parsing.  The
+; carry return of fu_args means "interactive", so a
+; usage error must not return that way (it used to
+; fall into the DRIVE? prompt after printing usage):
+; clear cmdbuf and finish parsing; fu_run then
+; refuses the empty command with an error exit.
+fu_args_usage:
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        xor     a
+        ld      (cmdbuf), a
+        jp      fa_done
 
 ; fu_args: [-v] [0|1] CMD PATH [NEW].  Carry = no
 ; arguments (interactive).  Fills fs_drv, cmdbuf,
@@ -720,8 +847,26 @@ fu_args:
         call    get_argc
         ld      a, l
         or      a
+        jr      nz, fa_haveargs
+        IF      DEFINED FSUTIL_PRESET
+        ; preset form never prompts: no arguments is
+        ; the bare standard command (PWD/CWD print,
+        ; MKDIR/DELDIR usage, decided in fa_preset)
+        xor     a
+        ld      (da_cnt), a
+        ld      a, 1
+        ld      (da_on), a
+        xor     a
+        ld      (da_idx), a
+        ld      (da_verb), a
+        ld      (da_drvx), a
+        ld      (fs_drv), a
+        jp      fa_preset
+        ELSE
         scf
-        ret     z
+        ret
+        ENDIF
+fa_haveargs:
         ld      (da_cnt), a
         ld      a, 1
         ld      (da_on), a
@@ -734,7 +879,13 @@ fa_opt:
         ld      a, (da_idx)
         ld      hl, da_cnt
         cp      (hl)
-        jp      nc, fu_usage
+        jr      c, fa_opt_go
+        IF      DEFINED FSUTIL_PRESET
+        jp      fa_preset       ; options only: bare form
+        ELSE
+        jp      fu_args_usage
+        ENDIF
+fa_opt_go:
         call    arg_nth
         ld      de, msg_verb_short
         call    vc_eq
@@ -758,13 +909,42 @@ fa_drvchk:
         cp      '0'
         jp      z, fa_maybedrv
         cp      '1'
+        jp      z, fa_maybedrv
+        cp      '2'
         jp      nz, fa_cmd
+        IF      DEFINED FSUTIL_PRESET
+        ; preset: a lone 2 is the RD1 drive only for
+        ; PWD/CWD; for MKDIR/DELDIR it is a path name
+        IF      FSUTIL_PRESET = 3
+        jp      fa_cmd
+        ENDIF
+        IF      FSUTIL_PRESET = 4
+        jp      fa_cmd
+        ENDIF
+        ENDIF
 fa_maybedrv:
         push    af
         inc     hl
         ld      a, (hl)
         or      a
         jp      nz, fa_notdrv
+        IF      DEFINED FSUTIL_PRESET
+        ; preset: 0/1/2 alone is the drive for
+        ; PWD/CWD, a path name for MKDIR/DELDIR;
+        ; with a following argument it is the drive
+        ld      a, (da_cnt)
+        ld      hl, da_idx
+        sub     (hl)
+        cp      2
+        jp      nc, fa_drvok
+        IF      FSUTIL_PRESET = 3
+        jp      fa_notdrv
+        ENDIF
+        IF      FSUTIL_PRESET = 4
+        jp      fa_notdrv
+        ENDIF
+        jp      fa_drvok
+        ENDIF
         ; exactly 0/1: drive only if 2+ args follow,
         ; or the single following arg is pwd
         ld      a, (da_cnt)
@@ -796,6 +976,9 @@ fa_drvok:
 fa_notdrv:
         pop     af
 fa_cmd:
+        IF      DEFINED FSUTIL_PRESET
+        jp      fa_preset
+        ENDIF
         ld      a, (da_idx)
         call    arg_nth
         jp      c, fu_usage
@@ -805,6 +988,31 @@ fa_cmd:
         ld      a, (da_idx)
         inc     a
         ld      (da_idx), a
+        jp      fa_pathchk
+fa_preset:
+        ; bake the standard name into cmdbuf; the
+        ; remaining arguments are the operand only
+        ld      hl, msg_preset_cmd
+        ld      de, cmdbuf
+        ld      b, 8
+        call    fu_copy
+        ; PWD/CWD may omit PATH; MKDIR/DELDIR may not
+        ld      a, (da_idx)
+        ld      hl, da_cnt
+        cp      (hl)
+        jr      c, fa_havepath
+        IF      DEFINED FSUTIL_PRESET
+        IF      FSUTIL_PRESET = 3
+        jp      fu_args_usage
+        ENDIF
+        IF      FSUTIL_PRESET = 4
+        jp      fu_args_usage
+        ENDIF
+        ENDIF
+        xor     a
+        ld      (pathbuf), a
+        jp      fa_done
+fa_pathchk:
         ld      hl, da_cnt
         cp      (hl)
         jr      c, fa_havepath
@@ -875,16 +1083,41 @@ pv_go:
 
 msg_verb_short: db      "-v", 0
 msg_verb_long:  db      "--verbose", 0
+        IF      DEFINED FSUTIL_PRESET
+        IF      FSUTIL_PRESET = 1
+msg_banner:     db      "PWD - PRINT CURRENT DIRECTORY", 13, 10, 0
+msg_usage:      db      "G 4000 [-v] [0|1|2] [FD0:|RD0:|RD1:]", 13, 10, 0
+msg_preset_cmd: db      "PWD", 0
+        ENDIF
+        IF      FSUTIL_PRESET = 2
+msg_banner:     db      "CWD - CHANGE CURRENT DIRECTORY", 13, 10, 0
+msg_usage:      db      "G 4000 [-v] [0|1|2] [PATH]", 13, 10, 0
+msg_preset_cmd: db      "CWD", 0
+        ENDIF
+        IF      FSUTIL_PRESET = 3
+msg_banner:     db      "MKDIR - MAKE DIRECTORY", 13, 10, 0
+msg_usage:      db      "G 4000 [-v] [0|1|2] PATH", 13, 10, 0
+msg_preset_cmd: db      "MKDIR", 0
+        ENDIF
+        IF      FSUTIL_PRESET = 4
+msg_banner:     db      "DELDIR - DELETE EMPTY DIRECTORY", 13, 10, 0
+msg_usage:      db      "G 4000 [-v] [0|1|2] PATH", 13, 10, 0
+msg_preset_cmd: db      "DELDIR", 0
+        ENDIF
+        ELSE
 msg_banner:     db      "FSUTIL - FS2 DIRECTORY/LINK/PATH", 13, 10, 0
-msg_usage:      db      "G 4000 [-v] [0|1] MKDIR|RMDIR|CD PATH", 13, 10
+msg_usage:      db      "G 4000 [-v] [0|1] MKDIR|RMDIR|DELDIR|CD|CWD PATH", 13, 10
                 db      "G 4000 [-v] [0|1] LINK OLD NEW", 13, 10
                 db      "G 4000 [-v] [0|1] PWD|WHICH NAME|LWHICH NAME", 13, 10
                 db      "G 4000 [-v] PATH|LIBPATH [VALUE]", 13, 10, 0
+msg_preset_cmd: db      "PWD", 0
+        ENDIF
 msg_dotdot:     db      "..", 0
 msg_fd0:        db      "FD0:", 0
 msg_rd0:        db      "RD0:", 0
+msg_rd1:        db      "RD1:", 0
 msg_driveq:     db      "DRIVE (0=FD, 1=RD0, 2=RD1)? ", 0
-msg_cmdq:       db      "COMMAND (MKDIR/RMDIR/LINK)? ", 0
+msg_cmdq:       db      "COMMAND (MKDIR/RMDIR/DELDIR/CD/PWD/LINK)? ", 0
 msg_pathq:      db      "PATH? ", 0
 msg_newq:       db      "NEW PATH? ", 0
 msg_done:       db      "DONE", 13, 10, 0

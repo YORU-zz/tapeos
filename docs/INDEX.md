@@ -31,9 +31,10 @@ TapeOS の公開文書の一覧です。目的別に並べています。
   の収録物一覧と、容量による取捨選択の記録。
 - [ツール盤 tools.d88](tools-disk.md) ― FS2 標準ディレクトリ配置（/BIN・/LIB・/SHARE・/DOC・/SAMPLE）のデータディスク。
 - [ルート盤 root.d88](root-disk.md) ― Minix root disk 的カスタムイメージ。dd-mmap 環境＋TISH 初期シェル＋BLINK 自動有効、TSCM／SCED／TVI／RESCTL／ファイル操作／フィルター入り1枚完結起動盤。
+- [TOS 標準セット盤 tos.d88／tos.cmt](tos-disk.md) ― root 盤の TOS 版。INIT なし・常駐は明示ロード、標準常駐 GTLEDIT／RMM／BLINK／MON と標準外部コマンド一式入り。テープ版 tos.cmt／tos.wav も同梱。
 - [未結線・後続任せ・未実装の棚卸し](unwired-inventory.md) ― 2026-12-19時点の残件分類（判断待ち／実施可能／記録のみ）と推奨順の要約。
 - [盤毎概要（全 .d88 イメージ）](disk-overview.md) ―
-  同梱34盤の用途・形式・収録物全件（実イメージ走査で生成）。
+  同梱39盤の用途・形式・収録物全件（実イメージ走査で生成）。
 - [FS1 ver.0 / FS2 対応表](fs1-compatibility.md) ―
   全プログラムの対応分類と統一条件（生成物、tools/fscompat）。
 - [ファイル指定規約](file-specification.md) ― DOS 共通のファイル

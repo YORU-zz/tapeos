@@ -200,7 +200,8 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 |---|---|---|---|
 | DEL | ファイルの削除 | fd.d88 | [programs/del.md](programs/del.md) |
 | REBUILD | 空き目次の再構築 | fd.d88 | [programs/rebuild.md](programs/rebuild.md) |
-| DIR | TOSD ディスクと dd-mmap セグメント（MM0:/EM0:/GR0:/EM1:/SG0:/SYS:）の一覧（ドライブ・パターン指定可、裸のディレクトリ名は中身一覧） | shell.d88、fd.d88、root.d88、tools.d88、cc2.d88、cc3.d88 | [programs/dir.md](programs/dir.md) |
+| DIR | TOSD ディスクと dd-mmap セグメント（MM0:/EM0:/GR0:/EM1:/SG0:/SYS:）の一覧（ドライブ・パターン指定可、裸のディレクトリ名は中身一覧、`-r` 再帰） | shell.d88、fd.d88、root.d88、tools.d88、cc2.d88、cc3.d88、tos.d88 | [programs/dir.md](programs/dir.md) |
+| PWD／CWD／CD／MKDIR／DELDIR | TOS 標準名のカレントディレクトリ表示・変更、ディレクトリ作成・空目次削除（FSUTIL 本体の標準名版） | tos.d88、tos.cmt | [programs/pwd.md](programs/pwd.md)、[programs/cwd.md](programs/cwd.md)、[programs/mkdir.md](programs/mkdir.md)、[programs/deldir.md](programs/deldir.md) |
 | DATE／TIME／CAL | 日時・時刻・カレンダー表示（RTC、X1専用） | DATE／TIME は shell.d88、fd.d88、uni.d88。CAL は fd.d88、uni.d88、tools.d88（TSCM モジュール系で .TSCMOVL が増え shell.d88 から移動） | [programs/datetime.md](programs/datetime.md) |
 | DIFF／PATCH | unified diff の作成と適用（GNU diff/patch と相互運用） | shell.d88、fd.d88 | [programs/diffpatch.md](programs/diffpatch.md) |
 | RCS | 単一ファイルの版管理（ci/co/log、アーカイブ FILE,V） | fd.d88、uni3.d88 | [programs/rcs.md](programs/rcs.md) |
@@ -257,13 +258,18 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 
 ### DIR：TOSD ディスクの一覧
 
-- TOSD ディスク（FD／RAMDISK）のファイル一覧を表示します。外来形式専用の FDIR に対するネイティブ側の対です。引数形式 `g 4000 [-v] [-p] [0|1|2] [パターン]` でドライブと名前パターン（`*`／`?`）を指定でき、引数なしは既定（FD の cwd）の一覧をそのまま表示します（2026-12-20、旧対話形式の `DRIVE?`／`PAGE?` は廃止）。バナーは出さず一覧だけを表示します（`-v` でバナー表示、`-V` はバナーのみ）。`-p`／`--page` で 23 件ごとのページング表示になります（SPACE 次ページ／ENTER 1件／q 打ち切り、MORE・シェル `F` と同じキー。打ち切り時は末尾の件数・空き容量なし。コンソール専用で、既定の無ページング出力は従来どおりスクリプト向けです）。末尾にファイル数と FS1 の空きブロック数を表示します。dd-mmap セグメント記述子（`MM0:`／`EM0:`／`GR0:`／`EM1:`／`SG0:`／`SYS:`、後ろに名前パターン可）では台帳一覧を直接表示します（2026-12-20、DDMAP dir と同じ行形式、メタは読み取り専用。未初期化は `NOT INITIALISED`、無いセグメントは `NO DEVICE`）。ディスクへは書き込みません。FS2 では `BIN/`・`BIN/*.TXT` の目次付きパターン、名前 16 文字、サイズ 10 進 32 ビットに対応します。
+- TOSD ディスク（FD／RAMDISK）のファイル一覧を表示します。外来形式専用の FDIR に対するネイティブ側の対です。引数形式 `g 4000 [-v] [-p] [-r] [0|1|2] [パターン]` でドライブと名前パターン（`*`／`?`）を指定でき、`-r`／`-R`／`--recursive` は FS2 ツリーの再帰一覧（「パス:」見出し＋エントリ＋空行、パターンは各階層に効きディレクトリは常時辿る。平坦形式とセグメント記述子では通常一覧と同じ。深さ16・パス120文字上限、超過は `TOO DEEP` 表示で部分木を飛ばす、2026-12-21）で、引数なしは既定（FD の cwd）の一覧をそのまま表示します（2026-12-20、旧対話形式の `DRIVE?`／`PAGE?` は廃止）。バナーは出さず一覧だけを表示します（`-v` でバナー表示、`-V` はバナーのみ）。`-p`／`--page` で 23 件ごとのページング表示になります（SPACE 次ページ／ENTER 1件／q 打ち切り、MORE・シェル `F` と同じキー。打ち切り時は末尾の件数・空き容量なし。コンソール専用で、既定の無ページング出力は従来どおりスクリプト向けです）。末尾にファイル数と FS1 の空きブロック数を表示します。dd-mmap セグメント記述子（`MM0:`／`EM0:`／`GR0:`／`EM1:`／`SG0:`／`SYS:`、後ろに名前パターン可）では台帳一覧を直接表示します（2026-12-20、DDMAP dir と同じ行形式、メタは読み取り専用。未初期化は `NOT INITIALISED`、無いセグメントは `NO DEVICE`）。ディスクへは書き込みません。FS2 では `BIN/`・`BIN/*.TXT` の目次付きパターン、名前 16 文字、サイズ 10 進 32 ビットに対応します。
 - 詳細：[programs/dir.md](programs/dir.md)
 
 ### FSUTIL：FS2 ディレクトリ／リンク／PATH 操作
 
-- `r fsutil` → `g 4000 [-v] [0|1] mkdir|rmdir|cd PATH`／`g 4000 [-v] [0|1] link OLD NEW`／`g 4000 [-v] [0|1] pwd|which NAME|lwhich NAME`／`g 4000 [-v] path|libpath [VALUE]`。FS2 のディレクトリ作成・空目次削除・ハードリンク作成と、カレントディレクトリ／PATH／LIBPATH（interface-spec §3.7.4）の表示・設定・検索を担います。パスは `FD0:/BIN/FOO` 形式（裸の名前はカレントディレクトリ相対）。引数形式は成功時無言（表示系は本出力として常時表示。`-v` でバナー、`-V` はバナーのみ）、引数なしは対話形式です。
+- `r fsutil` → `g 4000 [-v] [0|1] mkdir|rmdir|deldir|cd|cwd PATH`／`g 4000 [-v] [0|1] link OLD NEW`／`g 4000 [-v] [0|1] pwd|which NAME|lwhich NAME`／`g 4000 [-v] path|libpath [VALUE]`。FS2 のディレクトリ作成・空目次削除・ハードリンク作成と、カレントディレクトリ／PATH／LIBPATH（interface-spec §3.7.4）の表示・設定・検索を担います。パスは `FD0:/BIN/FOO` 形式（裸の名前はカレントディレクトリ相対）。引数形式は成功時無言（表示系は本出力として常時表示。`-v` でバナー、`-V` はバナーのみ）、引数なしは対話形式です。平坦な FS0／FS1 では `pwd` はルート表示、`cd` はルート形式のみ成功し、作成・削除・リンクは `NOT AN FS2 VOLUME` で明示拒否します（2026-12-21）。
 - 詳細：[programs/fsutil.md](programs/fsutil.md)
+
+### PWD／CWD／CD／MKDIR／DELDIR：TOS 標準名コマンド
+
+- TOS 標準セットの標準外部コマンドで、FSUTIL 本体にサブコマンドを焼き込んだ標準名版です（2026-12-21）。`r pwd` → `g 4000 [-v] [0|1|2] [FD0:|RD0:|RD1:]` はカレントディレクトリ表示、`r cwd`（別名 `r cd`）→ `g 4000 [-v] [0|1|2] [PATH]` は変更（PATH 省略時は表示）、`r mkdir`／`r deldir` → `g 4000 [-v] [0|1|2] PATH` は作成／空目次削除です。対話形式はなく、MKDIR／DELDIR の PATH 省略は使い方表示です。成功時は無言（表示系を除く。`-v` でバナーと `DONE`、`-V` はバナーのみ）、エラーは常時表示します。収録は tos.d88 とテープ tos.cmt です。
+- 詳細：[programs/pwd.md](programs/pwd.md)、[programs/cwd.md](programs/cwd.md)、[programs/mkdir.md](programs/mkdir.md)、[programs/deldir.md](programs/deldir.md)、[tos-disk.md](tos-disk.md)
 
 ### DATE／TIME／CAL：日時・カレンダー
 

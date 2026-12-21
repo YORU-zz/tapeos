@@ -284,7 +284,14 @@
 #                     wrappers and PRT.  Both boot standalone;
 #                     see docs/uni-disk.md for the contents list
 #                     and the disk-swap procedure
+#   tos.d88           TOS standard-set boot disk (the
+#                     root disk's TOS edition: flat
+#                     FS0/FS1 volume, no INIT, explicit
+#                     resident loading; docs/tos-disk.md)
 #   tapeos.cmt        tape image of the shell (IPL CMT boot)
+#   tos.cmt           TOS standard-set tape (IPL CMT boot
+#                     nucleus + .SHELL + the standard
+#                     set as T-loadable programs)
 #   tsboot.cmt        Tiny Scheme 2-stage boot tape (loader +
 #                     script block + TapeOS + TSDEMO)
 set -e
@@ -363,6 +370,23 @@ PASMO="$PASMO" python3 tools/mkreloc "$(basename "$KCFG_NUCLEUS_SRC")" machine_x
 "$PASMO" --equ IOCS_BASE=0e400h \
     --equ GTLED_SEAT=$(python3 tools/address_ledger get gtledit-x1) \
     src/gtledit.z80 build/gtledit-x1.bin
+# TOS explicit-load GTLEDIT (2026-12-21, TOS standard
+# set): the same engine image with the cur_x pointer
+# (seat +8) preset to the shared cell 0E900h that INIT
+# patches in, packed dotless as GTLEDIT on tos.d88 /
+# tos.cmt.  Without the dot the front does not load it
+# at boot; the user loads it explicitly (R GTLEDIT /
+# T GTLEDIT) and GETLIN gates on the seat magic.  The
+# history flag stays 'E' (no history module: HISTMOD
+# is not in the TOS standard set).
+python3 - <<'PYEOF'
+img = bytearray(open("build/gtledit-x1.bin", "rb").read())
+assert img[:4] == b"GTLE", img[:4]
+img[8] = 0x00
+img[9] = 0xE9                   # cur_x shared cell 0E900h
+open("build/gtledit-tos.bin", "wb").write(img)
+print(f"gtledit-tos.bin: {len(img)} bytes PASS")
+PYEOF
 # HISTMOD command-line history module (2026-12-17): pool-seat
 # module at 09000h the GTLEDIT engine dispatches up/down/Enter
 # to; the lines live in the EMM named extent .HISTORY. Packed
@@ -385,6 +409,14 @@ PASMO="$PASMO" python3 tools/mkreloc "$(basename "$KCFG_NUCLEUS_SRC")" machine_x
 "$PASMO" src/dir.z80 build/dir.bin build/dir.lst
 # FSUTIL (FS1 ver.1 consumer follow-up): mkdir/rmdir/link.
 "$PASMO" src/fsutil.z80 build/fsutil.bin build/fsutil.lst
+# TOS standard-name presets (2026-12-21): the FSUTIL
+# body with the subcommand baked in, packed as the
+# standalone PWD / CWD (also CD) / MKDIR / DELDIR
+# commands of the TOS standard set (docs/tos-disk.md).
+"$PASMO" --equ FSUTIL_PRESET=1 src/fsutil.z80 build/pwd.bin
+"$PASMO" --equ FSUTIL_PRESET=2 src/fsutil.z80 build/cwd.bin
+"$PASMO" --equ FSUTIL_PRESET=3 src/fsutil.z80 build/mkdir.bin
+"$PASMO" --equ FSUTIL_PRESET=4 src/fsutil.z80 build/deldir.bin
 python3 - <<'PYEOF'
 import os
 n = os.path.getsize("build/dir.bin")
@@ -2113,6 +2145,9 @@ EOF
 # TRUE followed the same day (SCHEME.A had also
 # grown with scmbind; HOOKSV remains on uni3.d88,
 # TRUE on root.d88 and the language disks).
+# CCTST.C came off cc2.d88 on 2026-12-21 (DIR grew
+# by the -r recursive listing on a full disk; the
+# sample source remains in src/).
 python3 tools/mkd88 build/bootstub.bin build/cc2.d88 0x2000 0x2000 full tp=1c
 SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/cc2.d88 --label=CC2 --force
 for d in BIN LIB SHARE SAMPLE; do
@@ -2155,7 +2190,6 @@ src/mathsample.c /SAMPLE/MATHSAMP.C 0
 src/mathsample2.c /SAMPLE/MATHSMP2.C 0
 src/scmsamp.c /SAMPLE/SCMSAMP.C 0
 src/MACRO.M4 /SAMPLE/MACRO.M4 0
-src/cctst.c /SAMPLE/CCTST.C 0
 src/SAMPLEPAD /SAMPLE/SAMPLEPAD 0
 EOF
 # CC third disk (2026-12-18 clib full-set): the
@@ -2184,6 +2218,9 @@ EOF
 # 2026-12-20 (DIR grew by the dd-mmap segment
 # listing on a full disk; ECHO remains on root.d88
 # / uni3.d88 / fd.d88, CLIBTST4.C in src/).
+# CLIBTST2.C came off cc3.d88 on 2026-12-21 (DIR
+# grew by the -r recursive listing; the sample
+# source remains in src/).
 python3 tools/mkd88 build/bootstub.bin build/cc3.d88 0x2000 0x2000 full tp=1c
 SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/cc3.d88 --label=CC3 --force
 for d in BIN LIB SHARE SAMPLE; do
@@ -2232,7 +2269,6 @@ src/setjmp.h /LIB/SETJMP.H 0
 src/time.h /LIB/TIME.H 0
 src/locale.h /LIB/LOCALE.H 0
 src/clibtst.c /SAMPLE/CLIBTST.C 0
-src/clibtst2.c /SAMPLE/CLIBTST2.C 0
 EOF
 # TPERL disk: shell + TPERL resident/overlays +
 # FSMVEN/FS2MOD/FS2UTL (FS1 directory scan beyond
@@ -3167,7 +3203,78 @@ cp -r src build/tape1c/src
 sed -i 's/^LOADADDR        equ     02000h/LOADADDR        equ     01c00h/' \
     build/tape1c/src/machine_x1.inc
 (cd build/tape1c && "$PASMO" $TAPE_EQU src/tapeos.z80 tapeos-1c.bin)
+# TOS standard-set boot disk (2026-12-21, docs/
+# tos-disk.md): the root disk's TOS edition.  Flat
+# FS0/FS1 (ver.0, 127 entries) volume -- FS2 is a
+# foreign format on TOS, handled by the F tools and
+# the standard commands' FS2 paths.  No .INIT and no
+# INITRC: nothing auto-loads past the core service
+# layer (.TOSBODY/.SHELL plus the FS/MM necessities
+# .FSMVEN/.FS2MOD/.FS2UTL/.EPOOL, which load lazily);
+# the standard residents GTLEDIT (dotless explicit-
+# load image) / RMM / BLINK / MON are loaded by the
+# user.  Standard external commands PWD/CWD/CD/DIR/
+# COPY/DEL/REN/NEWFILE/MKDIR/DELDIR (DIR/COPY -r),
+# plus the foreign-format FDIR/FCOPY/FNEW, FSUTIL,
+# REBUILD and the media makers MKTAPE/MKTOSD as
+# non-standard support.  Work volumes (RD0) carry
+# the hierarchy; this disk stays flat.
+python3 tools/mkd88 build/bootstub.bin build/tos.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/tos.d88 --fs1 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/epool.bin .EPOOL 0xd000 \
+    build/fsmven.bin .FSMVEN 0xefa0 \
+    build/fs2mod.bin .FS2MOD 0xd000 \
+    build/fs2utl.bin .FS2UTL 0xd000 \
+    build/gtledit-tos.bin GTLEDIT 0xe180 \
+    build/rmm.bin RMM 0x4000 \
+    build/blink.bin BLINK 0x4000 \
+    build/mon.bin MON 0x4000 \
+    build/pwd.bin PWD 0x4000 \
+    build/cwd.bin CWD 0x4000 \
+    build/cwd.bin CD 0x4000 \
+    build/mkdir.bin MKDIR 0x4000 \
+    build/deldir.bin DELDIR 0x4000 \
+    build/dir.bin DIR 0x4000 \
+    build/copy.bin COPY 0x4000 \
+    build/del.bin DEL 0x4000 \
+    build/ren.bin REN 0x4000 \
+    build/newfile.bin NEWFILE 0x4000 \
+    build/fsutil.bin FSUTIL 0x4000 \
+    build/fdir.bin FDIR 0x4000 \
+    build/fcopy.bin FCOPY 0x4000 \
+    build/fnew.bin FNEW 0x4000 \
+    build/rebuild.bin REBUILD 0x4000 \
+    build/mktape.bin MKTAPE 0x4000 \
+    build/mktosd.bin MKTOSD 0x4000
 python3 tools/mkcmt build/tape1c/tapeos-1c.bin build/tapeos.cmt 0x1C00 0x1C00
+# TOS standard-set tape (2026-12-21): the IPL-boot
+# nucleus, then .SHELL and the whole standard set as
+# ordinary tape programs the TMSH T command loads by
+# name (T GTLEDIT / T RMM, G 4000 ...).  The front
+# still loads from the FD at boot (the existing tape
+# boot form), so the tape starts the standard set
+# together with a boot disk in FD0: -- tos.d88, or
+# any disk carrying .SHELL.  images/tos.wav is this
+# image through tools/wavclean, like tapeos.wav.
+python3 tools/mkcmt build/tape1c/tapeos-1c.bin build/tos.cmt 0x1C00 0x1C00 \
+    --file .SHELL:Bin:4000:build/shell-front.bin \
+    --file .EPOOL:Bin:d000:build/epool.bin \
+    --file GTLEDIT:Bin:e180:build/gtledit-tos.bin \
+    --file RMM:Bin:4000:build/rmm.bin \
+    --file BLINK:Bin:4000:build/blink.bin \
+    --file MON:Bin:4000:build/mon.bin \
+    --file PWD:Bin:4000:build/pwd.bin \
+    --file CWD:Bin:4000:build/cwd.bin \
+    --file CD:Bin:4000:build/cwd.bin \
+    --file MKDIR:Bin:4000:build/mkdir.bin \
+    --file DELDIR:Bin:4000:build/deldir.bin \
+    --file DIR:Bin:4000:build/dir.bin \
+    --file COPY:Bin:4000:build/copy.bin \
+    --file DEL:Bin:4000:build/del.bin \
+    --file REN:Bin:4000:build/ren.bin \
+    --file NEWFILE:Bin:4000:build/newfile.bin
 python3 tools/mktape --loader build/tsload.bin \
     --script src/stage2.scm --out build/tsboot.cmt \
     --file "TAPEOS:Bin:2000:build/tapeos-shell.bin" \

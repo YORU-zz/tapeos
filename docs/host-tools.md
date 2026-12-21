@@ -323,7 +323,14 @@ tools/putfont <image.d88> <file.bin> <NAME>
 
 ```
 tools/mkcmt program.bin out.cmt [loadaddr] [execaddr]
+tools/mkcmt program.bin out.cmt [loadaddr] [execaddr] \
+    [--file NAME:EXT:LOADHEX:PATH ...]
 ```
+
+`--file` を繰り返すと、核プログラムの後ろに通常の
+テーププログラムを続けて収録できます（TOS 標準セット
+テープ `images/tos.cmt` の生成に使用、2026-12-21）。
+`--file` なしの出力は従来とバイト同一です。
 
 ### mktape
 

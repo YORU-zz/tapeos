@@ -6,22 +6,22 @@
 
 - 旧称 FS1 ver.1 は FS2 と呼ぶ（2026-12-21 確定）。独自 FAT16 は FS3（未実装）。ver.0 は削除しない。
 - 展示前の統一条件は「全プログラムが両形式で安全」であること：両対応、ルート互換、または明示拒否のいずれかで、FS2 ボリュームを無言で壊す経路を持たない。
-- システム盤は FS2 階層、単機能専用盤は平置き ver.0 （現行 38 盤中 FS2 15 枚 / ver.0 23 枚。盤毎の内訳は [disk-overview.md](disk-overview.md)）。
+- システム盤は FS2 階層、単機能専用盤は平置き ver.0 （現行 39 盤中 FS2 15 枚 / ver.0 24 枚。盤毎の内訳は [disk-overview.md](disk-overview.md)）。
 - 新規プログラムはこの表への登録が必須で、未登録は `tools/fscompat --check` が失敗する。
 
 ## 件数（文書単位）
 
 | 分類 | 件数 | 意味 |
 |---|---:|---|
-| A 両対応・階層 | 36 | FS2 階層パス/16文字と ver.0 ルートの両方 |
+| A 両対応・階層 | 38 | FS2 階層パス/16文字と ver.0 ルートの両方 |
 | B 両対応・ルート互換 | 34 | 両形式で動くがルート10文字まで |
-| C FS2のみ | 2 | ver.0 に対応物なし。非v1 は明示拒否 |
+| C FS2のみ | 4 | ver.0 に対応物なし。非v1 は明示拒否 |
 | D ver.0のみ・安全 | 10 | FS2 では拒否/空/意図的整形。無言破壊なし |
 | M 混在 | 6 | 副機能ごとに A/B/D が割れる |
 | E FS操作なし | 53 | 表示・ドライバ・診断・テープ・メモリのみ |
-| 合計 | 141 | docs/programs の文書単位（1文書に複数コマンドを含む場合がある） |
+| 合計 | 145 | docs/programs の文書単位（1文書に複数コマンドを含む場合がある） |
 
-## A 両対応・階層（36）
+## A 両対応・階層（38）
 
 FS2 階層パス/16文字と ver.0 ルートの両方。
 
@@ -30,6 +30,7 @@ FS2 階層パス/16文字と ver.0 ルートの両方。
 | [awk](programs/awk.md) | 記述子対応 |
 | [cfiotst](programs/cfiotst.md) | CFIO 検証 |
 | [copy](programs/copy.md) | 再帰 -r 含む |
+| [cwd](programs/cwd.md) | FSUTIL 標準名版（CD 別名）。v0 はルート形式のみ |
 | [dd](programs/dd.md) | CFIO 経由 |
 | [del](programs/del.md) |  |
 | [diffpatch](programs/diffpatch.md) | DIFF/PATCH |
@@ -46,6 +47,7 @@ FS2 階層パス/16文字と ver.0 ルートの両方。
 | [newfile](programs/newfile.md) |  |
 | [pagebin](programs/pagebin.md) | pl_search 解決。64KB超容器は FS2 のみ置ける |
 | [pager](programs/pager.md) | CAT/MORE/LESS |
+| [pwd](programs/pwd.md) | FSUTIL 標準名版。v0 はルート表示 |
 | [rcs](programs/rcs.md) |  |
 | [rebuild](programs/rebuild.md) | v1 は FS2_REBUILD。旧バイナリは v1 破壊（警告） |
 | [ren](programs/ren.md) |  |
@@ -105,14 +107,16 @@ FS2 階層パス/16文字と ver.0 ルートの両方。
 | [wics-tools](programs/wics-tools.md) | ルート10文字 |
 | [wicsc](programs/wicsc.md) | CFIO ローダーのみ v1 対応 |
 
-## C FS2のみ（2）
+## C FS2のみ（4）
 
 ver.0 に対応物なし。非v1 は明示拒否。
 
 | 文書 | 備考 |
 |---|---|
+| [deldir](programs/deldir.md) | FSUTIL 標準名版。v0 は明示拒否 |
 | [fs1t](programs/fs1t.md) | v1 ボリュームのテープ保管 |
-| [fsutil](programs/fsutil.md) | mkdir/rmdir/link。cd/pwd は v0 でも可 |
+| [fsutil](programs/fsutil.md) | mkdir/rmdir/deldir/link。cd/pwd は v0 ルートでも可 |
+| [mkdir](programs/mkdir.md) | FSUTIL 標準名版。v0 は明示拒否 |
 
 ## D ver.0のみ・安全（10）
 

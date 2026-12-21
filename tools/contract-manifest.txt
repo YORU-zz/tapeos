@@ -108,6 +108,10 @@ SIZE build/rcs.bin 10240
 SIZE build/fs2mod.bin 3968
 SIZE build/fs2utl.bin 3968
 SIZE build/fsutil.bin 10240
+SIZE build/pwd.bin 10240
+SIZE build/cwd.bin 10240
+SIZE build/mkdir.bin 10240
+SIZE build/deldir.bin 10240
 SIZE build/pathrun.bin 4096
 SIZE build/ddmap.bin 14336
 SIZE build/cfddovl.bin 2048
@@ -163,7 +167,7 @@ HASH 5e2dc13e632b82a452eb5dd03c0a5c9eaa4d9c3f9ae59e4112d0e45c4f88ab9d build/cat.
 HASH 53461207774eab677fc613cf8ea3d93c78a8196de2dad15295ce1cd4df68c21b build/more.bin
 HASH ba454bdef52dcd7a4f43bfd0e37e6a3056a9f4445e90a5a28e61d3634991fbc0 build/less.bin
 HASH f037bf4a96739c9d4ea10a09a902910184f106fe04412bc7bb73596e90e7a66d build/tvi.bin
-HASH d0c0ef51c08f4adccba14499ce2f84a3c674035229acf3ccc0d4abc95bc6d7c0 build/dir.bin
+HASH 44c0b06d0be3df8cda8f22371e17b399a3fa18f754f05c293431ca7b0404e72c build/dir.bin
 HASH b21908641b81e2781009cbb804755266331c469e5debab0fdf12ebf3378c130a build/tshell.bin
 HASH 594b384fb027596fce2bc3221f7cc3fa044875fe89a77103e9fd7ea09558ad75 build/date.bin
 HASH a92d059ed64acfeb6dc78a8bfe69f1a2eebe24787a19a8e324fa5dfdc026c370 build/time.bin
@@ -187,7 +191,11 @@ HASH 23214bc1f379aae8b921eb9e652c7be6cf7c25669b4f7402facbacb058e32018 build/rdgt
 HASH 687aab668406dca9b26ff3c4fce82d4a4c9f9b6f2be4de44a025f8ff3dcd0e4a build/grmtst.bin
 HASH b26920c013efde038c129957ff608ef014d408c4419febcbf4f2845befa9e78e build/fs2mod.bin
 HASH 34871309374ea08f2dbe4188a03dacf33bfbaa9369a2830e2374e711a5212149 build/fs2utl.bin
-HASH f9d536ebaa2e8039111ca9a5c63ce3f395f464fb419ce34585db5b2652d7b080 build/fsutil.bin
+HASH dc48a2522041fbd96ca70c4e0d335c2c1b896dfbed58afce5b87eaef51e67b92 build/fsutil.bin
+HASH 0ef9eca148c3bc57c304f62de33805f185b9127162c904e41f395e4d2964cedb build/pwd.bin
+HASH 3bf3a40b0bce5a742b7b92a02a5b7228e64d4e419b5ca84be9a6ca5fbcc77004 build/cwd.bin
+HASH b0e67c9930046ceca896af2b469a455cc6ef38d0d3256b80b132413123c4dbcb build/mkdir.bin
+HASH dcb3129c860f5a546cbde498e8eff5e0471060721d6199c6c95227961207b130 build/deldir.bin
 HASH 144beb6dc74b94d44f76b5beeb929488be183afcafb3df37b62181f59bc50926 build/fs2tst.bin
 HASH ab148a73db2884d84ab8bba40c0329f7dc0a289fe91ebd98433d528f3cb05ea6 build/fsmven.bin
 HASH 44b637e8212832fcf5dafebf53e66554bdd3236ccf1b274d9ceef6f6ed8d1e2d build/fsmven-test.bin

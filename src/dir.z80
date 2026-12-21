@@ -15,8 +15,21 @@
 ; paging choices live in the argument form below.
 ;
 ; Argument form (roadmap 82 argument service):
-; G 4000 [-v] [-p] [0|1|2] [PATTERN]. The -v/--verbose
-; and -p/--page options may lead in either order. A
+; G 4000 [-v] [-p] [-r] [0|1|2] [PATTERN]. The
+; -v/--verbose, -p/--page and -r/-R/--recursive
+; options may lead in any order.  -r (TOS standard
+; set, 2026-12-21) lists an FS2 directory tree
+; recursively, ls -R style: a "PATH:" header, the
+; entries in the usual form, a blank line, then each
+; subdirectory in turn; the pattern filters entry
+; names at every level while directories are always
+; traversed, and the footer count is the total of
+; the printed entries.  On a flat FS0/FS1 (ver.0)
+; volume and on dd-mmap segment devices there is no
+; hierarchy to walk, so -r lists exactly as without
+; it.  Depth is capped at 16 and the path at 120
+; characters; a deeper subtree prints TOO DEEP and
+; is skipped, never silently truncated. A
 ; leading 0/1/2 argument is the drive (default FD); an
 ; optional pattern filters by
 ; name ('*' = any run, '?' = any single character,
@@ -536,6 +549,10 @@ dm_nchar:
 dir_ver1:
         ld      a, 16
         ld      (dm_max), a
+        ld      hl, msg_dot     ; -r header label
+        ld      de, dv_label
+        ld      b, 63
+        call    dv_strcpy
         ; an argument naming a directory lists that
         ; directory (BIN, /BIN, ..); a file, absent or
         ; wildcard name fails the resolve and falls
@@ -548,6 +565,10 @@ dir_ver1:
         call    f2_resolve_dir
         jr      c, dv_patstart          ; not a directory
         ld      (dv_head), hl
+        ld      hl, PATBUF      ; -r header label
+        ld      de, dv_label
+        ld      b, 63
+        call    dv_strcpy
         xor     a
         ld      (PATBUF), a             ; empty pattern: all
         jr      dv_list
@@ -600,6 +621,10 @@ dv_resolve:
         xor     a
         ld      (PATBUF + 1), a
 dv_resolve_go:
+        ld      hl, PATBUF      ; -r header label
+        ld      de, dv_label
+        ld      b, 63
+        call    dv_strcpy
         ld      hl, PATBUF              ; dir path
         ld      a, (fs_drv)
         call    f2_resolve_dir
@@ -627,6 +652,9 @@ dv_cwd:
         jp      c, dir_notosd
         ld      (dv_head), hl
 dv_list:
+        ld      a, (da_rec)
+        or      a
+        jp      nz, dv_rec_list
         ld      hl, 0
         ld      (dr_count), hl
         ld      (dv_index), hl
@@ -684,6 +712,253 @@ dv_footer:
 dv_quit:
         pop     bc                      ; dv_ent pushed it
         ret
+
+
+; ---------------------------------------------------------------
+; Recursive listing (-r): walk the FS2 tree under
+; dv_label depth-first, ENUM one entry at a time so
+; the walk state (per-depth index frames + the path
+; text, re-resolved each step like COPY -r) survives
+; the services clobbering the PB.  The pattern is
+; kept in dv_rpat and restored into PATBUF for each
+; dr_match, because resolving a path may reuse it.
+; ---------------------------------------------------------------
+dv_rec_list:
+        ld      hl, PATBUF
+        ld      de, dv_rpat
+        ld      b, 63
+        call    dv_strcpy
+        ld      hl, dv_label
+        ld      de, dv_rpath
+        ld      b, 120
+        call    dv_strcpy
+        ld      hl, 0
+        ld      (dr_count), hl
+        ld      (dr_free), hl
+        xor     a
+        ld      (dv_rdepth), a
+        ld      (dv_rquit), a
+        call    dv_rwalk
+        ld      a, (dv_rquit)
+        or      a
+        ret     nz              ; paged quit: no footer
+        jp      dv_footer
+; dv_strcpy: hl -> de, at most b chars, NUL-ended.
+dv_strcpy:
+        ld      a, (hl)
+        ld      (de), a
+        or      a
+        ret     z
+        inc     hl
+        inc     de
+        djnz    dv_strcpy
+        xor     a
+        ld      (de), a
+        ret
+; dv_rframe: hl = &dv_ridx[depth] (dw per depth).
+dv_rframe:
+        ld      a, (dv_rdepth)
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        ld      de, dv_ridx
+        add     hl, de
+        ret
+dv_rwalk:
+        ; header: PATH:
+        ld      hl, dv_rpath
+        call    C_PRTMSG
+        ld      a, ':'
+        call    C_CONOUT
+        call    C_CRLF
+        call    dv_rframe
+        xor     a
+        ld      (hl), a
+        inc     hl
+        ld      (hl), a
+dvr_loop:
+        ld      a, (dv_rquit)
+        or      a
+        ret     nz
+        ld      hl, dv_rpath
+        ld      a, (fs_drv)
+        call    f2_resolve_dir
+        jp      c, dvr_ioerr
+        ld      (dv_head), hl
+        call    f2_pb_clear
+        ld      a, (fs_drv)
+        ld      (F2PB + F2_DRV), a
+        ld      hl, (dv_head)
+        ld      (F2PB + F2_DIR), hl
+        ld      hl, dv_buf
+        ld      (F2PB + F2_PTR), hl
+        ld      hl, 1
+        ld      (F2PB + F2_SIZE), hl
+        call    dv_rframe
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ld      (F2PB + F2_START), hl
+        rst     008h
+        db      05ch                    ; FS2_ENUM
+        jp      c, dvr_ioerr
+        ld      hl, (F2PB + F2_MTIME)
+        ld      (dr_free), hl
+        ld      a, (F2PB + F2_SIZE)
+        or      a
+        jp      z, dvr_done
+        ld      hl, (F2PB + F2_START)
+        ld      (dv_rnext), hl
+        call    dv_rframe
+        ld      de, (dv_rnext)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ; entry copy: the services below reuse dv_buf
+        ld      hl, dv_buf
+        ld      de, dv_rent
+        ld      bc, 32
+        ldir
+        ld      hl, dv_rent
+        ld      (dr_entry), hl
+        ; trimmed name -> dv_rname; skip "." / ".."
+        ld      hl, dv_rent
+        ld      de, dv_rname
+        ld      b, 16
+dvr_ncp:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, dvr_nend
+        or      a
+        jr      z, dvr_nend
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    dvr_ncp
+dvr_nend:
+        xor     a
+        ld      (de), a
+        ld      a, (dv_rname)
+        cp      '.'
+        jr      nz, dvr_entry
+        ld      a, (dv_rname + 1)
+        or      a
+        jp      z, dvr_loop
+        cp      '.'
+        jr      nz, dvr_entry
+        ld      a, (dv_rname + 2)
+        or      a
+        jp      z, dvr_loop
+dvr_entry:
+        ld      hl, dv_rpat
+        ld      de, PATBUF
+        ld      b, 63
+        call    dv_strcpy
+        call    dr_match
+        jp      c, dvr_dirchk
+        call    dr_page
+        jp      c, dvr_quit
+        call    dv_prt_entry
+        ld      hl, (dr_count)
+        inc     hl
+        ld      (dr_count), hl
+dvr_dirchk:
+        ld      a, (dv_rent + 16)
+        and     1
+        jp      z, dvr_loop     ; a file: next entry
+        ld      a, (dv_rdepth)
+        cp      15
+        jp      nc, dvr_deep
+        ; append /NAME to dv_rpath (no double slash)
+        ld      hl, dv_rpath
+        ld      b, 0
+dvr_len:
+        ld      a, (hl)
+        or      a
+        jr      z, dvr_lenok
+        inc     hl
+        inc     b
+        jr      dvr_len
+dvr_lenok:
+        ld      a, b
+        push    hl
+        push    bc
+        ld      a, (dv_rdepth)
+        ld      e, a
+        ld      d, 0
+        ld      hl, dv_rlen
+        add     hl, de
+        pop     bc
+        ld      a, b
+        ld      (hl), a         ; per-depth: recursion-safe
+        pop     hl
+        cp      104             ; room for / + 16 + NUL
+        jp      nc, dvr_deep
+        dec     hl
+        ld      a, (hl)
+        cp      '/'
+        jr      z, dvr_app
+        inc     hl
+        ld      (hl), '/'
+        inc     hl
+        jr      dvr_app2
+dvr_app:
+        inc     hl
+dvr_app2:
+        ex      de, hl
+        ld      hl, dv_rname
+        ld      b, 16
+        call    dv_strcpy
+        ld      a, (dv_rdepth)
+        inc     a
+        ld      (dv_rdepth), a
+        call    dv_rwalk
+        ld      a, (dv_rdepth)
+        dec     a
+        ld      (dv_rdepth), a
+        ; truncate the path back to this frame
+        ld      a, (dv_rdepth)
+        ld      e, a
+        ld      d, 0
+        ld      hl, dv_rlen
+        add     hl, de
+        ld      a, (hl)
+        ld      e, a
+        ld      d, 0
+        ld      hl, dv_rpath
+        add     hl, de
+        xor     a
+        ld      (hl), a
+        jp      dvr_loop
+dvr_deep:
+        ld      hl, dv_rpath
+        call    C_PRTMSG
+        ld      hl, msg_toodeep
+        call    C_PRTMSG
+        jp      dvr_loop
+dvr_quit:
+        ld      a, 1
+        ld      (dv_rquit), a
+        ret
+dvr_ioerr:
+        ld      hl, msg_ioerr
+        call    C_PRTMSG
+        ld      a, 1
+        ld      (dv_rquit), a
+        ret
+dvr_done:
+        jp      C_CRLF          ; blank line after a dir
+dv_rdepth:      db      0
+dv_rquit:       db      0
+dv_rlen:        ds      16      ; path length per depth
+dv_rnext:       dw      0
+dv_ridx:        ds      32      ; 16 depths x dw
+dv_label:       ds      64
+dv_rpat:        ds      64
+dv_rpath:       ds      121
+dv_rname:       ds      17
+dv_rent:        ds      32
 
 ; dv_prt_entry: 32-byte entry at (dr_entry).
 dv_prt_entry:
@@ -825,6 +1100,7 @@ da_start:
         ld      (da_idx), a
         ld      (da_verb), a
         ld      (da_page), a
+        ld      (da_rec), a
         ld      (fs_drv), a
         ld      (PATBUF), a
         ld      a, 0ffh
@@ -853,7 +1129,26 @@ da_optloop:
         call    arg_nth
         ld      de, msg_page_long
         call    vc_eq
+        jr      z, da_pageset
+        ld      a, (da_idx)
+        call    arg_nth
+        ld      de, msg_rec_short
+        call    vc_eq
+        jr      z, da_recset
+        ld      a, (da_idx)
+        call    arg_nth
+        ld      de, msg_rec_upper
+        call    vc_eq
+        jr      z, da_recset
+        ld      a, (da_idx)
+        call    arg_nth
+        ld      de, msg_rec_long
+        call    vc_eq
         jr      nz, da_drivechk
+da_recset:
+        ld      a, 1
+        ld      (da_rec), a
+        jr      da_optnext
 da_pageset:
         ld      a, 1
         ld      (da_page), a
@@ -865,7 +1160,7 @@ da_optnext:
         ld      a, (da_idx)
         inc     a
         ld      (da_idx), a
-        jr      da_optloop
+        jp      da_optloop
 da_drivechk:
         ld      a, (da_idx)
         call    arg_nth
@@ -1043,6 +1338,10 @@ msg_verb_short: db      "-v", 0
 msg_verb_long:  db      "--verbose", 0
 msg_page_short: db      "-p", 0
 msg_page_long:  db      "--page", 0
+msg_rec_short:  db      "-r", 0
+msg_rec_upper:  db      "-R", 0
+msg_rec_long:   db      "--recursive", 0
+msg_toodeep:    db      ": TOO DEEP", 13, 10, 0
 msg_more:       db      "--MORE-- SPACE/ENTER/q ", 0
 msg_dot:        db      ".", 0
 msg_badpat:     db      "BAD PATTERN", 13, 10, 0
@@ -1928,6 +2227,7 @@ dm_star_ni:     db      0
 da_on:          db      0
 da_verb:        db      0
 da_page:        db      0
+da_rec:         db      0
 dr_rows:        db      0
 da_idx:         db      0
 da_cnt:         db      0

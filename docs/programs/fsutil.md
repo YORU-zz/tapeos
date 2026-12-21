@@ -18,6 +18,7 @@ FS2（interface-spec §3.7.2）の、ver.0 に対応物のない
 r fsutil
 g 4000 [-v] [0|1|2] mkdir PATH
 g 4000 [-v] [0|1|2] rmdir PATH
+g 4000 [-v] [0|1|2] deldir PATH
 g 4000 [-v] [0|1|2] link OLD NEW
 g 4000 [-v] [0|1|2] cd PATH
 g 4000 [-v] [0|1|2] pwd
@@ -43,8 +44,21 @@ g 4000 [-v] [0|1|2] lwhich NAME
 - `mkdir PATH`：ディレクトリを作ります。既存なら
   `ALREADY EXISTS` で失敗します。親目次は存在している
   必要があります。
-- `rmdir PATH`：空のディレクトリを削除します。ファイルや
-  空でないディレクトリは拒否します。
+- `rmdir PATH`／`deldir PATH`：空のディレクトリを削除します。ファイルや
+  空でないディレクトリは拒否します（`deldir` は TOS 標準名、2026-12-21）。
+- `cwd PATH` は `cd PATH` の別名です。`cd`／`cwd` の PATH 省略時は
+  カレントディレクトリを表示します（PWD と同じ）。
+- 平坦な FS0／FS1（ver.0）ボリュームでは `pwd` はルート
+  （`FD0:/` 等）を表示し、`cd` はルート形式（空・`.`・`..`・`/`・
+  `FD0:/` 等）だけ成功します。`mkdir`／`rmdir`／`deldir`／`link` は
+  従来どおり `NOT AN FS2 VOLUME` で明示拒否します。
+- 本体にサブコマンドを焼き込んだ標準名コマンド
+  [PWD](pwd.md)／[CWD・CD](cwd.md)／[MKDIR](mkdir.md)／
+  [DELDIR](deldir.md) が `images/tos.d88` とテープ
+  `images/tos.cmt` に収録されています（TOS 標準セット、2026-12-21）。
+  標準名版は引数が `[-v] [0|1|2] [PATH]` のみで、対話形式は
+  ありません（PWD／CWD の PATH 省略は表示、MKDIR／DELDIR は
+  使い方表示）。
 - `link OLD NEW`：ファイル OLD へのハードリンク NEW を
   作ります。ディレクトリへのリンクはできません。削除・
   上書き時の領域解放は走査で最後の参照を数える方式です

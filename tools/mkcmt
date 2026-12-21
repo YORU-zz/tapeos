@@ -32,6 +32,14 @@ Checksum = LE16 byte-sum of the 32 info bytes (the IPL reads
 the 2 checksum bytes but does not verify them).
 
 usage: mkcmt program.bin out.cmt [loadaddr] [execaddr]
+           [--file NAME:EXT:LOADHEX:PATH ...]
+
+With --file, further programs follow the boot program
+on the same tape (the TOS standard-set tape,
+2026-12-21): each is an ordinary info+data block pair
+the shell T command finds by name, separated by a
+2000-zero gap like tools/mktape.  Without --file the
+output is byte-identical to the historical form.
 """
 import struct
 import sys
@@ -42,19 +50,12 @@ def byte_bits(b):
     return [1] + [(b >> (7 - i)) & 1 for i in range(8)]
 
 
-def main():
-    prog_path, out_path = sys.argv[1], sys.argv[2]
-    load_addr = int(sys.argv[3], 0) if len(sys.argv) > 3 else 0x2000
-    exec_addr = int(sys.argv[4], 0) if len(sys.argv) > 4 else load_addr
-
-    with open(prog_path, 'rb') as f:
-        prog = f.read()
-
-    # ---- 32-byte info block (HuBASIC header layout) ----
+def encode_file(bits, name, ext, load_addr, exec_addr, prog):
+    """Append one info+data block pair to the bitstream."""
     info = bytearray(32)
     info[0x00] = 0x01                                # boot flag
-    info[0x01:0x0E] = b'TAPEOS'.ljust(13, b' ')
-    info[0x0E:0x11] = b'Sys'                         # extension
+    info[0x01:0x0E] = name.encode('ascii').ljust(13, b' ')[:13]
+    info[0x0E:0x11] = ext.encode('ascii').ljust(3, b' ')[:3]
     info[0x11] = 0                                   # password
     struct.pack_into('<H', info, 0x12, len(prog))    # size
     struct.pack_into('<H', info, 0x14, load_addr)    # load address
@@ -62,15 +63,41 @@ def main():
     # +0x18 date and +0x1D offset: leave zero (unused on tape)
     cksum = sum(info) & 0xFFFF
     info34 = bytes(info) + struct.pack('<H', cksum)
-
-    # ---- bitstream ----
-    bits = []
     bits += [1] * 800 + [0] * 40 + [1] * 41          # info leader
     for b in info34:
         bits += byte_bits(b)
     bits += [1] * 800 + [0] * 20 + [1] * 21          # data leader
     for b in prog:
         bits += byte_bits(b)
+    return cksum
+
+
+def main():
+    args = sys.argv[1:]
+    extra = []
+    while '--file' in args:
+        i = args.index('--file')
+        extra.append(args[i + 1])
+        del args[i:i + 2]
+    prog_path, out_path = args[0], args[1]
+    load_addr = int(args[2], 0) if len(args) > 2 else 0x2000
+    exec_addr = int(args[3], 0) if len(args) > 3 else load_addr
+
+    with open(prog_path, 'rb') as f:
+        prog = f.read()
+
+    bits = []
+    cksum = encode_file(bits, 'TAPEOS', 'Sys', load_addr,
+                        exec_addr, prog)
+    for spec in extra:
+        name, ext, load_hex, path = spec.split(':', 3)
+        with open(path, 'rb') as f:
+            data = f.read()
+        bits += [0] * 2000                           # file gap
+        encode_file(bits, name, ext, int(load_hex, 16),
+                    int(load_hex, 16), data)
+        print(f'  + {name}.{ext} {len(data)} bytes '
+              f'@ load 0x{int(load_hex, 16):04x}')
 
     # ---- pack MSB first, pad the tail with 1s ----
     while len(bits) % 8:

@@ -91,6 +91,10 @@
 | [rebuild.md](rebuild.md) | REBUILD：空き目次の再構築 |
 | [dir.md](dir.md) | DIR：TOSD ディスクの一覧 |
 | [fsutil.md](fsutil.md) | FSUTIL：FS2 ディレクトリ／リンク操作 |
+| [pwd.md](pwd.md) | PWD：カレントディレクトリ表示 |
+| [cwd.md](cwd.md) | CWD／CD：カレントディレクトリ変更 |
+| [mkdir.md](mkdir.md) | MKDIR：ディレクトリ作成 |
+| [deldir.md](deldir.md) | DELDIR：空ディレクトリ削除 |
 | [datetime.md](datetime.md) | DATE／TIME／CAL：日時・カレンダー |
 | [diffpatch.md](diffpatch.md) | DIFF／PATCH：差分作成と適用（unified diff） |
 | [rcs.md](rcs.md) | RCS：単一ファイルの版管理（ci/co/log） |

@@ -126,7 +126,11 @@ CLASS = {
     "wicsc": ("B", "CFIO ローダーのみ v1 対応"),
     # C: FS2 only
     "fs1t": ("C", "v1 ボリュームのテープ保管"),
-    "fsutil": ("C", "mkdir/rmdir/link。cd/pwd は v0 でも可"),
+    "fsutil": ("C", "mkdir/rmdir/deldir/link。cd/pwd は v0 ルートでも可"),
+    "pwd": ("A", "FSUTIL 標準名版。v0 はルート表示"),
+    "cwd": ("A", "FSUTIL 標準名版（CD 別名）。v0 はルート形式のみ"),
+    "mkdir": ("C", "FSUTIL 標準名版。v0 は明示拒否"),
+    "deldir": ("C", "FSUTIL 標準名版。v0 は明示拒否"),
     # D: ver.0 only, safe on FS2
     "cpmwrap": ("M", "8.3→10文字。FS2 ルート改名/削除は FS2 経由、検索は空"),
     "fdir": ("D", "外来一覧。TOSD v1 は判定して案内"),
