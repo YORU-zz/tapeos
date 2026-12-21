@@ -26,7 +26,10 @@
 ;      (0 = the type default, 1..7 = attribute
 ;      colour; black is not offered because it
 ;      is indistinguishable from the default
-;      encoding). ESC or any other key cancels.
+;      encoding), V toggles reverse (B38: the
+;      foreground colour becomes the background;
+;      combine with 1..7 for a chosen background).
+;      ESC or any other key cancels.
 ;      An empty cell has no record to carry a
 ;      format, so '/' F there is an ERROR.
 ;   3  '/' P of a formula cell (212): shift the
@@ -43,10 +46,11 @@
 ;      entry is edited; cursor keys pick a cell,
 ;      RETURN appends its reference to the edit
 ;      line, ESC cancels untouched.
-; There is no background colour: only the low
-; 3 attribute bits are displayed safely, so the
-; format byte's reverse bit (bit 5) is reserved
-; and not rendered (see calc_ex.inc).
+; Background colour is the reverse attribute
+; (B38): the X1 text attribute has no background
+; field, so format bit 5 renders as attribute
+; bit 3 and the foreground colour fills the cell
+; background (see calc_ex.inc).
 ; ---------------------------------------------------------------
 
         include "src/calc_ex.inc"
@@ -225,6 +229,12 @@ lf_key:
         cp      'A'
         ld      b, 0
         jr      z, lf_align
+        cp      'V'             ; (B38) toggle reverse
+        jr      nz, lf_col
+        ld      a, (ix + EX_R_FMT)
+        xor     020h
+        jr      lf_store
+lf_col:
         cp      '0'
         jr      c, lf_cancel
         cp      '7' + 1
@@ -251,7 +261,7 @@ lf_cancel:
         ld      a, 2                    ; silent cancel
         ret
 lay_str_fmt:
-        db      "FMT L/C/R/A ALIGN 0-7 COLOR", 0
+        db      "FMT L/C/R/A 0-7 COLOR V REVERSE", 0
 
 ; ---------------------------------------------------------------
 ; '/' P transform (212, evicted from the body to

@@ -297,9 +297,11 @@ R_FMT           equ     15              ; (211) format byte: bit0-1
                                         ; align (0 auto/1 L/2 C/3 R),
                                         ; bit2-4 fg colour (0 = the
                                         ; type default, 1..7 colour),
-                                        ; bit5 reverse (reserved, not
-                                        ; rendered: only the low 3
-                                        ; attribute bits are safe)
+                                        ; bit5 reverse (B38: rendered
+                                        ; as attribute bit3, so the
+                                        ; foreground colour becomes
+                                        ; the background), bit6-7
+                                        ; reserved
 
 ; key codes (measured on the X1 sub-CPU keyboard)
 K_LEFT          equ     01dh
@@ -4362,9 +4364,11 @@ nm_close:
 ; Rendering. Direct text VRAM writes, as in SCED/MDV:
 ; char plane page 030h, attribute plane page 020h,
 ; cell offset = y*SCRW + x (SCRW = 40 or 80, probed
-; from DISP_INFO; roadmap 232); only the low 3
-; attribute bits (foreground colour) are displayed
-; safely.
+; from DISP_INFO; roadmap 232); attribute bits 0-2
+; are the foreground colour and bit3 is reverse
+; (B38; xmil vram.h TRAMATR_REVERSE = 08h). There is
+; no separate background-colour field: reverse makes
+; the foreground colour the background.
 ; ---------------------------------------------------------------
 A_BASE          equ     7               ; white
 A_DIM           equ     1               ; blue
@@ -5101,6 +5105,13 @@ dg_o0:
         jr      nz, dg_o1
         ld      b, A_CUR
 dg_o1:
+        ld      a, (DG_FMT)     ; (B38) reverse bit ->
+        and     020h            ; attribute reverse, so
+        jr      z, dg_o2        ; the fg colour (cursor
+        ld      a, b            ; red included) becomes
+        or      008h            ; the background colour
+        ld      b, a
+dg_o2:
         ld      a, b
         ld      (cattr), a
         ld      a, (DG_FLDW)

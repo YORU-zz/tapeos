@@ -2474,9 +2474,29 @@ cvp_dec:
         scf
         ret
 
+; dk_load_state / dk_save_state: HL = saved-state slot
+; (sd_state / ud_state); swap the 16-byte live header.
+dk_load_state:
+        ld      de, dk_state
+        ld      bc, 16
+        ldir
+        ret
+dk_save_state:
+        ex      de, hl
+        ld      hl, dk_state
+        ld      bc, 16
+        ldir
+        ret
+
 ; cv_convert: dictionary lookup for the reading (+ the
 ; okurigana initial). Success: state 2, first candidate.
 ; Failure: stay in state 1 with a status suffix.
+; B38: the user dictionary .KJUSER (same KJDICT format,
+; made with tools/mkkjdict) is searched first and wins
+; over the system .KJDICT; either alone is enough. The
+; winning dictionary's EMM base is kept in cv_dbase so
+; candidate fetch and learning read/write the right
+; extent after the live header is swapped back.
 cv_convert:
         ld      hl, cv_read
         ld      de, cv_keybuf
@@ -2496,10 +2516,57 @@ cvc_key2:
         ld      hl, cv_klen
         inc     (hl)
 cvc_go:
+        ld      hl, ud_lname
+        ld      (dk_nptr), hl
+        ld      hl, ud_fname
+        ld      (dk_fptr), hl
+        ld      hl, ud_key
+        ld      (dk_kptr), hl
+        ld      hl, ud_state
+        call    dk_load_state
         call    dk_ensure
-        jr      c, cvc_nodict
+        jr      c, cvc_uabs
         call    dk_search
-        jr      c, cvc_notfound
+        jr      nc, cvc_uhit
+        ld      hl, ud_state
+        call    dk_save_state
+        jr      cvc_sys
+cvc_uabs:
+        ld      hl, ud_state
+        call    dk_save_state
+cvc_sys:
+        ld      hl, dk_lname
+        ld      (dk_nptr), hl
+        ld      hl, dk_fname
+        ld      (dk_fptr), hl
+        ld      hl, dk_key
+        ld      (dk_kptr), hl
+        ld      hl, sd_state
+        call    dk_load_state
+        call    dk_ensure
+        jr      c, cvc_sabs
+        call    dk_search
+        jr      c, cvc_smiss
+        ld      hl, sd_state
+        call    dk_save_state
+        jr      cvc_hit
+cvc_uhit:
+        ld      hl, ud_state
+        call    dk_save_state
+        jr      cvc_hit
+cvc_smiss:
+        ld      hl, sd_state
+        call    dk_save_state
+        jr      cvc_notfound
+cvc_sabs:
+        ld      hl, sd_state
+        call    dk_save_state
+        jr      cvc_nodict
+cvc_hit:
+        ld      hl, dk_base
+        ld      de, cv_dbase
+        ld      bc, 3
+        ldir
         ld      a, 2
         ld      (cv_state), a
         xor     a
@@ -2580,6 +2647,7 @@ cv_confirm_cand:
         scf
         ret
 cvcc_go:
+        call    cv_learn                ; (B38) learning
         ld      a, (KJ_KANA)
         push    af
         or      080h                    ; pair-insert guard:
@@ -2609,6 +2677,94 @@ cvcc_lp:
         or      a                       ; carry clear: done
         ret
 
+; cv_seek: HL = offset in the candidate dictionary
+; (cv_dbase, user or system) -> EMM ports there.
+cv_seek:
+        ld      (dk_off), hl
+        ld      (ov_off), hl
+        ld      hl, (cv_dbase)
+        ld      (ov_base), hl
+        ld      a, (cv_dbase + 2)
+        ld      (ov_base + 2), a
+        jp      ov_setoff
+
+; cv_learn (B38): move the confirmed candidate to the
+; front of its entry in the resident EMM dictionary
+; copy, preserving the order of the candidates before
+; it. The entry's byte length is unchanged, so the
+; index and every other entry stay valid; the learned
+; order survives overlay reloads and editor restarts
+; while the KJDICT/KJUSER pool allocation stays
+; resident, and is lost when the dictionary is loaded
+; afresh (power cycle / pool reset). The dictionary
+; file itself is never written. Skipped when the
+; candidates before the chosen one exceed the 256-byte
+; rotation buffer (very long candidate lists).
+; cv_cbuf/cv_clen hold the chosen candidate on entry
+; and are preserved.
+cv_learn:
+        ld      a, (cv_cidx)
+        or      a
+        ret     z                       ; already first
+        ld      hl, (cv_coff)
+        ld      (cv_lstart), hl
+        ld      a, (cv_cidx)
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        ld      de, cv_coff
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl                  ; chosen offset
+        ld      de, (cv_lstart)
+        or      a
+        sbc     hl, de                  ; preceding bytes
+        ld      (cv_lprec), hl
+        ld      a, h
+        or      a
+        ret     nz                      ; over the buffer
+        ld      a, l
+        or      a
+        ret     z
+        ld      hl, (cv_lstart)
+        call    cv_seek
+        ld      hl, cv_lbuf
+        ld      a, (cv_lprec)
+        ld      b, a
+cvl_rd:
+        push    hl
+        push    bc
+        call    dk_next
+        pop     bc
+        pop     hl
+        ld      (hl), a
+        inc     hl
+        djnz    cvl_rd
+        ld      hl, (cv_lstart)
+        call    cv_seek
+        ld      bc, 00d03h
+        ld      a, (cv_clen)
+        out     (c), a
+        ld      hl, cv_cbuf
+        ld      a, (cv_clen)
+        ld      b, a
+cvl_w1:
+        ld      a, (hl)
+        out     (c), a
+        inc     hl
+        djnz    cvl_w1
+        ld      hl, cv_lbuf
+        ld      a, (cv_lprec)
+        ld      b, a
+cvl_w2:
+        ld      a, (hl)
+        out     (c), a
+        inc     hl
+        djnz    cvl_w2
+        ret
+
 ; cv_fetch_cand: A = candidate index -> cv_cbuf/cv_clen.
 cv_fetch_cand:
         ld      l, a
@@ -2620,7 +2776,7 @@ cv_fetch_cand:
         inc     hl
         ld      d, (hl)
         ex      de, hl
-        call    dk_seek
+        call    cv_seek
         call    dk_next
         ld      (cv_clen), a
         ld      b, a
@@ -2834,7 +2990,7 @@ cvfp_nx:
 ; file is refused as unavailable.
 ; ---------------------------------------------------------------
 dk_ffind:
-        ld      hl, dk_fname
+        ld      hl, (dk_fptr)
         ld      (ov_ffnptr), hl
         ld      hl, 64
         ld      (ov_fmin), hl
@@ -2867,7 +3023,7 @@ dk_ensure:
         xor     a                       ; EPADR + cold init
         call    ov_svc
         ret     c
-        ld      hl, dk_lname
+        ld      hl, (dk_nptr)
         call    ov_lfind
         jr      c, dk_new
         ld      de, 14                  ; ledger hit: head
@@ -2917,7 +3073,7 @@ dk_new:
         ld      a, 4                    ; service 4: user start
         call    ov_svc
         jp      c, dk_fail
-        ld      hl, dk_key
+        ld      hl, (dk_kptr)
         call    ov_call
         jp      c, dk_fail
         inc     a
@@ -2943,10 +3099,10 @@ dk_new:
         ld      a, (ov_lslot)           ; ledger entry
         call    ov_nptr
         ex      de, hl
-        ld      hl, dk_lname
+        ld      hl, (dk_nptr)
         ld      bc, 10
         ldir
-        ld      hl, dk_key
+        ld      hl, (dk_kptr)
         ld      bc, 4
         ldir
         ex      de, hl                  ; hl = entry + 14
@@ -3691,6 +3847,12 @@ dk_key:
         db      "KJDC"
 dk_fname:
         db      ".KJDICT   "
+ud_lname:
+        db      ".KJUSER   "
+ud_key:
+        db      "KJUS"
+ud_fname:
+        db      ".KJUSER   "
 dk_magicstr:
         db      "KJDC"
 cv_msg_nodict:
@@ -3742,15 +3904,29 @@ cv_cbuf:        ds      64
 cv_coff:        ds      192
 cv_statbuf:     ds      81              ; (scr_w) cells + NUL
 cv_gly:         ds      120
+; dk_state (16 bytes, contiguous): the live dictionary
+; header. B38 keeps two dictionaries (user .KJUSER and
+; system .KJDICT); sd_state/ud_state are their saved
+; copies, swapped in around ensure/search.
+dk_state:
 dk_ready:       db      0
 dk_base:        ds      3
-dk_off:         dw      0
 dk_blocks:      dw      0
 dk_ari_cnt:     dw      0
 dk_nasi_cnt:    dw      0
 dk_ari_idx:     dw      0
 dk_nasi_idx:    dw      0
 dk_total:       dw      0
+sd_state:       ds      16
+ud_state:       ds      16
+cv_dbase:       ds      3               ; candidate dict base
+dk_nptr:        dw      0
+dk_fptr:        dw      0
+dk_kptr:        dw      0
+cv_lstart:      dw      0
+cv_lprec:       dw      0
+cv_lbuf:        ds      256             ; learning rotation
+dk_off:         dw      0
 dk_body:        dw      0
 dk_cnt:         dw      0
 dk_idxoff:      dw      0

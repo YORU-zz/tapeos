@@ -464,10 +464,12 @@ EX_FMT_SRC      equ     07503h  ; fmt_num input: pointer
 ; left; 1 left, 2 centre, 3 right), 2-4
 ; foreground colour (0 = the type default,
 ; 1..7 = attribute colour; the cursor colour
-; still wins), 5 reverse (reserved, not
-; rendered - only the low 3 attribute bits are
-; displayed safely, so there is no background
-; colour), 6-7 reserved (write 0). Layout is
+; still wins for the colour), 5 reverse (B38:
+; rendered as attribute bit 3, so the foreground
+; colour becomes the cell background - the X1
+; text attribute has no background field; the
+; cursor cell reverses in cursor red), 6-7
+; reserved (write 0). Layout is
 ; carried by CALC2 sheet files (212, body code);
 ; a sheet drawn with no module resident keeps
 ; its layout - only changing it needs EXCLAY.

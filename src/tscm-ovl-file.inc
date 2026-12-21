@@ -4,36 +4,40 @@
 ; ===============================================================
 ; (load "NAME"): evaluate the file's forms in the global
 ; env, print nothing, return #t.  Missing file: E_TAPE.
+; Nested load is supported (B38): the file text is copied
+; into a rooted string (the module loader's shape), so an
+; inner load reusing tscm_loadbuf cannot overwrite the
+; outer text, and reader/root state rides the stack.
+; Depth is bounded by stack and string arena only.
 p_load:
         call    pa_arg1
         ld      (op_a), hl
         call    pa_end
-        ld      hl, tscm_loadbuf
-        ld      (tscm_fdest), hl
-        ld      hl, 512
-        ld      (tscm_fcap), hl
-        ld      hl, (op_a)
-        call    file_find
-        jr      c, pl_foreign
-        call    file_read_data
-        jr      nc, pl_eval
-pl_foreign:
-        ld      hl, (op_a)
-        ld      de, 512
-        call    foreign_loadbuf
+        call    lb_read
         jp      c, throw_tape
-pl_eval:
-        ld      hl, (rd_ptr)
-        ld      (tscm_rd_save), hl
-        ld      hl, (rd_end)
-        ld      (tscm_rd_save + 2), hl
         ld      hl, tscm_loadbuf
         ld      de, (tscm_filelen)
+        call    make_string             ; rooted text copy
+        ld      de, (mod_root)
+        push    de                      ; outer root
+        ld      (mod_root), hl
+        ld      hl, (rd_ptr)
+        push    hl
+        ld      hl, (rd_end)
+        push    hl
+        ld      hl, (mod_root)
+        push    hl
+        call    str_obj_len
+        ex      de, hl                  ; de = length
+        pop     hl
+        call    str_obj_addr            ; hl = text ptr
         call    run_source
-        ld      hl, (tscm_rd_save)
-        ld      (rd_ptr), hl
-        ld      hl, (tscm_rd_save + 2)
+        pop     hl
         ld      (rd_end), hl
+        pop     hl
+        ld      (rd_ptr), hl
+        pop     hl
+        ld      (mod_root), hl
         jp      ret_true
 
 ; (file-exists? "NAME") -> #t / #f
@@ -58,24 +62,30 @@ p_fileread:
         call    pa_arg1
         ld      (op_a), hl
         call    pa_end
+        call    lb_read
+        jp      c, throw_tape
+        ld      hl, tscm_loadbuf
+        ld      de, (tscm_filelen)
+        jp      make_string
+
+; lb_read: (op_a) = name string -> file bytes (at most
+; 512) in tscm_loadbuf, (tscm_filelen) set; carry set =
+; missing/unreadable. Native media first, then the
+; foreign-format layer (load/file-read shared shape).
+lb_read:
         ld      hl, tscm_loadbuf
         ld      (tscm_fdest), hl
         ld      hl, 512
         ld      (tscm_fcap), hl
         ld      hl, (op_a)
         call    file_find
-        jr      c, pfr_foreign
+        jr      c, lb_foreign
         call    file_read_data
-        jr      nc, pfr_make
-pfr_foreign:
+        ret     nc
+lb_foreign:
         ld      hl, (op_a)
         ld      de, 512
-        call    foreign_loadbuf
-        jp      c, throw_tape
-pfr_make:
-        ld      hl, tscm_loadbuf
-        ld      de, (tscm_filelen)
-        jp      make_string
+        jp      foreign_loadbuf
 
 ; (file-write "NAME" "text") -> #t.  FS1 media natively;
 ; a foreign-format FD medium (CP/M / FAT / Hu-BASIC) goes
