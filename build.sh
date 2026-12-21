@@ -3033,6 +3033,9 @@ EOF
 # by 1 record with the uninitialised-destination
 # check and empty-ver.0 upgrade; TIME remains on
 # root.d88 / shell.d88 / fd.d88).
+# DATE came off tools.d88 on 2026-12-21 (FILER.SCM
+# grew with the u drive toggle; DATE remains on
+# root.d88 / shell.d88 / fd.d88 / uni disks).
 # Standard directory layout disk (2026-12-17): images/tools.d88
 # is an FS1 ver.1 data disk (no .TOSBODY/.INIT, so not a
 # boot disk itself; the system disks root/uni/shell/fd/
@@ -3103,7 +3106,6 @@ build/tlink.bin /BIN/TLINK 0x4000
 build/sar.bin /BIN/SAR 0x4000
 build/tmake.bin /BIN/TMAKE 0x4000
 build/touch.bin /BIN/TOUCH 0x4000
-build/date.bin /BIN/DATE 0x4000
 build/tshell.bin /BIN/TISH 0x4000
 build/cc/CLIB.A /LIB/CLIB.A 0
 src/stdio.h /LIB/STDIO.H 0
