@@ -639,7 +639,7 @@ MAN 本体、全トピック索引 MANINDEX と、個別文書から生成した
 | `MAN/SCED.1` | 7082 | 0x0000 | man ページ |
 | `MAN/SEDRV.1` | 4954 | 0x0000 | man ページ |
 | `MAN/SHELL-D.1` | 1281 | 0x0000 | man ページ |
-| `MAN/SHELL-G.1` | 3865 | 0x0000 | man ページ |
+| `MAN/SHELL-G.1` | 3876 | 0x0000 | man ページ |
 | `MAN/SHELL-M.1` | 1077 | 0x0000 | man ページ |
 | `MAN/SHELL-Q.1` | 792 | 0x0000 | man ページ |
 | `MAN/SHELL-R.1` | 1975 | 0x0000 | man ページ |

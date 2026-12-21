@@ -41,7 +41,7 @@ images/tpjs.d88	8a0f6f78aa6a249cb3db55fd10f2098283c6e47d7cf16f5f86a2e92758f0e456
 images/tash.d88	a73635dc452a70bca6925d1fc3fd5e7078de0a87497851bb593387a4aa320f23	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny ash 専用盤、HELLO.SH 入り）	MIT	自家生成
 images/tclas.d88	0c6114d982b6989c62296c8dfea4c376839dedc500f92b82955552c2203cb6f7	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny古典言語 TCOBOL/TFORT/TPASCAL 専用盤、HELLO サンプル3本入り）	MIT	自家生成
 images/tiad.d88	9c02d10a568def22c4668a1b7810cb40e413bce7ddafaeaea186dff7610b3a53	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（TIAD テキストモード専用盤、TIADAPP サンプルアプリと TUPL/SAMPLEPAD 入り）	MIT	自家生成
-images/man.d88	86ea3e7d51ea77722d065e08368c9db3165a83ecb5f42da36c855bee22dcd5b1	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（man ページ盤1枚目。MAN＋MANINDEX＋docs/programs 生成ページ（SJIS）入り）	MIT	自家生成
+images/man.d88	36e3a612a3ecd7c386b8711577bfbe95d987a51ca4233330656596556939ad62	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（man ページ盤1枚目。MAN＋MANINDEX＋docs/programs 生成ページ（SJIS）入り）	MIT	自家生成
 images/man2.d88	51e1ad86f7747746d25ed27ddc18bd6b09d2c10f033649c8751de94c9a51ce66	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（man ページ盤2枚目。MAN＋MANINDEX＋docs/programs 生成ページ（SJIS）入り）	MIT	自家生成
 images/man3.d88	0334d0a32a7d81c6d87c5f7c949b654c6ba16be06abc5e04b36c89ca28b4f166	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（man ページ盤3枚目。MAN＋MANINDEX＋docs/programs 生成ページ（SJIS）入り）	MIT	自家生成
 images/man4.d88	9988979dd7b92c18979681f7c903a91999e44fc091a08b6e4af47d91ba4364cc	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（man ページ盤 4/4、2026-12-21 追加）	MIT	自家生成
