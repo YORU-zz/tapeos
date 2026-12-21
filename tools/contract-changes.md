@@ -150,3 +150,4 @@
 | 2026-12-20 15:15 JST | B | Muse | 2 | FSMOD OVLMGR seat discipline: fsmven setw de preservation |
 | 2026-12-20 15:19 JST | B | Muse | 2 | FSMOD OVLMGR seat discipline: fsmven seatent b preservation |
 | 2026-12-21 13:34 JST | B | asa2yoru | 1 | COPY uninitialised-destination check + empty ver.0 dest ver.1 format for -r (user real-device report 2026-12-21, queue q-20261221-131436-481); copy.bin HASH refresh |
+| 2026-12-21 JST | B | asa2yoru | 1 | TMSH G 4000 consecutive execution on FS2 hierarchy disks (user memo 2026-12-21, queue q-20261221-132412-545): PATHRUN records LASTPROG token on 04000h load/exec and holds front restore (fe_prog) after a 04000h load; front queues r <token>;<g line> for reload. pathrun.bin HASH refreshed surgically; a full --generate was NOT run. Verified xmil root.d88 r echo / g 4000 one / g 4000 two, path form, semicolon rest, flat disk. Real hardware unverified. |

@@ -124,85 +124,81 @@ cg_launch:
         IF      DEFINED FRONT_SEPARATE
         IF      DEFINED HAS_LASTPROG
 ; ---------------------------------------------------------------
-; cg_reload: G 4000/4003 with the front resident. Reload
-; the LASTPROG program over the front and run it: queue
-; this G line in SEQBUF (ahead of any pending segment),
-; then load by name - the load overwrites this front,
-; so the veneer exits to the nucleus monitor, whose
-; seq_take runs the queued G segment. The current drive
-; is switched to the recorded drive for the load and a
-; ";u <saved>" segment after the G restores it once the
-; front is back. SEQBUF holds 48 bytes; a segment that
-; does not fit falls back to the R-first error instead
-; of overflowing into ENVST. A failed reload (disk
-; swapped, file gone) restores SEQBUF and the drive.
+; cg_reload: G 4000/4003 with the front resident. Queue
+; "r <token>;<this G line>[;u <saved>][;<rest>]"
+; in SEQBUF and re-enter the shell loop, so the reload
+; goes through the ordinary R path - flat root load or
+; the PATHRUN fallback for FS2 hierarchy disks, where
+; programs live in /BIN and a flat NAMEBUF load cannot
+; find them (2026-12-21: the 2026-12-19 flat reload
+; never fired on root/uni disks, because R there is
+; PATHRUN-mediated and cleared the record; PATHRUN now
+; records the token itself on a successful 04000h
+; load/exec). The record is cleared before queueing:
+; a successful R re-records it, a failed R leaves the
+; queued G segment to report the R-first error once
+; instead of looping. The current drive is switched
+; to the recorded drive and ";u <saved>"
+; restores it after the G. SEQBUF holds 48 bytes; a
+; queue that does not fit falls back to the R-first
+; error instead of overflowing into ENVST.
 ; ---------------------------------------------------------------
 cg_reload:
-        ld      hl, (LASTPROG)
-        ld      de, 'L' + 'P' * 256
+        ld      a, (LASTPROG)           ; 'L' of "LP"; every
+        cp      'L'                     ; clear path zeroes
+        jp      nz, cg_norec            ; this byte
+        ld      a, (LASTPROG + 3)       ; token present?
         or      a
-        sbc     hl, de
-        jp      nz, cg_norec
+        jp      z, cg_norec
+        cp      ' '
+        jp      z, cg_norec
         ; stage the pending SEQBUF rest in SUBBUF, then
-        ; queue this very G line (LINEBUF, already split
-        ; at ';') as the segment the monitor will run
+        ; build the queue in SEQBUF
         ld      hl, SEQBUF
         ld      de, SUBBUF
         call    seq_copy
-        ld      hl, LINEBUF
-        ld      de, SEQBUF
-        call    seq_copy                ; de past NUL
-        dec     de
+        ld      hl, SEQBUF
+        ld      (hl), 'r'
+        inc     hl
+        ld      (hl), ' '
+        inc     hl
+        ex      de, hl
+        ld      hl, LASTPROG + 3        ; token, <= 10 chars,
+        ld      b, 10                   ; space/NUL padded
+cg_tok:
+        ld      a, (hl)
+        cp      021h                    ; space/NUL ends it
+        jr      c, cg_tokdone
+        call    cg_putc                 ; preserves hl
+        jr      c, cg_toolong
+        inc     hl
+        djnz    cg_tok
+cg_tokdone:
+        ld      hl, LINEBUF             ; this G line
+        call    cg_semi
+        jr      c, cg_toolong
         ; ";u <saved drive>" when the drive will change
-        ld      a, (cur_drv)
-        ld      hl, LASTPROG + 2
+        ld      a, (LASTPROG + 2)
+        ld      hl, cur_drv
         cp      (hl)
         jr      z, cg_old
         ld      hl, cg_utext
-        call    cg_append
+        call    cg_semi
         jr      c, cg_toolong
         ld      a, (cur_drv)
         add     a, '0'
         call    cg_putc
         jr      c, cg_toolong
 cg_old:
-        ld      hl, SUBBUF              ; pending rest, if any
-        ld      a, (hl)
-        or      a
-        jr      z, cg_load
-        ld      a, ';'
-        call    cg_putc                 ; preserves hl
-        jr      c, cg_toolong
-        call    cg_append
-        jr      c, cg_toolong
-cg_load:
-        ld      hl, LASTPROG + 3        ; recorded name
-        ld      de, NAMEBUF
-        ld      bc, 10
-        ldir
-        ld      a, (cur_drv)
-        push    af                      ; saved drive (the
-                                        ; overlap path never
-                                        ; returns to pop it;
-                                        ; kern_return resets SP)
+        ld      hl, SUBBUF              ; pending rest (an
+        call    cg_semi                 ; empty rest just
+        jr      c, cg_toolong           ; leaves a trailing
+cg_go:                                  ; ';', harmless)
         ld      a, (LASTPROG + 2)
         ld      (cur_drv), a
-        call    SVC_FS_LOAD             ; fr_ovr is 0 at the
-                                        ; prompt (every R path
-                                        ; consumes/clears it), so
-                                        ; the recorded address
-                                        ; is used             ; overwrites the front:
-                                        ; never returns on the
-                                        ; overlap path
-        ; returned: reload failed, or the file no longer
-        ; loads at 04000h. Restore SEQBUF + drive, report
-        ; with the R-first error.
-        pop     af
-        ld      (cur_drv), a
-        ld      hl, SUBBUF
-        ld      de, SEQBUF
-        call    seq_copy
-        jr      cg_norec
+        xor     a
+        ld      (LASTPROG), a           ; R re-records on
+        jp      shell_loop              ; success (above)
 cg_toolong:
         ld      hl, SUBBUF              ; restore pending rest
         ld      de, SEQBUF
@@ -240,7 +236,13 @@ cg_full:
         scf
         ret
 cg_utext:
-        db      ";u", 0
+        db      "u", 0
+; cg_semi: append ';' then the NUL-terminated hl.
+cg_semi:
+        ld      a, ';'
+        call    cg_putc                 ; preserves hl
+        ret     c
+        jp      cg_append
 
 ; ---------------------------------------------------------------
 ; lp_record: R-command hook (cmd_media.inc). When the
@@ -248,7 +250,8 @@ cg_utext:
 ; record name + drive in LASTPROG for a later G 4000
 ; reload; any other load (or a lookup failure, which
 ; falls into the PATHRUN path) clears the record, so a
-; stale program is never rerun by mistake. Preserves
+; stale program is never rerun by mistake (the PATHRUN
+; fallback re-records on success, pathrun.z80). Preserves
 ; NAMEBUF (the begin/find services do) and fr_ovr.
 ; ---------------------------------------------------------------
 lp_record:

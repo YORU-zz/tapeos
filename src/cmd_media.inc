@@ -486,8 +486,8 @@ frd_seq_nul:
 frd_load_helper:
         IF      DEFINED FRONT_SEPARATE
         IF      DEFINED HAS_LASTPROG
-        call    lp_clear                ; PATHRUN launch: no
-                                        ; G 4000 reload record
+        call    lp_clear                ; PATHRUN re-records
+                                        ; on a 04000h success
         ENDIF
         ENDIF
         ld      hl, 0

@@ -108,15 +108,17 @@ SEQBUF          equ     IOCS_BASE + 080h ; TMSH ';' sequential
         IF      NOT DEFINED TARGET_PC88
 HAS_LASTPROG    equ     1               ; consecutive G 4000
                                         ; reload (2026-12-19)
-LASTPROG        equ     ENVST + 25      ; last R-loaded 04000h
-                                        ; program record, in the
+LASTPROG        equ     ENVST + 25      ; last loaded 04000h
+                                        ; program record (flat R
+                                        ; by the front, PATHRUN
+                                        ; search by PATHRUN), in the
                                         ; ENVST tail hole (X1:
                                         ; past the RD1 shadow at
                                         ; +16..24, before the FSM
                                         ; scratch at the last 4B;
                                         ; MZ: plain tail hole).
                                         ; +0 "LP", +2 drive,
-                                        ; +3 name (10B, padded).
+                                        ; +3 token (10B, padded).
                                         ; PC-8801 has no hole
                                         ; (ENV v1 strings fill
                                         ; the header), so the

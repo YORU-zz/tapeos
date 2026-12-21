@@ -42,6 +42,13 @@
 ;     over this loader's 0x9000 seat still returns
 ;     (the trampoline reloads this body first when
 ;     a TISH seat restore is pending).
+; A successful load/exec whose entry is 04000h also
+; records the name token in LASTPROG (0E4C9h, spec
+; 2.2), so TMSH G 4000 can reload and rerun it - on
+; FS2 hierarchy disks R is PATHRUN-mediated and the
+; front cannot record it (2026-12-21). Shebang and
+; relocated (-r) execs clear the record instead:
+; R + G cannot reproduce them.
 ; Current drive for the search is the shared cur_drv
 ; cell.  Argument form only (82 convention); no
 ; arguments prints usage and exits 1.
@@ -289,6 +296,7 @@ pr_loaded:
         call    pr_tosr                 ; dd-mmap loader
         jp      c, pr_error
 pr_exec_go:
+        call    pr_lp_record
         ; exec: child argv = argv[idx..] (name dropped).
         ; The child runs on the caller's stack, below
         ; the caller's return address: a stack in the
@@ -500,6 +508,20 @@ pr_tiname_rd:   db      "RD0:/TISH", 0
 pr_tsname_fd:   db      "FD0:/TSHELL", 0
 pr_tsname_rd:   db      "RD0:/TSHELL", 0
 pr_ok:
+        call    pr_lp_record
+        ; Load mode at 04000h overwrote the TMSH front
+        ; seat: hold the front restore (fe_prog, spec
+        ; 2.2) so kern_return leaves the program resident
+        ; for the monitor's queued G segment, exactly
+        ; like a flat overlapping R load. Without this
+        ; the front restore erases the loaded program
+        ; and the G segment re-enters cg_reload forever.
+        ld      a, (LASTPROG)
+        cp      'L'
+        jr      nz, pr_ok_go
+        ld      a, 1
+        ld      (0e2e3h), a             ; fe_prog
+pr_ok_go:
         xor     a
         jp      pr_exit
 pr_notfound:
@@ -529,6 +551,62 @@ pr_exit:
         or      a                       ; when TISH resident
         ret     z
         jp      pr_restore_body
+; pr_lp_record: LASTPROG record for TMSH G 4000
+; consecutive execution (spec 2.2). Clears the record
+; unless the entry is exactly 04000h, this is not a
+; shebang (pr_sh_pend) or -r relocated exec, and the
+; name token fits the 10-byte field. The token is an
+; argv word, so it cannot contain ';' or '"' from
+; TMSH/TISH parsing. A load-mode DESTHEX 4000
+; override is not recorded: the reload R uses the
+; recorded address, so a file recorded elsewhere
+; then fails the G segment with the R-first error
+; instead of rerunning. Called on success paths only.
+LASTPROG        equ     0e4c9h
+pr_lp_record:
+        xor     a
+        ld      (LASTPROG), a           ; clear first
+        ld      a, (pr_sh_pend)         ; shebang dispatch
+        or      a
+        ret     nz
+        ld      a, (pr_exec)
+        or      a
+        jr      z, pr_lp_entry
+        ld      hl, (pr_dest)           ; -r relocated exec
+        ld      a, h
+        or      l
+        ret     nz
+pr_lp_entry:
+        ld      hl, (pr_entry)
+        ld      de, 04000h
+        or      a
+        sbc     hl, de
+        ret     nz                      ; entry not 4000
+        ld      hl, LASTPROG + 3        ; space-fill field
+        ld      de, LASTPROG + 4
+        ld      bc, 9
+        ld      (hl), ' '
+        ldir
+        ld      hl, (pr_name_ptr)
+        ld      de, LASTPROG + 3
+        ld      b, 11
+pr_lp_cp:
+        ld      a, (hl)
+        or      a
+        jr      z, pr_lp_drv
+        dec     b
+        ret     z                       ; token over 10
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        jr      pr_lp_cp
+pr_lp_drv:
+        ld      a, (CUR_DRV)
+        ld      (LASTPROG + 2), a
+        ld      hl, 'L' + 'P' * 256
+        ld      (LASTPROG), hl
+        ret
 ; pr_copy_z: hl = src, de = dst -> de at the NUL
 pr_copy_z:
         ld      a, (hl)
@@ -1147,8 +1225,7 @@ pr_bsa_put:
         ret
 
 
-msg_usage:      db      "G 4000 [-v] NAME [DESTHEX]", 13, 10
-                db      "G 4000 -x [-r HEX] NAME [ARGS...]", 13, 10, 0
+msg_usage:      db      "PATHRUN NAME [ARGS...]", 13, 10, 0
 msg_notfound:   db      "NO EXEC NAME", 0
 msg_error:      db      "LOAD ERROR", 0
 pr_verb:        db      0
