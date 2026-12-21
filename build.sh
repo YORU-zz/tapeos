@@ -3252,12 +3252,12 @@ python3 tools/mkcmt build/tape1c/tapeos-1c.bin build/tapeos.cmt 0x1C00 0x1C00
 # TOS standard-set tape (2026-12-21): the IPL-boot
 # nucleus, then .SHELL and the whole standard set as
 # ordinary tape programs the TMSH T command loads by
-# name (T GTLEDIT / T RMM, G 4000 ...).  The front
-# still loads from the FD at boot (the existing tape
-# boot form), so the tape starts the standard set
-# together with a boot disk in FD0: -- tos.d88, or
-# any disk carrying .SHELL.  images/tos.wav is this
-# image through tools/wavclean, like tapeos.wav.
+# name (T GTLEDIT / T RMM, G 4000 ...).  The nucleus
+# tries the FD front first and then the next tape
+# program, so this tape boots standalone to TMSH
+# with no FD (front_load_tape, src/frontload.inc).
+# images/tos.wav is this image through
+# tools/wavclean, like tapeos.wav.
 python3 tools/mkcmt build/tape1c/tapeos-1c.bin build/tos.cmt 0x1C00 0x1C00 \
     --file .SHELL:Bin:4000:build/shell-front.bin \
     --file .EPOOL:Bin:d000:build/epool.bin \

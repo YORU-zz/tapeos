@@ -856,7 +856,7 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 | `MAN/JCON.1` | 4744 | 0x0000 | man ページ |
 | `MAN/MANINDEX` | 7295 | 0x0000 | man 全トピック索引 |
 | `MAN/MCED.1` | 7131 | 0x0000 | man ページ |
-| `MAN/MKTAPE.1` | 3633 | 0x0000 | man ページ |
+| `MAN/MKTAPE.1` | 3612 | 0x0000 | man ページ |
 | `MAN/NEWASM.1` | 9808 | 0x0000 | man ページ |
 | `MAN/NEWFILE.1` | 3146 | 0x0000 | man ページ |
 | `MAN/PAGEBIN.1` | 1791 | 0x0000 | man ページ |

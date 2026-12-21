@@ -35,9 +35,10 @@
 ;                   the tape can make the next one.
 ;
 ; The nucleus loads the SHELL front from the FD file
-; at boot (roadmap 163); the tape carries SHELL as
-; the second program for exchange and for T-loading.
-; That is the same shape as the host-made tapeos.cmt.
+; at boot (roadmap 163) and, when that fails, from the
+; next tape program (2026-12-21), so this tape boots
+; standalone to TMSH: SHELL is the second program,
+; right after the nucleus the IPL read.
 ;
 ; Safety: nothing is written before the overwrite
 ; confirmation (SURE (Y/N)?, or the argument form

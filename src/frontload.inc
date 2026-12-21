@@ -5,6 +5,13 @@
 ; falls back to a minimal monitor when the front is absent or
 ; broken. Included right after boot_x1.inc by tapeos.z80, so
 ; the boot code falls through into kern_boot_front.
+; Tape standalone boot (2026-12-21): when the FD front load
+; fails, the next tape program is tried as the front
+; (front_load_tape), so an IPL CMT boot whose second program
+; is .SHELL at 04000h (tos.cmt, MKTAPE tapes) reaches TMSH
+; with no FD at all. The same path serves the restore media
+; tier and the monitor F retry, with the tape head wherever
+; the last tape operation left it.
 ;
 ; Eviction design (corrected during implementation: the
 ; front image is already overwritten by the time a program
@@ -64,31 +71,59 @@ fe_go_front:
 ; ---------------------------------------------------------------
 ; front_load_any: load the front image, trying ".INIT" first
 ; (init separation: the external init file is the front, and
-; it launches the selected shell) and falling back to
-; ".SHELL" (the standard shell TMSH direct, the pre-init
-; boot form; disks without .INIT boot exactly as before).
-; front_load: hl = 10-byte name record; load that TOSD file
-; to its recorded load address (04000h). -> carry clear:
-; loaded, (front_len) set, (front_loaded) = 1. carry set:
-; failure (front_loaded = 0).
+; it launches the selected shell), then ".SHELL" (the
+; standard shell TMSH direct, the pre-init boot form; disks
+; without .INIT boot exactly as before), then the next tape
+; program (front_load_tape: the tape standalone boot form).
+; front_load: hl = NUL-terminated name text; load that TOSD
+; file to its recorded load address (04000h).
+; front_load_tape: read the next tape program's info block;
+; adopt it as the front only when its recorded load address
+; is FRONT_BASE and the loaded image carries the two entry
+; JPs (fe_imgok). After an IPL CMT boot the tape head sits
+; right after the nucleus data block, so the second program
+; (.SHELL on tos.cmt / MKTAPE tapes) is the one read. A tape
+; with no next program (tapeos.cmt) or a next program that
+; is not a front image fails like a missing FD front, after
+; the tape read timeout (about a second with no signal).
+; -> carry clear: loaded, (front_len) set, (front_loaded)
+; = 1. carry set: failure (front_loaded = 0).
 ; ---------------------------------------------------------------
 front_load_any:
         ld      hl, fe_initname
         call    front_load
         ret     nc
         ld      hl, fe_name
-        ; fall into front_load
+        call    front_load
+        ret     nc
+        ; fall into front_load_tape
+front_load_tape:
+        ld      hl, TAPEBUF
+        call    C_TINF                  ; next program's info block
+        ret     c                       ; no next program / read error
+        ld      de, (TAPEBUF + 012h)    ; size
+        ld      hl, (TAPEBUF + 014h)    ; recorded load address
+        ld      a, h
+        cp      FRONT_BASE / 256
+        jr      nz, frl_bad             ; not a front image
+        ld      a, l
+        or      a
+        jr      nz, frl_bad
+        ld      hl, FRONT_BASE
+        call    C_TDAT                  ; de = size, preserved
+        jr      c, frl_bad
+        ex      de, hl                  ; hl = size
+        jr      frl_common
 front_load:
-        ld      de, NAMEBUF
-        call    fsm_copy10
-        call    fr_load_byname
+        call    mon_name                ; name text -> NAMEBUF
+        call    fr_load_byname          ; carry clear on success
         jr      c, frl_bad
         ld      hl, (fr_ptr)
         ld      de, FRONT_BASE
-        or      a
-        sbc     hl, de
+        sbc     hl, de                  ; carry is clear here
         jr      nz, frl_bad             ; wrong load address
         ld      hl, (fr_size)
+frl_common:
         ld      (front_len), hl
         ld      a, 1
         ld      (front_loaded), a
@@ -96,8 +131,7 @@ front_load:
         ld      (fe_prog), a            ; the front is resident again
         call    fe_imgok                ; the two entry JPs?
         jr      c, frl_bad
-        or      a                       ; carry clear
-        ret
+        ret                             ; carry clear (fe_imgok)
 frl_bad:
         xor     a
         ld      (front_loaded), a
@@ -132,8 +166,7 @@ front_evict_emm:
         jr      nz, fem_bad
         ld      a, 1
         ld      (fe_emmok), a
-        or      a                       ; carry clear
-        jr      fem_out
+        jr      fem_out                 ; carry clear (cp equal)
 fem_bad:
         xor     a
         ld      (fe_emmok), a
@@ -210,7 +243,7 @@ front_restore:
         jr      c, frs_emm              ; no room: skip tier 1
         call    fe_rdblocks
         call    fe_imgok
-        jr      nc, frs_done            ; tier 1 accepted
+        jr      nc, frs_out             ; tier 1 accepted
 frs_emm:
         ld      a, (fe_emmok)
         or      a
@@ -220,7 +253,7 @@ frs_emm:
         ld      de, EMM_EV_BLK
         call    fe_rdblocks
         call    fe_imgok
-        jr      nc, frs_done            ; tier 2 accepted
+        jr      nc, frs_out             ; tier 2 accepted
 frs_media:
         ld      a, (cur_drv)
         push    af                      ; save the drive
@@ -230,12 +263,11 @@ frs_media:
         pop     bc                      ; b = saved drive (pop af
         ld      a, b                    ; would clobber front_load's
         ld      (cur_drv), a            ; carry with the saved flags:
-        jr      c, frs_fail             ; restore always "succeeded")
-frs_done:
-        or      a                       ; carry clear
-        jr      frs_out
-frs_fail:
-        scf
+                                        ; restore always "succeeded";
+                                        ; pop/ld keep the carry, so
+                                        ; front_load_any's carry is
+                                        ; the result either way, as
+                                        ; is fe_imgok's on the tiers)
 frs_out:
         pop     hl
         pop     de
@@ -350,11 +382,11 @@ mon_print:
         jr      mon_loop
 
 ; mon_name: parse a file name (up to 10 chars, upcased,
-; space-padded) into NAMEBUF. HL = rest of line. Carry =
-; no name. Preserves BC/DE/HL.
+; space-padded) into NAMEBUF. HL = rest of line (or a
+; NUL-terminated name text: front_load / epool_load).
+; Carry = no name. Preserves HL; destroys AF/BC/DE (no
+; caller holds BC/DE live across it).
 mon_name:
-        push    bc
-        push    de
         push    hl
         call    skip_sp
 mn_go:
@@ -380,13 +412,11 @@ mn_pad:
         djnz    mn_pad
 mn_done:
         or      a                       ; carry clear
-        jr      mn_out
+        pop     hl
+        ret
 mn_bad:
         scf
-mn_out:
-        pop     hl
-        pop     de
-        pop     bc
+        pop     hl                      ; pop keeps the carry
         ret
 
 ; ---------------------------------------------------------------
@@ -412,8 +442,7 @@ fe_room:
         or      a
         sbc     hl, de
         jr      nc, fer_bad             ; N + k >= 257: no room
-        call    fe_blks                 ; b = k
-        ld      hl, FRONT_BASE
+        ld      hl, FRONT_BASE          ; b = k still (untouched)
         ld      de, (fe_nblk)
         or      a
         ret
@@ -428,8 +457,8 @@ fer_bad:
 ; register wrapping (B holds the port high byte 0D03h);
 ; the old per-byte fe_dir/fe_cnt memory traffic is gone.
 ; fe_wrblocks / fe_rdblocks: B blocks HL <-> EMM blocks from
-; DE. Preserves HL/DE. Destroys B/AF. (HL is block-aligned,
-; so inc h advances it by 256.)
+; DE. Destroys AF/B/DE/HL (no caller holds HL/DE live across
+; them). (HL is block-aligned, so inc h advances it by 256.)
 ; fe_imgok: carry clear iff the in-memory front image header
 ; holds the two entry JPs. Only the JPs are checked: the
 ; table's 'SS' header is written by i_shlsvc at
@@ -492,15 +521,11 @@ fe_wrblocks:
 fe_rdblocks:
         ld      ix, fe_rdblk
 fe_blocks:
-        push    hl
-        push    de
 feb_lp:
         call    feb_call
         inc     h                       ; HL += 256 (aligned)
         inc     de                      ; next EMM block
         djnz    feb_lp
-        pop     de
-        pop     hl
         ret
 feb_call:
         jp      (ix)
@@ -546,9 +571,9 @@ fe_tier1        equ     0ea08h         ; 1 = RAMDISK tier holds the
                                         ; before a launch that must
                                         ; return to init, spec 11.0)
 fe_initname:
-        db      ".INIT     "
+        db      ".INIT", 0
 fe_name:
-        db      ".SHELL    "
+        db      ".SHELL", 0
         IF      DEFINED EMMPOOL
 ; ---------------------------------------------------------------
 ; epool_load: load the TOSD file "EPOOL" (the EMM pool
@@ -561,29 +586,26 @@ epool_load:
         ld      hl, 0
         ld      (ep_drvtab), hl         ; absent until verified
         ld      hl, fe_epname
-        ld      de, NAMEBUF
-        call    fsm_copy10
-        call    fr_load_byname
+        call    mon_name                ; name text -> NAMEBUF
+        call    fr_load_byname          ; carry clear on success
         ret     c
         ld      hl, (fr_ptr)
         ld      de, EP_DRVBASE
-        or      a
-        sbc     hl, de
+        sbc     hl, de                  ; carry is clear here
         jr      nz, epl_bad             ; wrong load address
         ld      a, (EP_DRVBASE)         ; table version byte
         cp      EP_VERSION
         jr      nz, epl_bad
         ld      hl, EP_DRVBASE
         ld      (ep_drvtab), hl
-        or      a
-        ret
+        ret                             ; carry clear (cp equal)
 epl_bad:
         scf
         ret
 ep_drvtab       equ     0e2e5h         ; EPOOL service table (2B,
                                         ; 232 shrink hole cell)
 fe_epname:
-        db      ".EPOOL    "
+        db      ".EPOOL", 0
         ENDIF
 msg_frontfail:
         db      "SVC MISMATCH", 13, 10, 0
