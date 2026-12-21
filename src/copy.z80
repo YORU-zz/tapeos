@@ -1307,8 +1307,6 @@ cp_build_spath:
         ld      a, (cp_path)
         cp      '/'
         jr      z, cbs_path             ; absolute NAME
-        cp      05ch
-        jr      z, cbs_path
         ; join cp_srcdir + [/] + cp_path -> cp_spath
         ld      hl, cp_srcdir
         ld      de, cp_spath
@@ -1338,8 +1336,6 @@ cbs_sep_chk:
         ld      a, (de)
         inc     de
         cp      '/'
-        jr      z, cbs_name
-        cp      05ch
         jr      z, cbs_name
         ld      a, '/'
         ld      (de), a
@@ -1379,8 +1375,6 @@ cp_dir_root:
         or      a
         ret     z
         cp      '/'
-        jr      z, cdr_one
-        cp      05ch
         jr      z, cdr_one
         cp      '.'
         jr      nz, cdr_bad
@@ -2454,8 +2448,6 @@ rj_sep:
         inc     hl
         cp      '/'
         jr      z, rj_app
-        cp      05ch
-        jr      z, rj_app
         ld      a, b
         cp      47
         jr      nc, rj_bad
@@ -2501,8 +2493,6 @@ rec_strip_slash:
         dec     hl
         ld      a, (hl)
         cp      '/'
-        jr      z, rss_cut
-        cp      05ch
         ret     nz
 rss_cut:
         ld      (hl), 0
@@ -2518,8 +2508,6 @@ rb_scan:
         or      a
         jr      z, rb_have
         cp      '/'
-        jr      z, rb_sep
-        cp      05ch
         jr      nz, rb_next
 rb_sep:
         inc     hl

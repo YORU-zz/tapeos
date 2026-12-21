@@ -314,8 +314,6 @@ pl_ent_atend:
         jp      z, pl_ent_name
         cp      '/'
         jp      z, pl_ent_name
-        cp      05ch
-        jp      z, pl_ent_name
         ld      a, '/'
         ld      (de), a
         inc     de
@@ -430,8 +428,8 @@ pl_res_scan:
         jp      z, pl_res_sep
         cp      '/'
         jp      z, pl_res_slash
-        cp      05ch
-        jp      z, pl_res_slash
+        cp      05ch                    ; backslash (D5)
+        jp      z, pl_res_no
         inc     hl
         inc     b
         jp      pl_res_scan

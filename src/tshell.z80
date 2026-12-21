@@ -24,7 +24,7 @@
 ;                      the PATHRUN helper)
 ;   ;  &&  ||          sequencing by exit code
 ;   echo TEXT          set [VAR value]   VAR=value
-;   drv [0|1]          cd PATH           pwd
+;   drv [FD0:|RD0:]    cd PATH           pwd
 ;   exit [n]           help
 ;   $VAR  $?           expansion anywhere in the line
 ;   # comment          (script lines)
@@ -120,8 +120,7 @@ main_go:
         jr      banner_only
 banner_only:
         ld      hl, msg_banner
-        call    C_PRTMSG
-        call    C_CRLF
+        call    prt_crlf
         ret
 help_only:
         call    banner_only
@@ -141,7 +140,7 @@ script_mode:
         add     hl, de
         ld      (hl), 0                 ; NUL terminate
         call    run_script
-        jp      finish
+        jr      finish
 ; run_script: scriptbuf holds NUL-terminated text.
 run_script:
         ld      hl, scriptbuf
@@ -227,16 +226,14 @@ finish:
         ret
 no_exec:
         ld      hl, msg_noexec
-        call    C_PRTMSG
-        call    C_CRLF
+        call    prt_crlf
         ld      a, 127
         call    set_exit_cell
         ret
 
 interactive:
         ld      hl, msg_banner
-        call    C_PRTMSG
-        call    C_CRLF
+        call    prt_crlf
         ; .TSHRC: shell-local startup script (resident
         ; loading is init's INITRC, not this file)
         ld      hl, name_tshrc
@@ -868,7 +865,7 @@ es_copyval:
         ex      de, hl
         ld      hl, (es_val)
         ld      b, 11
-        jp      copy_n
+        jr      copy_n
 ; copy_n: hl = src, de = dst, b = max chars; NUL-term.
 ; Stops at space or NUL in src.
 copy_n:
@@ -910,11 +907,15 @@ copy_all_z:
         jr      copy_all_z
 
 ; ---------------------------------------------------------------
+; prt_crlf: print message at hl + newline (seat
+; compaction: the pair occurred ten times).
+prt_crlf:
+        call    C_PRTMSG
+        jp      C_CRLF
 do_echo:
         ld      hl, (arg_ptr)
-        call    C_PRTMSG
-        call    C_CRLF
-        jp      ok_ret
+        call    prt_crlf
+        jr      ok_ret
 do_true:
 ok_ret:                         ; shared success tail
         xor     a
@@ -928,25 +929,44 @@ bad_ret:                        ; shared failure tail
 do_help:
         ld      hl, msg_help
         call    C_PRTMSG
-        jp      ok_ret
+        jr      ok_ret
+; do_drv: show or set the current drive in device
+; descriptor form (file-specification.md D8: the DOS
+; side is descriptor-only; the old drv 0/1 form is
+; refused, not reinterpreted).  Only FD0:/RD0: can be
+; set here -- this shell's sector I/O is the FD/RD
+; pair; RD1: is shown when cur_drv already holds it
+; (set by another shell) but selecting it is an
+; explicit error (empty cell, see the spec matrix).
 do_drv:
         ld      hl, (arg_ptr)
         ld      a, (hl)
         or      a
         jr      z, drv_show
-        sub     '0'
-        cp      2
-        jr      nc, drv_bad
+        call    desc_parse
+        jr      c, drv_bad
         ld      (CUR_DRV), a
-        jp      ok_ret
+        jr      ok_ret
 drv_show:
         ld      a, (CUR_DRV)
-        add     a, '0'
-        call    C_CONOUT
-        call    C_CRLF
-        jp      ok_ret
+        cp      3
+        jr      nc, drv_bad
+        ld      hl, msg_drvtab
+        ld      e, a
+        add     a, a
+        add     a, a
+        add     a, e                    ; entry = 5 bytes
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        call    prt_crlf
+        jr      ok_ret
 drv_bad:
-        jp      bad_ret
+        jr      bad_ret
+msg_drvtab:
+        db      "FD0:", 0
+        db      "RD0:", 0
+        db      "RD1:", 0
 
 ; sys_env_fn: hl = name -> a = ENV set function (1
 ; PATH / 3 LIBPATH), carry clear; carry set = local.
@@ -1100,8 +1120,7 @@ sl_loop:
         push    hl
         ld      de, 8
         add     hl, de
-        call    C_PRTMSG
-        call    C_CRLF
+        call    prt_crlf
         pop     hl
         pop     bc
 sl_next:
@@ -1119,8 +1138,7 @@ do_external:
         cp      3
         jr      nz, ext_go
         ld      hl, msg_rmm
-        call    C_PRTMSG
-        call    C_CRLF
+        call    prt_crlf
         xor     a
         ld      (rmm_flag), a
         inc     a
@@ -1133,7 +1151,7 @@ ext_go: call    seat_stash
         ld      hl, 04000h              ; load target checked
         ld      bc, SEATEND - 04000h    ; against seat below
         call    load_prog               ; -> hl = load addr
-        jp      c, ext_pathrun
+        jr      c, ext_pathrun
         ld      (child_addr), hl
         ld      a, (hl)                 ; #! script: let
         cp      '#'                     ; PATHRUN dispatch
@@ -1146,7 +1164,7 @@ ext_direct:
         ; build ARGBUF from arg_ptr text
         ld      hl, (arg_ptr)
         call    build_argbuf
-        jp      ext_launch
+        jr      ext_launch
 ext_pathrun:
         ld      a, (hook_active)
         or      a
@@ -1214,8 +1232,7 @@ ext_cont:
         ret
 ext_no:
         ld      hl, msg_noexec
-        call    C_PRTMSG
-        call    C_CRLF
+        call    prt_crlf
         call    C_ARGADR
         ld      de, 63
         add     hl, de
@@ -1511,7 +1528,7 @@ rmm_stash:
         ret     nz
         ld      a, (TR_DEPTH)
         cp      2
-        jp      nc, rmm_refuse
+        jr      nc, rmm_refuse
         ld      hl, (rmm_base)
         ld      de, 8
         add     hl, de
@@ -1526,7 +1543,7 @@ rmm_scan:
         ld      d, (ix + 2)
         ld      a, (rmm_cnt)
         cp      2
-        jp      nc, rmm_refuse
+        jr      nc, rmm_refuse
         ex      de, hl
         ld      de, -16
         add     hl, de
@@ -2124,7 +2141,7 @@ do_block:                               ; hl = '{'
         call    find_close
         ld      a, h
         or      l
-        jp      z, syn_err
+        jr      z, syn_err
         ld      (wh_close), hl
         ld      (hl), 0
         ld      hl, (wh_body)
@@ -2452,8 +2469,7 @@ sr_memcap:
         or      a
         jr      z, sr_hooks
         ld      hl, msg_notmp
-        call    C_PRTMSG
-        call    C_CRLF
+        call    prt_crlf
         scf
         ret
 sr_hooks:
@@ -2525,10 +2541,10 @@ finish_redir:
         jr      nz, fr_write
         ld      a, (pipe_out)
         or      a
-        jp      z, fr_done
+        jr      z, fr_done
         ld      a, (spool_on)
         or      a
-        jp      z, fr_done              ; memory pipe
+        jr      z, fr_done              ; memory pipe
         call    hand_pipe
         jr      fr_done
 fr_write:
@@ -2554,8 +2570,7 @@ fr_broken:
         ld      (spool_on), a
         call    cleanup_in
         ld      hl, msg_redir
-        call    C_PRTMSG
-        call    C_CRLF
+        call    prt_crlf
         jp      bad_ret
 fr_fail:
         call    cleanup_in
@@ -2566,8 +2581,7 @@ fr_done:
         or      a
         ret     z
         ld      hl, msg_spoolerr
-        call    C_PRTMSG
-        call    C_CRLF
+        call    prt_crlf
         jp      bad_ret
 
 ; hand_pipe: output spool -> waiting pipe input.
@@ -2597,7 +2611,7 @@ cleanup_in:
         ld      (tr_drv), a
         ld      a, (in_tmp)
         ld      (tr_idx), a
-        jp      trunc_temp
+        jr      trunc_temp
 trunc_pipe:
         xor     a
         ld      (pipe_valid), a
@@ -2611,7 +2625,7 @@ trunc_out:
         ld      a, (out_tmp)
 trunc_idx:
         ld      (tr_idx), a
-        jp      trunc_temp
+        jr      trunc_temp
 ; fs_alloc: A = flags, FW_SEC set, NAMEBUF set,
 ; CUR_DRV set -> HL start, DE reserved, carry fail.
 fs_alloc:
@@ -2741,44 +2755,8 @@ tmp_resolve:
         jr      z, tr_cur
         cp      '/'
         jr      z, tr_slash
-        ld      a, (hl)
-        call    upper
-        cp      'F'
-        jr      z, tr_fd
-        cp      'R'
-        jr      nz, tr_bad
-        ld      b, 1
-        jr      tr_d23
-tr_fd:
-        ld      b, 0
-tr_d23:
-        ld      de, msg_d0c             ; "D0:"
-tr_loop:
-        inc     hl
-        ld      a, (de)
-        or      a
-        jr      z, tr_rest
-        ld      c, a
-        ld      a, (hl)
-        call    upper
-        cp      c
-        jr      nz, tr_bad
-        inc     de
-        jr      tr_loop
-tr_rest:
-        inc     hl                      ; past ':'
-        ld      a, (hl)
-        or      a
-        jr      z, tr_drv_ok
-        cp      '/'
-        jr      nz, tr_bad
-        inc     hl
-        ld      a, (hl)
-        or      a
-        jr      nz, tr_bad
-tr_drv_ok:
-        ld      a, b
-        or      a
+        call    desc_parse
+        jr      c, tr_bad
         ret
 tr_slash:
         inc     hl
@@ -2791,8 +2769,56 @@ tr_cur:
         ret
 tr_bad:
         ld      hl, msg_tmpdir
-        call    C_PRTMSG
-        call    C_CRLF
+        call    prt_crlf
+        scf
+        ret
+
+; desc_parse: hl = "FD0:" / "RD0:" with optional
+; trailing "/" (any case) -> a = drive (0 FD,
+; 1 RAMDISK), carry set = anything else, including
+; the old bare 0/1 drive form and RD1: (this
+; shell's sector I/O is the FD/RD pair).
+desc_parse:
+        ld      a, (hl)
+        call    upper
+        cp      'F'
+        jr      z, dp_fd
+        cp      'R'
+        jr      nz, dp_bad
+        ld      b, 1
+        jr      dp_d23
+dp_fd:
+        ld      b, 0
+dp_d23:
+        ld      de, msg_d0c             ; "D0:"
+dp_loop:
+        inc     hl
+        ld      a, (de)
+        or      a
+        jr      z, dp_rest
+        ld      c, a
+        ld      a, (hl)
+        call    upper
+        cp      c
+        jr      nz, dp_bad
+        inc     de
+        jr      dp_loop
+dp_rest:
+        inc     hl                      ; past ':'
+        ld      a, (hl)
+        or      a
+        jr      z, dp_ok
+        cp      '/'
+        jr      nz, dp_bad
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      nz, dp_bad
+dp_ok:
+        ld      a, b
+        or      a
+        ret
+dp_bad:
         scf
         ret
 
@@ -2898,7 +2924,7 @@ sf_pad:
         ld      (hl), a
         inc     hl
         djnz    sf_pad
-        jp      spool_write_sec
+        jr      spool_write_sec
 
 ; spool_write_sec: capbuf -> (spool_rec) on
 ; spool_drv; advance, reset cap_pos, mark error.

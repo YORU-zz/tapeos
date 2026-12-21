@@ -1,0 +1,103 @@
+; ccfs2.z80 - FS2 / ENV / MINFO helpers for the CC
+; and CPP platform layers (file-specification
+; unification, 2026-12-22): CC/CPP resolve
+; hierarchical paths on FS2 volumes through the
+; common FSMOD services (spec 3.7.2/3.7.4) instead
+; of the root-only legacy interface.  This is a
+; separate module, linked only into CC (resident)
+; and CPP, so the shared ccrt_cc runtime that
+; THSP/TFORTH/TPYTHON/TIAD/TUPL/TPJS ride does not
+; grow.  The parameter block is FSMPB at 0E9C0h;
+; the C caller fills/reads it with
+; __cc_peek/__cc_poke.  IX/IY are preserved around
+; every service call (the C frame lives in IX).
+; All helpers take C stack arguments (arg1 at IX+4
+; after the frame push) and return HL.
+
+        org     04000h
+
+C_MINFO equ     0e45dh
+
+; __cc_fs2_path: FS2_PATH -> 0 exists, 1 absent
+; (PB still filled for creation), -1 error.
+__cc_fs2_path:
+        ld      a, 059h                 ; FS2_PATH
+        call    cfs_svc
+        jr      nc, cfs_zero
+        or      a
+        jr      nz, cfs_fail            ; A=1: error
+        ld      hl, 1                   ; absent
+        ret
+; __cc_fs2_alloc / __cc_fs2_commit: 0 / -1.
+__cc_fs2_alloc:
+        ld      a, 054h                 ; FS2_ALLOC
+        jr      cfs_common
+__cc_fs2_commit:
+        ld      a, 055h                 ; FS2_COMMIT
+cfs_common:
+        call    cfs_svc
+        jr      c, cfs_fail
+cfs_zero:
+        ld      hl, 0
+        ret
+cfs_fail:
+        ld      hl, 0ffffh
+        ret
+; cfs_svc: a = RST 08H service number (patched into
+; the byte after the RST; this code always runs
+; from RAM).  Carry/A from the service survive.
+cfs_svc:
+        ld      (cfs_byte), a
+        push    ix
+        push    iy
+        rst     008h
+cfs_byte:
+        db      0
+        pop     iy
+        pop     ix
+        ret
+; __cc_env_cwd(drv, out4): copy the ENV per-drive
+; cwd cell (LE32, 0 = root) to out4.  0 / -1 (no
+; ENV service: caller seeds root).
+__cc_env_cwd:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        ld      b, (ix + 4)
+        ld      a, 4
+        push    ix
+        push    iy
+        rst     008h
+        db      05fh                    ; ENV get cwd
+        pop     iy
+        pop     ix
+        jr      c, cec_fail
+        ld      e, (ix + 6)
+        ld      d, (ix + 7)
+        ld      bc, 4
+        ldir
+        ld      hl, 0
+        jr      cec_done
+cec_fail:
+        ld      hl, 0ffffh
+cec_done:
+        ld      sp, ix
+        pop     ix
+        ret
+; __cc_minfo(drv, buf): MINFO descriptor into buf
+; (32 bytes).  0 / -1.
+__cc_minfo:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        ld      l, (ix + 6)
+        ld      h, (ix + 7)
+        ld      a, (ix + 4)
+        push    ix
+        push    iy
+        call    C_MINFO
+        pop     iy
+        pop     ix
+        jr      c, cec_fail
+        ld      hl, 0
+        jr      cec_done

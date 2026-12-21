@@ -463,6 +463,8 @@ nn_chk:
         jr      z, nn_bad
         call    is_sep
         jr      z, nn_bad
+        cp      05ch                    ; backslash (D5)
+        jr      z, nn_bad
         cp      ':'
         jr      z, nn_bad
         jr      nn_nx
@@ -482,10 +484,13 @@ nn_bad:
 
 
 ; is_sep: zero flag set when a is a path separator.
+; '/' only (file-specification.md D5): backslash is
+; the shell continuation character and is rejected
+; as a name character by norm_name, never treated
+; as a separator.  MS-DOS-style backslash paths are
+; absorbed by the foreign-format wrappers, not here.
 is_sep:
         cp      '/'
-        ret     z
-        cp      05ch                    ; backslash
         ret
 
 ; upcase_a: a = upper-case(a) for a-z.
@@ -2116,8 +2121,8 @@ fl_bad:
         ret
 
 ; fs2_path: resolve the NUL-terminated path at PB_PTR.
-; Grammar: [FD0:|RD0:|RD1:] [/] component {/ component}; "\" is
-; accepted as a separator on input.  PB_DRV/PB_DIR give the
+; Grammar: [FD0:|RD0:|RD1:] [/] component {/ component}; the
+; separator is '/' only (D5), backslash is malformed.  PB_DRV/PB_DIR give the
 ; starting drive and cwd head (0 = root); a drive prefix
 ; overrides the drive, a leading slash restarts at that
 ; drive's root, otherwise resolution is cwd-relative (the

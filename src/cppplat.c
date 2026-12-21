@@ -8,26 +8,24 @@
  * needs no .CFIO, no GRAM/EMM big buffers and no
  * overlay files: a plain program-seat command.
  *
- * Files are TOSD root files through the legacy
- * shell services (spec 11.1), exactly as CC's
+ * Files follow the common file specification
+ * (docs/file-specification.md), exactly as CC's
  * platform layer (tosplat.c + toscold.c, from
- * which this file is derived): FS_BEGIN + FS_FIND
- * + sector reads for input, FS_ALLOC
- * (reserve-max) + sector writes + FS_COMMIT for
- * output, so the output streams far past the
- * CFIO 2048-byte staging cap that stdio writes
- * have on TOSD/FS1 media.  On a ver.1 volume this
- * resolves in the root (spec 3.7.2 compat), so
- * names are 1..10 chars and subdirectories are
- * not reachable; both are refused, never
- * truncated.  An optional FD0:/RD0: prefix (and
- * one leading '/' for the root) selects the
- * drive; without it the shell current drive
- * (cur_drv cell) is used, and the cell is
- * restored after each service call.  Between
- * ALLOC and COMMIT nothing here touches the
- * kernel NAMEBUF/DIRBUF/IDXBUF/fw_* cells except
- * the documented re-sync at COMMIT.
+ * which this file is derived): an optional FD0:/RD0:
+ * descriptor, hierarchical paths with components
+ * of up to 16 chars and a total of up to 127 chars,
+ * '/' as the only separator, explicit refusal past
+ * every limit.  On an FS2 volume paths resolve
+ * through the common FSMOD services (FS2_PATH /
+ * ALLOC / COMMIT, spec 3.7.2, ENV cwd spec 3.7.4);
+ * on a ver.0 / legacy volume the legacy shell
+ * services (spec 11.1) resolve root names of
+ * 1..10 chars and hierarchy is refused explicitly.
+ * RD1:, /DEV/* and dd-mmap segment descriptors are
+ * refused explicitly (empty cells in the spec
+ * matrix).  Without a descriptor the shell current
+ * drive (cur_drv cell) is used, and the cell is
+ * restored after each legacy service call.
  *
  * Output is capped at 65535 bytes (the legacy
  * entry size is LE16): pf_write_close commits
@@ -56,6 +54,11 @@ int __cc_fs_begin(void);
 int __cc_fs_find(void);
 int __cc_fs_alloc(int flags, int *out);
 int __cc_fs_commit(void);
+int __cc_fs2_path(void);
+int __cc_fs2_alloc(void);
+int __cc_fs2_commit(void);
+int __cc_env_cwd(int drv, char *out);
+int __cc_minfo(int drv, char *buf);
 int __cc_blk_read(int drv, int rec, char *buf);
 int __cc_blk_write(int drv, int rec, char *buf);
 int __cc_gram_get(int off);
@@ -69,6 +72,7 @@ int __cc_gram_hide(void);
 #define K_FWLEN 0xE909
 #define K_FWSEC 0xE90B
 #define K_FWLOAD 0xE920
+#define K_PB 0xE9C0
 #define K_GRAMST 0xE6F0
 
 void pf_con_putc(int c)
@@ -150,6 +154,8 @@ static int wr_drv;
 static int wr_err;
 static unsigned int wr_total;
 static char wr_name10[10];
+static int wr_fs2;
+static char *wr_spec;
 static char wr_buf[256];
 
 void pf_write_putc(int c)
@@ -172,6 +178,104 @@ static int upcase(int c)
     if (c >= 'a' && c <= 'z')
         return c - 32;
     return c;
+}
+
+/* spec_parse / is_fs2 / pb_path: identical contract
+ * to toscold.c (CC).  See there for the rules. */
+static int spec_parse(char *name, int *drv)
+{
+    int i;
+    int off;
+    int comp;
+    int c;
+    i = 0;
+    while (name[i])
+        i++;
+    if (i == 0 || i > 127)
+        return -1;
+    off = 0;
+    if (name[0] && upcase(name[1] & 255) == 'D' &&
+        name[2] >= '0' && name[2] <= '9' &&
+        name[3] == ':') {
+        if (upcase(name[0] & 255) == 'F' &&
+            name[2] == '0')
+            *drv = 0;
+        else if (upcase(name[0] & 255) == 'R' &&
+                 name[2] == '0')
+            *drv = 1;
+        else
+            return -1;
+        off = 4;
+    }
+    i = off;
+    if (name[i] == '/')
+        i++;
+    if (!name[i])
+        return -1;
+    comp = 0;
+    while (name[i]) {
+        c = name[i] & 255;
+        if (c == '/') {
+            if (comp == 0)
+                return -1;
+            comp = 0;
+            i++;
+            if (!name[i])
+                return -1;
+            continue;
+        }
+        if (c <= 32 || c == 127 || c == '\\' ||
+            c == ':' || c == '*' || c == '?')
+            return -1;
+        comp++;
+        if (comp > 16)
+            return -1;
+        i++;
+    }
+    if (comp == 0)
+        return -1;
+    i--;
+    while (i > off && name[i] != '/')
+        i--;
+    if (name[i] == '/')
+        i++;
+    if (name[i] == '.' &&
+        (name[i + 1] == 0 ||
+         (name[i + 1] == '.' && name[i + 2] == 0)))
+        return -1;
+    return off;
+}
+
+static int is_fs2(int drv)
+{
+    char buf[32];
+    if (__cc_minfo(drv, buf) != 0)
+        return 0;
+    return buf[4] == 3 && (buf[14] & 2) != 0;
+}
+
+static void pb_clear(void)
+{
+    int i;
+    for (i = 0; i < 64; i++)
+        __cc_poke(K_PB + i, 0);
+}
+
+static int pb_path(char *name, int drv)
+{
+    char cwd[4];
+    int i;
+    pb_clear();
+    __cc_poke(K_PB, drv);
+    cwd[0] = 0;
+    cwd[1] = 0;
+    cwd[2] = 0;
+    cwd[3] = 0;
+    __cc_env_cwd(drv, cwd);
+    for (i = 0; i < 4; i++)
+        __cc_poke(K_PB + 18 + i, cwd[i] & 255);
+    __cc_poke16(K_PB + 36, (int)name);
+    return __cc_fs2_path();
 }
 
 static int parse_name(char *name, char *name10,
@@ -213,9 +317,7 @@ static int parse_name(char *name, char *name10,
 
 static int cur_drive(void)
 {
-    int d;
-    d = __cc_peek(K_CURDRV);
-    return d == 1 ? 1 : 0;
+    return __cc_peek(K_CURDRV);
 }
 
 static void set_namebuf(char *name10)
@@ -262,8 +364,34 @@ int pf_read_open(char *name)
     int drv;
     int old;
     int ent;
+    int r;
     if (name[0] == '-' && name[1] == 0) {
         rd_drv[0] = -1;
+        rd_pos[0] = 0;
+        rd_len[0] = 0;
+        rd_open = 1;
+        return 0;
+    }
+    drv = cur_drive();
+    if (drv > 1 && !(name[0] &&
+        upcase(name[1] & 255) == 'D' && name[3] == ':'))
+        return -1;
+    if (spec_parse(name, &drv) < 0)
+        return -1;
+    if (is_fs2(drv)) {
+        r = pb_path(name, drv);
+        if (r != 0)
+            return -1;
+        if (__cc_peek(K_PB + 1) & 2)
+            return -1;
+        if (__cc_peek16(K_PB + 28) != 0)
+            return -1;
+        rd_drv[0] = __cc_peek(K_PB);
+        if (rd_drv[0] > 1)
+            return -1;
+        rd_rec[0] = __cc_peek16(K_PB + 22);
+        rd_left[0] =
+            (unsigned int)__cc_peek16(K_PB + 26);
         rd_pos[0] = 0;
         rd_len[0] = 0;
         rd_open = 1;
@@ -279,13 +407,11 @@ int pf_read_open(char *name)
     if (__cc_fs_begin() == 0)
         ent = __cc_fs_find();
     __cc_poke(K_CURDRV, old);
-    if (ent != 0) {
-        rd_drv[0] = drv;
-        rd_rec[0] = __cc_peek16(ent + 10);
-        rd_left[0] = (unsigned int)__cc_peek16(ent + 12);
-    }
     if (ent == 0)
         return -1;
+    rd_drv[0] = drv;
+    rd_rec[0] = __cc_peek16(ent + 10);
+    rd_left[0] = (unsigned int)__cc_peek16(ent + 12);
     rd_pos[0] = 0;
     rd_len[0] = 0;
     rd_open = 1;
@@ -301,8 +427,18 @@ int pf_write_open(char *name)
 {
     int drv;
     drv = cur_drive();
-    if (parse_name(name, wr_name10, &drv) != 0)
+    if (drv > 1 && !(name[0] &&
+        upcase(name[1] & 255) == 'D' && name[3] == ':'))
         return -1;
+    if (spec_parse(name, &drv) < 0)
+        return -1;
+    wr_fs2 = is_fs2(drv);
+    wr_spec = name;
+    if (!wr_fs2) {
+        drv = cur_drive();
+        if (parse_name(name, wr_name10, &drv) != 0)
+            return -1;
+    }
     /* claim GRAM (tosplat pf_init protocol) */
     if (__cc_peek(K_GRAMST + 3) != 'G' ||
         __cc_peek(K_GRAMST + 4) != 'R') {
@@ -336,10 +472,86 @@ int pf_write_close(void)
     int left;
     int i;
     int bad;
+    int r;
+    int parent[2];
+    char name16[16];
     unsigned int pos;
     if (!wr_open)
         return -1;
     bad = wr_err || wr_total > 49152;
+    if (wr_fs2) {
+        /* resolve again at close (the GRAM staging
+         * above is why ALLOC cannot run at open):
+         * parent/name are fresh, then ALLOC with the
+         * exact size, stream, COMMIT back to back. */
+        r = pb_path(wr_spec, wr_drv);
+        if (r < 0 || (r == 0 &&
+            (__cc_peek(K_PB + 1) & 2))) {
+            bad = 1;
+        } else {
+            for (i = 0; i < 16; i++)
+                name16[i] = __cc_peek(K_PB + 2 + i);
+            parent[0] = __cc_peek16(K_PB + 18);
+            parent[1] = __cc_peek16(K_PB + 20);
+            pb_clear();
+            __cc_poke(K_PB, wr_drv);
+            __cc_poke(K_PB + 1, 1);
+            for (i = 0; i < 16; i++)
+                __cc_poke(K_PB + 2 + i,
+                          name16[i] & 255);
+            __cc_poke16(K_PB + 18, parent[0]);
+            __cc_poke16(K_PB + 20, parent[1]);
+            __cc_poke16(K_PB + 26,
+                        wr_total > 49152 ? 49152
+                                         : (int)wr_total);
+            if (__cc_fs2_alloc() != 0) {
+                bad = 1;
+            } else {
+                rec = __cc_peek16(K_PB + 22);
+                left = __cc_peek16(K_PB + 27);
+                pos = 0;
+                while (pos < wr_total &&
+                       pos < 49152) {
+                    for (i = 0; i < 256; i++) {
+                        if (pos + i < wr_total)
+                            wr_buf[i] =
+                                __cc_gram_get(
+                                    (int)(pos + i));
+                        else
+                            wr_buf[i] = 0;
+                    }
+                    if (left <= 0 ||
+                        __cc_blk_write(wr_drv, rec,
+                                       wr_buf) != 0) {
+                        bad = 1;
+                        break;
+                    }
+                    rec++;
+                    left--;
+                    pos += 256;
+                }
+                for (i = 0; i < 16; i++)
+                    __cc_poke(K_PB + 2 + i,
+                              name16[i] & 255);
+                __cc_poke16(K_PB + 26,
+                            wr_total > 49152
+                                ? 49152
+                                : (int)wr_total);
+                __cc_poke16(K_PB + 28, 0);
+                __cc_poke16(K_PB + 30, 0);
+                if (__cc_fs2_commit() != 0)
+                    bad = 1;
+            }
+        }
+        wr_open = 0;
+        __cc_gram_hide();
+        if (__cc_peek(K_GRAMST) == 'C') {
+            __cc_poke(K_GRAMST, 0);
+            __cc_poke(K_GRAMST + 1, 0);
+            __cc_poke(K_GRAMST + 2, 0);
+        }
+        return bad ? -1 : 0;
+    }
     old = __cc_peek(K_CURDRV);
     set_namebuf(wr_name10);
     __cc_poke(K_CURDRV, wr_drv);

@@ -92,9 +92,9 @@ CLASS = {
     # B: both, root-compatible only
     "calc": ("B", "互換接口ルート"),
     "calccfg": ("B", "fmtprog 層。v1 ルート対応（2026-12-20）"),
-    "cc": ("B", "v1 はルート互換接口。poolload は v1 未対応"),
+    "cc": ("A", "FS2_PATH 階層・16文字（2026-12-22）。poolload は v1 未対応"),
     "cobase": ("B", "ルート10文字"),
-    "cpp": ("B", "v1 はルート互換接口"),
+    "cpp": ("A", "FS2_PATH 階層・16文字（2026-12-22）"),
     "fcopy": ("B", "TOSD 側ルート。v1 対応（2026-12-20）"),
     "ksced": ("B", "記述子対応の対象外"),
     "lint": ("B", "CFIO 経由、パス受付はルート"),

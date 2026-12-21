@@ -971,10 +971,10 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 以下は現行実装の対象範囲と制限の記録であり、規約との差は
 後続項目で解消します。
 
-対象コマンド（CAT／MORE／LESS、GREP、WC、SED、AWK、HEAD、TAIL、SORT、MAN、TOUCH、DIR、COPY、REN、DEL、FSUTIL、TAR、RCS、DIFF、PATCH、SAR、NEWFILE、MDV、TVI、SCED、MCED、EDAS、NEWASM、TLINK、TMAKE）のファイル／ディレクトリ指定は `FD0:/BIN/FOO`、`RD0:/BIN/FOO` のデバイス記述子形式を受け付けます。接頭辞がドライブを決定します。接頭辞が無い指定は現在のドライブのカレントディレクトリ相対です。FS2 では階層パスと16文字までのコンポーネント名が使えます。ver.0／旧形式では `FD0:/FOO` のようなルート表記までで、階層指定は拒否されます。`RD1:`（X1 classic の第2 RAMDISK ユニット）も受け付けます。`FD1:` など未対応の記述子はエラーになります。`HD0:`／`LO0:` は CFIO の生デバイス（§3.7.7）としては開けますが、ファイル層のパス解決（`HD0:/FOO` 形式）は未対応です。
+対象コマンド（CAT／MORE／LESS、GREP、WC、SED、AWK、HEAD、TAIL、SORT、MAN、TOUCH、DIR、COPY、REN、DEL、FSUTIL、TAR、RCS、DIFF、PATCH、SAR、NEWFILE、MDV、TVI、SCED、MCED、EDAS、NEWASM、TLINK、TMAKE、CC、CPP）のファイル／ディレクトリ指定は `FD0:/BIN/FOO`、`RD0:/BIN/FOO` のデバイス記述子形式を受け付けます。接頭辞がドライブを決定します。接頭辞が無い指定は現在のドライブのカレントディレクトリ相対です。FS2 では階層パスと16文字までのコンポーネント名が使えます。ver.0／旧形式では `FD0:/FOO` のようなルート表記までで、階層指定は拒否されます。`RD1:`（X1 classic の第2 RAMDISK ユニット）も受け付けます。`FD1:` など未対応の記述子はエラーになります。`HD0:`／`LO0:` は CFIO の生デバイス（§3.7.7）としては開けますが、ファイル層のパス解決（`HD0:/FOO` 形式）は未対応です。
 
 引数バッファは64バイトのため、長い記述子を複数並べると入り切らないことがあります。その場合は `FSUTIL cd FD0:/SAMPLE` のようにカレントディレクトリを移して短い相対名で指定してください。
 
 DIR でディレクトリ配下を一覧する場合は `DIR FD0:/SAMPLE/` のように末尾スラッシュを付けてください。末尾スラッシュ無しの `DIR FD0:/SAMPLE` は SAMPLE 自体1件の表示です。COPY はコピー元／コピー先に `FD0:/BIN`、`RD0:/LIB`、`FD0:`（そのドライブのカレントディレクトリ）、`FD0:/`（ルート）のディレクトリ記述子も受け付けます。
 
-未対応・制限：CC本体の階層パス／16文字名、KSCED、WICS／TinyBASIC／SmallC系の言語側ファイル指定、シェル内蔵コマンド（F は ENUM 一覧のみ）、RESCTL／MON、OBASE／COBASE、CALC／SCALC、PRT 等は階層パスの対象外です（両形式ともルート10文字まで）。TSCM／TISH／TSCMSH／FILER.SCM／INIT は副機能により階層対応とルート制限が混在します。FCOPY／CALCCFG は TOSD 側ルート10文字で FS2 に対応します（2026-12-20）。全プログラムの分類は [fs1-compatibility.md](fs1-compatibility.md) を参照してください。WICS系は CFIO ローダーの FS2 対応のみ入っています。
+未対応・制限：KSCED、WICS／TinyBASIC／SmallC系の言語側ファイル指定、シェル内蔵コマンド（F は ENUM 一覧のみ）、RESCTL／MON、OBASE／COBASE、CALC／SCALC、PRT 等は階層パスの対象外です（両形式ともルート10文字まで）。TSCM／TISH／TSCMSH／FILER.SCM／INIT は副機能により階層対応とルート制限が混在します。FCOPY／CALCCFG は TOSD 側ルート10文字で FS2 に対応します（2026-12-20）。CC／CPP は2026-12-22に階層パス・16文字名へ対応しました（`RD1:`・`/DEV/*`・セグメント記述子は明示拒否）。TISH の `drv` は同日に記述子形式（`drv FD0:`／`drv RD0:`）へ統一し、旧 `drv 0`／`drv 1` は明示エラーになりました。区切りは `/` のみで、`\` は明示エラーです（外来形式ラッパーは除く）。CFIO の名前全体63文字上限を超える指定は明示エラーです（従来の無言切り捨てを廃止）。全プログラムの棚卸しマトリクスと空きセルは [file-specification.md](file-specification.md)、形式対応分類は [fs1-compatibility.md](fs1-compatibility.md) を参照してください。WICS系は CFIO ローダーの FS2 対応のみ入っています。

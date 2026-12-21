@@ -1109,8 +1109,6 @@ opp_sp:
 opp_v0_root:
         ld      a, (hl)                 ; one leading slash
         cp      '/'                     ; is the ver.0 root
-        jr      z, opp_v0_skip
-        cp      05ch
         jr      nz, opp_v0_scan
 opp_v0_skip:
         inc     hl
@@ -1228,8 +1226,8 @@ opp_v1_vlp:
         jr      z, opp_v1_go
         cp      '/'
         jr      z, opp_v1_sep
-        cp      05ch
-        jr      z, opp_v1_sep
+        cp      05ch                    ; backslash (D5)
+        jp      z, opp_bad
         cp      ':'
         jp      z, opp_bad
         cp      021h

@@ -47,15 +47,19 @@ RESIDENT_TUS = ["cc01", "cc02", "cc03", "cc04", "cc13"]
 # optimizer peephole growth (2026-12-20) pushed
 # that group over the seat cap; it now rides
 # with cc36 and its three entry points are
-# cross-overlay stubs.
+# cross-overlay stubs.  cc10 moved from the toscold
+# group to cc12's group when toscold grew for the
+# file-specification unification (2026-12-22: FS2
+# hierarchical paths in CC/CPP pushed that group
+# over the seat cap).
 GROUPS = [
-    ["cc12"],
+    ["cc12", "cc10"],
     ["cc14", "cc29"],
     ["cc20", "cc11"],
     ["cc18", "cc15"],
     ["cc22", "cc23"],
     ["cc27", "cc25", "cc26"],
-    ["cc30", "cc10", "toscold"],
+    ["cc30", "toscold"],
     ["cc33", "cc34"],
     ["cc24", "cc19", "cc21"],
     ["cc17", "cc16", "cc28"],
@@ -422,10 +426,19 @@ def main():
     mkobj(f"{OUT}/ccosrt.bin", f"{OUT}/ccosrt.lst",
           f"{OBJ}/ccosrt.obj", "ccosrt",
           srcpath=f"{SRC}/ccosrt.z80")
+    # ccfs2: FS2/ENV/MINFO helpers for the CC/CPP
+    # platform layers only (2026-12-22 file-spec
+    # unification); a separate module so ccrt_cc
+    # consumers (THSP etc.) do not grow.
+    run([PASMO, f"{SRC}/ccfs2.z80",
+         f"{OUT}/ccfs2.bin", f"{OUT}/ccfs2.lst"])
+    mkobj(f"{OUT}/ccfs2.bin", f"{OUT}/ccfs2.lst",
+          f"{OBJ}/ccfs2.obj", "ccfs2",
+          srcpath=f"{SRC}/ccfs2.z80")
 
     objs = {tu: parse_obj(f"{OBJ}/{tu}.obj")
             for tu in tus + ["ccrt_cc", "ccrt",
-                             "ccosrt"]}
+                             "ccosrt", "ccfs2"]}
     owner = {}
     for tu, (size, pub, ext) in objs.items():
         for s in pub:
@@ -434,7 +447,8 @@ def main():
     for gi, grp in enumerate(GROUPS, 1):
         for tu in grp:
             group_of[tu] = gi
-    resident_mods = ["ccrt_cc", "tosplat", "cc00"] + \
+    resident_mods = ["ccrt_cc", "ccfs2", "tosplat",
+                     "cc00"] + \
         RESIDENT_TUS + ["ccosrt", "ccovl"]
     # cross-overlay functions: defined in a group,
     # referenced from resident or another group
@@ -539,8 +553,9 @@ def main():
            "--map", f"{OUT}/cc-resident.map",
            "--sym", f"{OUT}/cc-resident.sym",
            "--base", "0x4000", f"{OBJ}/ccrt_cc.obj",
+           f"{OBJ}/ccfs2.obj",
            "--base", hex(layout["tosplat"])]
-    for mod in resident_mods[1:]:
+    for mod in resident_mods[2:]:
         cmd.append(f"{OBJ}/{mod}.obj")
     cmd += ["--at", hex(manager_org), f"{OBJ}/ccovl_mgr.obj",
             "--at", hex(stub_org), f"{OBJ}/ccstubs.obj"]
@@ -790,7 +805,8 @@ def main():
     # flat at 0x4000 like the C tools.
     run([sys.executable, TLINK, "--out",
          f"{OUT}/CPP", "--map", f"{OUT}/cpp.map",
-         "--base", "0x4000", f"{OBJ}/ccrt_cc.obj"] +
+         "--base", "0x4000", f"{OBJ}/ccrt_cc.obj",
+         f"{OBJ}/ccfs2.obj"] +
         [f"{OBJ}/{tu}.obj" for tu in
          ["cppplat"] + [f"cpp{i:02d}" for i in range(6)] +
          ["ccosrt"]])

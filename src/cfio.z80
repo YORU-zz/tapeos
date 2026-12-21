@@ -452,7 +452,9 @@ cfo_begin:
         ld      a, (cf_op_mode)
         ld      (cf_mode), a
         ld      hl, (cf_op_name)
-        ; copy the name into SRCNAM (max 63 + NUL)
+        ; copy the name into SRCNAM (max 63 + NUL; a longer
+        ; name is an explicit error, never a silent
+        ; truncation -- file-specification.md)
         ld      de, SRCNAM
         ld      b, 63
 cfo_cp:
@@ -463,6 +465,10 @@ cfo_cp:
         inc     hl
         inc     de
         djnz    cfo_cp
+        ld      a, (hl)                 ; 64th char?
+        or      a
+        ld      a, 4                    ; bad name: never
+        jp      nz, cf_open_err         ; truncate silently
         xor     a
         ld      (de), a
 cfo_cpd:
@@ -611,8 +617,6 @@ cfo_tosd:
         ; than search for a literal slash name.
         ld      a, (SRCNAM)
         cp      '/'
-        jr      z, cfo_tstrip
-        cp      05ch
         jr      nz, cfo_tscan
 cfo_tstrip:
         ld      hl, SRCNAM + 1
@@ -852,8 +856,8 @@ cfvv_l:
         ret     z
         cp      '/'
         jr      z, cfvv_sep
-        cp      05ch                    ; backslash
-        jr      z, cfvv_sep
+        cp      05ch                    ; backslash (D5)
+        jr      z, cfvv_bad
         cp      ':'
         jr      z, cfvv_bad
         cp      021h

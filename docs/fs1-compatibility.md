@@ -13,23 +13,25 @@
 
 | 分類 | 件数 | 意味 |
 |---|---:|---|
-| A 両対応・階層 | 38 | FS2 階層パス/16文字と ver.0 ルートの両方 |
-| B 両対応・ルート互換 | 34 | 両形式で動くがルート10文字まで |
+| A 両対応・階層 | 40 | FS2 階層パス/16文字と ver.0 ルートの両方 |
+| B 両対応・ルート互換 | 32 | 両形式で動くがルート10文字まで |
 | C FS2のみ | 4 | ver.0 に対応物なし。非v1 は明示拒否 |
 | D ver.0のみ・安全 | 10 | FS2 では拒否/空/意図的整形。無言破壊なし |
 | M 混在 | 6 | 副機能ごとに A/B/D が割れる |
 | E FS操作なし | 53 | 表示・ドライバ・診断・テープ・メモリのみ |
 | 合計 | 145 | docs/programs の文書単位（1文書に複数コマンドを含む場合がある） |
 
-## A 両対応・階層（38）
+## A 両対応・階層（40）
 
 FS2 階層パス/16文字と ver.0 ルートの両方。
 
 | 文書 | 備考 |
 |---|---|
 | [awk](programs/awk.md) | 記述子対応 |
+| [cc](programs/cc.md) | FS2_PATH 階層・16文字（2026-12-22）。poolload は v1 未対応 |
 | [cfiotst](programs/cfiotst.md) | CFIO 検証 |
 | [copy](programs/copy.md) | 再帰 -r 含む |
+| [cpp](programs/cpp.md) | FS2_PATH 階層・16文字（2026-12-22） |
 | [cwd](programs/cwd.md) | FSUTIL 標準名版（CD 別名）。v0 はルート形式のみ |
 | [dd](programs/dd.md) | CFIO 経由 |
 | [del](programs/del.md) |  |
@@ -66,7 +68,7 @@ FS2 階層パス/16文字と ver.0 ルートの両方。
 | [vshoot](programs/vshoot.md) | fs2cons 結線済み |
 | [wc](programs/wc.md) | 記述子対応 |
 
-## B 両対応・ルート互換（34）
+## B 両対応・ルート互換（32）
 
 両形式で動くがルート10文字まで。
 
@@ -74,9 +76,7 @@ FS2 階層パス/16文字と ver.0 ルートの両方。
 |---|---|
 | [calc](programs/calc.md) | 互換接口ルート |
 | [calccfg](programs/calccfg.md) | fmtprog 層。v1 ルート対応（2026-12-20） |
-| [cc](programs/cc.md) | v1 はルート互換接口。poolload は v1 未対応 |
 | [cobase](programs/cobase.md) | ルート10文字 |
-| [cpp](programs/cpp.md) | v1 はルート互換接口 |
 | [fcopy](programs/fcopy.md) | TOSD 側ルート。v1 対応（2026-12-20） |
 | [ksced](programs/ksced.md) | 記述子対応の対象外 |
 | [lint](programs/lint.md) | CFIO 経由、パス受付はルート |

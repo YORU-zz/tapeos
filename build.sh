@@ -2137,7 +2137,6 @@ build/pathrun.bin /PATHRUN 0x4000
 build/cc/LINK.LST /LINK.LST 0
 build/cc/CPP /BIN/CPP 0x4000
 build/cc/CC /BIN/CC 0x4000
-build/tlink.bin /BIN/TLINK 0x4000
 build/cfio.bin /SHARE/.CFIO 0x9000
 build/cc/CC1.OVL /SHARE/.CC1.OVL 0xc000
 build/cc/CC2.OVL /SHARE/.CC2.OVL 0xc000
@@ -2174,6 +2173,11 @@ EOF
 # .FS2UTL is the FORMAT/ENUM/RENAME/REBUILD write
 # utility, remains on cc2.d88/cc3.d88, and the CC
 # flow only reads).
+# TLINK moved off cc.d88 (2026-12-22: CC/CPP grew
+# for FS2 hierarchical file specification and the
+# disk overflowed by 6 records; TLINK remains on
+# cc2.d88/cc3.d88 -- copy it to the RAMDISK from
+# cc2.d88 before the sample link, cc.md).
 # SAR/TMAKE/MATH.H moved off cc.d88 (still on cc2.d88):
 # the -S disassembler overlays needed their records.
 # NEWASM itself stays on uni.d88.

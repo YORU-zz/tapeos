@@ -90,7 +90,7 @@ g 4000 -h         バナー＋使い方
   します。スプール予約を超えた出力は切り捨てられ、
   `PIPE: TMP FULL` と終了コード1になります。
 - 組み込み：`echo TEXT`、`set [VAR value]`、`VAR=value`、
-  `drv [0|1]`（ドライブ表示／切替。0=FD、1=RAMDISK）、
+  `drv [FD0:|RD0:]`（ドライブ表示／切替。デバイス記述子形式。旧 `drv 0`／`drv 1` は2026-12-22に廃止し明示エラー。表示も `FD0:` 形式で、`RD1:` がカレントの場合は表示のみ）、
   `cd PATH`（カレントディレクトリ設定。引数なしでルート）、
   `pwd`（FSUTIL を実行して表示）、
   `exit [n]`、`break`、`goto LABEL`、`help`、`true`、`false`。

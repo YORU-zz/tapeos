@@ -4,7 +4,7 @@
 ; Calling convention: args pushed right-to-left,
 ; caller cleans, return HL (long DE:HL).
         org     04000h
-        jp      crt_start
+        jr      crt_start
 
 C_CONOUT        equ     0e406h
 C_KEYIN         equ     0e403h
@@ -1277,7 +1277,7 @@ __gldb:
         inc     hl
         push    hl
         ex      de, hl
-        jp      __ldhlb
+        jr      __ldhlb
 __gldu:
         pop     hl
         ld      e, (hl)
@@ -1434,7 +1434,7 @@ ud_next:
         ret
 
 __udiv:
-        jp      udiv_core
+        jr      udiv_core
 __umod:
         call    udiv_core
         ld      h, b
@@ -1573,10 +1573,10 @@ ge_ov:
         ret
 __gt:
         ex      de, hl
-        jp      __lt
+        jr      __lt
 __le:
         ex      de, hl
-        jp      __ge
+        jr      __ge
 __ult:
         or      a
         sbc     hl, de
@@ -1591,10 +1591,10 @@ __uge:
         ret
 __ugt:
         ex      de, hl
-        jp      __ult
+        jr      __ult
 __ule:
         ex      de, hl
-        jp      __uge
+        jr      __uge
 
 ; ---- long (32-bit) operations ----
 ; __lop:    A = op, left long on stack (push de,hl),
@@ -1621,7 +1621,7 @@ __lop:
         ld      (lop_left), hl
         pop     hl
         ld      (lop_left + 2), hl
-        jp      lop_main
+        jr      lop_main
 __lop_i:
         ld      (lop_op), a
         ld      (lop_right), hl
@@ -1643,7 +1643,7 @@ lpi_zero:
         ld      hl, 0
 lpi_store:
         ld      (lop_left + 2), hl
-        jp      lop_main
+        jr      lop_main
 __lop_ri:
         ld      (lop_op), a
         ld      (lop_right), hl
@@ -1666,7 +1666,7 @@ lpr_store:
         ld      (lop_left), hl
         pop     hl
         ld      (lop_left + 2), hl
-        jp      lop_main
+        jr      lop_main
 
 lop_done:
         ld      hl, (lop_ret)
@@ -1678,7 +1678,7 @@ lop_done_int:
         ld      (lop_res), hl
         ld      hl, 0
         ld      (lop_res + 2), hl
-        jp      lop_done
+        jr      lop_done
 
 ; copy left to res
 lop_copy_left:
@@ -1718,9 +1718,9 @@ lop_main:
         cp      12
         jp      z, lop_shr
         cp      13
-        jp      z, lop_and
+        jr      z, lop_and
         cp      14
-        jp      z, lop_or
+        jr      z, lop_or
         ; xor
         ld      hl, lop_left
         ld      de, lop_right
@@ -3314,7 +3314,7 @@ css_ignore:
         pop     hl
         pop     de
         pop     bc
-        jp      cc_sig_stage
+        jr      cc_sig_stage
 
 ; ---- exec launch stub ----
 ; __cc_exec_stub(drv, start, size, load, argtext):

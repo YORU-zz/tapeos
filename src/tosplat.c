@@ -29,21 +29,28 @@
  * overlay TU) to keep the resident image in cap;
  * the read/write state below stays resident.
  *
- * Files are TOSD root files through the legacy shell
- * services (spec 11.1): FS_BEGIN + FS_FIND + sector
- * reads for input, FS_ALLOC (reserve-max) + sector
- * writes + FS_COMMIT for output.  On a ver.1 volume
- * this resolves in the root (spec 3.7.2 compat), so
- * names are 1..10 chars and subdirectories are not
- * reachable; both are refused, never truncated.
- * An optional FD0:/RD0: prefix (and one leading '/'
- * for the root) selects the drive; without it the
- * shell current drive (cur_drv cell) is used.  The
- * cell is restored after each service call, so an
- * explicit prefix does not change the shell drive.
+ * Files follow the common file specification
+ * (docs/file-specification.md): an optional FD0:/RD0:
+ * descriptor, hierarchical paths with components of
+ * up to 16 chars and a total of up to 127 chars,
+ * '/' as the only separator, explicit refusal past
+ * every limit (never silent truncation).  On an FS2
+ * volume the path resolves through the common FSMOD
+ * services (FS2_PATH/ALLOC/COMMIT, spec 3.7.2, with
+ * the ENV per-drive cwd, spec 3.7.4); on a ver.0 /
+ * legacy volume the legacy shell services (spec
+ * 11.1) resolve root names of 1..10 chars and
+ * hierarchy is refused explicitly.  Without a
+ * descriptor the shell current drive (cur_drv cell)
+ * is used; the cell is restored after each legacy
+ * service call, so an explicit prefix does not
+ * change the shell drive.  RD1:, /DEV/* and the
+ * dd-mmap segment descriptors (SG0: etc.) are
+ * refused explicitly here (empty cells in the spec
+ * matrix; stdio programs reach them through CFIO).
  * Between ALLOC and COMMIT nothing here touches the
- * kernel NAMEBUF/DIRBUF/IDXBUF/fw_* cells except
- * the documented re-sync at COMMIT.
+ * kernel NAMEBUF/DIRBUF/IDXBUF/fw_* cells or FSMPB
+ * except the documented re-sync at COMMIT.
  *
  * Output is capped at 65535 bytes (the legacy entry
  * size is LE16): pf_write_close commits what fits
@@ -263,6 +270,8 @@ int wr_pos;
 int wr_err;
 unsigned int wr_total;
 char wr_name10[10];
+int wr_fs2;
+char wr_name16[16];
 char wr_buf[256];
 
 void wr_flush(void)

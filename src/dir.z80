@@ -960,8 +960,9 @@ dv_scan:
         jr      z, dv_split
         cp      '/'
         jr      z, dv_slash
-        cp      05ch
-        jr      nz, dv_scan_nx
+        cp      05ch                    ; backslash (D5)
+        jp      z, dir_badpat
+        jr      dv_scan_nx
 dv_slash:
         ld      d, h
         ld      e, l
