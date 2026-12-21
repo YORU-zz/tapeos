@@ -46,7 +46,7 @@
 | [uni.d88](#uni-d88) | Tiny UNI# DISK 1/3 | FS2 | 可 | 38 | 7 レコード |
 | [uni2.d88](#uni2-d88) | Tiny UNI# DISK 2/3 | FS2 | 可 | 40 | 32 レコード |
 | [uni3.d88](#uni3-d88) | Tiny UNI# DISK 3/3 | FS2 | 可 | 72 | 46 レコード |
-| [yahbi.d88](#yahbi-d88) | YAHBI 単体パッケージ盤 | FS1 ver.0 | 可（YAHBI 直行） | 9 | 1012 レコード |
+| [yahbi.d88](#yahbi-d88) | YAHBI 単体パッケージ盤 | FS1 ver.0 | 可（YAHBI 直行） | 9 | 1011 レコード |
 
 ## calc.d88
 
@@ -65,7 +65,7 @@ CALC／CALCCFG と拡張モジュール、サンプルシートを収めた起�
 | `.EXCSFX` | 1533 | 0x0000 | CALC 副作用系特殊形式モジュール |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
@@ -101,7 +101,7 @@ CPP／CC、CC オーバーレイ、ランタイムと基本ライブラリ、TLI
 | `.FS2MOD` | 3964 | 0xD000 | FS2 主モジュール |
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `PATHRUN` | 3579 | 0x4000 | PATH／LIBPATH 検索ローダー |
 
@@ -163,7 +163,7 @@ CLIB2.A／MATHLIB2.A／SCHEME.A、M4、SAR／TMAKE、サンプル等、cc.d88 �
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `PATHRUN` | 3579 | 0x4000 | PATH／LIBPATH 検索ローダー |
 
@@ -228,7 +228,7 @@ CLIB3.A／CLIB4.A、新規ヘッダ一式、自己検査サンプル、C版ツ�
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `PATHRUN` | 3579 | 0x4000 | PATH／LIBPATH 検索ローダー |
 
@@ -299,7 +299,7 @@ LINT／PROF／SDBG とそのサンプルを収めた起動盤です。
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
@@ -346,7 +346,7 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
 | `.INIT` | 1218 | 0x4000 | 外部 init（起動スクリプト INITRC の実行と初期シェル選択） |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `DDOVL` | 1280 | 0x0000 | dd-mmap 用オーバーレイ |
 | `INITRC` | 232 | 0x0000 | 起動スクリプト（常駐読み込み・初期シェル指定） |
@@ -387,7 +387,7 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 |---|---:|---|---|
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
@@ -409,7 +409,7 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.EDIS` | 6333 | 0x9000 | EDAS 内蔵逆アセンブラ・モジュール |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
@@ -432,7 +432,7 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.SCMCORE` | 11583 | 0x9000 | Scheme エンジン ABI（SCMCORE） |
 | `.SCMCORE2` | 2004 | 0xC800 | SCMCORE 数値塔モジュール |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
@@ -482,7 +482,7 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 | `.MNXRB` | 3327 | 0xD000 | minix-fs 改名・再構築オーバーレイ |
 | `.MNXUTL` | 2903 | 0xD000 | minix-fs 列挙オーバーレイ |
 | `.MNXWRT` | 2828 | 0xD000 | minix-fs 書込みオーバーレイ |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.SOSMOD` | 3961 | 0xD000 | S-OS／Hu-BASIC 外来形式主モジュール |
 | `.SOSUTL` | 2454 | 0xD000 | S-OS／Hu-BASIC ユーティリティ・オーバーレイ |
 | `.SYSOVL` | 1620 | 0xEFA0 | 核サービス用オーバーレイ（PCG ライタ等） |
@@ -589,7 +589,7 @@ MAN 本体、全トピック索引 MANINDEX と、個別文書から生成した
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `.FS2MOD` | 3964 | 0xD000 | FS2 主モジュール |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
@@ -640,7 +640,7 @@ MAN 本体、全トピック索引 MANINDEX と、個別文書から生成した
 | `MAN/SCED.1` | 7082 | 0x0000 | man ページ |
 | `MAN/SEDRV.1` | 4954 | 0x0000 | man ページ |
 | `MAN/SHELL-A.1` | 1346 | 0x0000 | man ページ |
-| `MAN/SHELL-H.1` | 1091 | 0x0000 | man ページ |
+| `MAN/SHELL-H.1` | 1278 | 0x0000 | man ページ |
 | `MAN/SHELL-K.1` | 1481 | 0x0000 | man ページ |
 | `MAN/SHELL-R.1` | 1975 | 0x0000 | man ページ |
 | `MAN/TAIL.1` | 3147 | 0x0000 | man ページ |
@@ -664,7 +664,7 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `.FS2MOD` | 3964 | 0xD000 | FS2 主モジュール |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
@@ -741,7 +741,7 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `.FS2MOD` | 3964 | 0xD000 | FS2 主モジュール |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
@@ -818,7 +818,7 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `.FS2MOD` | 3964 | 0xD000 | FS2 主モジュール |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
@@ -896,7 +896,7 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 |---|---:|---|---|
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
@@ -923,7 +923,7 @@ MDV／SCED／KSCED、漢字表示・SKK 変換の付随ファイルとサンプ�
 | `.KJOVL` | 6809 | 0x8000 | KSCED 漢字表示・SKK 変換オーバーレイ |
 | `.MDVOVL` | 2865 | 0x8000 | MDV 漢字描画オーバーレイ |
 | `.MISAKI8` | 63184 | 0x0000 | 美咲フォント由来の漢字グリフ |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `MDV.CFG` | 6 | 0x0000 | MDV チェーン先エディタ設定 |
 
@@ -966,7 +966,7 @@ PAGEBIN と 80KB 超のデモ容器 PGDEMO を収めた FS2 起動盤です。64
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
 | `.INIT` | 1218 | 0x4000 | 外部 init（起動スクリプト INITRC の実行と初期シェル選択） |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.SYSOVL` | 1620 | 0xEFA0 | 核サービス用オーバーレイ（PCG ライタ等） |
 | `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `INITRC` | 232 | 0x0000 | 起動スクリプト（常駐読み込み・初期シェル指定） |
@@ -1003,7 +1003,7 @@ PAGEBIN と 80KB 超のデモ容器 PGDEMO を収めた FS2 起動盤です。64
 |---|---:|---|---|
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
@@ -1031,7 +1031,7 @@ PAGEBIN と 80KB 超のデモ容器 PGDEMO を収めた FS2 起動盤です。64
 |---|---:|---|---|
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
@@ -1059,7 +1059,7 @@ Minix root disk 的な1枚完結起動盤です。dd-mmap 環境、TISH 初期�
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
 | `.INIT` | 1218 | 0x4000 | 外部 init（起動スクリプト INITRC の実行と初期シェル選択） |
 | `.SHBODY` | 9145 | 0x0000 | TSCMSH シェル本体（Scheme スクリプト） |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.SYSOVL` | 1620 | 0xEFA0 | 核サービス用オーバーレイ（PCG ライタ等） |
 | `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `DDOVL` | 1280 | 0x0000 | dd-mmap 用オーバーレイ |
@@ -1156,7 +1156,7 @@ TMSH 標準シェルを中心に、TSCM／TSCMSH、フィルター系、外来�
 | `.MNXUTL` | 2903 | 0xD000 | minix-fs 列挙オーバーレイ |
 | `.MNXWRT` | 2828 | 0xD000 | minix-fs 書込みオーバーレイ |
 | `.SHBODY` | 9145 | 0x0000 | TSCMSH シェル本体（Scheme スクリプト） |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.SOSMOD` | 3961 | 0xD000 | S-OS／Hu-BASIC 外来形式主モジュール |
 | `.SOSUTL` | 2454 | 0xD000 | S-OS／Hu-BASIC ユーティリティ・オーバーレイ |
 | `.SYSOVL` | 1620 | 0xEFA0 | 核サービス用オーバーレイ（PCG ライタ等） |
@@ -1238,7 +1238,7 @@ SCC／SCI とサンプル、Scheme フロントエンド一式を収めた起動
 | `.SCIOVL5` | 730 | 0xD000 | SCI 対話モード／Scheme フロントエンド用オーバーレイ |
 | `.SCMCORE` | 11583 | 0x9000 | Scheme エンジン ABI（SCMCORE） |
 | `.SCMCORE2` | 2004 | 0xC800 | SCMCORE 数値塔モジュール |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
@@ -1284,7 +1284,7 @@ Tiny ash（POSIX sh サブセット）とオーバーレイ、HELLO.SH サンプ
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TA1.OVL` | 4290 | 0xC000 | TASH オーバーレイ |
 | `.TA2.OVL` | 4450 | 0xC000 | TASH オーバーレイ |
 | `.TA3.OVL` | 4597 | 0xC000 | TASH オーバーレイ |
@@ -1331,7 +1331,7 @@ TCOBOL／TFORT／TPASCAL と HELLO サンプルを収めた起動盤です。
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
@@ -1372,7 +1372,7 @@ TFORTH と HELLO.FTH サンプルを収めた起動盤です。
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
@@ -1409,7 +1409,7 @@ THSP と HELLO.HSP サンプルを収めた起動盤です。
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
@@ -1446,7 +1446,7 @@ TIAD（パッド GUI 環境）と TUPL、サンプルアプリを収めた起動
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
@@ -1484,7 +1484,7 @@ TBC／TBI とサンプル、.SCMCORE／.CFIO を収めた起動盤です。
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
 | `.SCMCORE` | 11583 | 0x9000 | Scheme エンジン ABI（SCMCORE） |
 | `.SCMCORE2` | 2004 | 0xC800 | SCMCORE 数値塔モジュール |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TBIOVL` | 3316 | 0xC800 | TBI 対話基盤／Scheme フロントエンド用オーバーレイ |
 | `.TBIOVL2` | 1077 | 0x7000 | TBI 対話基盤／Scheme フロントエンド用オーバーレイ |
 | `.TBIOVL3` | 1692 | 0xC800 | TBI 対話基盤／Scheme フロントエンド用オーバーレイ |
@@ -1525,7 +1525,7 @@ FS2 標準ディレクトリ配置のデータ盤です。単体では起動し�
 | `.FS2MOD` | 3964 | 0xD000 | FS2 主モジュール |
 | `.FS2UTL` | 3639 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `ETC/INITRC` | 232 | 0x0000 | 起動スクリプト（常駐読み込み・初期シェル指定） |
 | `PATHRUN` | 3579 | 0x4000 | PATH／LIBPATH 検索ローダー |
 
@@ -1610,7 +1610,7 @@ root 盤の TOS 版です。INIT なし・常駐は明示ロードで、標準�
 | `.FS2MOD` | 3964 | 0xD000 | FS2 主モジュール |
 | `.FS2UTL` | 3639 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `GTLEDIT` | 352 | 0xE180 | 行内編集エンジン（明示ロード用、ドット無し） |
 
@@ -1657,7 +1657,7 @@ TPERL とオーバーレイ一式、サンプルを収めた起動盤です。
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `.TP1.OVL` | 4509 | 0xC000 | TPERL オーバーレイ |
 | `.TP2.OVL` | 4160 | 0xC000 | TPERL オーバーレイ |
@@ -1712,7 +1712,7 @@ TPJS と HELLO.JS サンプルを収めた起動盤です。
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
@@ -1749,7 +1749,7 @@ TPROLOG と FAMILY.PRO サンプルを収めた起動盤です。
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `.TQ1.OVL` | 5553 | 0xC000 | TPROLOG オーバーレイ |
 | `.TQ2.OVL` | 4498 | 0xC000 | TPROLOG オーバーレイ |
@@ -1794,7 +1794,7 @@ TPYTHON と HELLO.PY サンプルを収めた起動盤です。
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
@@ -1832,7 +1832,7 @@ TPYTHON と HELLO.PY サンプルを収めた起動盤です。
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
 | `.INIT` | 1218 | 0x4000 | 外部 init（起動スクリプト INITRC の実行と初期シェル選択） |
 | `.SHBODY` | 9145 | 0x0000 | TSCMSH シェル本体（Scheme スクリプト） |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.SYSOVL` | 1620 | 0xEFA0 | 核サービス用オーバーレイ（PCG ライタ等） |
 | `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `ETC/INITRC` | 232 | 0x0000 | 起動スクリプト（常駐読み込み・初期シェル指定） |
@@ -1889,7 +1889,7 @@ TPYTHON と HELLO.PY サンプルを収めた起動盤です。
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.SYSOVL` | 1620 | 0xEFA0 | 核サービス用オーバーレイ（PCG ライタ等） |
 | `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `PATHRUN` | 3579 | 0x4000 | PATH／LIBPATH 検索ローダー |
@@ -1966,7 +1966,7 @@ TPYTHON と HELLO.PY サンプルを収めた起動盤です。
 | `.MNXRB` | 3327 | 0xD000 | minix-fs 改名・再構築オーバーレイ |
 | `.MNXUTL` | 2903 | 0xD000 | minix-fs 列挙オーバーレイ |
 | `.MNXWRT` | 2828 | 0xD000 | minix-fs 書込みオーバーレイ |
-| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9180 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.SOSMOD` | 3961 | 0xD000 | S-OS／Hu-BASIC 外来形式主モジュール |
 | `.SOSUTL` | 2454 | 0xD000 | S-OS／Hu-BASIC ユーティリティ・オーバーレイ |
 | `.SYSOVL` | 1620 | 0xEFA0 | 核サービス用オーバーレイ（PCG ライタ等） |
@@ -2040,7 +2040,7 @@ TPYTHON と HELLO.PY サンプルを収めた起動盤です。
 
 起動すると標準シェルを経ずに Hu-BASIC 互換インタープリタ YAHBI のプロンプトへ入る単体パッケージです。
 
-- 形式：FS1 ver.0／ファイル数：9／空き：1012 レコード（259072 バイト）
+- 形式：FS1 ver.0／ファイル数：9／空き：1011 レコード（258816 バイト）
 
 ### 起動・システム要素
 
@@ -2050,7 +2050,7 @@ TPYTHON と HELLO.PY サンプルを収めた起動盤です。
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.SCMCORE` | 11583 | 0x9000 | Scheme エンジン ABI（SCMCORE） |
 | `.SCMCORE2` | 2004 | 0xC800 | SCMCORE 数値塔モジュール |
-| `.SHELL` | 9214 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9230 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
