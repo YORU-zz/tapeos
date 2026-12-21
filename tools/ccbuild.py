@@ -337,6 +337,9 @@ def main():
                "tpython6", "tforth", "tforth2",
                "tforth3", "tforth4", "tforth5",
                "tforth6", "tforth7",
+               "thsp", "thsp2", "thsp3",
+               "thsp4", "thsp5", "thsp6",
+               "thsp7", "thsp8",
                "tprolog", "tprolog2",
                "tprolog3", "tprolog4", "tprolog5",
                "tprolog6", "tprolog7",
@@ -359,6 +362,11 @@ def main():
                "tcobol", "tfort", "tpascal",
                "lint", "lint2", "prof", "prof2", "toolio",
                "sdbg", "sdbg2"]:
+        # THSP stays at -O1: -Os miscompiles it
+        # (interactive mes 12 crashes to STOP B
+        # DFB7 on xmil, 2026-12-21; -O1 runs).
+        # Its buffers are sized to fit the seat
+        # plus stack margin at -O1 (assert below).
         compile_tu(f"{SRC}/{tu}.c", f"{OBJ}/{tu}.obj")
     # ccrt full (library) and truncated (CC resident:
     # cut the CFIO/signal/exec tail, library-only)
@@ -682,6 +690,7 @@ def main():
                      ("tiad", "TIAD"),
                      ("tpython", "TPYTHON"),
                      ("tforth", "TFORTH"),
+                     ("thsp", "THSP"),
                      ("tpjs", "TPJS"),
                      ("lint", "LINT"),
                      ("prof", "PROF"),
@@ -706,6 +715,8 @@ def main():
             if tu == "tpython" else \
             [f"{OBJ}/tforth{c}.obj" for c in "234567"] \
             if tu == "tforth" else \
+            [f"{OBJ}/thsp{c}.obj" for c in "2345678"] \
+            if tu == "thsp" else \
             [f"{OBJ}/tpjs{c}.obj" for c in "23456"] \
             if tu == "tpjs" else \
             [f"{OBJ}/tclas{c}.obj"
@@ -725,7 +736,7 @@ def main():
             if tu in ("lint", "prof", "sdbg") \
             else []
         crt = "ccrt_m4" if tu == "m4" else \
-            "ccrt_cc" if tu in ("tpython", "tforth", "tpjs",
+            "ccrt_cc" if tu in ("tpython", "tforth", "thsp", "tpjs",
                                 "tiad", "tupl",
                                 "tcobol", "tfort",
                                 "tpascal") else "ccrt"
@@ -748,7 +759,7 @@ def main():
                      os.path.join(OUT, "MATHLIB2.A")])
         tool_sizes[name] = os.path.getsize(
             f"{OUT}/{name}")
-        if tu in ("tpython", "tforth", "tpjs", "tiad",
+        if tu in ("tpython", "tforth", "thsp", "tpjs", "tiad",
                   "tupl",
                   "tcobol", "tfort",
                   "tpascal"):
@@ -757,6 +768,15 @@ def main():
             # may span the program seat.
             assert tool_sizes[name] < 0xA000, \
                 name + " over the program seat"
+        if tu == "thsp":
+            # THSP recurses through exec_block /
+            # parse_expr / call_func with large
+            # frames; the C stack grows down from
+            # 0xE000, so the image must leave at
+            # least 2KB below it (a 497-byte margin
+            # crashed mes 1+2 on xmil, 2026-12-21).
+            assert tool_sizes[name] < 0x9800, \
+                name + " leaves under 2KB of stack"
         if tu in ("m4", "rgedit"):
             # The image must end below the CFIO
             # pool seat: loading .CFIO at 0x9000

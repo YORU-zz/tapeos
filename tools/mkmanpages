@@ -111,6 +111,56 @@ def main():
         k = loads.index(min(loads))
         disks[k].append(topic)
         loads[k] += rec_of[topic]
+    # Local improvement: greedy largest-first can
+    # leave the fullest disk one record over the
+    # optimum, which is exactly the man.d88
+    # overflow margin once the page set fills the
+    # three disks (THSP page, 2026-12-21).  Try
+    # every move/swap between disks and keep any
+    # that lowers the sorted load vector, until
+    # none does.  Deterministic: topics are
+    # scanned in sorted order and the first best
+    # improvement wins.
+    def score(ld):
+        return sorted(ld, reverse=True)
+    while True:
+        best = (score(loads), None)
+        for a in range(3):
+            for b in range(3):
+                if a == b:
+                    continue
+                for t in sorted(disks[a]):
+                    nl = loads[:]
+                    nl[a] -= rec_of[t]
+                    nl[b] += rec_of[t]
+                    if score(nl) < best[0]:
+                        best = (score(nl),
+                                ("move", a, b, t, None))
+        for a in range(3):
+            for b in range(a + 1, 3):
+                for t in sorted(disks[a]):
+                    for u in sorted(disks[b]):
+                        nl = loads[:]
+                        nl[a] += rec_of[u] - rec_of[t]
+                        nl[b] += rec_of[t] - rec_of[u]
+                        if score(nl) < best[0]:
+                            best = (score(nl),
+                                    ("swap", a, b, t, u))
+        if best[1] is None:
+            break
+        op, a, b, t, u = best[1]
+        disks[a].remove(t)
+        loads[a] -= rec_of[t]
+        if op == "move":
+            disks[b].append(t)
+            loads[b] += rec_of[t]
+        else:
+            disks[b].remove(u)
+            loads[b] -= rec_of[u]
+            disks[a].append(u)
+            loads[a] += rec_of[u]
+            disks[b].append(t)
+            loads[b] += rec_of[t]
     # list order is put order in build.sh: largest
     # first, so directory-block growth cannot fragment
     # the free extent below a large page's size

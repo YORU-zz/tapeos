@@ -234,7 +234,10 @@
 #                     sample (cc3.d88 is full)
 #   tprolog.d88       bootable shell disk with TPROLOG
 #   tforth.d88        bootable shell disk with TFORTH
-#                     (Tiny Prolog) and the FAMILY.PRO
+#                     (Tiny Forth) and the HELLO.FTH
+#                     sample
+#   thsp.d88          bootable shell disk with THSP
+#                     (Tiny HSP) and the HELLO.HSP
 #                     sample
 #   cdev.d88          bootable shell disk with the C
 #                     development aids LINT / PROF /
@@ -2331,6 +2334,28 @@ python3 tools/putfiles build/tforth.d88 --fs1 \
     build/cfio.bin .CFIO 0x9000 \
     build/cc/TFORTH TFORTH 0x4000 \
     src/HELLO.FTH HELLO.FTH 0 \
+    build/dir.bin DIR 0x4000 \
+    build/echo.bin ECHO 0x4000 \
+    build/true.bin TRUE 0x4000 \
+    build/false.bin FALSE 0x4000
+# THSP disk: shell + THSP + HELLO.HSP
+# sample.  Script reading uses the legacy FS
+# services, so no .CFIO is needed for THSP
+# itself; the shell set matches tpython.d88.
+python3 tools/mkd88 build/bootstub.bin build/thsp.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/thsp.d88 --fs1 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
+    build/dbgovl.bin .DBGOVL 0xefa0 \
+    build/fsmven.bin .FSMVEN 0xefa0 \
+    build/fs2mod.bin .FS2MOD 0xd000 \
+    build/fs2utl.bin .FS2UTL 0xd000 \
+    build/epool.bin .EPOOL 0xd000 \
+    build/histmod.bin .HISTMOD 0x9000 \
+    build/cfio.bin .CFIO 0x9000 \
+    build/cc/THSP THSP 0x4000 \
+    src/HELLO.HSP HELLO.HSP 0 \
     build/dir.bin DIR 0x4000 \
     build/echo.bin ECHO 0x4000 \
     build/true.bin TRUE 0x4000 \

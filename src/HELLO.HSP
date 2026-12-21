@@ -1,0 +1,20 @@
+; HELLO.HSP - Tiny HSP sample
+mes "HELLO, HSP!"
+repeat 5
+ mes cnt
+loop
+dim sq,5
+repeat 5
+ sq.cnt = cnt*cnt
+loop
+mes sq.4
+#deffunc greet str who
+ mes "hi, "+who
+ return
+#global
+greet "TapeOS"
+gosub *fin
+end
+*fin
+ mes "done"
+ return

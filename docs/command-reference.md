@@ -344,6 +344,11 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 - `r tforth` → `g 4000 SCRIPT.FTH [ARGS...]`（`-V` でバナーのみ、`-c` 一行実行、引数なしで対話プロンプト）。ANS Forth の核（データ／リターンスタック、コロン定義と RECURSE、IF/BEGIN/DO/CASE 制御、VARIABLE/CONSTANT/CREATE/VALUE、文字列、BASE、INCLUDE/EVALUATE、WORDS/SEE）を持つ互換サブセットで、セルは16ビット整数のみです。引数形式ではプログラムの出力以外は表示しません。スクリプト上限 2,048 バイト。収録は専用盤 `images/tforth.d88`（サンプル HELLO.FTH 入り）です。
 - 詳細：[programs/tforth.md](programs/tforth.md)、言語仕様：[lang-tinyforth.md](lang-tinyforth.md)
 
+### THSP：Tiny HSP
+
+- `r thsp` → `g 4000 SCRIPT.HSP [ARGS...]`（`-V` でバナーのみ、`-c` 一行実行、引数なしで対話プロンプト）。HSP（Hot Soup Processor）の核（型のない変数・配列（dim/sdim）、repeat/loop＋cnt、while/wend、do/until、if/else、switch/case、goto/gosub/on＋ラベル、#deffunc/#defcfunc（int/str/var/local、再帰）、#define/#const/#enum/#include、ノート命令、exist/bload）を持つ互換サブセットで、整数は16ビットのみです。GUI・描画命令は無操作として受け付けます。引数形式ではプログラムの出力以外は表示しません。スクリプト上限 1,280 バイト。収録は専用盤 `images/thsp.d88`（サンプル HELLO.HSP 入り）です。
+- 詳細：[programs/thsp.md](programs/thsp.md)、言語仕様：[lang-tinyhsp.md](lang-tinyhsp.md)
+
 ### TPROLOG：Tiny Prolog
 
 - `r tprolog` → `g 4000 SCRIPT.PRO [ARGS...]`（`-V` でバナーのみ、`-c` 一行実行、引数なしで対話プロンプト）。Prolog の核（事実・規則・単一化（occurs check 付き）・バックトラッキング・カット・失敗による否定・once/findall/forall、リスト処理と算術、assert/retract/listing）を持つ互換サブセットで、整数のみです。引数形式ではプログラムの出力と質問への回答以外は表示しません。スクリプト上限 2,048 バイト。収録は専用盤 `images/tprolog.d88`（サンプル FAMILY.PRO 入り）です。

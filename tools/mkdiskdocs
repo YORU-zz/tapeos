@@ -83,6 +83,8 @@ DISKS = {
                  "TPJS と HELLO.JS サンプルを収めた起動盤です。"),
     "tforth.d88": ("Tiny Forth 専用盤",
                    "TFORTH と HELLO.FTH サンプルを収めた起動盤です。"),
+    "thsp.d88": ("Tiny HSP 専用盤",
+                 "THSP と HELLO.HSP サンプルを収めた起動盤です。"),
     "tprolog.d88": ("Tiny Prolog 専用盤",
                     "TPROLOG と FAMILY.PRO サンプルを収めた起動盤です。"),
     "tpython.d88": ("Tiny Python 専用盤",
