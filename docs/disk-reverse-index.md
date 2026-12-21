@@ -53,11 +53,11 @@
 | `GGTST` | ゲーム専用グラフィックドライバ（PCGテキスト面ダブルバッファ＋差分描画＋表示リスト）と実証（[個別文書](programs/ggdrv.md)） | [fd.d88](disk-overview.md#fd-d88):`BIN/GGTST` |
 | `GRAMOFF` | グラフィック面の表示切替（[個別文書](programs/gramon.md)） | [font.d88](disk-overview.md#font-d88):`GRAMOFF`、[shell.d88](disk-overview.md#shell-d88):`BIN/GRAMOFF`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/GRAMOFF` |
 | `GRAMON` | グラフィック面の表示切替（[個別文書](programs/gramon.md)） | [font.d88](disk-overview.md#font-d88):`GRAMON`、[shell.d88](disk-overview.md#shell-d88):`BIN/GRAMON`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/GRAMON` |
-| `GRAMSV` | GRAM リソース管理層（プール席モジュール） | [uni3.d88](disk-overview.md#uni3-d88):`GRAMSV` |
+| `GRAMSV` | GRAM リソース管理層（プール席モジュール） | [tos.d88](disk-overview.md#tos-d88):`GRAMSV`、[uni3.d88](disk-overview.md#uni3-d88):`GRAMSV` |
 | `GREP` | テキスト検索（[個別文書](programs/grep.md)） | [root.d88](disk-overview.md#root-d88):`BIN/GREP`、[shell.d88](disk-overview.md#shell-d88):`BIN/GREP`、[tools.d88](disk-overview.md#tools-d88):`BIN/GREP`、[uni.d88](disk-overview.md#uni-d88):`BIN/GREP` |
 | `GRMTST` | GRAM リソース管理層と実証（[個別文書](programs/gramsv.md)） | [fd.d88](disk-overview.md#fd-d88):`BIN/GRMTST` |
 | `GUESS` | 数当てゲーム・サンプル（YAHBI） | [yahbi.d88](disk-overview.md#yahbi-d88):`GUESS` |
-| `GWDRV` | GRAM 窓ドライバ（プール席モジュール） | [shell.d88](disk-overview.md#shell-d88):`GWDRV`、[uni3.d88](disk-overview.md#uni3-d88):`GWDRV` |
+| `GWDRV` | GRAM 窓ドライバ（プール席モジュール） | [shell.d88](disk-overview.md#shell-d88):`GWDRV`、[tos.d88](disk-overview.md#tos-d88):`GWDRV`、[uni3.d88](disk-overview.md#uni3-d88):`GWDRV` |
 | `GWTST` | GRAM 窓ドライバと実証（[個別文書](programs/gwdrv.md)） | [fd.d88](disk-overview.md#fd-d88):`BIN/GWTST` |
 | `HDDRV` | SASI HDD ブロックドライバと実証（[個別文書](programs/hddrv.md)） | [ddmap.d88](disk-overview.md#ddmap-d88):`HDDRV`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/HDDRV` |
 | `HDDTST` | SASI HDD ブロックドライバと実証（[個別文書](programs/hddrv.md)） | [fd.d88](disk-overview.md#fd-d88):`BIN/HDDTST` |
@@ -101,7 +101,7 @@
 | `RAYDEMO` | bf16 レイトレーシング・デモと自己検証（原作第41話）（[個別文書](programs/raydemo.md)） | [uni3.d88](disk-overview.md#uni3-d88):`BIN/RAYDEMO` |
 | `RCS` | 単一ファイルの版管理（ci/co/log）（[個別文書](programs/rcs.md)） | [tools.d88](disk-overview.md#tools-d88):`BIN/RCS`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/RCS` |
 | `RDBG` | 単独デバッガ（[個別文書](programs/rdbg.md)） | [rdbg.d88](disk-overview.md#rdbg-d88):`RDBG` |
-| `RDGTST` | GRAM 合成 RAMDISK の実証（[個別文書](programs/rdgtst.md)） | [fd.d88](disk-overview.md#fd-d88):`BIN/RDGTST` |
+| `RDGTST` | GRAM 合成 RAMDISK の実証（[個別文書](programs/rdgtst.md)） | [fd.d88](disk-overview.md#fd-d88):`BIN/RDGTST`、[tos.d88](disk-overview.md#tos-d88):`RDGTST` |
 | `REBUILD` | 空き目次の再構築（[個別文書](programs/rebuild.md)） | [fd.d88](disk-overview.md#fd-d88):`BIN/REBUILD`、[root.d88](disk-overview.md#root-d88):`BIN/REBUILD`、[tools.d88](disk-overview.md#tools-d88):`BIN/REBUILD`、[tos.d88](disk-overview.md#tos-d88):`REBUILD`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/REBUILD` |
 | `REN` | ファイル名変更（[個別文書](programs/ren.md)） | [root.d88](disk-overview.md#root-d88):`BIN/REN`、[tools.d88](disk-overview.md#tools-d88):`BIN/REN`、[tos.d88](disk-overview.md#tos-d88):`REN`、[uni.d88](disk-overview.md#uni-d88):`BIN/REN` |
 | `RESCTL` | リソース管理（標準シェル i／n／z の外部コマンド版）（[個別文書](programs/resctl.md)） | [root.d88](disk-overview.md#root-d88):`BIN/RESCTL`、[shell.d88](disk-overview.md#shell-d88):`BIN/RESCTL`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/RESCTL` |

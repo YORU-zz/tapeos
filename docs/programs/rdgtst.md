@@ -8,8 +8,10 @@ GRAM＋主メモリ構成の代替内訳です（作中は 32＋32）。
 
 ## 使い方
 
-ドライブ 0 に `GRAMSV` と `GWDRV` があるディスク
-（uni3.d88）で実行します。
+ドライブ 0 に `GRAMSV` と `GWDRV` があるディスクで
+実行します。`images/tos.d88` には GRAMSV／GWDRV／
+RDGTST の3点が揃っています（2026-12-22 収録。
+uni3.d88 には GRAMSV／GWDRV があります）。
 
 ```
 i g 100

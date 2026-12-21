@@ -64,11 +64,7 @@ driver_start:
         call    find_entry
         ld      a, E_FILE
         jp      c, err                  ; source not found
-        ld      de, 10
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                 ; start record
+        call    ent_start                 ; start record
         ld      (main_rec), de
         inc     hl
         ld      e, (hl)
@@ -142,7 +138,7 @@ stubimg:
 ; ---------------------------------------------------------------
 C_SHLSVC        equ     0e463h          ; IOCS 33 SHLSVC
 K_NAMEBUF       equ     0e358h          ; 10-byte padded name
-K_CURDRV        equ     0e904h          ; 0 = FD
+; K_CURDRV (0e904h) is defined in sccore.inc.
 K_FWADDR        equ     0e907h          ; source address
 K_FWLEN         equ     0e909h          ; byte length
 K_FWSEC         equ     0e90bh          ; ceil(len / 256)
@@ -154,9 +150,10 @@ K_FWLOAD        equ     0e920h          ; recorded load address
 ; image fits its old record count, else frees it and
 ; allocates afresh (legacy append / FS1 first-fit); a
 ; blank medium is formatted FS1 and a read-only FS1
-; medium (mode 2) is refused.  The drive is pinned to FD
-; explicitly: the shell's U state must not redirect the
-; output to the RAMDISK.  Every failure (no such service,
+; medium (mode 2) is refused.  The drive follows the
+; shell's U state (K_CURDRV), like the source/overlay
+; reads in sccore.inc: compiling on RD0 writes the
+; output to RD0.  Every failure (no such service,
 ; directory full, disk full, read-only, I/O) collapses
 ; to E_FILE -- the old E_BIG/E_FILE distinction is lost,
 ; as the service reports carry only.
@@ -165,8 +162,6 @@ save_file:
         ld      de, K_NAMEBUF
         ld      bc, 10
         ldir
-        xor     a
-        ld      (K_CURDRV), a           ; FD fixed
         ld      hl, (sv_addr)
         ld      (K_FWADDR), hl
         ld      hl, (sv_len)

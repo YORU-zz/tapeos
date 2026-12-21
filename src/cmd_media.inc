@@ -1266,6 +1266,11 @@ ri_g_bad:
 ; module last loaded by ri_g_load. A/E inputs and A/B/C
 ; outputs pass through; the gate call itself is made by
 ; ri_g_load's caller sequence below (table in ri_gtab).
+; The entry word goes through BC, never DE: E carries the
+; GRAMSV init mode, and loading the entry into DE made
+; every I G fail at that init (mode = entry low byte,
+; rejected as a bad mode) -- found by the TOS scaled-down
+; verification, 2026-12-22. RESCTL's copy always used BC.
 ri_g_call:
         push    af
         ld      hl, (ri_gtab)
@@ -1276,10 +1281,11 @@ ri_g_call:
         add     hl, bc
         inc     hl
         inc     hl                      ; entry word
-        ld      e, (hl)
+        ld      c, (hl)
         inc     hl
-        ld      d, (hl)
-        ex      de, hl
+        ld      b, (hl)
+        ld      h, b
+        ld      l, c
         pop     af
         jp      (hl)
 ri_g_gramsv:

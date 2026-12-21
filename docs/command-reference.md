@@ -632,7 +632,7 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 | SEDRV／SETST | 効果音ドライバ（MMLとは別系統、後勝ち上書き、BGM共存仲裁）と実証 | fd.d88 | [programs/sedrv.md](programs/sedrv.md) |
 | VSHOOT | 縦スクロールシューティング（原作第21話、GGDRV＋SEDRV消費者、2本目の展示ゲーム） | fd.d88 | [programs/vshoot.md](programs/vshoot.md) |
 | .CFIO／CFIOTST | 共通ファイルサービス（版3：上限指定可能な並行オープン）と実証 | fd.d88 ほか | [programs/cfiotst.md](programs/cfiotst.md) |
-| RDGTST | GRAM 合成 RAMDISK（`i g`）の境界ブロック実証 | fd.d88 | [programs/rdgtst.md](programs/rdgtst.md) |
+| RDGTST | GRAM 合成 RAMDISK（`i g`）の境界ブロック実証 | tos.d88（GRAMSV／GWDRV 同梱） | [programs/rdgtst.md](programs/rdgtst.md) |
 | RAYDEMO | bf16 演算ライブラリ（原作第41話）のレイトレーシング・デモと自己検証 | uni3.d88 | [programs/raydemo.md](programs/raydemo.md) |
 | WICS／WICSC | 整数インタープリタ／コンパイラ互換サブセット（原作第14話） | uni3.d88 | [programs/wics.md](programs/wics.md)、[programs/wicsc.md](programs/wicsc.md)、[lang-wics.md](lang-wics.md) |
 

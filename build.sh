@@ -3283,7 +3283,12 @@ sed -i 's/^LOADADDR        equ     02000h/LOADADDR        equ     01c00h/' \
 # COPY/DEL/REN/NEWFILE/MKDIR/DELDIR (DIR/COPY -r),
 # plus the foreign-format FDIR/FCOPY/FNEW, FSUTIL,
 # REBUILD and the media makers MKTAPE/MKTOSD as
-# non-standard support.  This disk is FS1 (spec
+# non-standard support, plus GRAMSV/GWDRV/RDGTST
+# (2026-12-22): I G loads GRAMSV/GWDRV from drive 0,
+# so the X1+GRAM scaled-down RD0 could not be made
+# from this disk at all without them; RDGTST is the
+# composite's self-check on the same disk.  This
+# disk is FS1 (spec
 # 3.7.9): MKDIR/DELDIR work on it directly, and the
 # TOS scaled-down verification runs FS1-first.
 python3 tools/mkd88 build/bootstub.bin build/tos.d88 0x2000 0x2000 full tp=1c
@@ -3317,7 +3322,10 @@ python3 tools/putfiles build/tos.d88 --fs1 \
     build/fnew.bin FNEW 0x4000 \
     build/rebuild.bin REBUILD 0x4000 \
     build/mktape.bin MKTAPE 0x4000 \
-    build/mktosd.bin MKTOSD 0x4000
+    build/mktosd.bin MKTOSD 0x4000 \
+    build/gramsv.bin GRAMSV 0x9000 \
+    build/gwdrv.bin GWDRV 0x9000 \
+    build/rdgtst.bin RDGTST 0x4000
 python3 tools/mkcmt build/tape1c/tapeos-1c.bin build/tapeos.cmt 0x1C00 0x1C00
 # TOS standard-set tape (2026-12-21): the IPL-boot
 # nucleus, then .SHELL and the whole standard set as

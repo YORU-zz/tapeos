@@ -105,6 +105,9 @@ C_CRLF          equ     0e40ch          ; IOCS 4
 C_GETLIN        equ     0e40fh          ; IOCS 5
 C_DREAD         equ     0e42dh          ; IOCS 15
 C_DWRITE        equ     0e430h          ; IOCS 16
+C_RREAD         equ     0e448h          ; IOCS 24
+K_CURDRV        equ     0e904h          ; shell drive (0 = FD,
+                                        ; 1 = RD0, 2 = RD1)
 C_MINFO         equ     0e45dh          ; IOCS 31 (spec 3.6)
 C_ARGADR        equ     0e460h          ; IOCS 32 ARGADR (spec 1.6, roadmap 82)
 
@@ -415,21 +418,50 @@ nc_dn:
 ; it with the index check before writing.
 ; ---------------------------------------------------------------
 
+; blk_read: de = record/block, hl = buffer. The file
+; layer follows the shell's current drive (K_CURDRV):
+; the TOS use case copies SCI/SCC and their overlays to
+; RD0, moves the current drive there, and edits/runs on
+; RD0 with the language disk already swapped out, so an
+; FD-pinned layer made that loop fail with E7 (found by
+; the TOS scaled-down verification, 2026-12-22).
+blk_read:
+        ld      a, (K_CURDRV)
+        or      a
+        jp      z, C_DREAD
+        jp      C_RREAD
+
+; ent_start: hl = directory entry -> de = start record/
+; block, hl = entry + 11 (the size field follows).
+ent_start:
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ret
+
 ; dir_load_n: read directory block (dirblk) into DIRBUF.
+; The directory starts at record 32 on FD, block 0 on
+; RAMDISK.
 dir_load_n:
         ld      a, (dirblk)
         ld      e, a
         ld      d, 0
+        ld      a, (K_CURDRV)
+        or      a
+        jr      nz, dln_rd
         ld      hl, DIRREC
         add     hl, de
         ex      de, hl
+dln_rd:
         ld      hl, DIRBUF
-        jp      C_DREAD
+        jr      blk_read
 
 ; dir_begin: MINFO + block 0 -> fs_* state. carry = the
 ; medium is not a valid TOSD disk.
 dir_begin:
-        xor     a                       ; MINFO: a = drive (FD)
+        ld      a, (K_CURDRV)           ; MINFO: a = drive
         ld      hl, DIRBUF
         call    C_MINFO
         ret     c
@@ -563,11 +595,13 @@ src_rewind:
         ld      (inc_depth), a
         ld      (exp_depth), a
         ld      (mcount), a
-        ld      hl, 0
+        ld      h, a
+        ld      l, a
         ld      (exp_sp), hl
         ld      hl, SECBUF
         ld      (cur_secbuf), hl
-        ld      hl, 0
+        ld      h, a
+        ld      l, a
         ld      (src_recno), hl
         ld      hl, (src_size)
         ld      (src_left), hl
@@ -668,7 +702,7 @@ rr_fresh:
         add     hl, de
         ex      de, hl
         ld      hl, (cur_secbuf)
-        call    C_DREAD
+        call    blk_read
         ld      hl, (src_recno)
         inc     hl
         ld      (src_recno), hl
@@ -842,21 +876,22 @@ xp_big:
 ; ---------------------------------------------------------------
 ovl2_ensure:
         ld      hl, OVL2BASE
-        ld      a, (hl)
-        cp      'S'
+        ld      de, ov2_magic
+        ld      b, 4
+ov2_mlp:
+        ld      a, (de)
+        cp      (hl)
         jr      nz, ov2_load
         inc     hl
-        ld      a, (hl)
-        cp      'C'
-        jr      nz, ov2_load
-        inc     hl
-        ld      a, (hl)
-        cp      'O'
-        jr      nz, ov2_load
-        inc     hl
-        ld      a, (hl)
-        cp      'V'
-        ret     z
+        inc     de
+        djnz    ov2_mlp
+        ret
+ov2_magic:
+IF DEFINED SCI_BUILD
+        db      "SCIV"
+ELSE
+        db      "SCCV"
+ENDIF
 ov2_load:
         call    dir_begin
         jr      c, ov2_err
@@ -864,11 +899,7 @@ ov2_load:
         ld      (find_name), hl
         call    find_entry
         jr      c, ov2_err
-        ld      de, 10
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
+        call    ent_start
         ld      (ov2_rec), de
         inc     hl
         ld      e, (hl)
@@ -894,7 +925,7 @@ ov2_lp:
         ld      (ov2_size), hl
         ld      de, (ov2_rec)
         ld      hl, (ov2_ptr)
-        call    C_DREAD
+        call    blk_read
         jr      c, ov2_err
         ld      hl, (ov2_rec)
         inc     hl
@@ -907,7 +938,7 @@ ov2_lp:
 ov2_tail:
         ld      de, (ov2_rec)
         ld      hl, DIRBUF
-        call    C_DREAD
+        call    blk_read
         jr      c, ov2_err
         ld      hl, DIRBUF
         ld      de, (ov2_ptr)
@@ -989,7 +1020,7 @@ inc_pop:
         add     hl, de
         ex      de, hl                  ; DE = sector record
         ld      hl, SECBUF
-        jp      C_DREAD
+        jp      blk_read
 ip_bnd:
         ld      l, h
         ld      h, 0
@@ -1013,11 +1044,7 @@ do_include:
         ld      (find_name), hl
         call    find_entry
         jr      c, di_file
-        ld      de, 10
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
+        call    ent_start
         ld      (new_rec), de
         inc     hl
         ld      e, (hl)

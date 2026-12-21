@@ -37,7 +37,7 @@
 | 起動系（自動） | .TOSBODY、.SHELL、.EPOOL、.FSMVEN、.FS1MOD、.FS1WRT、.FS1UTL、.FS2MOD、.FS2UTL |
 | 標準常駐（明示ロード） | GTLEDIT、RMM、BLINK、MON |
 | 標準外部コマンド | PWD、CWD、CD（CWD の別名）、DIR、COPY、DEL、REN、NEWFILE、MKDIR、DELDIR |
-| 支援（標準セット外） | FSUTIL、FDIR、FCOPY、FNEW、REBUILD、MKTAPE、MKTOSD |
+| 支援（標準セット外） | FSUTIL、FDIR、FCOPY、FNEW、REBUILD、MKTAPE、MKTOSD、GRAMSV、GWDRV、RDGTST |
 
 - DIR と COPY には階層対応の `-r` があります
   （[dir.md](programs/dir.md)、[copy.md](programs/copy.md)）。
@@ -48,27 +48,91 @@
   [deldir.md](programs/deldir.md)）。
 - 支援枠は外来形式（FS2／CP/M／FAT／Hu-BASIC）の
   閲覧・複写・初期化と、起動媒体の作成です。
-  標準セットの判定には含めません。
+  標準セットの判定には含めません。GRAMSV／GWDRV は
+  `i g`（GRAM 合成 RD0）がドライブ 0 から読み込むため
+  本盤に収録しています（2026-12-22。無いと X1+GRAM
+  縮小構成で RD0 を確保できませんでした）。RDGTST は
+  その自己点検用です。テープ版には収録しません
+  （`i g` の読み込み元は FD ドライブ 0 のみです）。
 
-## 作業環境の構築手順（ユースケース一巡の前半）
+## 作業環境の構築手順（ユースケース一巡）
+
+2026-12-22 に X1+GRAM 縮小構成と X1turboZ フル構成の
+両方で xmil 実走検証しました（実機未検証）。RD0 は
+どちらも最大 64KB（`i` の表示 `MAX 0100` ブロック）
+で、標準セット全件＋エディタ＋SCI／SCC は同時には
+収まりません。選択複写と段階削除が正規手順です。
+
+### X1+GRAM 縮小構成
+
+GRAM 合成は 256 ブロック（64KB）まで使えますが、
+後半 64 ブロック（セグメント B）は 0x9000 席
+モジュールや 0xB600 オーバーレイ（`.SCCOVL`／
+`.SCIOVL6`）の配置領域と重なります。縮小手順では
+`i g c0`（192 ブロック＝GRAM 48KB のみ）で確保し、
+セグメント B を作業領域として空けておきます。
 
 ```
->i 400                 RD0 を確保（ブロック数は16進）
+>i g c0                GRAM 合成 RD0 を確保（48KB）
+>r gtledit             常駐を明示ロード（RMM／BLINK／MON も同様）
 >r copy
->g 4000 -r 0 1 *       標準セット一式を RD0 へ複写
-                       （RD0 は平坦ボリュームのままです）
->r gtledit             行内編集を明示ロード
->r rmm
->g 4000                RMM READY
->r blink
->g 4000                BLINK ON
->r cwd
->g 4000 1 /            カレントを RD0 へ移す
+>g 4000 0 1 copy del newfile
+                       標準コマンドの選択複写
+>u 1                   カレントを RD0 へ
+（編集閲覧盤へ入替え）r copy → g 4000 0 1 edas
+（言語盤へ入替え）    r copy → g 4000 0 1 sci .sciovl6
+（保存盤へ入替え）    r copy → g 4000 0 1 fib.c
+                       編集（EDAS）→ SCI 実行
+>r del
+>g 4000 1 edas sci .sciovl6
+（言語盤へ入替え）    r copy → g 4000 0 1 scc .sccovl
+（保存盤へ入替え）    SCC コンパイル → 実行
+>r copy
+>g 4000 1 0 fib.c hello
+                       成果物を保存盤へ
 ```
 
-以後は盤を編集閲覧盤・言語盤・保存盤へ入れ替えて
-RD0 との間で `COPY` する運用です
-（[TOS 展示仕様](tos-exhibit-spec.md)ユースケース一巡）。
+盤を入れ替えた後の `r copy` は RD0 上の COPY を
+読みます（カレントは RD0 のまま）。SCI／SCC の
+ソース・オーバーレイ・出力はカレントドライブに
+追随します（2026-12-22。従来は FD 固定で、言語盤を
+抜くとエラー 7 になりました）。
+
+### X1turboZ フル構成
+
+```
+>i 100                 EMM 裏付け RD0 を確保（64KB）
+>r gtledit             常駐を明示ロード（RMM／BLINK／MON も同様）
+>r copy
+>g 4000 -r 0 1 copy del newfile cwd mkdir deldir
+>u 1                   カレントを RD0 へ
+（以下、縮小構成と同じ段階手順）
+```
+
+`i 400`（256KB）は現行 xmil の EMM 容量では
+確保できません。`i` で `MAX` を確認してから
+確保してください。標準セット全件の `COPY -r 0 1 *`
+も RD0 64KB には収まりません（本盤の収録物は
+約 185KB）。
+
+### 空きセル
+
+- RD0 は `i` で平坦な FS0 形式に初期化されます。
+  RD0 上のサブディレクトリ作成（MKDIR）は
+  `NOT A HIERARCHY VOLUME` で拒否されます。階層は
+  FS1 の FD（本盤自身）では動きます（MKDIR／CWD／
+  PWD／DELDIR 実走確認済み）。RD0 を FS1 化する
+  ゲスト側手順は未整備で、後続項目に切り分けました。
+- MCED／SCED はファイルを開けません
+  （`NOT FOUND`／`FILE TOO BIG`、2026-12-22 実測）。
+  編集は EDAS で行いました。後続項目に切り分けました。
+- テープ単独では GRAM 合成 RD0 を確保できません
+  （`i g` は FD の GRAMSV／GWDRV を読みます）。
+  テープ起動後に本盤を入れれば `i g c0` が使えます
+  （実走確認済み）。
+- PWD／CWD／MKDIR／DELDIR／DIR／REN は縮小構成の
+  RD0 には複写しません（容量と平坦ボリュームのため。
+  一覧は TMSH の `f`、ドライブ切替えは `u` で行います）。
 
 ## テープイメージ tos.cmt／tos.wav
 
@@ -109,9 +173,10 @@ RD0 との間で `COPY` する運用です
 ## 制限・空きセル
 
 - FS1 の階層は1段階までです（2段階目は明示エラー）。
-  空の RD0 へ `COPY -r 0 1 *` すると宛先は FS1 に
-  自動整形されます。FS2 元を複写する場合は宛先が
-  FS2 に自動整形されます。
+  空の宛先への `COPY -r` は元が FS1 なら宛先も FS1 に
+  自動整形しますが、`i` で初期化済みの RD0（FS0）へ
+  選択複写しても FS1 にはなりません（2026-12-22 実測）。
+  FS2 元を複写する場合は宛先が FS2 に自動整形されます。
 - HISTMOD（履歴）、JCON／IME、言語棚、エディタは
   未収録です。編集閲覧盤・言語盤を別に使います。
 - DOS 側の起動盤（root／shell／uni 等）は TOS 起動盤

@@ -27,7 +27,18 @@ ELSE
 ENDIF
 
         org     0b600h
-        db      "SCOV"                  ; magic for ovl2_ensure
+; The magic differs per base (SCCV / SCIV): the two
+; images call into different base binaries, so a shared
+; magic made SCC reuse SCI's resident overlay (and vice
+; versa) and hang when both ran in one session - found
+; by the TOS scaled-down verification, 2026-12-22.  The
+; old shared "SCOV" matches neither, so a stale resident
+; overlay is always reloaded after this change.
+IF DEFINED SCI_BUILD
+        db      "SCIV"                  ; magic for ovl2_ensure
+ELSE
+        db      "SCCV"                  ; magic for ovl2_ensure
+ENDIF
         jp      st_reset
         jp      parse_typespec
         jp      st_find_member

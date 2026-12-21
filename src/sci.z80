@@ -186,11 +186,7 @@ drv_find_src:
         call    find_entry
         ld      a, E_FILE
         jp      c, err                  ; source not found
-        ld      de, 10
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                 ; start record
+        call    ent_start                 ; start record
         ld      (main_rec), de
         inc     hl
         ld      e, (hl)
@@ -235,11 +231,12 @@ sci_register:
         ; ---- skeleton: entry + JP stubs + library ----
         ld      a, 2
         ld      (pass), a
-        ld      hl, 0
-        ld      (epc), hl
-        call    emit_rtentry
         xor     a
         ld      (jit_i), a
+        ld      h, a
+        ld      l, a
+        ld      (epc), hl
+        call    emit_rtentry
 sk_lp:
         ld      a, (jit_i)
         ld      hl, fcount
@@ -350,11 +347,7 @@ load_ovl:
         ld      (find_name), hl
         call    find_entry
         ret     c
-        ld      de, 10
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
+        call    ent_start
         ld      (ovl_rec), de
         inc     hl
         ld      e, (hl)
@@ -381,7 +374,7 @@ lo_lp:
         ld      (ovl_size), hl
         ld      de, (ovl_rec)
         ld      hl, (ovl_ptr)
-        call    C_DREAD
+        call    blk_read
         ret     c
         ld      hl, (ovl_rec)
         inc     hl
@@ -394,7 +387,7 @@ lo_lp:
 lo_tail:
         ld      de, (ovl_rec)
         ld      hl, DIRBUF
-        call    C_DREAD
+        call    blk_read
         ret     c
         ld      hl, DIRBUF
         ld      de, (ovl_ptr)
@@ -483,10 +476,11 @@ jit_preset:
         inc     hl
         ld      d, (hl)                 ; DE = litstart
         ld      (litcur), de
-        ld      hl, 0
-        ld      (label_cnt), hl
         xor     a
         ld      (loopdep), a
+        ld      h, a
+        ld      l, a
+        ld      (label_cnt), hl
         ret
 
 ; jit_seek: advance to the definition of function
