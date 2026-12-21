@@ -433,8 +433,10 @@ gg2_ok:
         or      a
         ret     nz                      ; array: the address
         ld      a, b
-        cp      K_CHAR
-        jr      z, gg2_byte
+        dec     a
+        jr      z, gg2_byte             ; char (type 1)
+        sub     5
+        ret     z                       ; struct (6): address
         ld      e, (hl)
         inc     hl
         ld      d, (hl)
@@ -1103,11 +1105,9 @@ msg_nosrc:
 
 ; Overlay variables: the whole mutable block lives at
 ; 0ce60h..0cf00h (the swap stub saves/restores it around
-; a swap; see swstub.z80 and the build canary on i2_tgt).
-; The TOSW write stub shrank the code below that window,
-; so pad up to it -- the freed bytes stay as headroom
-; inside the 1,792-byte frame, not as a smaller image.
-        ds      0ce60h - $
+; a swap; see swstub.z80).  Code now ends just past
+; 0ce60h (struct globget, 2026-12-21), so the block
+; simply follows the code inside that window.
 i2_tgt: dw      0
 i2_ssp: dw      0
 i2_err: db      0

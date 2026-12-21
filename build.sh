@@ -1367,6 +1367,24 @@ python3 tools/mkclibtab src/clib.z80 "$PASMO" build
 "$PASMO" -I src -I build src/scc.z80 build/scc.bin build/scc.lst
 "$PASMO" -I src -I build src/sci.z80 build/sci.bin build/sci.lst
 python3 tools/mkovlbase build/sci.lst build/ovlbase.inc
+# struct/preprocessor overlay (2026-12-21): one source,
+# two images against the SCC / SCI bases, loaded at
+# 0b600h by ovl2_ensure in sccore.inc
+python3 tools/mkovlbase --sccovl build/scc.lst build/sccovlbase.inc
+python3 tools/mkovlbase --sciovl6 build/sci.lst build/sciovl6base.inc
+"$PASMO" -I src -I build src/sccovl.z80 build/sccovl.bin build/sccovl.lst
+"$PASMO" -I src -I build src/sciovl6.z80 build/sciovl6.bin build/sciovl6.lst
+python3 - <<'PYEOF2'
+import os
+for name in ("sccovl", "sciovl6"):
+    n = os.path.getsize(f"build/{name}.bin")
+    assert n <= 4608, f"{name}.bin too big: {n}"
+    print(f"{name}.bin: {n} bytes (cap 4608) PASS")
+for name in ("scc", "sci"):
+    n = os.path.getsize(f"build/{name}.bin")
+    assert 0x4000 + n <= 0x7880, f"{name}.bin overlaps gtab: {n}"
+    print(f"{name}.bin: {n} bytes (to {0x4000+n:#x}, gtab 0x7880) PASS")
+PYEOF2
 # the swap stub (roadmap 142): assembled at capstk
 # against the same base addresses, then turned into
 # a byte include the overlays embed
@@ -2051,12 +2069,15 @@ python3 tools/putfiles build/smallc.d88 --fs0 \
     build/sciovl3.bin .SCIOVL3 0xC800 \
     build/sciovl4.bin .SCIOVL4 0xC800 \
     build/sciovl5.bin .SCIOVL5 0xD000 \
+    build/sccovl.bin .SCCOVL 0xB600 \
+    build/sciovl6.bin .SCIOVL6 0xB600 \
     build/epool.bin .EPOOL 0xd000 \
     build/histmod.bin .HISTMOD 0x9000 \
     build/scmcore.bin .SCMCORE 0x9000 \
     build/scmcore2.bin .SCMCORE2 0xc800 \
     build/cfio.bin .CFIO 0x9000 \
     src/fib.c FIB.C 0x8000 \
+    src/struct.c STRUCT.C 0x8000 \
     src/calc.c CALC.C 0x8000 \
     src/game.c GAME.C 0x8000 \
     src/scm.c SCM.C 0x8000 \
@@ -2833,7 +2854,6 @@ build/tbc.bin /BIN/TBC 0x4000
 build/tbi.bin /BIN/TBI 0x4000
 build/yahbi.bin /BIN/YAHBI 0x4000
 build/calc.bin /BIN/CALC 0x4000
-build/calccfg.bin /BIN/CALCCFG 0x4000
 build/mced.bin /BIN/MCED 0x4000
 build/ksced.bin /BIN/KSCED 0x4000
 build/cpmwrap.bin /BIN/CPMWRAP 0x4000
@@ -2846,6 +2866,8 @@ build/cfio.bin /SHARE/.CFIO 0x9000
 build/sciovl.bin /SHARE/.SCIOVL 0xC800
 build/sciovl2.bin /SHARE/.SCIOVL2 0xC800
 build/sciovl3.bin /SHARE/.SCIOVL3 0xC800
+build/sccovl.bin /SHARE/.SCCOVL 0xB600
+build/sciovl6.bin /SHARE/.SCIOVL6 0xB600
 build/tbiovl.bin /SHARE/.TBIOVL 0xC800
 build/tbiovl2.bin /SHARE/.TBIOVL2 0x7000
 build/excalc.bin /SHARE/.EXCALC 0
@@ -2855,6 +2877,10 @@ build/kjovl.bin /SHARE/.KJOVL 0x8000
 dict/kjdict-s.bin /SHARE/.KJDICT 0
 build/cfauovl.bin /SHARE/.CFAUOVL 0xc600
 EOF
+# SCC struct/union overlay growth (2026-12-21:
+# .SCCOVL + .SCIOVL6, 35 records) overflowed disk 2,
+# so CALCCFG (47 records, still on shell.d88) came
+# off disk 2; SCC/SCI on disk 2 need their overlays.
 # TMSH TOS specification (2026-12-21) front growth
 # (+9 records) overflowed disk 2, so OBASE.SCM came
 # off disk 2 (still on shell.d88 and disk 1).

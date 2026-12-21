@@ -23,6 +23,163 @@ import sys
 
 # Symbols the overlay may reference. Anything else in
 # the base stays private to it.
+# Symbols the struct/preprocessor overlay (sccovl.z80,
+# assembled as .SCCOVL against SCC and .SCIOVL6 against
+# SCI) may reference in the base binary.
+WHITELIST_SCCOVL = [
+    "st_defcur",
+    "parse_function", "al_type", "al_param", "al_arr",
+    "al_elems", "al_stid", "add_local",
+    "gk_base", "gk_stid", "gk_type",
+    "stpool",
+    "st_poolp",
+    "st_count",
+    "st_anon",
+    "st_anon_want",
+    "E_BIG",
+    "err",
+    "st_namep",
+    "st_size",
+    "st_flags",
+    "mac_tmp",
+    "incname",
+    "st_cur",
+    "ts_complete",
+    "ts_union",
+    "mac_tmp2",
+    "cur_stid",
+    "type_err",
+    "namebuf",
+    "mem_type",
+    "mem_stid",
+    "mem_off",
+    "mem_elems",
+    "mem_arr",
+    "ts_mode",
+    "ts_stid",
+    "tok",
+    "K_INT",
+    "K_CHAR",
+    "K_VOID",
+    "K_STRUCT",
+    "K_UNION",
+    "syn_err",
+    "ts_base",
+    "lex",
+    "T_IDENT",
+    "E_UNDEF",
+    "p1_dup",
+    "st_defstid",
+    "st_defunion",
+    "st_defsize",
+    "ts_comp2",
+    "star_type",
+    "T_NUM",
+    "tokval",
+    "expect",
+    "type_size2",
+    "mul_hl_de",
+    "p1_depth",
+    "mac_narg",
+    "pp_depth",
+    "pp_stack",
+    "pp_act",
+    "mac_find",
+    "mcount",
+    "mac_idx",
+    "pp_umask",
+    "MACTAB",
+    "mef_base",
+    "rd_raw",
+    "rd_unget",
+    "lx_id_tok",
+    "forbuf",
+    "mac_argp",
+    "cap_dep",
+    "cap_str",
+    "cap_chr",
+    "cap_esc",
+    "cap_c",
+    "xp_big",
+    "pp_len",
+    "pp_ptr",
+    "exp_push",
+    "mef_base2",
+    "strbuf",
+    "mac_flag",
+    "reg_macro",
+    "lx_eof",
+    "lx_ws",
+    "exprt",
+    "expr_stid",
+    "asv_stid",
+    "e_b",
+    "e_w",
+    "lv_valid",
+    "ptr_base",
+    "mark_used",
+    "libaddr",
+    "e_wm",
+    "parse_expr",
+    "cast_type",
+    "cast_stid",
+    "gk_comp",
+    "lv_elems",
+    "parse_unary",
+    "sz_str",
+    "sz_len",
+    "lv_stid",
+    "lv_type",
+    "lv_isarray",
+    "pass",
+    "psz_pass",
+    "sub_stid",
+    "lv_load",
+    "chk_val",
+    "ppf_lp",
+    "linebuf",
+    "lx_bol",
+    "pp_word",
+    "E_PP",
+    "do_include",
+    "epc",
+    "litbase",
+    "litcur",
+    "libbase",
+    "lay_cur",
+    "lay_id",
+    "LIB_NROUT",
+    "used_test",
+    "ORIGIN",
+    "lay_val",
+    "lib_ptr",
+    "rt_stub",
+    "bodysize",
+    "bitmap_size",
+    "STUB_LEN",
+    "total_file",
+    "total_padded",
+    "gtotal",
+    "heap_blocks",
+    "heap_limit",
+    "str_main",
+    "find_func",
+    "main_addr",
+    "E_NOMAIN",
+    "used_mask",
+    "el_tab",
+    "el_len",
+    "libimg",
+    "outbase_v",
+    "el_cnt",
+    "libself",
+    "el_ptr",
+    "el_wa",
+    "bm_set",
+    "libdum",
+    "el_tgt",
+]
+
 WHITELIST = [
     # IOCS entries
     "C_CONOUT", "C_PRTMSG", "C_CRLF", "C_GETLIN", "C_DREAD",
@@ -54,7 +211,7 @@ WHITELIST = [
     "load_ovl", "name_ovl", "LINEBUF", "C_DWRITE", "MACEXP",
     "fs_mode", "dirblk", "dir_load_n", "capstk",
     "bodysize", "DIRREC", "src_off", "fs_nblk",
-]
+] + ["int_mode", "ovl2_ensure"]
 
 # Symbols the second overlay (SCIOVL2, roadmap 142) may
 # reference in the first overlay (SCIOVL): generated as
@@ -156,6 +313,16 @@ def main():
         whitelist = WHITELIST_SCDRV
         header = "scdrvbase.inc"
         src_desc = "the SCIOVL4 overlay's symbol table"
+    elif sys.argv[1] == "--sccovl":
+        sym_path, out_path = sys.argv[2], sys.argv[3]
+        whitelist = WHITELIST_SCCOVL
+        header = "sccovlbase.inc"
+        src_desc = "the SCC base binary's symbol table"
+    elif sys.argv[1] == "--sciovl6":
+        sym_path, out_path = sys.argv[2], sys.argv[3]
+        whitelist = WHITELIST_SCCOVL + ["int_mode"]
+        header = "sciovl6base.inc"
+        src_desc = "the SCI base binary's symbol table"
     elif sys.argv[1] == "--sciovl":
         sym_path, out_path = sys.argv[2], sys.argv[3]
         whitelist = WHITELIST_OVL
@@ -196,7 +363,7 @@ def main():
         f.write("; from %s.\n" % src_desc)
         f.write("; Do not edit; the overlay assembles against\n")
         f.write("; exactly these addresses.\n")
-        for n in whitelist:
+        for n in dict.fromkeys(whitelist):
             f.write("%-12s equ     0%04xH\n" % (n, syms[n]))
         if header == "sciovl.inc":
             # hs_save: the swap stub's save slot for

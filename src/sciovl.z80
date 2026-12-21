@@ -603,6 +603,7 @@ swstub_end:
 ; registered program already links them.
 ; ---------------------------------------------------------------
 frag_exec:
+        call    ovl2_ensure
         call    set_felit
         call    toksave
         ; ---- measure pass ----

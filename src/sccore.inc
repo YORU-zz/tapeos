@@ -56,17 +56,27 @@
 ;
 ; Type codes (globals, locals, params, exprt alike):
 ;   0 = int, 1 = char, 2 = void, 3 = int*, 4 = char*,
-;   5 = void*. Element size: char 1, everything else 2.
+;   5 = void*, 6 = struct/union value, 7 = struct/union*.
+; A struct type also carries a tag index (stid) into
+; the struct registry pool; the size is the registry's
+; packed size (no padding).  Element size: char 1,
+; struct = registry size, everything else 2.
 ;
 ; Memory map (the tool's own, in the EDAS zone; the
 ; binary outgrows the 10,240-byte NEWASM/SCED frame --
 ; see smallc-tos.md for the size accounting):
-;   04000h..0757fh  this program (code + data)
-;   07580h..0787fh  SECBUF: source sector buffers, one
-;                   256-byte page per include level
-;   07880h..07fffh  symbol tables (scratch; roadmap 149
-;                   shifted SECBUF/gtab up 128 and cut
-;                   GMAX 24 -> 20 for the bind library)
+;   04000h..0757fh  this program (code + data), plus a
+;                   second code chunk at 07d00h..07fffh
+;                   (the struct/preprocessor routines;
+;                   the file image spans the table area,
+;                   whose bytes are scratch at run time)
+;   07580h..07cfffh symbol tables (scratch).  SECBUF
+;                   shares DIRBUF at 0d500h (one sector
+;                   cache for every include level; the
+;                   outer level's sector is reloaded on
+;                   return from an include, and the
+;                   directory sector is never live while
+;                   source bytes are being served)
 ;   0d800h..0da0fh  FORBUF / pnames / toksav / exp_seg /
 ;                   libaddr / fdef (roadmap 118: moved
 ;                   above the output image so the binary
@@ -101,7 +111,7 @@ C_ARGADR        equ     0e460h          ; IOCS 32 ARGADR (spec 1.6, roadmap 82)
 MACEXP          equ     0d200h
 MACTAB          equ     0d300h
 DIRBUF          equ     0d500h
-SECBUF          equ     07580h
+SECBUF          equ     0d500h          ; = DIRBUF (shared cache)
 BITMAP          equ     0c800h
 SIDXBUF         equ     BITMAP          ; FS1 index sector:
                                         ; borrows the bitmap page
@@ -114,14 +124,25 @@ forbuf          equ     0d800h          ; for-increment capture (192)
 pnames          equ     0d8c0h          ; pass-1 K&R names (8 x 16)
 toksav          equ     0d940h          ; pending-token save (104)
 exp_seg         equ     0d9a8h          ; 24 bytes
-libaddr         equ     0d9c0h          ; 64 bytes (LIB_NROUT words)
-fdef            equ     0da00h          ; 16 bytes (to 0da10h; moved
-                                        ; 2 bytes for libid 31 fflush)
-capstk          equ     0d000h          ; for-capture save stack (512)
-gtab            equ     07880h          ; GMAX * 32
-ftab            equ     07b00h          ; FMAX * 32
-ltab            equ     07d00h          ; LMAX * 32
-labtab          equ     07f00h          ; LABMAX * 2
+libaddr         equ     0d9c0h          ; LIB_NROUT words (37: to 0da09h)
+fdef            equ     0da10h          ; 16 bytes (libids 32..36 grew libaddr)
+capstk          equ     0d000h          ; for-capture save stack (256;
+                                        ; SCIOVL5 also loads here in
+                                        ; SCI, so only write-before-
+                                        ; read buffers share the page)
+linebuf         equ     0d100h          ; 82: directive / prompt line
+incname         equ     0d152h          ; 16: include / tag name
+pp_name         equ     0d162h          ; 11: padded file name
+pp_word         equ     0d16dh          ; 8: directive word
+istk            equ     0d175h          ; 24: include reader states
+loopstk         equ     0d18dh          ; 32: loop labels
+blkstk          equ     0d1adh          ; 8: block lcount saves
+gtab            equ     07880h          ; GMAX * 24 (to 07a5fh)
+ftab            equ     07a60h          ; FMAX * 32 (to 07c5fh)
+ltab            equ     07c60h          ; LMAX * 24 (to 07ddfh)
+labtab          equ     07de0h          ; LABMAX * 2 (to 07edfh)
+stpool          equ     07ee0h          ; struct registry pool
+                                        ; (288 bytes, to 07fffh)
 ORIGIN          equ     08000h
 STUB_LEN        equ     109
 IF DEFINED SCI_BUILD
@@ -186,6 +207,7 @@ T_AOR           equ     0b0h            ; |=
 T_AXOR          equ     0b1h            ; ^=
 T_ASHL          equ     0b2h            ; <<=
 T_ASHR          equ     0b3h            ; >>=
+T_ARROW         equ     0b4h            ; ->
 K_INT           equ     081h
 K_CHAR          equ     082h
 K_VOID          equ     083h
@@ -197,6 +219,9 @@ K_FOR           equ     088h
 K_BREAK         equ     089h
 K_CONTINUE      equ     08ah
 K_RETURN        equ     08bh
+K_STRUCT        equ     08ch
+K_UNION         equ     08dh
+K_SIZEOF        equ     08eh
 
 ; ---- error codes (also in the status block) ----
 E_SYNTAX        equ     1
@@ -463,6 +488,35 @@ fe_nf:
 ; ---------------------------------------------------------------
 EXPMAX          equ     4
 
+; ---- struct/preprocessor overlay (sccovl.z80) ----
+; Loaded at OVL2BASE by the driver; see sccovl.z80.
+OVL2BASE        equ     0b600h
+OVL2SIZE        equ     01200h          ; to 0c800h
+st_reset        equ     OVL2BASE + 4
+parse_typespec  equ     OVL2BASE + 7
+st_find_member  equ     OVL2BASE + 10
+st_size_of      equ     OVL2BASE + 13
+pp_ifdef        equ     OVL2BASE + 16
+pp_ifndef       equ     OVL2BASE + 19
+pp_else         equ     OVL2BASE + 22
+pp_endif        equ     OVL2BASE + 25
+pp_undef_dir    equ     OVL2BASE + 28
+pp_predef_find  equ     OVL2BASE + 31
+mac_expand_fn   equ     OVL2BASE + 34
+pu_sizeof       equ     OVL2BASE + 37
+ppf_dot         equ     OVL2BASE + 40
+ppf_arrow       equ     OVL2BASE + 43
+pa_struct       equ     OVL2BASE + 46
+emit_scale_hl   equ     OVL2BASE + 49
+lx_skip         equ     OVL2BASE + 52
+ppl_fndef       equ     OVL2BASE + 55
+pp_parse_name   equ     OVL2BASE + 58
+pp_line         equ     OVL2BASE + 61
+layout          equ     OVL2BASE + 64
+emit_library    equ     OVL2BASE + 67
+p2_item         equ     OVL2BASE + 70
+parse_local_decl equ    OVL2BASE + 73
+
 src_rewind:
         ld      hl, (main_rec)
         ld      (src_rec), hl
@@ -488,6 +542,11 @@ src_rewind:
         ld      (curline), hl
         ld      a, 1
         ld      (lx_bol), a             ; start of file = line start
+        xor     a
+        ld      (pp_depth), a           ; conditional state
+        ld      (pp_umask), a
+        ld      a, 1
+        ld      (pp_act), a
         ret
 
 ; rd_raw: next raw byte in A (01ah at EOF). Counts lines.
@@ -695,6 +754,100 @@ xp_big:
         ld      a, E_BIG
         jp      err
 
+; ---------------------------------------------------------------
+; ovl2_ensure: make sure the struct/preprocessor
+; overlay (sccovl.z80) is resident at OVL2BASE, loading
+; it from the current disk when the magic is absent
+; (first compile, or after SCMCORE/CFIO pool loading
+; destroyed it).  The registry pool lives in the table
+; area, so a reload loses no registered tags.  Called
+; at pass1 entry, at JIT entry, and at fragment entry;
+; never while the source reader is mid-stream (the
+; load clobbers DIRBUF/SECBUF).
+; ---------------------------------------------------------------
+ovl2_ensure:
+        ld      hl, OVL2BASE
+        ld      a, (hl)
+        cp      'S'
+        jr      nz, ov2_load
+        inc     hl
+        ld      a, (hl)
+        cp      'C'
+        jr      nz, ov2_load
+        inc     hl
+        ld      a, (hl)
+        cp      'O'
+        jr      nz, ov2_load
+        inc     hl
+        ld      a, (hl)
+        cp      'V'
+        ret     z
+ov2_load:
+        call    dir_begin
+        jr      c, ov2_err
+        ld      hl, name_ovl2
+        ld      (find_name), hl
+        call    find_entry
+        jr      c, ov2_err
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (ov2_rec), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (ov2_size), de
+        ld      hl, OVL2BASE
+        ld      (ov2_ptr), hl
+        ld      hl, (ov2_size)
+        ld      de, OVL2SIZE + 1
+        or      a
+        sbc     hl, de
+        jr      nc, ov2_err             ; image too big
+ov2_lp:
+        ld      hl, (ov2_size)
+        ld      a, h
+        or      l
+        ret     z
+        ld      de, 256
+        or      a
+        sbc     hl, de
+        jr      c, ov2_tail
+        ld      (ov2_size), hl
+        ld      de, (ov2_rec)
+        ld      hl, (ov2_ptr)
+        call    C_DREAD
+        jr      c, ov2_err
+        ld      hl, (ov2_rec)
+        inc     hl
+        ld      (ov2_rec), hl
+        ld      hl, (ov2_ptr)
+        ld      de, 256
+        add     hl, de
+        ld      (ov2_ptr), hl
+        jr      ov2_lp
+ov2_tail:
+        ld      de, (ov2_rec)
+        ld      hl, DIRBUF
+        call    C_DREAD
+        jr      c, ov2_err
+        ld      hl, DIRBUF
+        ld      de, (ov2_ptr)
+        ld      bc, (ov2_size)
+        ldir
+        ret
+ov2_err:
+        ld      a, E_FILE
+        jp      err
+IF DEFINED SCI_BUILD
+name_ovl2: db   ".SCIOVL6  "
+ELSE
+name_ovl2: db   ".SCCOVL   "
+ENDIF
+
 ; inc_save: push the current reader state onto istk at
 ; slot (inc_depth); the caller then sets the new level.
 inc_save:
@@ -731,23 +884,43 @@ inc_pop:
         ld      de, src_state
         ld      bc, 12
         ldir
-        ; sector buffer for the restored depth
-        ld      a, (inc_depth)
-        ld      h, 0
-        ld      l, a
-        add     hl, hl
-        add     hl, hl
-        add     hl, hl
-        add     hl, hl
-        add     hl, hl
-        add     hl, hl
-        add     hl, hl
-        add     hl, hl                  ; depth * 256
-        ld      de, SECBUF
-        add     hl, de
-        ld      (cur_secbuf), hl
         xor     a
         ld      (pb_valid), a
+        ; SECBUF is one shared cache: the inner level
+        ; overwrote the outer sector, so reload the
+        ; sector holding the next outer byte
+        ; (pos = src_size - src_left).  At a sector
+        ; boundary just arm the lazy load in rd_raw.
+        ld      hl, (src_left)
+        ld      a, h
+        or      l
+        ret     z                       ; outer EOF: no reload
+        ld      hl, (src_size)
+        ld      de, (src_left)
+        or      a
+        sbc     hl, de                  ; HL = pos
+        ld      a, l
+        or      a
+        jr      z, ip_bnd
+        dec     a
+        ld      (src_off), a            ; last served = pos%256-1
+        ld      a, h
+        inc     a
+        ld      l, a
+        ld      h, 0
+        ld      (src_recno), hl         ; next record to load
+        dec     hl
+        ld      de, (src_rec)
+        add     hl, de
+        ex      de, hl                  ; DE = sector record
+        ld      hl, SECBUF
+        jp      C_DREAD
+ip_bnd:
+        ld      l, h
+        ld      h, 0
+        ld      (src_recno), hl
+        ld      a, 255
+        ld      (src_off), a
         ret
 
 ; do_include: (incname) holds the file name text. Finds
@@ -791,19 +964,6 @@ do_include:
         ld      a, (inc_depth)
         inc     a
         ld      (inc_depth), a
-        ld      h, 0
-        ld      l, a
-        add     hl, hl
-        add     hl, hl
-        add     hl, hl
-        add     hl, hl
-        add     hl, hl
-        add     hl, hl
-        add     hl, hl
-        add     hl, hl                  ; depth * 256
-        ld      de, SECBUF
-        add     hl, de
-        ld      (cur_secbuf), hl
         xor     a
         ld      (pb_valid), a
         ret
@@ -813,218 +973,6 @@ di_pp:
 di_file:
         ld      a, E_FILE
         jp      err
-
-; ---------------------------------------------------------------
-; Preprocessor lines. lex calls pp_line when a '#' is the
-; first non-whitespace character of a line ((lx_bol) = 1).
-; pp_line consumes the rest of the line (through the
-; newline) into linebuf and acts on it:
-;   #include "NAME"   -- open NAME as a new reader level
-;   #define NAME text -- object-like macro (text <= 31
-;                        chars); redefinition replaces
-; Anything else is E_PP. Macros are (re)registered in
-; every pass, in source order, exactly like the tokens
-; they expand to.
-; ---------------------------------------------------------------
-pp_line:
-        ld      hl, linebuf
-        ld      b, 80                   ; store at most 80
-ppl_rd:
-        push    hl
-        push    bc
-        call    rd_raw
-        pop     bc
-        pop     hl
-        cp      00ah
-        jr      z, ppl_dn
-        cp      01ah
-        jr      z, ppl_dn
-        ld      c, a
-        ld      a, b
-        or      a
-        jr      z, ppl_rd               ; full: discard rest
-        ld      (hl), c
-        inc     hl
-        dec     b
-        jr      ppl_rd
-ppl_dn:
-        xor     a
-        ld      (hl), a
-        ld      a, 1
-        ld      (lx_bol), a             ; the newline was consumed
-        ; parse the directive word into pp_word
-        ld      hl, linebuf
-        call    pp_skipsp
-        ld      de, pp_word
-        ld      b, 7
-ppl_w:
-        ld      a, (hl)
-        cp      'a'
-        jr      c, ppl_wd
-        cp      'z' + 1
-        jr      nc, ppl_wd
-        ld      (de), a
-        inc     hl
-        inc     de
-        djnz    ppl_w
-ppl_wd:
-        xor     a
-        ld      (de), a
-        ld      (pp_ptr), hl
-        ld      hl, pp_word
-        ld      de, pp_include
-        call    pp_eq
-        jr      z, ppl_inc
-        ld      hl, pp_word
-        ld      de, pp_define
-        call    pp_eq
-        jr      z, ppl_def
-        ld      a, E_PP
-        jp      err
-ppl_inc:
-        ld      hl, (pp_ptr)
-        call    pp_skipsp
-        ld      a, (hl)
-        cp      '"'
-        jr      nz, pp_syn
-        inc     hl
-        ld      de, incname
-        ld      b, 15
-ppl_iq:
-        ld      a, (hl)
-        cp      '"'
-        jr      z, ppl_id
-        or      a
-        jr      z, pp_syn
-        ld      (de), a
-        inc     hl
-        inc     de
-        djnz    ppl_iq
-        jr      pp_syn
-ppl_id:
-        xor     a
-        ld      (de), a
-        jp      do_include
-ppl_def:
-        ld      hl, (pp_ptr)
-        call    pp_skipsp
-        ; macro name: identifier chars into namebuf
-        ; (zero the field first: name_eq compares all
-        ; 16 bytes, as in lx_ident; HL = the name's
-        ; position in linebuf and is preserved)
-        push    hl
-        ld      hl, namebuf
-        ld      b, 16
-ppl_z:
-        ld      (hl), 0
-        inc     hl
-        djnz    ppl_z
-        pop     hl
-        ld      de, namebuf
-        ld      b, 15
-ppl_nm:
-        ld      a, (hl)
-        call    pp_idchar
-        jr      c, ppl_nd
-        ld      (de), a
-        inc     hl
-        inc     de
-        djnz    ppl_nm
-ppl_nd:
-        xor     a
-        ld      (de), a
-        ld      a, b
-        cp      15
-        jr      z, pp_syn               ; empty name
-        call    pp_skipsp
-        ld      (pp_ptr), hl            ; replacement starts here
-        ; length: to NUL, trailing blanks trimmed
-        ld      de, 0
-ppl_ll:
-        ld      a, (hl)
-        or      a
-        jr      z, ppl_ld
-        inc     hl
-        inc     de
-        jr      ppl_ll
-ppl_ld:
-        ; trim: walk back over ' ', '\t', '\r'
-        ld      a, d
-        or      e
-        jr      z, ppl_lz
-        dec     hl
-        ld      a, (hl)
-        cp      ' '
-        jr      z, ppl_lt
-        cp      009h
-        jr      z, ppl_lt
-        cp      00dh
-        jr      nz, ppl_lz
-ppl_lt:
-        dec     de
-        jr      ppl_ld
-ppl_lz:
-        ld      (pp_len), de
-        ld      a, d
-        or      a
-        jr      nz, pp_syn              ; replacement > 255
-        ld      a, e
-        cp      32
-        jr      nc, pp_syn              ; replacement > 31 chars
-        jr      reg_macro
-pp_syn:
-        ld      a, E_PP
-        jp      err
-
-; pp_skipsp: advance HL past spaces and tabs.
-pp_skipsp:
-        ld      a, (hl)
-        cp      ' '
-        jr      z, pps_1
-        cp      009h
-        ret     nz
-pps_1:
-        inc     hl
-        jr      pp_skipsp
-
-; pp_eq: compare the NUL-terminated strings at HL and DE.
-; Z set iff equal. Clobbers A, HL, DE.
-pp_eq:
-        ld      a, (de)
-        cp      (hl)
-        ret     nz
-        or      a
-        ret     z
-        inc     hl
-        inc     de
-        jr      pp_eq
-
-; pp_idchar: carry set iff A is NOT an identifier char.
-pp_idchar:
-        cp      '_'
-        ret     z                       ; '_' ok (carry clear? no:)
-pp_idc:
-        cp      '0'
-        jr      c, pic_no
-        cp      '9' + 1
-        jr      c, pic_ok
-        cp      'A'
-        jr      c, pic_no
-        cp      'Z' + 1
-        jr      c, pic_ok
-        cp      'a'
-        jr      c, pic_no
-        cp      'z' + 1
-        jr      c, pic_ok
-pic_no:
-        scf
-        ret
-pic_ok:
-        or      a
-        ret
-
-pp_include: db  "include", 0
-pp_define: db   "define", 0
 
 ; reg_macro: register namebuf with replacement text at
 ; (pp_ptr), length (pp_len). Redefinition replaces.
@@ -1056,6 +1004,7 @@ reg_macro:
 rm_have:
         ld      de, 16
         add     hl, de                  ; &repl
+        push    hl                      ; repl base
         ex      de, hl
         ld      hl, (pp_ptr)
         ld      bc, (pp_len)
@@ -1066,11 +1015,18 @@ rm_have:
 rm_z:
         xor     a
         ld      (de), a                 ; NUL-terminate
+        pop     hl
+        ld      de, 31
+        add     hl, de
+        ld      a, (mac_flag)
+        ld      (hl), a                 ; kind / nparams + 1
         ret
 
 ; mac_find: namebuf in mactab -> HL = entry, carry clear;
 ; carry set if absent.
 mac_find:
+        xor     a
+        ld      (mac_idx), a
         ld      a, (mcount)
         or      a
         jr      z, mf_nf
@@ -1085,6 +1041,9 @@ mf_lp:
         pop     hl
         ld      de, 48
         add     hl, de
+        ld      a, (mac_idx)
+        inc     a
+        ld      (mac_idx), a
         djnz    mf_lp
 mf_nf:
         scf
@@ -1103,6 +1062,10 @@ mf_yes:
 ; produced last. Clobbers all registers.
 ; ---------------------------------------------------------------
 lex:
+        ld      a, (pp_act)
+        or      a
+        jr      nz, lx_ws
+        jp      lx_skip                 ; inactive group skip
 lx_ws:
         call    rd_raw
         cp      01ah
@@ -1129,7 +1092,7 @@ lx_pp:
         or      a
         jp      z, lx_synerr            ; '#' not at line start
         call    pp_line
-        jr      lx_ws
+        jp      lex
 lx_slash:
         call    rd_raw                  ; maybe a comment
         cp      '*'
@@ -1158,6 +1121,12 @@ lx_lcomment:
         jr      z, lx_eof
         jr      lx_lcomment
 lx_eof:
+        ld      a, (pp_depth)
+        or      a
+        jr      z, lx_eof2
+        ld      a, E_PP                 ; unterminated #ifdef
+        jp      err
+lx_eof2:
         xor     a                       ; T_EOF = 0
         ld      (tok), a
         ret
@@ -1265,6 +1234,8 @@ lx_strchk:
         jr      z, lx_single
         cp      ':'
         jr      z, lx_single
+        cp      '.'
+        jr      z, lx_single
 lx_synerr:
         ld      a, E_SYNTAX
         jp      err
@@ -1342,8 +1313,13 @@ lx_minus:
         jr      z, lx_mdec
         cp      '='
         jr      z, lx_asub
+        cp      '>'
+        jr      z, lx_arrow
         call    rd_unget
         ld      a, '-'
+        jp      lx_single
+lx_arrow:
+        ld      a, T_ARROW
         jp      lx_single
 lx_mdec:
         ld      a, T_DEC
@@ -1517,10 +1493,17 @@ lx_kw_yes:
 lx_kw_no:
         ; macro? expand and re-lex
         call    mac_find
-        jr      c, lx_id_tok
+        jr      c, lx_predef
         ; HL = macro entry; replacement at +16
         ld      de, 16
         add     hl, de
+        push    hl
+        ld      de, 31
+        add     hl, de
+        ld      a, (hl)                 ; kind / nparams + 1
+        pop     hl
+        or      a
+        jp      nz, mac_expand_fn       ; function-like
         ld      (pp_ptr), hl
         ; length = strlen(repl)
         ld      de, 0
@@ -1536,6 +1519,22 @@ lx_md:
         ld      a, d
         or      e
         jp      z, lex                  ; empty expansion
+        call    exp_push
+        jp      lex
+lx_predef:
+        call    pp_predef_find          ; HL = replacement
+        jr      c, lx_id_tok
+        ld      (pp_ptr), hl
+        ld      de, 0
+lx_pl:
+        ld      a, (hl)
+        or      a
+        jr      z, lx_pd
+        inc     hl
+        inc     de
+        jr      lx_pl
+lx_pd:
+        ld      (pp_len), de
         call    exp_push
         jp      lex
 lx_id_tok:
@@ -1990,25 +1989,28 @@ ENDIF
         ret
 
 ; ---------------------------------------------------------------
-; Symbol tables. Entries are 32 bytes; name at +0 (16
-; bytes, NUL padded).
-; Globals: +16 off, +18 type, +19 kind (0 scalar,
-; 1 array), +20 elems.
-; Functions: +16 addr, +18 ret type, +19 nargs,
-; +20 ptypes[8], +28 frame size, +30 literal start.
-; The parallel byte array fdef marks defined functions.
-; Locals: +16 disp (signed), +18 type, +19 isparam,
-; +20 block depth, +21 kind (0 scalar, 1 array),
-; +22 elems.
+; Symbol tables. Name at +0 (16 bytes, NUL padded).
+; Globals (24 bytes): +16 off, +18 type, +19 kind
+; (0 scalar, 1 array), +20 elems, +22 stid.
+; Functions (32 bytes): +16 addr, +18 ret type,
+; +19 nargs, +20 ptypes[8], +28 frame size,
+; +30 literal start.  The parallel byte array fdef
+; marks defined functions; fret_stid[] (BSS) holds a
+; struct* return's stid, which has no room here.
+; Locals (24 bytes): +16 disp (signed), +18 type,
+; +19 block depth | isparam<<7, +20 kind,
+; +21 stid, +22 elems.
 ; ---------------------------------------------------------------
 gtab_ptr:                               ; A = index -> HL
         ld      l, a
         ld      h, 0
         add     hl, hl
         add     hl, hl
-        add     hl, hl
-        add     hl, hl
-        add     hl, hl                  ; *32
+        add     hl, hl                  ; *8
+        ld      e, l
+        ld      d, h
+        add     hl, hl                  ; *16
+        add     hl, de                  ; *24
         ld      de, gtab
         add     hl, de
         ret
@@ -2030,9 +2032,11 @@ ltab_ptr:                               ; A = index -> HL
         ld      h, 0
         add     hl, hl
         add     hl, hl
-        add     hl, hl
-        add     hl, hl
-        add     hl, hl                  ; *32
+        add     hl, hl                  ; *8
+        ld      e, l
+        ld      d, h
+        add     hl, hl                  ; *16
+        add     hl, de                  ; *24
         ld      de, ltab
         add     hl, de
         ret
@@ -2041,16 +2045,15 @@ ltab_ptr:                               ; A = index -> HL
 ; Z set iff equal. Clobbers A, DE, HL.
 name_eq:
         ld      de, namebuf
-        ld      b, 16
 ne_lp:
         ld      a, (de)
         cp      (hl)
         ret     nz
+        or      a
+        ret     z
         inc     hl
         inc     de
-        djnz    ne_lp
-        xor     a
-        ret
+        jr      ne_lp
 
 ; find_global: namebuf -> HL = entry, carry clear; or
 ; carry set. (Adapted from TinyBASIC: its finders return
@@ -2071,7 +2074,7 @@ fg_lp:
         jr      z, fg_yes
         pop     bc
         pop     hl
-        ld      de, 32
+        ld      de, 24
         add     hl, de
         ld      a, (find_i)
         inc     a
@@ -2100,7 +2103,7 @@ fl_lp:
         jr      z, fg_yes
         pop     bc
         pop     hl
-        ld      de, 32
+        ld      de, 24
         add     hl, de
         djnz    fl_lp
         scf
@@ -2145,22 +2148,35 @@ cn_lp:
 
 ; ---------------------------------------------------------------
 ; Library table access (clibtab.inc, generated from
-; clib.z80). Entry = 16 bytes: off, len, selfidx, nself,
-; dumidx, ndum, dep_lo, dep_hi.
+; clib.z80). Entry = 15 bytes: off, len, selfidx,
+; nself(1), dumidx, ndum(1), dep(5).  (37 routines
+; outgrew the old 32-bit dependency mask.)
 ; ---------------------------------------------------------------
 lib_ptr:                                ; A = id -> HL
         ld      l, a
         ld      h, 0
+        ld      e, a
+        ld      d, 0
         add     hl, hl
         add     hl, hl
         add     hl, hl
         add     hl, hl                  ; *16
+        or      a
+        sbc     hl, de                  ; *15
         ld      de, libtab
         add     hl, de
         ret
 
 ; mark_used: A = library id; set its bit in used_mask.
 mark_used:
+        push    af
+        ld      a, (pass)
+        or      a
+        jr      nz, mu_go2
+        pop     af                      ; sizeof scan: no mark
+        ret
+mu_go2:
+        pop     af
         push    hl
         push    de
         push    af
@@ -2218,25 +2234,53 @@ br_rot:
 ; ---------------------------------------------------------------
 ; Type helpers.
 ; ---------------------------------------------------------------
-; type_size: A = type -> A = element size (1 char, else 2).
-type_size:
+; type_size2: A = type, (cur_stid) = stid for type 6
+; -> HL = element size.  Clobbers A, DE.
+type_size2:
         cp      1
-        jr      z, ts_1
-        ld      a, 2
+        jr      z, tsz_1
+        cp      6
+        jp      z, st_size_of           ; (cur_stid) -> HL
+        ld      hl, 2
         ret
-ts_1:
-        ld      a, 1
+tsz_1:
+        ld      hl, 1
+        ret
+
+; is_ptr: A = type -> carry set iff a pointer type
+; (3, 4, 5, 7; struct value 6 is not a pointer).
+is_ptr:
+        cp      3
+        jr      c, isp_no
+        cp      6
+        jr      z, isp_no
+        scf
+        ret
+isp_no:
+        or      a
+        ret
+
+; star_type: A = base type -> A = pointer-to type.
+; Pointer-to-pointer is E_TYPE (single-level only).
+star_type:
+        call    is_ptr
+        jp      c, type_err
+        cp      6
+        jr      z, stt_st
+        add     a, 3
+        ret
+stt_st:
+        ld      a, 7
         ret
 
 ; ptr_base: A = pointer type -> A = pointee type.
-; (Caller guarantees A >= 3.)
 ptr_base:
+        cp      7
+        jr      z, pbs_st
         sub     3
         ret
-
-; make_ptr: A = base type -> A = pointer type.
-make_ptr:
-        add     a, 3
+pbs_st:
+        ld      a, 6
         ret
 
 ; ---------------------------------------------------------------
@@ -2250,6 +2294,7 @@ make_ptr:
 ; ending in ';') register the signature only.
 ; ---------------------------------------------------------------
 pass1:
+        call    ovl2_ensure
         xor     a
         ld      (gcount), a
         ld      (fcount), a
@@ -2261,6 +2306,7 @@ pass1:
         ld      bc, FMAX - 1
         ld      (hl), 0
         ldir
+        call    st_reset                ; struct registry
         call    src_rewind
         call    lex
 p1_lp:
@@ -2283,30 +2329,29 @@ IF DEFINED SCI_BUILD
 ENDIF
         ; optional base type
         ld      a, (tok)
-        cp      K_INT
-        jr      z, p1_ti
-        cp      K_CHAR
-        jr      z, p1_tc
-        cp      K_VOID
-        jr      z, p1_tv
         cp      T_IDENT
         jr      z, p1_impl              ; implicit int func
-        jp      p1_syn
-p1_ti:
         xor     a
-        jr      p1_thave
-p1_tc:
-        ld      a, 1
-        jr      p1_thave
-p1_tv:
-        ld      a, 2
-p1_thave:
+        ld      (ts_mode), a            ; register mode
+        call    parse_typespec
         ld      (gk_base), a
-        call    lex                     ; first declarator start
-        jr      p1_decl
+        ld      a, (ts_stid)
+        ld      (gk_stid), a
+        ld      a, (ts_complete)
+        ld      (gk_comp), a
+        ld      a, (tok)
+        cp      ';'
+        jr      nz, p1_decl
+        ld      a, (gk_base)
+        cp      6
+        jp      nz, p1_syn              ; "int;" and friends
+        jp         lex                  ; definition / forward
+                                        ; declaration only
 p1_impl:
         xor     a
         ld      (gk_base), a            ; int
+        ld      a, 0ffh
+        ld      (gk_stid), a
         ; namebuf already holds the name; tok is T_IDENT
         ld      a, (gk_base)
         ld      (gk_type), a
@@ -2320,9 +2365,7 @@ p1_star:
         cp      '*'
         jr      nz, p1_name
         ld      a, (gk_type)
-        cp      3
-        jp      nc, p1_type_err         ; pointer to pointer
-        add     a, 3
+        call    star_type               ; ptr-to-ptr: E_TYPE
         ld      (gk_type), a
         call    lex
         jr      p1_star
@@ -2341,6 +2384,12 @@ p1_gitem:
         ld      a, (gk_type)
         cp      2
         jr      z, p1_type_err          ; void variable
+        cp      6
+        jr      nz, p1_gitem2
+        ld      a, (gk_comp)
+        or      a
+        jr      z, p1_type_err          ; incomplete struct
+p1_gitem2:
         xor     a
         ld      (gk_arr), a
         ld      hl, 1
@@ -2372,7 +2421,7 @@ p1_greg:
         call    lex                     ; next declarator
         ld      a, (gk_base)
         ld      (gk_type), a
-        jr      p1_star
+        jp      p1_star
 p1_gend:
         cp      ';'
         jr      nz, p1_syn
@@ -2423,11 +2472,15 @@ reg_global:
         ld      (hl), e
         inc     hl
         ld      (hl), d                 ; elems
+        inc     hl
+        ld      a, (gk_stid)
+        ld      (hl), a                 ; +22 stid
         ; byte size = elems * element size
+        ld      a, (gk_stid)
+        ld      (cur_stid), a
         ld      a, (gk_type)
-        call    type_size
-        ld      e, a
-        ld      d, 0
+        call    type_size2              ; HL = element size
+        ex      de, hl
         ld      hl, (gk_elems)
         call    mul_hl_de               ; HL = elems * size
         ld      de, (gtotal)
@@ -2468,6 +2521,9 @@ mhd_no:
 ; then handles ';' (prototype), K&R declarations, and
 ; the body skip.
 p1_func:
+        ld      a, (gk_type)
+        cp      6
+        jp      z, p1_type_err          ; struct value return
         ; find or create the function entry
         call    find_func
         jr      nc, p1f_have
@@ -2507,30 +2563,20 @@ p1f_sig2:
         ld      a, (tok)
         cp      ')'
         jp      z, p1f_done
-        jp      p1_syn
+        cp      '*'
+        jp      nz, p1_syn
+        ld      a, 2                    ; void* parameter
+        ld      (gk_ptype), a
+        jr      p1f_pstar
 p1f_plp:
         ; one parameter: [type] [*] [name]
         ld      a, (tok)
-        cp      K_INT
-        jr      z, p1f_pi
-        cp      K_CHAR
-        jr      z, p1f_pc
-        cp      K_VOID
-        jr      z, p1f_pv
         cp      T_IDENT
         jr      z, p1f_pkr              ; K&R: name only
-        jp      p1_syn
-p1f_pi:
-        xor     a
-        jr      p1f_pt
-p1f_pc:
-        ld      a, 1
-        jr      p1f_pt
-p1f_pv:
         ld      a, 2
-p1f_pt:
+        ld      (ts_mode), a
+        call    parse_typespec
         ld      (gk_ptype), a
-        call    lex
         jr      p1f_pstar
 p1f_pkr:
         xor     a
@@ -2539,14 +2585,18 @@ p1f_pkr:
 p1f_pstar:
         ld      a, (tok)
         cp      '*'
-        jr      nz, p1f_pname
+        jr      nz, p1f_pchk
         ld      a, (gk_ptype)
-        cp      3
-        jp      nc, p1_type_err
-        add     a, 3
+        call    star_type
         ld      (gk_ptype), a
         call    lex
         jr      p1f_pstar
+p1f_pchk:
+        ld      a, (gk_ptype)
+        cp      6
+        jp      z, p1_type_err           ; struct value param
+        cp      2
+        jp      z, p1_type_err           ; void param
 p1f_pname:
         ld      a, (tok)
         cp      T_IDENT
@@ -2594,6 +2644,13 @@ p1f_pend:
         cp      ')'
         jp      nz, p1_syn
 p1f_done:
+        ld      a, (gk_fidx)
+        ld      l, a
+        ld      h, 0
+        ld      de, fret_stid
+        add     hl, de
+        ld      a, (gk_stid)
+        ld      (hl), a                 ; struct* return stid
         ; store ret + nargs (checking an earlier prototype)
         ld      hl, (gk_fptr)
         ld      de, 18
@@ -2612,32 +2669,26 @@ p1f_done:
         ; K&R declarations: type [*] name (, [*] name)* ;
         ; repeated until '{'
 p1f_kr:
-        ld      a, (tok)
-        cp      K_INT
-        jr      z, p1f_ki
-        cp      K_CHAR
-        jr      z, p1f_kc
-        jp      p1_syn
-p1f_ki:
-        xor     a
-        jr      p1f_kt
-p1f_kc:
-        ld      a, 1
-p1f_kt:
+        ld      a, 2
+        ld      (ts_mode), a
+        call    parse_typespec
         ld      (gk_ptype), a
         ld      (gk_kbase), a
-        call    lex
 p1f_klp:
         ld      a, (tok)
         cp      '*'
-        jr      nz, p1f_kn
+        jr      nz, p1f_kchk
         ld      a, (gk_ptype)
-        cp      3
-        jp      nc, p1_type_err
-        add     a, 3
+        call    star_type
         ld      (gk_ptype), a
         call    lex
         jr      p1f_klp
+p1f_kchk:
+        ld      a, (gk_ptype)
+        cp      6
+        jp      z, p1_type_err
+        cp      2
+        jp      z, p1_type_err
 p1f_kn:
         ld      a, (tok)
         cp      T_IDENT
@@ -2746,389 +2797,6 @@ ka_yes:
         add     hl, de
         ld      a, (gk_ptype)
         ld      (hl), a
-        ret
-
-; ---------------------------------------------------------------
-; Layout (between the measure and emit passes): compute
-; the literal pool base, close the used-library set over
-; dependencies, assign library addresses, and derive all
-; TOSR sizes. (Same algorithm as TinyBASIC's layout.)
-; ---------------------------------------------------------------
-layout:
-        ld      hl, (epc)
-        ld      (litbase), hl           ; pool right after code
-        ld      de, (litcur)
-        add     hl, de
-        ld      (libbase), hl
-        ; dependency closure over used_mask
-        ld      b, 20
-lay_cl:
-        push    bc
-        call    lay_sweep
-        pop     bc
-        djnz    lay_cl
-        ; assign library addresses in id order
-        ld      hl, (libbase)
-        ld      (lay_cur), hl
-        xor     a
-        ld      (lay_id), a
-lay_al:
-        ld      a, (lay_id)
-        cp      LIB_NROUT
-        jr      nc, lay_sizes
-        call    used_test
-        jr      z, lay_inc
-        ld      hl, (lay_cur)
-        ld      de, ORIGIN
-        add     hl, de
-        ld      (lay_val), hl           ; absolute address
-        ld      a, (lay_id)
-        add     a, a
-        ld      l, a
-        ld      h, 0
-        ld      de, libaddr
-        add     hl, de                  ; HL = &libaddr[id]
-        ld      de, (lay_val)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        ld      a, (lay_id)
-        call    lib_ptr
-        ld      de, 2
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                 ; DE = routine length
-        ld      hl, (lay_cur)
-        add     hl, de
-        ld      (lay_cur), hl
-lay_inc:
-        ld      a, (lay_id)
-        inc     a
-        ld      (lay_id), a
-        jr      lay_al
-lay_sizes:
-        ld      hl, (lay_cur)
-        ld      de, (rt_stub)
-        or      a
-        sbc     hl, de                  ; body size excl. stub
-        ld      (bodysize), hl
-IF DEFINED SCI_BUILD
-        ; roadmap 141: no TOSR file is composed in SCI,
-        ; so bitmap_size / total_file / heap_blocks (the
-        ; SCC driver's values) are never computed here.
-        ; (total_padded) is the module size rounded up
-        ; to a page: the heap follows the module in RAM.
-        ld      de, 255
-        add     hl, de
-        xor     a
-        ld      l, a
-        ld      (total_padded), hl
-ELSE
-        ; bitmap_size = (stub + bodysize + 7) / 8
-        ld      de, (rt_stub)
-        add     hl, de
-        ld      de, 7
-        add     hl, de
-        srl     h
-        rr      l
-        srl     h
-        rr      l
-        srl     h
-        rr      l
-        ld      (bitmap_size), hl
-        ; total_file = 109 + bodysize + bitmap_size + 16
-        ld      hl, (bodysize)
-        ld      de, (bitmap_size)
-        add     hl, de
-        ld      de, STUB_LEN + 16
-        add     hl, de
-        ld      (total_file), hl
-        ; total_padded = total_file rounded up to a page
-        ld      de, 255
-        add     hl, de
-        xor     a
-        ld      l, a
-        ld      (total_padded), hl
-        ; heap_blocks = ceil(gtotal / 256)
-        ld      hl, (gtotal)
-        ld      de, 255
-        add     hl, de
-        ld      l, h
-        ld      h, 0
-        ld      (heap_blocks), hl
-ENDIF
-        ; the heap must fit behind the module at origin:
-        ; total_padded + gtotal <= (heap_limit), a driver
-        ; supplied cap (SCC 06000h as in TinyBASIC; SCI
-        ; 04800h so the module stays below the 0c800h
-        ; scratch while it runs)
-        ld      hl, (total_padded)
-        ld      de, (gtotal)
-        add     hl, de
-        ld      de, (heap_limit)
-        inc     de
-        or      a
-        sbc     hl, de
-        jr      nc, lay_big             ; over the cap: too big
-        ; Scheme cap (roadmap 61): a program carrying the
-        ; embedded core must end below SCMBASE (09000h):
-        ; total_padded + gtotal <= 01000h above ORIGIN.
-        ; The CFIO file module (roadmap 118, libid 28)
-        ; shares the same base and the same cap.
-        ld      a, 22
-        call    used_test
-        jr      nz, lay_cap
-        ld      a, 28
-        call    used_test
-        jr      z, lay_main             ; Z set: neither used
-lay_cap:
-        ld      hl, (total_padded)
-        ld      de, (gtotal)
-        add     hl, de
-        ld      de, 01000h
-        inc     de
-        or      a
-        sbc     hl, de
-        jr      nc, lay_big
-lay_main:
-        ; find main
-        ld      hl, namebuf
-        ld      b, 16
-lay_z:
-        ld      (hl), 0
-        inc     hl
-        djnz    lay_z
-        ld      hl, str_main
-        ld      de, namebuf
-        ld      bc, 5
-        ldir
-        call    find_func
-        jr      c, lay_nomain
-        ld      de, 16
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
-        ld      (main_addr), de
-        ret
-lay_big:
-        ld      a, E_BIG
-        jp      err
-lay_nomain:
-IF DEFINED SCI_BUILD
-        ; roadmap 141: in interactive mode a program
-        ; without main is still registerable (fragments
-        ; and function calls are the point); (main_addr)
-        ; stays 0 and the run operations refuse. The
-        ; -s run form keeps E_NOMAIN, as does SCC.
-        ld      a, (int_mode)
-        or      a
-        ret     nz
-ENDIF
-        ld      a, E_NOMAIN
-        jp      err
-
-; lay_sweep: for each used routine, OR its dependency
-; mask into used_mask.
-lay_sweep:
-        xor     a
-        ld      (lay_id), a
-lsw_lp:
-        ld      a, (lay_id)
-        cp      LIB_NROUT
-        ret     nc
-        call    used_test
-        jr      z, lsw_nx
-        ld      a, (lay_id)
-        call    lib_ptr
-        ld      de, 12
-        add     hl, de                  ; HL = &dep_lo
-        ld      de, used_mask
-        ld      b, 4
-lsw_or:
-        ld      a, (de)
-        or      (hl)
-        ld      (de), a
-        inc     hl
-        inc     de
-        djnz    lsw_or
-lsw_nx:
-        ld      a, (lay_id)
-        inc     a
-        ld      (lay_id), a
-        jr      lsw_lp
-
-; ---------------------------------------------------------------
-; emit_library: copy the used routines into the body and
-; patch their self references and cross references.
-; Runs after the emit parse; the cursor starts at libbase.
-; (Same algorithm as TinyBASIC's emit_library.)
-; ---------------------------------------------------------------
-emit_library:
-        ld      hl, (libbase)
-        ld      (lay_cur), hl           ; body offset cursor
-        xor     a
-        ld      (lay_id), a
-el_lp:
-        ld      a, (lay_id)
-        cp      LIB_NROUT
-        jp      nc, el_done
-        call    used_test
-        jp      z, el_inc
-        ld      a, (lay_id)
-        call    lib_ptr
-        ld      (el_tab), hl
-        ; copy the template bytes: libimg + off -> OUTBASE + cur
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                 ; DE = off
-        inc     hl
-        ld      c, (hl)
-        inc     hl
-        ld      b, (hl)                 ; BC = len
-        ld      (el_len), bc
-        ld      hl, libimg
-        add     hl, de                  ; source
-        push    hl
-        push    bc
-        ld      hl, (lay_cur)
-        ld      de, (outbase_v)
-        add     hl, de
-        ex      de, hl                  ; DE = dest
-        pop     bc
-        pop     hl
-        ldir
-        ; patch self references
-        ld      hl, (el_tab)
-        ld      de, 4
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                 ; selfidx
-        inc     hl
-        ld      a, (hl)                 ; nself (low byte)
-        ld      (el_cnt), a
-        ld      hl, libself
-        add     hl, de
-        add     hl, de
-        add     hl, de
-        add     hl, de                  ; HL = &libself[selfidx]
-        ld      (el_ptr), hl
-        ld      a, (el_cnt)
-        or      a
-        jr      z, el_dum
-el_sf:
-        ld      hl, (el_ptr)
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                 ; pos
-        inc     hl
-        ld      c, (hl)
-        inc     hl
-        ld      b, (hl)                 ; tgt (routine-relative)
-        inc     hl
-        ld      (el_ptr), hl
-        ; word address = OUTBASE + cur + pos
-        ld      hl, (lay_cur)
-        add     hl, de
-        ld      (el_wa), hl             ; body offset of word
-        ld      de, (outbase_v)
-        add     hl, de
-        ex      de, hl                  ; DE = memory address
-        ; value = ORIGIN + cur + tgt
-        ld      hl, (lay_cur)
-        add     hl, bc
-        push    de
-        ld      de, ORIGIN
-        add     hl, de
-        pop     de
-        ex      de, hl
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        ; mark the high byte: offset = wa + 1
-        ld      hl, (el_wa)
-        inc     hl
-        call    bm_set
-        ld      a, (el_cnt)
-        dec     a
-        ld      (el_cnt), a
-        jr      nz, el_sf
-el_dum:
-        ; patch dummy (cross-routine) references
-        ld      hl, (el_tab)
-        ld      de, 8
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                 ; dumidx
-        inc     hl
-        ld      a, (hl)                 ; ndum (low byte)
-        ld      (el_cnt), a
-        ld      hl, libdum
-        add     hl, de
-        add     hl, de
-        add     hl, de
-        add     hl, de                  ; HL = &libdum[dumidx]
-        ld      (el_ptr), hl
-        ld      a, (el_cnt)
-        or      a
-        jr      z, el_next
-el_df:
-        ld      hl, (el_ptr)
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                 ; pos
-        inc     hl
-        ld      a, (hl)                 ; tgtid
-        ld      (el_tgt), a
-        inc     hl
-        inc     hl                      ; skip pad
-        ld      (el_ptr), hl
-        ; word address = OUTBASE + cur + pos
-        ld      hl, (lay_cur)
-        add     hl, de
-        ld      (el_wa), hl
-        ld      de, (outbase_v)
-        add     hl, de
-        ex      de, hl                  ; DE = memory address
-        ; value = libaddr[tgtid]
-        ld      a, (el_tgt)
-        add     a, a
-        ld      l, a
-        ld      h, 0
-        push    de
-        ld      de, libaddr
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
-        ex      de, hl
-        pop     de
-        ex      de, hl
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        ; mark the high byte
-        ld      hl, (el_wa)
-        inc     hl
-        call    bm_set
-        ld      a, (el_cnt)
-        dec     a
-        ld      (el_cnt), a
-        jr      nz, el_df
-el_next:
-        ld      hl, (lay_cur)
-        ld      de, (el_len)
-        add     hl, de
-        ld      (lay_cur), hl
-el_inc:
-        ld      a, (lay_id)
-        inc     a
-        ld      (lay_id), a
-        jp      el_lp
-el_done:
         ret
 
 ; ---------------------------------------------------------------
@@ -3291,7 +2959,10 @@ parse_program:
         ld      (used_mask + 1), a
         ld      (used_mask + 2), a
         ld      (used_mask + 3), a
+        ld      (used_mask + 4), a
 pp_nrs:
+        xor     a
+        ld      (st_anon_want), a
         xor     a
         ld      (loopdep), a
         call    lex
@@ -3302,107 +2973,6 @@ pp_lp:
         ret     z                       ; EOF
         call    p2_item
         jr      pp_lp
-
-; p2_item: parse the declarator head (type, stars, name)
-; into (gk_*) and namebuf, then dispatch.
-p2_item:
-        ld      a, (tok)
-        cp      K_INT
-        jr      z, p2_ti
-        cp      K_CHAR
-        jr      z, p2_tc
-        cp      K_VOID
-        jr      z, p2_tv
-        cp      T_IDENT
-        jr      z, p2_impl
-        jp      syn_err
-p2_ti:
-        xor     a
-        jr      p2_thave
-p2_tc:
-        ld      a, 1
-        jr      p2_thave
-p2_tv:
-        ld      a, 2
-p2_thave:
-        ld      (gk_base), a
-        call    lex
-        jr      p2_decl
-p2_impl:
-        xor     a
-        ld      (gk_base), a
-        ld      (gk_type), a
-        jr      p2_after_name
-p2_decl:
-        ld      a, (gk_base)
-        ld      (gk_type), a
-p2_star:
-        ld      a, (tok)
-        cp      '*'
-        jr      nz, p2_name
-        ld      a, (gk_type)
-        cp      3
-        jp      nc, p1_type_err
-        add     a, 3
-        ld      (gk_type), a
-        call    lex
-        jr      p2_star
-p2_name:
-        ld      a, (tok)
-        cp      T_IDENT
-        jr      nz, syn_err
-p2_after_name:
-        call    lex
-        ld      a, (tok)
-        cp      '('
-        jr      z, parse_function
-        jr      parse_global2
-
-; parse_global2: consume the rest of a global declaration
-; (the first declarator's name/type are in namebuf /
-; (gk_type); the current token follows the name).
-parse_global2:
-pg2_lp:
-        ld      a, (tok)
-        cp      '['
-        jr      nz, pg2_nx
-        call    lex                     ; size
-        ld      a, (tok)
-        cp      T_NUM
-        jr      nz, syn_err
-        call    lex
-        ld      a, (tok)
-        cp      ']'
-        jr      nz, syn_err
-        call    lex
-pg2_nx:
-        ld      a, (tok)
-        cp      ','
-        jr      nz, pg2_end
-        call    lex                     ; next declarator
-        ld      a, (gk_base)
-        ld      (gk_type), a
-pg2_star:
-        ld      a, (tok)
-        cp      '*'
-        jr      nz, pg2_nm
-        ld      a, (gk_type)
-        cp      3
-        jp      nc, p1_type_err
-        add     a, 3
-        ld      (gk_type), a
-        call    lex
-        jr      pg2_star
-pg2_nm:
-        ld      a, (tok)
-        cp      T_IDENT
-        jr      nz, syn_err
-        call    lex
-        jr      pg2_lp
-pg2_end:
-        cp      ';'
-        jr      nz, syn_err
-        jp         lex
 
 syn_err:
         ld      a, E_SYNTAX
@@ -3469,21 +3039,26 @@ parse_function:
         call    lex                     ; "(void)" form
         ld      a, (tok)
         cp      ')'
-        jr      nz, syn_err
-        jr      pf_pdone
+        jp      z, pf_pdone
+        cp      '*'
+        jp      nz, syn_err
+        ld      a, 0ffh                 ; void* parameter
+        ld      (al_stid), a
+        jr      pf_pstar
 pf_plp:
         ; one parameter: [type] [*] name, or a K&R name.
-        ; The TYPE always comes from ftab ptypes[idx].
+        ; The TYPE always comes from ftab ptypes[idx];
+        ; the stid comes from the type specifier here.
+        ld      a, 0ffh
+        ld      (al_stid), a
         ld      a, (tok)
-        cp      K_INT
-        jr      z, pf_pskip
-        cp      K_CHAR
-        jr      z, pf_pskip
-        cp      K_VOID
-        jr      z, pf_pskip
-        jr      pf_pname
-pf_pskip:
-        call    lex                     ; past the type word
+        cp      T_IDENT
+        jr      z, pf_pname             ; K&R name
+        ld      a, 2
+        ld      (ts_mode), a
+        call    parse_typespec
+        ld      a, (ts_stid)
+        ld      (al_stid), a
 pf_pstar:
         ld      a, (tok)
         cp      '*'
@@ -3525,10 +3100,22 @@ pf_pname:
         inc     a
         ld      (pf_idx), a
         call    lex
+        cp      '['                     ; array parameter:
+        jr      nz, pf_pcomma           ; decays to pointer
+        call    lex
+        ld      a, (tok)
+        cp      T_NUM
+        jr      nz, pf_parr2
+        call    lex
+pf_parr2:
+        ld      a, ']'
+        call    expect
+        ld      a, (tok)
+pf_pcomma:
         cp      ','
         jr      nz, pf_pend
         call    lex
-        jr      pf_plp
+        jp      pf_plp
 pf_pend:
         cp      ')'
         jp      nz, syn_err
@@ -3545,14 +3132,11 @@ pf_pdone:
         jr      z, pf_proto             ; prototype: no code
         ; K&R declarations: consume until '{'
 pf_kr:
-        ld      a, (tok)
-        cp      K_INT
-        jr      z, pf_kr1
-        cp      K_CHAR
-        jr      z, pf_kr1
-        jp      syn_err
-pf_kr1:
-        call    lex
+        ld      a, 2
+        ld      (ts_mode), a
+        call    parse_typespec
+        ld      a, (ts_stid)
+        ld      (gk_stid), a
 pf_krlp:
         ld      a, (tok)
         cp      '*'
@@ -3563,6 +3147,13 @@ pf_krn:
         ld      a, (tok)
         cp      T_IDENT
         jp      nz, syn_err
+        call    find_local              ; apply the stid
+        jr      c, pf_krn2
+        ld      de, 21
+        add     hl, de
+        ld      a, (gk_stid)
+        ld      (hl), a
+pf_krn2:
         call    lex
         cp      ','
         jr      nz, pf_krend
@@ -3654,19 +3245,14 @@ add_local:
         ld      a, (al_param)
         or      a
         jr      nz, al_pd
+        ld      a, (al_stid)
+        ld      (cur_stid), a
+        ld      a, (al_type)
+        call    type_size2              ; HL = element size
+        ex      de, hl                  ; DE = element size
         ld      a, (al_arr)
         or      a
-        jr      nz, al_arr2
-        ld      a, (al_type)
-        call    type_size
-        ld      e, a
-        ld      d, 0
-        jr      al_alc
-al_arr2:
-        ld      a, (al_type)
-        call    type_size
-        ld      e, a
-        ld      d, 0
+        jr      z, al_alc
         ld      hl, (al_elems)
         call    mul_hl_de
         ex      de, hl                  ; DE = byte size
@@ -3694,14 +3280,22 @@ al_st:
         ld      a, (al_type)
         ld      (hl), a                 ; +18 type
         inc     hl
-        ld      a, (al_param)
-        ld      (hl), a                 ; +19 isparam
-        inc     hl
         ld      a, (cur_bdepth)
-        ld      (hl), a                 ; +20 block depth
+        ld      b, a
+        ld      a, (al_param)
+        or      a
+        jr      z, al_dep
+        ld      a, b
+        or      080h                     ; isparam in bit 7
+        ld      b, a
+al_dep:
+        ld      (hl), b                 ; +19 depth|isparam
         inc     hl
         ld      a, (al_arr)
-        ld      (hl), a                 ; +21 kind
+        ld      (hl), a                 ; +20 kind
+        inc     hl
+        ld      a, (al_stid)
+        ld      (hl), a                 ; +21 stid
         inc     hl
         ld      de, (al_elems)
         ld      (hl), e                 ; +22 elems
@@ -3898,6 +3492,10 @@ pb_lp:
         jr      z, pb_decl
         cp      K_VOID
         jr      z, pb_decl
+        cp      K_STRUCT
+        jr      z, pb_decl
+        cp      K_UNION
+        jr      z, pb_decl
         call    parse_stmt
         jr      pb_lp
 pb_decl:
@@ -3918,81 +3516,6 @@ pb_done:
         ld      a, (hl)
         ld      (lcount), a             ; restore lcount
         ret
-
-; parse_local_decl: the current token is a type keyword.
-parse_local_decl:
-        ld      a, (tok)
-        cp      K_INT
-        jr      z, pld_i
-        cp      K_CHAR
-        jr      z, pld_c
-        ld      a, 2                    ; void
-        jr      pld_t
-pld_i:
-        xor     a
-        jr      pld_t
-pld_c:
-        ld      a, 1
-pld_t:
-        ld      (gk_base), a
-        call    lex
-pld_lp:
-        ld      a, (gk_base)
-        ld      (al_type), a
-pld_star:
-        ld      a, (tok)
-        cp      '*'
-        jr      nz, pld_nm
-        ld      a, (al_type)
-        cp      3
-        jp      nc, type_err
-        add     a, 3
-        ld      (al_type), a
-        call    lex
-        jr      pld_star
-pld_nm:
-        ld      a, (tok)
-        cp      T_IDENT
-        jp      nz, syn_err
-        xor     a
-        ld      (al_param), a
-        ld      (al_arr), a
-        ld      hl, 1
-        ld      (al_elems), hl
-        call    lex
-        ld      a, (tok)
-        cp      '['
-        jr      nz, pld_reg
-        call    lex
-        ld      a, (tok)
-        cp      T_NUM
-        jp      nz, syn_err
-        ld      hl, (tokval)
-        ld      a, h
-        or      l
-        jp      z, syn_err
-        ld      (al_elems), hl
-        ld      a, 1
-        ld      (al_arr), a
-        call    lex
-        ld      a, (tok)
-        cp      ']'
-        jp      nz, syn_err
-        call    lex
-pld_reg:
-        ld      a, (al_type)
-        cp      2
-        jp      z, type_err             ; void variable
-        call    add_local
-        ld      a, (tok)
-        cp      ','
-        jr      nz, pld_end
-        call    lex
-        jr      pld_lp
-pld_end:
-        cp      ';'
-        jp      nz, syn_err
-        jp         lex
 
 ; ---------------------------------------------------------------
 ; parse_stmt: the current token starts a statement.
@@ -4028,6 +3551,7 @@ st_if:
         call    expect
         call    parse_expr
         call    lv_load
+        call    chk_val
         ld      a, ')'
         call    expect
         call    new_label
@@ -4142,6 +3666,7 @@ sf_noinit:
         jr      z, sf_nocond
         call    parse_expr              ; condition
         call    lv_load
+        call    chk_val
         ld      hl, (lb3)
         call    e_jz
 sf_nocond:
@@ -4328,8 +3853,8 @@ fsv_push:
         ld      de, (fsv_sp)
         add     hl, de
         ld      a, h
-        cp      2
-        jp      nc, p1_big              ; > 512 bytes
+        cp      1
+        jp      nc, p1_big              ; > 256 bytes
         ld      (fsv_sp), hl
         ld      hl, capstk
         add     hl, de                  ; HL = entry start
@@ -4439,6 +3964,15 @@ st_return:
         jp      z, type_err             ; value in void func
         call    parse_expr
         call    lv_load
+        ld      a, (exprt)
+        cp      6
+        jr      nz, sr_chk
+        ld      a, (cfun_ret)
+        cp      7
+        jp      nz, type_err            ; struct value return
+        jr      sr_jp                   ; address as struct*
+sr_chk:
+        call    chk_val
         ld      a, (cfun_ret)
         cp      1
         jr      nz, sr_jp               ; not char: keep HL
@@ -4478,10 +4012,13 @@ st_expr:
 ; form directly.
 ; ---------------------------------------------------------------
 
-; chk_val: a void value used as a value is E_TYPE.
+; chk_val: a void or struct value used as a scalar
+; is E_TYPE (struct assignment handles its own RHS).
 chk_val:
         ld      a, (exprt)
         cp      2
+        jp      z, type_err
+        cp      6
         ret     nz
         jp      type_err
 
@@ -4496,8 +4033,13 @@ lv_load:
         ld      a, (lv_isarray)
         or      a
         jr      nz, ll_decay
+        ld      a, (lv_stid)
+        ld      (expr_stid), a
         ld      a, (lv_type)
         ld      (exprt), a
+        cp      6
+        ret     z                       ; struct: address is
+                                        ; the value
         cp      1
         jr      z, ll_c
         ld      hl, sq_ldw              ; LD E,(HL)/INC/LD D/EX
@@ -4510,8 +4052,10 @@ ll_c:
 ll_decay:
         xor     a
         ld      (lv_isarray), a
+        ld      a, (lv_stid)
+        ld      (expr_stid), a
         ld      a, (lv_type)
-        add     a, 3                    ; pointer to element
+        call    star_type               ; pointer to element
         ld      (exprt), a
         ret
 sq_ldw: db      05eh, 023h, 056h, 0ebh
@@ -4522,6 +4066,8 @@ sq_ldb: db      06eh, 026h, 0
 ; (it is the assignment's result value).
 lv_store_de:
         ld      a, (lv_type)
+        cp      6
+        jp      z, type_err             ; struct: copy path
         cp      1
         jr      z, lsd_c
         ld      a, 07dh                 ; LD A, L
@@ -4541,31 +4087,47 @@ lsd_c:
         jp      e_b
 
 ; lv_step: emit INC/DEC of HL by the step for (lv_type):
-; int* steps by 2, everything else by 1. A = 0: increment,
-; A = 1: decrement.
+; int* steps by 2, struct* by the struct size, else 1.
+; A = 0: increment, A = 1: decrement.  DE is clobbered
+; in the emitted code for the struct* form.
 lv_step:
-        or      a
-        jr      nz, lvs_dec
+        ld      (pre_dec), a
         ld      a, (lv_type)
-        cp      3                       ; int*
-        jr      z, lvs_i2
-        ld      a, 023h                 ; INC HL
-        jp      e_b
-lvs_i2:
-        ld      a, 023h
-        call    e_b
-        ld      a, 023h
-        jp      e_b
-lvs_dec:
-        ld      a, (lv_type)
+        cp      6
+        jp      z, type_err             ; struct ++/--
         cp      3
-        jr      z, lvs_d2
+        jr      z, lvs_big
+        cp      7
+        jr      z, lvs_big
+        ld      a, (pre_dec)
+        or      a
+        ld      a, 023h                 ; INC HL
+        jp      z, e_b
         ld      a, 02bh                 ; DEC HL
         jp      e_b
-lvs_d2:
-        ld      a, 02bh
+lvs_big:
+        ld      a, (lv_stid)
+        ld      (cur_stid), a
+        ld      a, (lv_type)
+        call    ptr_base
+        call    type_size2              ; HL = step size
+        ld      a, (pre_dec)
+        or      a
+        jr      z, lvs_pos
+        ld      a, h
+        cpl
+        ld      h, a
+        ld      a, l
+        cpl
+        ld      l, a
+        inc     hl                      ; HL = -size
+lvs_pos:
+        push    hl
+        ld      a, 011h                 ; LD DE, step
         call    e_b
-        ld      a, 02bh
+        pop     hl
+        call    e_w
+        ld      a, 019h                 ; ADD HL, DE
         jp      e_b
 
 ; find_var2: resolve namebuf as a variable (locals first,
@@ -4591,6 +4153,14 @@ find_var2:
         inc     hl
         ld      a, (hl)                 ; kind (array?)
         ld      (lv_isarray), a
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (lv_elems), de
+        inc     hl
+        ld      a, (hl)                 ; stid
+        ld      (lv_stid), a
         ld      a, 1
         ld      (lv_kind), a
         or      a
@@ -4605,10 +4175,18 @@ fv2_loc:
         inc     hl
         ld      a, (hl)                 ; type
         ld      (lv_type), a
-        ld      de, 3
-        add     hl, de                  ; +21 kind
+        inc     hl                      ; +19 depth|isparam
+        inc     hl                      ; +20 kind
         ld      a, (hl)
         ld      (lv_isarray), a
+        inc     hl                      ; +21 stid
+        ld      a, (hl)
+        ld      (lv_stid), a
+        inc     hl                      ; +22 elems
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (lv_elems), de
         xor     a
         ld      (lv_kind), a
         or      a
@@ -4646,7 +4224,7 @@ parse_assign:
         cp      '='
         jr      z, pa_eq
         cp      T_AADD
-        jr      nc, pa_comp             ; compound ops are
+        jp      nc, pa_comp             ; compound ops are
         ret                             ; AADD..ASHR (0aah+)
 pa_eq:
         ld      a, (lv_valid)
@@ -4657,11 +4235,16 @@ pa_eq:
         jp      nz, type_err
         ld      a, (lv_type)
         ld      (asv_type), a
+        ld      a, (lv_stid)
+        ld      (asv_stid), a
         call    lex                     ; past '='
         ld      a, 0e5h                 ; PUSH HL (address)
         call    e_b
         call    parse_assign            ; right side
         call    lv_load
+        ld      a, (asv_type)
+        cp      6
+        jp      z, pa_struct
         call    chk_val
         ld      a, 0d1h                 ; POP DE (address)
         call    e_b
@@ -4685,8 +4268,13 @@ pa_comp:
         jp      nz, type_err
         ld      a, (lv_type)
         ld      (asv_type), a
-        cp      3
-        jr      c, pac_ok               ; int/char target
+        ld      a, (lv_stid)
+        ld      (asv_stid), a
+        ld      a, (asv_type)
+        cp      6
+        jp      z, type_err             ; struct compound
+        call    is_ptr
+        jr      nc, pac_ok              ; int/char target
         ; pointer target: only += and -=
         ld      a, (asv_op)
         cp      T_AADD
@@ -4703,18 +4291,14 @@ pac_ok:
         call    parse_assign            ; right side
         call    lv_load
         call    chk_val
-        ; scale the right side for int* += / -=
+        ; scale the right side for pointer += / -=
         ld      a, (asv_type)
-        cp      3
-        jr      nz, pac_ns
-        ld      a, (asv_op)
-        cp      T_AADD
-        jr      z, pac_sc
-        cp      T_ASUB
-        jr      nz, pac_ns
-pac_sc:
-        ld      a, 029h                 ; ADD HL, HL
-        call    e_b
+        call    is_ptr
+        jr      nc, pac_ns
+        ld      a, (asv_stid)
+        ld      (cur_stid), a
+        ld      a, (asv_type)
+        call    emit_scale_hl           ; HL *= elem size
 pac_ns:
         ld      a, 0d1h                 ; POP DE (old value)
         call    e_b
@@ -4736,53 +4320,16 @@ pac_ns:
 ; asv_map: compound-assignment token in A -> binary op
 ; token in A.
 asv_map:
-        cp      T_AADD
-        jr      z, am_add
-        cp      T_ASUB
-        jr      z, am_sub
-        cp      T_AMUL
-        jr      z, am_mul
-        cp      T_ADIV
-        jr      z, am_div
-        cp      T_AMOD
-        jr      z, am_mod
-        cp      T_AAND
-        jr      z, am_and
-        cp      T_AOR
-        jr      z, am_or
-        cp      T_AXOR
-        jr      z, am_xor
-        cp      T_ASHL
-        jr      z, am_shl
-        ld      a, T_SHR
+        sub     T_AADD
+        ld      hl, asv_tab
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (hl)
         ret
-am_add:
-        ld      a, '+'
-        ret
-am_sub:
-        ld      a, '-'
-        ret
-am_mul:
-        ld      a, '*'
-        ret
-am_div:
-        ld      a, '/'
-        ret
-am_mod:
-        ld      a, '%'
-        ret
-am_and:
-        ld      a, '&'
-        ret
-am_or:
-        ld      a, '|'
-        ret
-am_xor:
-        ld      a, '^'
-        ret
-am_shl:
-        ld      a, T_SHL
-        ret
+asv_tab:
+        db      '+', '-', '*', '/', '%', '&', '|', '^'
+        db      T_SHL, T_SHR
 
 ; parse_cond: ternary ?: over parse_lor.
 parse_cond:
@@ -4846,6 +4393,7 @@ parse_lor:
 plo_lp:
         call    lv_load
         call    chk_val
+        call    chk_val
         ld      hl, (lb1)
         call    e_jnz
         call    lex                     ; past '||'
@@ -4854,6 +4402,7 @@ plo_lp:
         cp      T_OR
         jr      z, plo_lp
         call    lv_load
+        call    chk_val
         call    chk_val
         ld      hl, (lb1)
         call    e_jnz
@@ -4939,6 +4488,8 @@ pbn_lp:
         cp      b
         jr      c, pbn_done              ; prec < minp: stop
         ld      (pb_prec), a
+        xor     a
+        ld      (sz_str), a
         call    lv_load                 ; left becomes a value
         call    chk_val
         ld      a, (tok)
@@ -4948,9 +4499,13 @@ pbn_lp:
         call    e_b
         ld      a, (exprt)
         push    af                      ; [minp][op][ltype]
+        ld      a, (expr_stid)
+        push    af                      ; [..][lstid]
         ld      a, (pb_prec)
         inc     a                       ; right: prec + 1
         call    parse_bin
+        pop     af
+        ld      (op_stid), a            ; left stid
         pop     af
         ld      (op_lt), a              ; left type
         pop     af                      ; op token
@@ -4970,56 +4525,26 @@ pbn_done:
 ; op_prec: A = token -> A = precedence (0 if not a
 ; binary operator at this level).
 op_prec:
-        cp      '|'
-        jr      z, op_1
-        cp      '^'
-        jr      z, op_2
-        cp      '&'
-        jr      z, op_3
-        cp      T_EQ
-        jr      z, op_4
-        cp      T_NE
-        jr      z, op_4
-        cp      '<'
-        jr      z, op_5
-        cp      '>'
-        jr      z, op_5
-        cp      T_LE
-        jr      z, op_5
-        cp      T_GE
-        jr      z, op_5
-        cp      T_SHL
-        jr      z, op_6
-        cp      T_SHR
-        jr      z, op_6
-        cp      '+'
-        jr      z, op_7
-        cp      '-'
-        jr      z, op_7
-        cp      '*'
-        jr      z, op_8
-        cp      '/'
-        jr      z, op_8
-        cp      '%'
-        jr      z, op_8
+        ld      hl, op_prec_tab
+        ld      b, 16
+opp_lp:
+        cp      (hl)
+        inc     hl
+        jr      z, opp_hit
+        inc     hl
+        djnz    opp_lp
         xor     a
         ret
-op_1:   ld      a, 1
+opp_hit:
+        ld      a, (hl)
         ret
-op_2:   ld      a, 2
-        ret
-op_3:   ld      a, 3
-        ret
-op_4:   ld      a, 4
-        ret
-op_5:   ld      a, 5
-        ret
-op_6:   ld      a, 6
-        ret
-op_7:   ld      a, 7
-        ret
-op_8:   ld      a, 8
-        ret
+op_prec_tab:
+        db      '|', 1, '^', 2, '&', 3
+        db      T_EQ, 4, T_NE, 4
+        db      '<', 5, '>', 5, T_LE, 5, T_GE, 5
+        db      T_SHL, 6, T_SHR, 6
+        db      '+', 7, '-', 7
+        db      '*', 8, '/', 8, '%', 8
 
 ; binop_pre: type rules and pointer scaling for the
 ; operator (emit_op_tok), left type (op_lt), right type
@@ -5034,7 +4559,7 @@ binop_pre:
         cp      '+'
         jr      z, bp_add
         cp      '-'
-        jr      z, bp_sub
+        jp      z, bp_sub
         cp      T_EQ
         jr      z, bp_cmp
         cp      T_NE
@@ -5049,11 +4574,11 @@ binop_pre:
         jr      z, bp_cmp
         ; arithmetic/bitwise/shift: pointers forbidden
         ld      a, (op_lt)
-        cp      3
-        jp      nc, type_err
+        call    is_ptr
+        jp      c, type_err
         ld      a, (exprt)
-        cp      3
-        jp      nc, type_err
+        call    is_ptr
+        jp      c, type_err
         xor     a
         ld      (binop_rt), a
         ret
@@ -5063,66 +4588,90 @@ bp_cmp:
         ret
 bp_add:
         ld      a, (op_lt)
-        cp      3
-        jr      nc, bp_add_lp           ; left is a pointer
+        call    is_ptr
+        jr      c, bp_add_lp            ; left is a pointer
         ld      a, (exprt)
-        cp      3
-        jr      nc, bp_add_rp           ; right is a pointer
+        call    is_ptr
+        jr      c, bp_add_rp            ; right is a pointer
         xor     a
         ld      (binop_rt), a
         ret
 bp_add_lp:
         ld      a, (exprt)
-        cp      3
-        jp      nc, type_err            ; ptr + ptr
+        call    is_ptr
+        jp      c, type_err             ; ptr + ptr
         ld      a, (op_lt)
         ld      (binop_rt), a
-        cp      3 + 0                   ; int* (type 3)?
-        ret     nz                      ; char*/void*: step 1
-        ld      a, 029h                 ; ADD HL, HL (scale R)
+        ld      a, (op_stid)
+        ld      (binop_stid), a
+        ld      (cur_stid), a
+        ld      a, 0d5h                 ; PUSH DE (left)
+        call    e_b
+        ld      a, (op_lt)
+        call    emit_scale_hl           ; scale the right
+        ld      a, 0d1h                 ; POP DE
         jp      e_b
 bp_add_rp:
         ld      a, (exprt)
         ld      (binop_rt), a
-        cp      3
-        ret     nz
-        ; scale the left (DE) by 2: EX/ADD/EX
+        ld      a, (expr_stid)
+        ld      (binop_stid), a
+        ld      (cur_stid), a
+        ld      a, 0e5h                 ; PUSH HL (right ptr)
+        call    e_b
+        ld      a, 0ebh                 ; EX DE, HL (left)
+        call    e_b
+        ld      a, (exprt)
+        call    emit_scale_hl           ; scale the left
         ld      a, 0ebh                 ; EX DE, HL
         call    e_b
-        ld      a, 029h                 ; ADD HL, HL
-        call    e_b
-        ld      a, 0ebh                 ; EX DE, HL
+        ld      a, 0e1h                 ; POP HL
         jp      e_b
 bp_sub:
         ld      a, (op_lt)
-        cp      3
-        jr      nc, bp_sub_lp
+        call    is_ptr
+        jr      c, bp_sub_lp
         ld      a, (exprt)
-        cp      3
-        jp      nc, type_err            ; int - ptr
+        call    is_ptr
+        jp      c, type_err             ; int - ptr
         xor     a
         ld      (binop_rt), a
         ret
 bp_sub_lp:
         ld      a, (exprt)
-        cp      3
-        jr      nc, bp_sub_pp           ; ptr - ptr
+        call    is_ptr
+        jr      c, bp_sub_pp            ; ptr - ptr
         ld      a, (op_lt)
         ld      (binop_rt), a
-        cp      3
-        ret     nz
-        ld      a, 029h                 ; ADD HL, HL (scale R)
+        ld      a, (op_stid)
+        ld      (binop_stid), a
+        ld      (cur_stid), a
+        ld      a, 0d5h                 ; PUSH DE (left)
+        call    e_b
+        ld      a, (op_lt)
+        call    emit_scale_hl
+        ld      a, 0d1h                 ; POP DE
         jp      e_b
 bp_sub_pp:
         ld      hl, op_lt
         cp      (hl)
         jp      nz, type_err            ; mismatched pointers
         ld      a, (op_lt)
-        cp      3
+        cp      7
         jr      nz, bp_sp1
-        ld      a, 2
-        ld      (ptrdiff), a            ; divide by 2 after
+        ld      a, (expr_stid)
+        ld      hl, op_stid
+        cp      (hl)
+        jp      nz, type_err            ; different tags
 bp_sp1:
+        ld      a, (op_stid)
+        ld      (cur_stid), a
+        ld      a, (op_lt)
+        call    ptr_base
+        call    type_size2              ; HL = elem size
+        ld      (sub_size), hl          ; divide by it after
+        ld      a, 1
+        ld      (ptrdiff), a
         xor     a
         ld      (binop_rt), a
         ret
@@ -5131,8 +4680,17 @@ bp_sp1:
 ; difference scale and sets the final (exprt).
 binop_post:
         ld      a, (ptrdiff)
+        or      a
+        jr      z, bpo_t
+        ld      hl, (sub_size)
+        ld      a, h
+        or      a
+        jr      nz, bpo_div
+        ld      a, l
+        cp      1
+        jr      z, bpo_t                ; size 1: no divide
         cp      2
-        jr      nz, bpo_t
+        jr      nz, bpo_div
         ld      a, 0cbh
         call    e_b
         ld      a, 02ch                 ; SRA H
@@ -5141,9 +4699,25 @@ binop_post:
         call    e_b
         ld      a, 01dh                 ; RR L
         call    e_b
+        jr      bpo_t
+bpo_div:
+        ld      a, 0ebh                 ; EX DE, HL (dividend)
+        call    e_b
+        ld      a, 021h                 ; LD HL, size
+        call    e_b
+        ld      hl, (sub_size)
+        call    e_w
+        ld      a, 1                     ; CALL div (lib 1)
+        call    mark_used
+        ld      a, 0cdh
+        call    e_b
+        ld      hl, (libaddr + 2)
+        call    e_wm
 bpo_t:
         ld      a, (binop_rt)
         ld      (exprt), a
+        ld      a, (binop_stid)
+        ld      (expr_stid), a
         ret
 
 ; emit_op: combine DE (left) and HL (right) per
@@ -5315,6 +4889,8 @@ parse_unary:
         jp      z, pu_predec
         cp      '('
         jp      z, pu_paren
+        cp      K_SIZEOF
+        jp      z, pu_sizeof
         jp      parse_postfix
 pu_neg:
         call    lex
@@ -5322,8 +4898,8 @@ pu_neg:
         call    lv_load
         call    chk_val
         ld      a, (exprt)
-        cp      3
-        jp      nc, type_err
+        call    is_ptr
+        jp      c, type_err
         ld      hl, sq_neg
         ld      b, 6
         call    e_seq
@@ -5349,8 +4925,8 @@ pu_bnot:
         call    lv_load
         call    chk_val
         ld      a, (exprt)
-        cp      3
-        jp      nc, type_err
+        call    is_ptr
+        jp      c, type_err
         ld      hl, sq_bnot
         ld      b, 6
         call    e_seq
@@ -5364,8 +4940,8 @@ pu_plus:
         call    lv_load
         call    chk_val
         ld      a, (exprt)
-        cp      3
-        jp      nc, type_err
+        call    is_ptr
+        jp      c, type_err
         ret
 pu_addr:
         call    lex
@@ -5377,8 +4953,10 @@ pu_addr:
         xor     a
         ld      (lv_valid), a
         ld      (lv_isarray), a
+        ld      a, (lv_stid)
+        ld      (expr_stid), a
         ld      a, (lv_type)
-        add     a, 3
+        call    star_type
         ld      (exprt), a
         ret
 pu_deref:
@@ -5387,10 +4965,14 @@ pu_deref:
         call    lv_load                 ; the pointer value
         call    chk_val
         ld      a, (exprt)
-        cp      3
-        jp      c, type_err             ; * of a non-pointer
-        sub     3
+        call    is_ptr
+        jp      nc, type_err            ; * of a non-pointer
+        call    ptr_base
         ld      (lv_type), a            ; pointee type
+        ld      a, (expr_stid)
+        ld      (lv_stid), a
+        ld      hl, 1
+        ld      (lv_elems), hl
         ld      a, 1
         ld      (lv_valid), a
         xor     a
@@ -5433,42 +5015,46 @@ pu_paren:
         jr      z, pu_cast
         cp      K_VOID
         jr      z, pu_cast
+        cp      K_STRUCT
+        jr      z, pu_cast
+        cp      K_UNION
+        jr      z, pu_cast
         ; a parenthesised expression: parse_primary will
         ; find (paren_pend) set
         ld      a, 1
         ld      (paren_pend), a
-        jr      parse_postfix
+        jp      parse_postfix
 pu_cast:
-        cp      K_INT
-        jr      z, puc_i
-        cp      K_CHAR
-        jr      z, puc_c
         ld      a, 2
-        jr      puc_t
-puc_i:
-        xor     a
-        jr      puc_t
-puc_c:
-        ld      a, 1
-puc_t:
+        ld      (ts_mode), a
+        call    parse_typespec
         ld      (cast_type), a
-        call    lex
+        ld      a, (ts_stid)
+        ld      (cast_stid), a
 puc_star:
         ld      a, (tok)
         cp      '*'
         jr      nz, puc_rp
         ld      a, (cast_type)
-        cp      3
-        jp      nc, type_err
-        add     a, 3
+        call    star_type
         ld      (cast_type), a
         call    lex
         jr      puc_star
 puc_rp:
+        ld      a, (cast_type)
+        cp      6
+        jp      z, type_err             ; cast to struct value
         ld      a, ')'
         call    expect
         call    parse_unary
         call    lv_load
+        ld      a, (exprt)
+        cp      6
+        jr      nz, puc_chk
+        ld      a, (cast_type)
+        call    is_ptr
+        jp      nc, type_err            ; struct to scalar
+puc_chk:
         ld      a, (cast_type)
         cp      1
         jr      nz, puc_set               ; to char: truncate
@@ -5481,6 +5067,8 @@ puc_rp:
 puc_set:
         ld      a, (cast_type)
         ld      (exprt), a
+        ld      a, (cast_stid)
+        ld      (expr_stid), a
         xor     a
         ld      (lv_valid), a
         ret
@@ -5493,11 +5081,15 @@ parse_postfix:
 ppf_lp:
         ld      a, (tok)
         cp      '['
-        jr      z, ppf_sub
+        jp      z, ppf_sub
+        cp      '.'
+        jp      z, ppf_dot
+        cp      T_ARROW
+        jp      z, ppf_arrow
         cp      T_INC
-        jr      z, ppf_inc
+        jp      z, ppf_inc
         cp      T_DEC
-        jr      z, ppf_dec
+        jp      z, ppf_dec
         ret
 ppf_sub:
         ; element type into (sub_elem)
@@ -5507,14 +5099,18 @@ ppf_sub:
         call    lv_load                 ; pointer value
         call    chk_val
         ld      a, (exprt)
-        cp      3
-        jp      c, type_err
-        sub     3
+        call    is_ptr
+        jp      nc, type_err
+        call    ptr_base
         ld      (sub_elem), a
+        ld      a, (expr_stid)
+        ld      (sub_stid), a
         jr      pps_go
 pps_arr:
         ld      a, (lv_type)
         ld      (sub_elem), a
+        ld      a, (lv_stid)
+        ld      (sub_stid), a
 pps_go:
         ld      a, 0e5h                 ; PUSH HL (base)
         call    e_b
@@ -5524,12 +5120,11 @@ pps_go:
         call    chk_val
         ld      a, ']'
         call    expect
+        ld      a, (sub_stid)
+        ld      (cur_stid), a
         ld      a, (sub_elem)
-        call    type_size
-        cp      2
-        jr      nz, pps_ns
-        ld      a, 029h                 ; ADD HL, HL (scale)
-        call    e_b
+        call    star_type
+        call    emit_scale_hl           ; index *= elem size
 pps_ns:
         ld      a, 0d1h                 ; POP DE (base)
         call    e_b
@@ -5537,11 +5132,16 @@ pps_ns:
         call    e_b
         ld      a, (sub_elem)
         ld      (lv_type), a
+        ld      a, (sub_stid)
+        ld      (lv_stid), a
+        ld      hl, 1
+        ld      (lv_elems), hl
         ld      a, 1
         ld      (lv_valid), a
         xor     a
         ld      (lv_isarray), a
-        jr      ppf_lp
+        jp      ppf_lp
+
 ppf_inc:
         xor     a
         jr      ppf_id
@@ -5604,6 +5204,8 @@ pp_paren:
         ld      a, ')'
         jp      expect
 pp_num:
+        xor     a
+        ld      (sz_str), a
         ld      a, 021h                 ; LD HL, value
         call    e_b
         ld      hl, (tokval)
@@ -5620,6 +5222,13 @@ pp_str:
         call    lit_register
         ld      a, 4                    ; char*
         ld      (exprt), a
+        ld      a, (tokslen)
+        ld      l, a
+        ld      h, 0
+        inc     hl
+        ld      (sz_len), hl            ; sizeof("...") = n+1
+        ld      a, 1
+        ld      (sz_str), a
         xor     a
         ld      (lv_valid), a
         jp         lex
@@ -5631,13 +5240,21 @@ pp_id:
         jr      nc, pp_ef
         ; variable designator
         call    find_var2
-        jr      c, pp_undef
+        jp      c, pp_undef
         call    emit_addr               ; address into HL
         ld      a, 1
         ld      (lv_valid), a
         jp         lex
 pp_uf:
         ld      (cf_fptr), hl
+        ld      a, (find_i)
+        ld      l, a
+        ld      h, 0
+        ld      de, fret_stid
+        add     hl, de
+        ld      a, (hl)
+        ld      (cf_stid), a
+        ld      hl, (cf_fptr)
         ld      de, 18
         add     hl, de
         ld      a, (hl)
@@ -5651,27 +5268,54 @@ pp_uf:
         ld      (cf_expr), a
         call    lex
         cp      '('
-        jp      nz, type_err
-        jr      parse_call
+        jp      z, parse_call
+        ; a function name as a value: its address, as
+        ; an int (for signal handlers; calling through
+        ; a pointer is an intentional empty cell)
+        ld      a, 021h                 ; LD HL, addr
+        call    e_b
+        ld      hl, (cf_fptr)
+        ld      de, 16
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        call    e_wm
+        xor     a
+        ld      (exprt), a
+        ld      (lv_valid), a
+        ld      (sz_str), a
+        ret
 pp_ef:
+        ld      a, 0ffh
+        ld      (cf_stid), a
+        ld      a, 1
+        ld      (cf_kind), a
+        ld      (cf_expr), a
+        call    lex
+        cp      '('
+        jr      z, parse_call
+        ld      a, (cf_libid)           ; external as value
+        call    mark_used
+        ld      a, 021h                 ; LD HL, libaddr[id]
+        call    e_b
         ld      a, (cf_libid)
-        cp      6
-        jr      z, pp_printf            ; printf is variadic
-        ld      a, 1
-        ld      (cf_kind), a
-        ld      (cf_expr), a
-        call    lex
-        cp      '('
-        jp      nz, type_err
-        jr      parse_call
-pp_printf:
-        ld      a, 1
-        ld      (cf_kind), a
-        ld      (cf_expr), a
-        call    lex
-        cp      '('
-        jp      nz, type_err
-        jr      parse_call
+        add     a, a
+        ld      l, a
+        ld      h, 0
+        ld      de, libaddr
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        call    e_wm
+        xor     a
+        ld      (exprt), a
+        ld      (lv_valid), a
+        ld      (sz_str), a
+        ret
 pp_undef:
         ld      a, E_UNDEF
         jp      err
@@ -5736,6 +5380,8 @@ ex_cmp_lp:
 ; pc_* are saved on the stack: argument parsing recurses
 ; and may clobber cf_* (and pc_*) freely.
 parse_call:
+        ld      a, (pc_stid)
+        push    af
         ld      hl, (pc_fptr)
         push    hl
         ld      hl, (pc_kind)           ; kind | libid << 8
@@ -5756,6 +5402,8 @@ parse_call:
         ld      (pc_ret), a
         ld      a, (cf_expr)
         ld      (pc_expr), a
+        ld      a, (cf_stid)
+        ld      (pc_stid), a
         xor     a
         ld      (pc_n), a
         call    lex                     ; past '('
@@ -5842,11 +5490,15 @@ pc_clp:
         pop     bc
         djnz    pc_clp
 pc_type:
+        xor     a
+        ld      (sz_str), a
         ; the result type is the callee's type code; a void
         ; call sets (exprt) = 2 and value consumers reject
         ; it via chk_val.
         ld      a, (pc_ret)
         ld      (exprt), a
+        ld      a, (pc_stid)
+        ld      (expr_stid), a
         xor     a
         ld      (lv_valid), a
 pc_out:
@@ -5858,6 +5510,8 @@ pc_out:
         ld      (pc_kind), hl
         pop     hl
         ld      (pc_fptr), hl
+        pop     af
+        ld      (pc_stid), a
         ret
 pc_args:
         ld      a, E_ARGS
@@ -5962,6 +5616,9 @@ kwtab:
         db      K_BREAK, "break", 0
         db      K_CONTINUE, "continue", 0
         db      K_RETURN, "return", 0
+        db      K_STRUCT, "struct", 0
+        db      K_UNION, "union", 0
+        db      K_SIZEOF, "sizeof", 0
         db      0
 
 ; external function table: db libid, nargs, ret, "name", 0
@@ -5992,6 +5649,11 @@ exttab:
         db      27, 2, 0, "fputc", 0
         db      31, 1, 0, "fflush", 0
         db      30, 3, 0, "scmbind", 0
+        db      32, 1, 4, "gets", 0
+        db      33, 3, 4, "fgets", 0
+        db      34, 2, 0, "fputs", 0
+        db      35, 2, 0, "signal", 0
+        db      36, 1, 0, "raise", 0
         db      0eeh
 
 ; the library tables (generated by tools/mkclibtab.py)
@@ -6010,7 +5672,6 @@ fs_nblk: db     1
 find_i: db      0
 name_src: defs  11
 name_out: defs  11
-linebuf: defs   82
 sv_len: dw      0
 sv_addr: dw     0
 sv_load: dw     0
@@ -6030,14 +5691,10 @@ src_recno: dw   0
 src_off: db     0
 src_pad: db     0
 curline: dw     0
-istk: defs      24
 inc_depth: db   0
 cur_secbuf: dw  0
 new_rec: dw     0
 new_size: dw    0
-incname: defs   16
-pp_name: defs   11
-pp_word: defs   8
 pp_ptr: dw      0
 pp_len: dw      0
 mcount: db      0
@@ -6087,7 +5744,7 @@ gk_ptype: db    0
 gk_kbase: db    0
 pn_ptr: dw      0
 p1_depth: db    0
-used_mask: defs 4
+used_mask: defs 5
 litbase: dw     0
 litcur: dw      0
 libbase: dw     0
@@ -6126,9 +5783,7 @@ al_disp: dw     0
 al_ep: dw       0
 retlab: dw      0
 loopdep: db     0
-loopstk: defs   32
 blkdep: db      0
-blkstk: defs    8
 cur_bdepth: db  0
 cap_len: dw     0
 cap_c: db       0
@@ -6176,3 +5831,64 @@ pc_ret: db      0
 pc_expr: db     0
 pc_n: db        0
 pc_n2: dw       0
+; ---- struct/union + preprocessor state ----
+pp_depth: db    0               ; conditional nesting
+pp_act: db      1               ; current group active
+pp_stack: defs  8               ; per-level flags
+mac_flag: db     0               ; macro kind: 0 object,
+                                ; else nparams + 1
+pp_umask: db    0               ; predefined-undef mask
+mac_idx: db     0
+mac_narg: db    0
+mac_argp: defs  16              ; 8 arg pointers
+mac_tmp: dw     0
+mac_tmp2: dw    0
+ts_stid: db     0               ; type-spec stid
+ts_mode: db     0               ; 0 register, 1 skip-match,
+                                ; 2 local (no definition)
+ts_union: db    0
+gk_stid: db     0
+gk_comp: db     0
+al_stid: db     0
+lv_stid: db     0
+lv_elems: dw    0
+expr_stid: db   0
+asv_stid: db    0
+sub_stid: db    0
+sub_size: dw    0
+binop_stid: db  0
+cond_stid: db   0
+cast_stid: db   0
+cf_stid: db     0
+pc_stid: db     0
+cur_stid: db    0               ; type_size2 input
+sz_len: dw      0               ; string-literal sizeof
+st_poolp: dw    0               ; registry pool append ptr
+st_cur: dw      0               ; current tag entry
+st_size: dw     0
+st_flags: db    0
+st_anon: db     0               ; anonymous ordinal (pass)
+mem_off: dw     0
+mem_type: db    0
+mem_stid: db    0
+mem_elems: dw   0
+mem_arr: db     0
+fret_stid: defs 16              ; struct* return stids
+st_count: db    0
+ts_complete: db 0
+st_defsize: dw  0
+st_defunion: db 0
+st_defstid: db  0
+st_defcur: dw   0
+st_namep: dw    0
+ts_base: db     0
+ts_comp2: db    0
+st_anon_want: db 0
+op_stid: db     0
+sz_str: db      0
+psz_pass: db    0
+mef_base: dw    0
+mef_base2: dw   0
+ov2_rec: dw     0
+ov2_size: dw    0
+ov2_ptr: dw     0

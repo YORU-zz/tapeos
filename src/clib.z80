@@ -45,6 +45,10 @@
 ;  24 x_fopen    25 x_fclose   26 x_fgetc    27 x_fputc
 ;  28 x_fload
 ;  30 x_scmbind (roadmap 149)
+;  32 x_gets   33 x_fgets  34 x_fputs
+;  35 x_signal 36 x_raise  (2026-12-21: struct/union
+;   item; gets via GETLIN, signal via the HOOKSV
+;   KEYIN stage, SIGINT only, as in CC)
 ;  31 x_fflush (2026-12-18: the CC stdio fflush
 ;   counterpart; CFIO version 5 ctl flush)
 ;   (roadmap 118: the CFIO file-service gate; 24 also
@@ -97,6 +101,11 @@ X_FLOAD         equ     0c054h
 X_POOLLOAD      equ     0c057h
 X_SCMBIND       equ     0c05ah
 X_FFLUSH        equ     0c05dh
+X_GETS          equ     0c060h
+X_FGETS         equ     0c063h
+X_FPUTS         equ     0c066h
+X_SIGNAL        equ     0c069h
+X_RAISE         equ     0c06ch
 
         org     __ORG__
 
@@ -1044,6 +1053,7 @@ xpl_load:
         ld      (0d4e4h), a             ; destructive flag
         ld      hl, 0
         ld      (09000h), hl            ; clear any stale magic
+        xor     a                       ; MINFO: drive FD0
         ld      hl, 0d500h              ; DIRBUF (sccore map)
         call    C_MINFO                 ; descriptor first (3.6)
         ret     c                       ; not TOSD: no module
@@ -1059,8 +1069,13 @@ xpl_blk:
         ld      hl, 0d500h
         call    C_DREAD
         ret     c
+        ld      a, (0d4e6h)
+        or      a
         ld      hl, 0d500h + 16
         ld      b, 15
+        jr      z, xpl_lp
+        ld      hl, 0d500h
+        ld      b, 16
 xpl_lp:
         ld      a, (hl)
         or      a
@@ -1234,6 +1249,390 @@ xff_none:
         ld      hl, -1
         ret
         dw      X_FLOAD
+
+
+; ---------------------------------------------------------------
+; 32: x_gets -- gets(buf): read one line into buf via
+; IOCS GETLIN (so GTLEDIT line editing applies when it
+; is resident), NUL-terminate, return buf.  The buffer
+; must hold 81 bytes (80 characters + NUL).  There is
+; no EOF: an empty line returns the empty string.
+; This does not share getchar's line buffer.
+; ---------------------------------------------------------------
+RTB_32:
+        push    iy
+        ld      iy, 0
+        add     iy, sp
+        ld      l, (iy + 4)
+        ld      h, (iy + 5)             ; buf
+        push    hl
+        ld      b, 80
+        call    C_GETLIN                ; A = length
+        pop     hl
+        push    hl
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      (hl), 0                 ; NUL-terminate
+        pop     hl                      ; return buf
+        pop     iy
+        ret
+
+; ---------------------------------------------------------------
+; 33: x_fgets -- fgets(buf, n, h): read at most n-1
+; bytes from the CFIO stream into buf, stopping after
+; a newline (which is kept), NUL-terminate, return
+; buf.  Returns 0 on EOF before any character, on
+; n <= 0, or when CFIO is not loaded.  n == 1 stores
+; only the NUL and returns buf.
+; buf at (IY+8), n at (IY+6), h at (IY+4).
+; ---------------------------------------------------------------
+RTB_33:
+        push    iy
+        ld      iy, 0
+        add     iy, sp
+        ld      a, (09000h)
+        cp      'C'
+        jr      nz, xfg2_none
+        ld      a, (09001h)
+        cp      'F'
+        jr      nz, xfg2_none
+        ld      l, (iy + 6)
+        ld      h, (iy + 7)             ; n
+        ld      a, h
+        or      l
+        jr      z, xfg2_none            ; n == 0
+        bit     7, h
+        jr      nz, xfg2_none           ; n < 0
+        dec     hl                      ; capacity = n - 1
+        ld      (xfg2_cap), hl          ; self-ref (diff)
+        ld      l, (iy + 8)
+        ld      h, (iy + 9)             ; buf
+        ld      (xfg2_buf), hl
+        ld      (xfg2_ptr), hl
+xfg2_lp:
+        ld      hl, (xfg2_cap)
+        ld      a, h
+        or      l
+        jr      z, xfg2_done            ; capacity exhausted
+        call    0900ah                  ; cf_getc -> HL
+        ld      a, h
+        inc     a
+        jr      z, xfg2_eof             ; HL = -1: EOF
+        ld      a, l
+        ld      hl, (xfg2_ptr)
+        ld      (hl), a
+        inc     hl
+        ld      (xfg2_ptr), hl
+        ld      hl, (xfg2_cap)
+        dec     hl
+        ld      (xfg2_cap), hl
+        cp      00ah
+        jr      z, xfg2_done            ; newline kept, stop
+        jr      xfg2_lp
+xfg2_eof:
+        ld      hl, (xfg2_ptr)
+        ld      de, (xfg2_buf)
+        or      a
+        sbc     hl, de
+        jr      z, xfg2_none            ; nothing read
+xfg2_done:
+        ld      hl, (xfg2_ptr)
+        ld      (hl), 0
+        ld      hl, (xfg2_buf)
+        pop     iy
+        ret
+xfg2_none:
+        ld      hl, 0
+        pop     iy
+        ret
+xfg2_cap:       dw      0
+xfg2_buf:       dw      0
+xfg2_ptr:       dw      0
+        dw      X_FLOAD
+
+; ---------------------------------------------------------------
+; 34: x_fputs -- fputs(s, h): write the string s to
+; the CFIO stream (no newline added; the counterpart
+; of puts/fputc).  Returns 0, or -1 on error / no
+; CFIO.  s at (IY+6), h at (IY+4).
+; ---------------------------------------------------------------
+RTB_34:
+        push    iy
+        ld      iy, 0
+        add     iy, sp
+        ld      a, (09000h)
+        cp      'C'
+        jr      nz, xfp2_none
+        ld      a, (09001h)
+        cp      'F'
+        jr      nz, xfp2_none
+        ld      l, (iy + 6)
+        ld      h, (iy + 7)             ; s
+xfp2_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, xfp2_done
+        push    hl
+        call    0900dh                  ; cf_putc (A = byte)
+        pop     hl
+        inc     hl
+        jr      xfp2_lp
+xfp2_done:
+        ld      hl, 0
+        pop     iy
+        ret
+xfp2_none:
+        ld      hl, -1
+        pop     iy
+        ret
+        dw      X_FLOAD
+
+; ---------------------------------------------------------------
+; 35: x_signal -- signal(sig, handler): the CC
+; precedent (ccrt.z80, spec 2.15).  Only SIGINT (2)
+; is deliverable, through a HOOKSV KEYIN-chain stage
+; (id 'C', priority 150): ESC or Ctrl-C seen by KEYIN
+; calls handler(SIGINT), then the key is delivered to
+; the reader as usual.  SIG_IGN (1) consumes the key;
+; SIG_DFL (0) unregisters.  Returns the previous
+; handler (0, 1, or an address), or SIG_ERR (-1) for
+; another signal or when HOOKSV is not resident.
+; There is no asynchronous delivery.  The caller must
+; unregister (signal(SIGINT, SIG_DFL)) before main
+; returns, or KEYIN would point into a dead image.
+; sig at (IY+6), handler at (IY+4).  An internal
+; protocol value sig = 0x7fff (from raise) invokes
+; the current handler without touching registration.
+; ---------------------------------------------------------------
+RTB_35:
+        push    iy
+        ld      iy, 0
+        add     iy, sp
+        ld      l, (iy + 6)
+        ld      h, (iy + 7)             ; sig
+        ld      a, h
+        cp      07fh
+        jp      z, xsg_raise            ; internal raise call
+        ld      a, h
+        or      a
+        jr      nz, xsg_err
+        ld      a, l
+        cp      2
+        jr      nz, xsg_err             ; only SIGINT
+        ; previous handler value -> (xsg_prev)
+        ld      hl, (xsg_handler)
+        ld      (xsg_prev), hl
+        ld      l, (iy + 4)
+        ld      h, (iy + 5)             ; new handler
+        ld      a, h
+        or      l
+        jr      z, xsg_dfl
+        ld      a, h
+        or      a
+        jr      nz, xsg_set
+        ld      a, l
+        cp      1
+        jr      z, xsg_ign
+xsg_set:
+        xor     a
+        ld      (xsg_mode), a           ; handler mode
+        jr      xsg_install
+xsg_ign:
+        ld      a, 1
+        ld      (xsg_mode), a           ; ignore mode
+        ld      hl, 1
+xsg_install:
+        ld      (xsg_new), hl
+        ld      a, (xsg_active)
+        or      a
+        jr      z, xsg_reg
+        call    xsg_unreg
+        xor     a
+        ld      (xsg_active), a
+xsg_reg:
+        call    xsg_iface
+        jr      c, xsg_err
+        ld      (xsg_target), hl
+        ld      a, 1                    ; register
+        ld      b, 'C'
+        ld      c, 0                    ; KEYIN chain
+        ld      d, 150                  ; priority
+        ld      hl, xsg_stage           ; self-ref (diff)
+        call    xsg_call               ; HL = next trampoline
+        jr      c, xsg_err
+        ld      (xsg_next), hl
+        ld      hl, (xsg_new)
+        ld      (xsg_handler), hl
+        ld      a, 1
+        ld      (xsg_active), a
+        jr      xsg_prev_ret
+xsg_dfl:
+        ld      a, (xsg_active)
+        or      a
+        jr      z, xsg_dfl2
+        call    xsg_unreg
+        xor     a
+        ld      (xsg_active), a
+xsg_dfl2:
+        ld      hl, 0
+        ld      (xsg_handler), hl
+xsg_prev_ret:
+        ld      hl, (xsg_prev)
+        pop     iy
+        ret
+xsg_err:
+        ld      hl, -1
+        pop     iy
+        ret
+xsg_raise:
+        ld      a, (xsg_active)
+        or      a
+        jr      z, xsg_err              ; default: no handler
+        ld      a, (xsg_mode)
+        or      a
+        jr      nz, xsg_rdone           ; ignored: success
+        ld      hl, (xsg_handler)
+        ld      (xsg_target), hl
+        ld      hl, 2
+        push    hl
+        call    xsg_call
+        pop     bc
+xsg_rdone:
+        ld      hl, 0
+        pop     iy
+        ret
+
+; xsg_iface: HL = HOOKSV interface entry, carry set
+; when there is no HOOKSV / name service.
+xsg_iface:
+        call    0e469h                  ; NMADR
+        ret     c
+        inc     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl                  ; nm_find
+        ld      (xsg_target), hl
+        ld      hl, xsg_name            ; self-ref (diff)
+        xor     a                       ; kind 0 = MM pool
+        call    xsg_call                ; HL = base
+        ret     c
+        ld      de, 96
+        add     hl, de
+        or      a
+        ret
+
+xsg_unreg:
+        call    xsg_iface
+        ret     c
+        ld      (xsg_target), hl
+        ld      a, 2                    ; unregister
+        ld      b, 'C'
+        ld      c, 0
+        ld      hl, 0
+        jp      xsg_call
+
+; xsg_call: call (xsg_target); the indirect call the
+; template mechanism cannot spell directly.
+xsg_call:
+        push    hl                      ; argument in HL
+        ld      hl, (xsg_target)
+        ex      (sp), hl                ; target under argument
+        ret                             ; jump to the target
+
+; KEYIN stage: preserve BC/DE/HL, return A = key.
+; ESC / Ctrl-C invoke the handler (or are consumed in
+; ignore mode); other keys pass through.  The handler
+; runs on the KEYIN caller's stack.
+xsg_stage:
+        push    bc
+        push    de
+        push    hl
+        ld      hl, (xsg_next)
+        ld      (xsg_target), hl
+        pop     hl
+        push    hl
+        call    xsg_call                ; next KEYIN
+        cp      01bh
+        jr      z, xsg_hit
+        cp      003h
+        jr      z, xsg_hit
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+xsg_hit:
+        ld      (xsg_key), a
+        ld      a, (xsg_mode)
+        or      a
+        jr      nz, xsg_ignore
+        ld      hl, 2                   ; SIGINT argument
+        push    hl
+        ld      hl, (xsg_handler)
+        ld      (xsg_target), hl
+        pop     hl
+        push    hl
+        call    xsg_call
+        pop     bc                      ; drop the argument
+        ld      a, (xsg_key)
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+xsg_ignore:
+        pop     hl
+        pop     de
+        pop     bc
+        jr      xsg_stage
+
+xsg_next:       dw      0
+xsg_handler:    dw      0
+xsg_prev:       dw      0
+xsg_new:        dw      0
+xsg_target:     dw      0
+xsg_mode:       db      0
+xsg_active:     db      0
+xsg_key:        db      0
+xsg_name:       db      "HOOKSV    "
+
+; ---------------------------------------------------------------
+; 36: x_raise -- raise(sig): raise(SIGINT) invokes
+; the installed handler (success when ignored, -1
+; when default / no handler); other signals return
+; -1.  Goes through x_signal's internal protocol so
+; the handler state lives in one routine image.
+; ---------------------------------------------------------------
+RTB_36:
+        push    iy
+        ld      iy, 0
+        add     iy, sp
+        ld      l, (iy + 4)
+        ld      h, (iy + 5)             ; sig
+        ld      a, h
+        or      a
+        jr      nz, xrs_err
+        ld      a, l
+        cp      2
+        jr      nz, xrs_err
+        ; signal(0x7fff, 0) through the dummy reference:
+        ; push handler 0, then the protocol sig, in
+        ; source order (arg1 first)
+        ld      hl, 07fffh
+        push    hl
+        ld      hl, 0
+        push    hl
+        call    X_SIGNAL
+        pop     bc
+        pop     bc
+        pop     iy
+        ret
+xrs_err:
+        ld      hl, -1
+        pop     iy
+        ret
+
 
 RTB_END:
         end

@@ -8,9 +8,10 @@ same routine); words equal to 0xC000 + 3*id are calls to
 another routine (dummy addresses). From those facts this
 tool emits libtab.inc, which the compiler embeds:
 
-  libtab:  NROUT entries x 16 bytes (all words):
-             off, len, selfidx, nself, dumidx, ndum,
-             dep_lo, dep_hi
+  libtab:  NROUT entries x 15 bytes:
+             off(2), len(2), selfidx(2), nself(1),
+             dumidx(2), ndum(1), dep(5)
+             (37 routines outgrew the 32-bit dep mask)
            off/len locate the routine inside libimg;
            selfidx/dumidx are indices into libself/libdum;
            dep is the dependency bitmask (routine ids).
@@ -27,7 +28,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-NROUT = 32
+NROUT = 37
 
 
 def assemble(pasmo, src_text, org, workdir, tag):
@@ -113,10 +114,14 @@ def main():
     dum_by = {i: [r for r in dumrefs if r[0] == i] for i in range(NROUT)}
     sidx = didx = 0
     for i in range(NROUT):
+        dep = deps[i]
         lines.append(
-            f"\tdw\t{bounds[i]},\t{bounds[i + 1] - bounds[i]},\t{sidx},"
-            f"\t{len(self_by[i])},\t{didx},\t{len(dum_by[i])},"
-            f"\t{deps[i] & 0xFFFF},\t{deps[i] >> 16}")
+            f"\tdw\t{bounds[i]},\t{bounds[i + 1] - bounds[i]},\t{sidx}\n"
+            f"\tdb\t{len(self_by[i])}\n"
+            f"\tdw\t{didx}\n"
+            f"\tdb\t{len(dum_by[i])},\t{dep & 0xFF},"
+            f"\t{(dep >> 8) & 0xFF},\t{(dep >> 16) & 0xFF},"
+            f"\t{(dep >> 24) & 0xFF},\t{(dep >> 32) & 0xFF}")
         sidx += len(self_by[i])
         didx += len(dum_by[i])
     lines.append("libself:")
@@ -141,7 +146,8 @@ def main():
              "udiv_core", "x_scmeval", "x_scmcall", "x_scmload",
              "x_scmerr", "x_fopen", "x_fclose", "x_fgetc",
              "x_fputc", "x_fload", "x_poolload", "x_scmbind",
-             "x_fflush"]
+             "x_fflush", "x_gets", "x_fgets", "x_fputs",
+             "x_signal", "x_raise"]
     rep = [f"clib image: {len(img0)} bytes, {NROUT} routines"]
     for i in range(NROUT):
         rep.append(

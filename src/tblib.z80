@@ -705,6 +705,7 @@ xpl_load:
         ld      (069f4h), a             ; destructive flag
         ld      hl, 0
         ld      (09000h), hl            ; clear any stale magic
+        xor     a                       ; MINFO: drive FD0
         ld      hl, 06a00h              ; DIRBUF (tbcore map)
         call    C_MINFO                 ; descriptor first (3.6)
         ret     c                       ; not TOSD: no module
@@ -720,8 +721,13 @@ xpl_blk:
         ld      hl, 06a00h
         call    C_DREAD
         ret     c
+        ld      a, (069f6h)
+        or      a
         ld      hl, 06a00h + 16
         ld      b, 15
+        jr      z, xpl_lp
+        ld      hl, 06a00h
+        ld      b, 16
 xpl_lp:
         ld      a, (hl)
         or      a

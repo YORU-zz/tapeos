@@ -81,7 +81,7 @@ driver_start:
         ld      (outbase_v), hl
         ld      hl, STUB_LEN
         ld      (rt_stub), hl
-        ld      hl, 06000h
+        ld      hl, 03600h
         ld      (heap_limit), hl
         ; ---- the three passes ----
         call    pass1

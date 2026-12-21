@@ -203,7 +203,7 @@ drv_find_src:
         ld      (outbase_v), hl
         ld      hl, 0
         ld      (rt_stub), hl
-        ld      hl, 04800h
+        ld      hl, 03600h
         ld      (heap_limit), hl
         ret
 
@@ -267,6 +267,33 @@ sk_lp:
         jr      sk_lp
 sk_lib:
         call    emit_library
+        ; Pool-module programs (SCMCORE/CFIO loaders,
+        ; libids 22/28): compile every function now,
+        ; while the struct overlay is still resident.
+        ; The pool load at module entry destroys the
+        ; overlay seat, and reloading it at JIT time
+        ; would destroy the pool module's tail.
+        ld      a, 22
+        call    used_test
+        jr      nz, sk_eager
+        ld      a, 28
+        call    used_test
+        jr      z, sk_done
+sk_eager:
+        xor     a
+        ld      (jit_i), a
+sk_elp:
+        ld      a, (jit_i)
+        ld      hl, fcount
+        cp      (hl)
+        jr      nc, sk_done
+        ld      (jit_idx), a
+        call    jit_compile
+        ld      a, (jit_i)
+        inc     a
+        ld      (jit_i), a
+        jr      sk_elp
+sk_done:
         ; ---- status block: OK ----
         ld      hl, STBLK + 3
         ld      (hl), 0
@@ -391,6 +418,11 @@ jit_go:
         ld      (jit_idx), a
         pop     hl                      ; caller return address
         ld      (jit_ret), hl
+        push    af                      ; ovl2_ensure's disk
+        call    ovl2_ensure             ; pool load may have
+                                        ; destroyed the overlay
+        pop     af                      ; I/O clobbers jit_idx
+        ld      (jit_idx), a
         call    jit_compile
         ld      hl, (jit_ret)
         push    hl
@@ -504,6 +536,10 @@ js_lp:
 js_head:
         ; head: optional type, stars, name
         ld      a, (tok)
+        cp      K_STRUCT
+        jr      z, js_struct
+        cp      K_UNION
+        jr      z, js_struct
         cp      K_INT
         jr      z, js_ty
         cp      K_CHAR
@@ -513,6 +549,27 @@ js_head:
         jr      js_stars
 js_ty:
         call    lex
+        jr      js_stars
+js_struct:
+        call    lex                     ; tag or '{'
+        ld      a, (tok)
+        cp      T_IDENT
+        jr      nz, js_stbody
+        call    lex
+js_stbody:
+        ld      a, (tok)
+        cp      '{'
+        jr      nz, js_stars            ; reference: stars/name
+        ld      a, '{'
+        ld      (js_open), a
+        ld      a, '}'
+        ld      (js_close), a
+        call    js_skip                 ; definition body
+        ld      a, (tok)
+        cp      ';'
+        jr      nz, js_stars            ; declarators follow
+        call    lex                     ; definition only
+        jp      js_next
 js_stars:
         ld      a, (tok)
         cp      '*'

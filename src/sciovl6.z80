@@ -1,0 +1,4 @@
+; sciovl6.z80 - the SCI image of the struct/preprocessor
+; overlay (sccovl.z80 assembled against the SCI base).
+SCI_BUILD       equ     1
+        include "sccovl.z80"

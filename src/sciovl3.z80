@@ -385,15 +385,7 @@ cmd_print:
         jr      nc, cp_fn
         call    find_global
         jr      c, what3
-        ld      de, gtab                ; index from the
-        or      a                       ; entry pointer
-        sbc     hl, de
-        ld      b, 5                    ; divide by 32
-cp_gsh:
-        srl     h
-        rr      l
-        djnz    cp_gsh
-        ld      a, l
+        ld      a, (find_i)             ; global index
         add     a, 16                   ; the range slot
         ld      (pr_slot2), a
         jp      print_slot2

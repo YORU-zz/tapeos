@@ -1,0 +1,2640 @@
+; ---------------------------------------------------------------
+; sccovl.z80 - the SCC/SCI struct/union + preprocessor
+; overlay (2026-12-21).  The struct registry, the
+; type-spec parser, conditional compilation, function-
+; like macro expansion and the predefined macros live
+; here, loaded at OVL2BASE (0be00h) by the SCC/SCI
+; driver before compilation, because the base binary
+; has no room left inside the tool map (the same
+; reason SCI's interactive half is an overlay).
+;
+; Two images are assembled from this source:
+;   .SCCOVL  against the SCC base (sccovlbase.inc)
+;   .SCIOVL6 against the SCI base (sciovl6base.inc)
+; The predefined macro __SCC__ / __SCI__ differs.
+;
+; The pool-module area (09000h..0c7ffh) overlaps this
+; overlay: SCMCORE/CFIO loading destroys it, so the
+; base checks the magic and reloads it before JIT
+; compilation (ovl2_ensure in sccore.inc).  The struct
+; registry pool itself lives in the base's table area
+; (stpool), so a reload does not lose registered tags.
+; ---------------------------------------------------------------
+IF DEFINED SCI_BUILD
+        include "sciovl6base.inc"
+ELSE
+        include "sccovlbase.inc"
+ENDIF
+
+        org     0b600h
+        db      "SCOV"                  ; magic for ovl2_ensure
+        jp      st_reset
+        jp      parse_typespec
+        jp      st_find_member
+        jp      st_size_of
+        jp      pp_ifdef
+        jp      pp_ifndef
+        jp      pp_else
+        jp      pp_endif
+        jp      pp_undef_dir
+        jp      pp_predef_find
+        jp      mac_expand_fn
+        jp      pu_sizeof
+        jp      ppf_dot
+        jp      ppf_arrow
+        jp      pa_struct
+        jp      emit_scale_hl
+        jp      lx_skip
+        jp      ppl_fndef
+        jp      pp_parse_name
+        jp      pp_line
+        jp      layout
+        jp      emit_library
+        jp      p2_item
+        jp      parse_local_decl
+
+; ---------------------------------------------------------------
+; Post chunk (07a90h..07dffh): struct/union registry and
+; type-spec parser, preprocessor conditionals' helpers,
+; function-like macro expansion, predefined macros.
+; The struct registry pool follows at 07e00h (512 bytes).
+; Registry entries are variable-length in the pool:
+;   tag:    'T', name, 0, size(2), flags, stid
+;           flags bit0 = union, bit1 = complete
+;   member: 'M', name, 0, type, stid, off(2), elems(2),
+;           arr
+; A tag's members follow it contiguously.  A forward
+; declaration is an incomplete tag entry; the definition
+; appends a second, complete entry (lookup prefers the
+; complete one).  Anonymous tags have an empty name and
+; are matched across passes by ordinal.
+; ---------------------------------------------------------------
+
+st_reset:
+        ld      hl, stpool
+        ld      (st_poolp), hl
+        xor     a
+        ld      (hl), a                 ; end marker
+        ld      (st_count), a
+        ld      (st_anon), a
+        ld      (st_anon_want), a
+        ret
+
+; st_append_b: append byte A to the pool.
+st_append_b:
+        push    hl
+        push    de
+        push    bc
+        ld      c, a
+        ld      hl, (st_poolp)
+        ld      de, stpool + 272
+        or      a
+        sbc     hl, de
+        ld      a, c
+        pop     bc
+        jr      nc, st_big
+        ld      hl, (st_poolp)
+        ld      (hl), a
+        inc     hl
+        ld      (st_poolp), hl
+        xor     a
+        ld      (hl), a                 ; end marker
+        pop     de
+        pop     hl
+        ret
+st_big:
+        ld      a, E_BIG
+        jp      err
+
+; st_append_w: append word HL.
+st_append_w:
+        push    hl
+        ld      a, l
+        call    st_append_b
+        pop     hl
+        ld      a, h
+        jp      st_append_b
+
+; st_append_name: append the NUL-terminated name at HL
+; (including the NUL).
+st_append_name:
+        ld      a, (hl)
+        push    hl
+        push    af
+        call    st_append_b
+        pop     af
+        pop     hl
+        inc     hl
+        or      a
+        jr      nz, st_append_name
+        ret
+
+; st_skip_entry: HL = entry -> HL = next entry.
+; Carry set at the end marker.  Clobbers A, DE.
+st_skip_entry:
+        ld      a, (hl)
+        or      a
+        scf
+        ret     z
+        push    af                      ; kind
+        inc     hl
+st_sk_nm:
+        ld      a, (hl)
+        inc     hl
+        or      a
+        jr      nz, st_sk_nm
+        pop     af
+        cp      'T'
+        ld      de, 4                   ; tag fixed part
+        jr      z, st_sk_go
+        ld      de, 7                   ; member fixed part
+st_sk_go:
+        add     hl, de
+        or      a
+        ret
+
+; st_name_eq: HL = entry name, (st_namep) = wanted
+; name.  Z set iff equal.  Clobbers A, DE, HL.
+st_name_eq:
+        ld      de, (st_namep)
+st_ne_lp:
+        ld      a, (de)
+        cp      (hl)
+        ret     nz
+        or      a
+        ret     z
+        inc     hl
+        inc     de
+        jr      st_ne_lp
+
+; st_tag_fixed: HL = tag entry -> HL = fixed part
+; (size word), (st_size)/(st_flags) loaded, A = stid.
+st_tag_fixed:
+        inc     hl                      ; past 'T'
+st_tf_nm:
+        ld      a, (hl)
+        inc     hl
+        or      a
+        jr      nz, st_tf_nm
+        push    hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (st_size), de
+        inc     hl
+        ld      a, (hl)
+        ld      (st_flags), a
+        inc     hl
+        ld      a, (hl)                 ; stid
+        pop     hl
+        ret
+
+; st_find_tag: (st_namep) = tag name (empty = the next
+; anonymous tag).  Carry clear: A = stid, (st_cur) =
+; entry, (st_size), (st_flags), (ts_complete) set.
+; A complete entry wins over a forward declaration.
+st_find_tag:
+        ld      hl, 0
+        ld      (mac_tmp), hl           ; incomplete entry
+        ld      hl, stpool
+st_ft_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, st_ft_end
+        cp      'T'
+        jr      nz, st_ft_nx
+        push    hl                      ; entry
+        inc     hl
+        call    st_name_eq
+        pop     hl
+        jr      nz, st_ft_nx
+        ; name matches (anonymous: empty name; the
+        ; ordinal is counted by the caller through
+        ; st_anon only in skip-match mode, where the
+        ; wanted name is empty and every anonymous
+        ; complete tag is a candidate in order)
+        ld      a, (st_namep)
+        ld      de, incname
+        or      a
+        sbc     hl, de
+        add     hl, de                  ; HL = entry again
+        jr      nz, st_ft_hit           ; named lookup
+        ld      a, (incname)
+        or      a
+        jr      nz, st_ft_hit           ; named lookup
+        ; anonymous candidate: complete?
+        push    hl
+        call    st_tag_fixed
+        pop     hl
+        ld      a, (st_flags)
+        and     2
+        jr      z, st_ft_nx             ; incomplete anon
+        ld      a, (st_anon)
+        or      a
+        jr      z, st_ft_anon           ; the wanted one
+        dec     a
+        ld      (st_anon), a
+        jr      st_ft_nx
+st_ft_anon:
+        ld      a, (st_anon_want)
+        inc     a
+        ld      (st_anon_want), a
+        jr      st_ft_hit2
+st_ft_hit:
+        push    hl
+        call    st_tag_fixed
+        pop     hl
+st_ft_hit2:
+        ld      a, (st_flags)
+        and     2
+        jr      z, st_ft_inc
+        ld      (st_cur), hl
+        ld      a, 1
+        ld      (ts_complete), a
+        ld      a, (st_flags)
+        and     1
+        ld      (ts_union), a
+        call    st_tag_fixed            ; A = stid (HL=entry)
+        or      a
+        ret
+st_ft_inc:
+        ld      (mac_tmp), hl           ; remember forward
+st_ft_nx:
+        call    st_skip_entry
+        jr      nc, st_ft_lp
+st_ft_end:
+        ld      hl, (mac_tmp)
+        ld      a, h
+        or      l
+        jr      z, st_ft_nf
+        ld      (st_cur), hl
+        call    st_tag_fixed            ; A = stid
+        xor     a
+        ld      (ts_complete), a
+        push    af
+        ld      a, (st_flags)
+        and     1
+        ld      (ts_union), a
+        pop     af
+        or      a
+        ret
+st_ft_nf:
+        scf
+        ret
+
+; st_find_stid: A = stid -> (st_cur)/(st_size)/
+; (st_flags); carry set if absent or incomplete.
+st_find_stid:
+        ld      (mac_tmp2), a
+        ld      hl, stpool
+st_fs_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, st_fs_nf
+        cp      'T'
+        jr      nz, st_fs_nx
+        push    hl
+        call    st_tag_fixed            ; A = stid
+        pop     hl
+        push    hl
+        ld      hl, mac_tmp2
+        cp      (hl)
+        pop     hl
+        jr      nz, st_fs_nx
+        ld      a, (st_flags)
+        and     2
+        jr      z, st_fs_nf             ; incomplete
+        ld      (st_cur), hl
+        or      a
+        ret
+st_fs_nx:
+        call    st_skip_entry
+        jr      nc, st_fs_lp
+st_fs_nf:
+        scf
+        ret
+
+; st_size_of: (cur_stid) -> HL = packed size.
+; Incomplete/unknown tag is E_TYPE.
+st_size_of:
+        ld      a, (cur_stid)
+        call    st_find_stid
+        jp      c, type_err
+        ld      hl, (st_size)
+        ret
+
+; st_find_member: A = stid, namebuf = member name.
+; Carry clear: (mem_type)/(mem_stid)/(mem_off)/
+; (mem_elems)/(mem_arr) set.
+st_find_member:
+        call    st_find_stid
+        ret     c
+        ld      hl, namebuf
+        ld      (st_namep), hl
+        ld      hl, (st_cur)
+        call    st_skip_entry           ; first member
+        ret     c
+st_fm_lp:
+        ld      a, (hl)
+        cp      'M'
+        jr      nz, st_fm_nf
+        push    hl
+        inc     hl
+        call    st_name_eq
+        pop     hl
+        jr      z, st_fm_hit
+        call    st_skip_entry
+        jr      nc, st_fm_lp
+st_fm_nf:
+        scf
+        ret
+st_fm_hit:
+        inc     hl                      ; past 'M'
+st_fm_nm:
+        ld      a, (hl)
+        inc     hl
+        or      a
+        jr      nz, st_fm_nm
+        ld      a, (hl)
+        ld      (mem_type), a
+        inc     hl
+        ld      a, (hl)
+        ld      (mem_stid), a
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (mem_off), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (mem_elems), de
+        inc     hl
+        ld      a, (hl)
+        ld      (mem_arr), a
+        or      a
+        ret
+
+; ---------------------------------------------------------------
+; parse_typespec: the current token is a type keyword
+; (int/char/void/struct/union).  (ts_mode): 0 = pass-1
+; top level (register definitions), 1 = later top-level
+; walk (match a registered definition, skip its body),
+; 2 = local/parameter/cast/sizeof (a definition body
+; is E_TYPE: definitions live at top level only).
+; Returns A = base type, (ts_stid), (ts_complete);
+; the current token follows the specifier.
+; ---------------------------------------------------------------
+parse_typespec:
+        ld      a, (ts_mode)
+        push    af
+        ld      a, 0ffh
+        ld      (ts_stid), a
+        ld      a, 1
+        ld      (ts_complete), a
+        ld      a, (tok)
+        cp      K_INT
+        jr      z, pts_i
+        cp      K_CHAR
+        jr      z, pts_c
+        cp      K_VOID
+        jr      z, pts_v
+        cp      K_STRUCT
+        jr      z, pts_st
+        cp      K_UNION
+        jr      z, pts_un
+        jp      syn_err
+pts_i:
+        xor     a
+        jr      pts_simple
+pts_c:
+        ld      a, 1
+        jr      pts_simple
+pts_v:
+        ld      a, 2
+pts_simple:
+        ld      (ts_base), a
+        call    lex
+        jr      pts_out
+pts_un:
+        ld      a, 1
+        jr      pts_stu
+pts_st:
+        xor     a
+pts_stu:
+        ld      (ts_union), a
+        call    lex                     ; tag or '{'
+        xor     a
+        ld      (incname), a            ; anonymous so far
+        ld      a, (tok)
+        cp      T_IDENT
+        jr      nz, pts_body_q
+        ld      hl, namebuf
+        ld      de, incname
+        ld      bc, 16
+        ldir                            ; save the tag name
+        call    lex
+pts_body_q:
+        ld      a, (tok)
+        cp      '{'
+        jp      z, pts_def
+        ; a reference: struct Tag (no body)
+        ld      a, (incname)
+        or      a
+        jp      z, syn_err              ; anonymous, no body
+        ld      hl, incname
+        ld      (st_namep), hl
+        call    st_find_tag
+        jr      nc, pts_ref
+        ld      a, (ts_mode)
+        or      a
+        jr      nz, pts_undef
+        ; pass 1: a forward declaration entry
+        call    st_new_tag              ; A = stid
+        ld      (ts_stid), a
+        xor     a
+        ld      (ts_complete), a
+        jr      pts_st_out
+pts_undef:
+        ld      a, E_UNDEF
+        jp      err
+pts_ref:
+        ld      (ts_stid), a
+        ; union/struct kind must match the declaration
+        ld      a, (st_flags)
+        and     1
+        ld      hl, ts_union
+        cp      (hl)
+        jp      nz, type_err
+pts_st_out:
+        ld      a, 6
+        ld      (ts_base), a
+pts_out:
+        pop     af
+        ld      (ts_mode), a
+        ld      a, (ts_base)
+        ret
+
+; st_new_tag: append an incomplete tag entry for
+; incname/(ts_union); A = its stid, (st_cur) = entry.
+st_new_tag:
+        ld      hl, (st_poolp)
+        ld      (st_cur), hl
+        ld      a, 'T'
+        call    st_append_b
+        ld      hl, incname
+        call    st_append_name
+        ld      hl, 0
+        call    st_append_w             ; size, for now
+        ld      a, (ts_union)
+        call    st_append_b             ; flags: incomplete
+        ld      a, (st_count)
+        call    st_append_b             ; stid
+        ld      a, (st_count)
+        inc     a
+        ld      (st_count), a
+        dec     a
+        ret
+
+; st_dup_member: namebuf = candidate member of the
+; tag being defined at (st_defcur).  Carry clear iff
+; a member of that name already exists.
+st_dup_member:
+        ld      hl, namebuf
+        ld      (st_namep), hl
+        ld      hl, (st_defcur)
+        call    st_skip_entry
+        ret     c
+sdm_lp:
+        ld      a, (hl)
+        cp      'M'
+        jr      nz, sdm_nf
+        push    hl
+        inc     hl
+        call    st_name_eq
+        pop     hl
+        jr      z, sdm_hit
+        call    st_skip_entry
+        jr      nc, sdm_lp
+sdm_nf:
+        scf
+        ret
+sdm_hit:
+        or      a
+        ret
+
+; a definition body: the current token is '{'.
+pts_def:
+        ld      a, (ts_mode)
+        cp      2
+        jp      z, type_err             ; local definition
+        cp      1
+        jp      z, pts_def_skip
+        ; register mode: a complete tag of this name
+        ; is a redefinition
+        ld      a, (incname)
+        or      a
+        jr      z, pts_def_new          ; anonymous
+        ld      hl, incname
+        ld      (st_namep), hl
+        call    st_find_tag
+        jr      c, pts_def_new
+        ld      a, (ts_complete)
+        or      a
+        jp      nz, p1_dup
+        ld      a, (st_flags)
+        and     1
+        ld      hl, ts_union
+        cp      (hl)
+        jp      nz, type_err            ; struct/union clash
+pts_def_new:
+        call    st_new_tag
+        ld      (st_defstid), a
+        ld      hl, (st_cur)
+        ld      (st_defcur), hl
+        ld      (ts_stid), a
+        ld      a, (ts_union)
+        ld      (st_defunion), a
+        ld      hl, 0
+        ld      (st_defsize), hl
+        call    lex                     ; first member type
+        ld      a, (tok)
+        cp      '}'
+        jp      z, syn_err              ; empty struct
+pts_mem_lp:
+        ld      a, 2
+        ld      (ts_mode), a             ; no nested definition
+        call    parse_typespec
+        ld      (mem_type), a
+        ld      a, (ts_stid)
+        ld      (mem_stid), a
+        ld      a, (ts_complete)
+        ld      (ts_comp2), a
+pts_decl_lp:
+        ld      a, (mem_type)
+        ld      (ts_base), a            ; declarator type
+pts_star:
+        ld      a, (tok)
+        cp      '*'
+        jr      nz, pts_mname
+        ld      a, (ts_base)
+        call    star_type
+        ld      (ts_base), a
+        call    lex
+        jr      pts_star
+pts_mname:
+        ld      a, (ts_base)
+        cp      2
+        jp      z, type_err             ; void member
+        cp      6
+        jr      nz, pts_mname2
+        ld      a, (ts_comp2)
+        or      a
+        jp      z, type_err             ; incomplete member
+pts_mname2:
+        ld      a, (tok)
+        cp      T_IDENT
+        jp      nz, syn_err
+        ; duplicate member name?  (the tag is still
+        ; incomplete, so scan its members directly)
+        call    st_dup_member
+        jp      nc, p1_dup
+        call    lex                     ; past the name
+        ld      hl, 1
+        ld      (mem_elems), hl
+        xor     a
+        ld      (mem_arr), a
+        ld      a, (tok)
+        cp      '['
+        jr      nz, pts_mreg
+        call    lex
+        ld      a, (tok)
+        cp      T_NUM
+        jp      nz, syn_err
+        ld      hl, (tokval)
+        ld      a, h
+        or      l
+        jp      z, syn_err
+        ld      (mem_elems), hl
+        ld      a, 1
+        ld      (mem_arr), a
+        call    lex
+        ld      a, ']'
+        call    expect
+pts_mreg:
+        ; member byte size -> HL
+        ld      a, (mem_stid)
+        ld      (cur_stid), a
+        ld      a, (ts_base)
+        call    type_size2              ; HL = elem size
+        ex      de, hl
+        ld      hl, (mem_elems)
+        call    mul_hl_de               ; HL = member size
+        push    hl                      ; member size
+        ld      a, (st_defunion)
+        or      a
+        jr      nz, pts_moff0
+        ld      hl, (st_defsize)
+        jr      pts_moff
+pts_moff0:
+        ld      hl, 0
+pts_moff:
+        ld      (mem_off), hl
+        ld      a, 'M'
+        call    st_append_b
+        ld      hl, namebuf
+        call    st_append_name
+        ld      a, (ts_base)
+        call    st_append_b
+        ld      a, (mem_stid)
+        call    st_append_b
+        ld      hl, (mem_off)
+        call    st_append_w
+        ld      hl, (mem_elems)
+        call    st_append_w
+        ld      a, (mem_arr)
+        call    st_append_b
+        pop     hl                      ; member size
+        ld      a, (st_defunion)
+        or      a
+        jr      nz, pts_munion
+        ld      de, (st_defsize)
+        add     hl, de
+        ld      (st_defsize), hl
+        jr      pts_mnext
+pts_munion:
+        ld      de, (st_defsize)
+        or      a
+        sbc     hl, de
+        jr      c, pts_mnext
+        add     hl, de
+        ld      (st_defsize), hl
+pts_mnext:
+        ld      a, (tok)
+        cp      ','
+        jr      nz, pts_mend
+        call    lex
+        jp      pts_decl_lp
+pts_mend:
+        ld      a, ';'
+        call    expect
+        ld      a, (tok)
+        cp      '}'
+        jp      nz, pts_mem_lp
+        call    lex                     ; past '}'
+        ; complete the tag entry
+        ld      a, (st_defstid)
+        ld      (ts_stid), a
+        ld      hl, (st_defcur)
+        inc     hl
+pts_fin_nm:
+        ld      a, (hl)
+        inc     hl
+        or      a
+        jr      nz, pts_fin_nm
+        ld      de, (st_defsize)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      a, (st_defunion)
+        or      2                        ; complete
+        ld      (hl), a
+        ld      a, 1
+        ld      (ts_complete), a
+        jp      pts_st_out
+pts_def_skip:
+        ; match the registered definition, skip the body
+        ld      hl, incname
+        ld      (st_namep), hl
+        ld      a, (st_anon_want)
+        ld      (st_anon), a             ; ordinal countdown
+        call    st_find_tag
+        jp      c, type_err
+        ld      a, (ts_complete)
+        or      a
+        jp      z, type_err
+        ld      a, (st_flags)
+        and     1
+        ld      hl, ts_union
+        cp      (hl)
+        jp      nz, type_err
+        call    st_tag_fixed2           ; A = stid of st_cur
+        ld      (ts_stid), a
+        ld      a, 1
+        ld      (p1_depth), a
+pts_sk_lp:
+        call    lex
+        ld      a, (tok)
+        or      a
+        jp      z, syn_err
+        cp      '{'
+        jr      z, pts_sk_i
+        cp      '}'
+        jr      nz, pts_sk_lp
+        ld      a, (p1_depth)
+        dec     a
+        ld      (p1_depth), a
+        jr      nz, pts_sk_lp
+        call    lex                     ; past '}'
+        jp      pts_st_out
+pts_sk_i:
+        ld      a, (p1_depth)
+        inc     a
+        ld      (p1_depth), a
+        jr      pts_sk_lp
+
+; st_tag_fixed2: A = stid of the entry at (st_cur).
+st_tag_fixed2:
+        ld      hl, (st_cur)
+        jp      st_tag_fixed
+
+; ---------------------------------------------------------------
+; Preprocessor conditionals, #undef, predefined macros,
+; and function-like macro expansion (post chunk).
+; Conditional state: (pp_depth) levels, each a flags
+; byte in pp_stack: bit0 parent active, bit1 a branch
+; has been taken, bit2 #else seen.  (pp_act) is the
+; current group's activity.  The state carries across
+; #include: an included file must balance its own
+; conditionals.
+; ---------------------------------------------------------------
+pp_ifndef:
+        ld      a, 1
+        jr      pp_ifd
+pp_ifdef:
+        xor     a
+pp_ifd:
+        ld      (mac_narg), a           ; invert flag
+        call    pp_parse_name
+        call    pp_defined              ; carry clear = defined
+        ld      a, 0
+        jr      c, pp_ifd2
+        ld      a, 1
+pp_ifd2:
+        ld      hl, mac_narg
+        xor     (hl)                    ; A = condition
+        ld      c, a
+        ld      a, (pp_depth)
+        cp      8
+        jp      nc, pp_syn
+        ld      l, a
+        ld      h, 0
+        ld      de, pp_stack
+        add     hl, de
+        ld      a, (pp_act)
+        ld      b, a                    ; parent active
+        or      a
+        jr      z, pp_ifd3
+        ld      a, c
+        or      a
+        jr      z, pp_ifd3
+        ld      a, 1                    ; this branch active
+        jr      pp_ifd4
+pp_ifd3:
+        xor     a
+pp_ifd4:
+        ld      (pp_act), a
+        ; flags = parent | taken<<1
+        ld      a, b
+        ld      b, a
+        ld      a, (pp_act)
+        add     a, a
+        or      b
+        ld      (hl), a
+        ld      a, (pp_depth)
+        inc     a
+        ld      (pp_depth), a
+        ret
+
+pp_else:
+        ld      a, (pp_depth)
+        or      a
+        jp      z, pp_syn
+        dec     a
+        ld      l, a
+        ld      h, 0
+        ld      de, pp_stack
+        add     hl, de                  ; HL = &flags
+        ld      a, (hl)
+        and     4
+        jp      nz, pp_syn              ; second #else
+        ld      a, (hl)
+        or      6                       ; else seen + taken
+        ld      (hl), a
+        and     3
+        cp      1
+        jr      z, pp_else_on           ; parent on, not taken
+        xor     a
+        ld      (pp_act), a
+        ret
+pp_else_on:
+        ld      a, 1
+        ld      (pp_act), a
+        ret
+
+pp_endif:
+        ld      a, (pp_depth)
+        or      a
+        jp      z, pp_syn
+        dec     a
+        ld      (pp_depth), a
+        ld      l, a
+        ld      h, 0
+        ld      de, pp_stack
+        add     hl, de
+        ld      a, (hl)
+        and     1                       ; parent active
+        ld      (pp_act), a
+        ret
+
+; pp_undef_dir: remove a macro (or mask a predefined
+; one).  Undefining an unknown name is a no-op.
+pp_undef_dir:
+        call    pp_parse_name
+        call    mac_find
+        jr      c, pp_ud_pre
+        ; shift later entries down over this one
+        ld      a, (mcount)
+        dec     a
+        ld      (mcount), a
+        ld      hl, mac_idx
+        sub     (hl)                    ; entries after this
+        ret     z
+        ld      b, a                    ; count
+        ld      a, (mac_idx)
+        call    mac_entry               ; HL = this entry
+        ex      de, hl                  ; DE = dest
+        ld      hl, 48
+        add     hl, de                  ; HL = next entry
+        ; BC = count * 48
+        ld      a, b
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; *16
+        ld      c, l
+        ld      b, h
+        add     hl, hl                  ; *32
+        add     hl, bc                  ; *48
+        ld      b, h
+        ld      c, l
+        ld      a, (mac_idx)
+        call    mac_entry
+        ex      de, hl
+        ld      hl, 48
+        add     hl, de
+        ldir
+        ret
+pp_ud_pre:
+        call    pp_predef_find          ; A = index
+        ret     c
+        ld      b, a
+        ld      a, 1
+pp_ud_sh:
+        dec     b
+        jp      m, pp_ud_set
+        add     a, a
+        jr      pp_ud_sh
+pp_ud_set:
+        ld      hl, pp_umask
+        or      (hl)
+        ld      (hl), a
+        ret
+
+; mac_entry: A = index -> HL = MACTAB entry.
+mac_entry:
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; *16
+        ld      e, l
+        ld      d, h
+        add     hl, hl                  ; *32
+        add     hl, de                  ; *48
+        ld      de, MACTAB
+        add     hl, de
+        ret
+
+; pp_defined: namebuf defined (macro or predefined)?
+; Carry clear = defined.
+pp_defined:
+        call    mac_find
+        ret     nc
+        jp      pp_predef_find
+
+; pp_predef_find: namebuf in the predefined table and
+; not #undef-ed -> HL = replacement text, A = index,
+; carry clear.  Carry set if absent/masked.
+pp_predef_find:
+        ld      hl, pp_predef_tab
+pdf_lp:
+        ld      a, (hl)
+        cp      0ffh
+        jr      z, pdf_nf
+        ld      (mac_idx), a            ; index
+        inc     hl
+        push    hl                      ; name ptr
+        ld      de, namebuf
+pdf_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, pdf_dif
+        or      a
+        jr      z, pdf_hit
+        inc     hl
+        inc     de
+        jr      pdf_cmp
+pdf_dif:
+        pop     hl
+pdf_skip:
+        ld      a, (hl)
+        inc     hl
+        or      a
+        jr      nz, pdf_skip
+pdf_skip2:
+        ld      a, (hl)
+        inc     hl
+        or      a
+        jr      nz, pdf_skip2
+        jr      pdf_lp
+pdf_hit:
+        pop     hl
+pdf_torepl:
+        ld      a, (hl)
+        inc     hl
+        or      a
+        jr      nz, pdf_torepl           ; HL = replacement
+        ; masked by #undef?
+        ld      a, (mac_idx)
+        ld      b, a
+        ld      a, 1
+pdf_sh:
+        dec     b
+        jp      m, pdf_mask
+        add     a, a
+        jr      pdf_sh
+pdf_mask:
+        ld      de, pp_umask
+        ex      de, hl
+        and     (hl)
+        ex      de, hl
+        jr      nz, pdf_nf
+        ld      a, (mac_idx)
+        or      a
+        ret
+pdf_nf:
+        scf
+        ret
+
+pp_predef_tab:
+        db      0, "SIGINT", 0, "2", 0
+        db      1, "SIG_DFL", 0, "0", 0
+        db      2, "SIG_IGN", 0, "1", 0
+        db      3, "SIG_ERR", 0, "(-1)", 0
+        db      4, "NULL", 0, "0", 0
+        db      5, "EOF", 0, "(-1)", 0
+        db      6, "__TAPEOS__", 0, "1", 0
+IF DEFINED SCI_BUILD
+        db      7, "__SCI__", 0, "1", 0
+ELSE
+        db      7, "__SCC__", 0, "1", 0
+ENDIF
+        db      0ffh
+
+; ---------------------------------------------------------------
+; mac_expand_fn: HL = replacement of a function-like
+; macro (flag byte at +31 = nparams + 1).  If the next
+; non-blank character is not '(', the name is an
+; ordinary identifier: return with carry set and the
+; caller emits T_IDENT.  Otherwise read the arguments,
+; substitute, push the expansion, and jump to lex.
+; Scratch: forbuf[0..95] substitution output,
+; forbuf[96..191] argument texts.  (A for-increment
+; capture is never live while a macro expands: the
+; capture is stacked in capstk during the body parse,
+; and the increment re-parse happens after it is
+; restored and consumed token by token -- a macro in
+; the increment expands from the segment, whose bytes
+; rd_raw serves; forbuf then holds the increment text
+; the segment points into MACEXP, not forbuf, because
+; exp_push copied it.  Wait: st_for pushes forbuf as
+; the segment source and exp_push copies it into
+; MACEXP, so forbuf is free during the re-parse.)
+; ---------------------------------------------------------------
+mac_expand_fn:
+        ld      (mac_tmp), hl           ; replacement base
+        ld      (mef_base), hl
+        ld      de, 31
+        add     hl, de
+        ld      a, (hl)
+        dec     a
+        ld      (mac_narg), a           ; nparams (for now)
+        ; peek for '(' skipping blanks (not newlines:
+        ; the invocation must start on the same line)
+mef_pk:
+        call    rd_raw
+        cp      ' '
+        jr      z, mef_pk
+        cp      009h
+        jr      z, mef_pk
+        cp      00dh
+        jr      z, mef_pk
+        cp      '('
+        jr      z, mef_args
+        call    rd_unget
+        jp      lx_id_tok
+mef_args:
+        ld      hl, forbuf + 96
+        ld      (mac_tmp2), hl          ; arg text dest
+        xor     a
+        ld      (mac_idx), a            ; arguments read
+        ld      a, (mac_narg)
+        or      a
+        jp      z, mef_zero
+mef_arg_lp:
+        ; record this argument's start
+        ld      a, (mac_idx)
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, mac_argp
+        add     hl, de
+        ld      de, (mac_tmp2)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        xor     a
+        ld      (cap_dep), a
+        ld      (cap_str), a
+        ld      (cap_chr), a
+        ld      (cap_esc), a
+        ; skip leading blanks/newlines
+mef_lead:
+        call    rd_raw
+        cp      ' '
+        jr      z, mef_lead
+        cp      009h
+        jr      z, mef_lead
+        cp      00dh
+        jr      z, mef_lead
+        cp      00ah
+        jr      z, mef_lead
+        jr      mef_ch
+mef_rd:
+        call    rd_raw
+mef_ch:
+        cp      01ah
+        jp      z, pp_syn               ; EOF in invocation
+        ld      (cap_c), a
+        ld      a, (cap_esc)
+        or      a
+        jr      z, mef_nesc
+        xor     a
+        ld      (cap_esc), a
+        jp      mef_store
+mef_nesc:
+        ld      a, (cap_str)
+        or      a
+        jr      z, mef_nstr
+        ld      a, (cap_c)
+        cp      '\'
+        jr      z, mef_esc1
+        cp      '"'
+        jr      nz, mef_store
+        xor     a
+        ld      (cap_str), a
+        jr      mef_store
+mef_nstr:
+        ld      a, (cap_chr)
+        or      a
+        jr      z, mef_nchr
+        ld      a, (cap_c)
+        cp      '\'
+        jr      z, mef_esc1
+        cp      027h
+        jr      nz, mef_store
+        xor     a
+        ld      (cap_chr), a
+        jr      mef_store
+mef_esc1:
+        ld      a, 1
+        ld      (cap_esc), a
+        jr      mef_store
+mef_nchr:
+        ld      a, (cap_c)
+        cp      '"'
+        jr      z, mef_str1
+        cp      027h
+        jr      z, mef_chr1
+        cp      '('
+        jr      z, mef_op
+        cp      ')'
+        jr      z, mef_cl
+        cp      ','
+        jr      z, mef_comma_q
+        jr      mef_store
+mef_str1:
+        ld      a, 1
+        ld      (cap_str), a
+        jr      mef_store
+mef_chr1:
+        ld      a, 1
+        ld      (cap_chr), a
+        jr      mef_store
+mef_op:
+        ld      a, (cap_dep)
+        inc     a
+        ld      (cap_dep), a
+        jr      mef_store
+mef_cl:
+        ld      a, (cap_dep)
+        or      a
+        jr      z, mef_arg_end          ; invocation closes
+        dec     a
+        ld      (cap_dep), a
+        jr      mef_store
+mef_comma_q:
+        ld      a, (cap_dep)
+        or      a
+        jr      nz, mef_store
+        ; argument ends at this comma
+        call    mef_term
+        ld      a, (mac_idx)
+        inc     a
+        ld      (mac_idx), a
+        cp      8
+        jp      nc, pp_syn
+        jp      mef_arg_lp
+mef_store:
+        ld      hl, (mac_tmp2)
+        ld      de, forbuf + 191
+        or      a
+        sbc     hl, de
+        jp      nc, xp_big
+        ld      hl, (mac_tmp2)
+        ld      a, (cap_c)
+        cp      00ah
+        jr      nz, mef_st2
+        ld      a, ' '                  ; newline -> space
+mef_st2:
+        ld      (hl), a
+        inc     hl
+        ld      (mac_tmp2), hl
+        jp      mef_rd
+mef_arg_end:
+        call    mef_term
+        ld      a, (mac_idx)
+        inc     a
+        ld      (mac_idx), a
+        jr      mef_check
+mef_zero:
+        ; zero parameters: only blanks then ')'
+        call    rd_raw
+        cp      ' '
+        jr      z, mef_zero
+        cp      009h
+        jr      z, mef_zero
+        cp      00dh
+        jr      z, mef_zero
+        cp      00ah
+        jr      z, mef_zero
+        cp      ')'
+        jp      nz, pp_syn
+mef_check:
+        ld      a, (mac_idx)
+        ld      hl, mac_narg
+        cp      (hl)
+        jp      nz, pp_syn              ; argument count
+        ; substitution: body follows the parameter
+        ; names in the replacement encoding
+        ld      hl, (mac_tmp)
+        ld      a, (mac_narg)
+        ld      b, a
+mef_body:
+        ld      a, b
+        or      a
+        jr      z, mef_sub
+mef_bskip:
+        ld      a, (hl)
+        inc     hl
+        or      a
+        jr      nz, mef_bskip
+        dec     b
+        jr      mef_body
+mef_sub:
+        ld      (mac_tmp), hl           ; body ptr
+        ld      hl, forbuf
+        ld      (mac_tmp2), hl          ; output dest
+mef_slp:
+        ld      hl, (mac_tmp)
+        ld      a, (hl)
+        or      a
+        jr      z, mef_sdone
+        call    pp_idchar
+        jr      c, mef_sch              ; not an identifier
+        ; collect the identifier into namebuf
+        push    hl
+        ld      hl, namebuf
+        ld      b, 16
+mef_z:
+        ld      (hl), 0
+        inc     hl
+        djnz    mef_z
+        pop     hl
+        ld      de, namebuf
+mef_id:
+        ld      a, (hl)
+        call    pp_idchar
+        jr      c, mef_idend
+        ld      (de), a
+        inc     hl
+        inc     de
+        jr      mef_id
+mef_idend:
+        ld      (mac_tmp), hl           ; body continues here
+        xor     a
+        ld      (de), a
+        ; is it a parameter?  walk the encoding names
+        call    mef_param               ; carry clear: A = idx
+        jr      c, mef_copyid
+        ; copy the argument text
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, mac_argp
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl                  ; HL = argument text
+        call    mef_copy
+        jr      mef_slp
+mef_copyid:
+        ld      hl, namebuf
+        call    mef_copy
+        jr      mef_slp
+mef_sch:
+        ld      hl, (mac_tmp)
+        ld      a, (hl)
+        inc     hl
+        ld      (mac_tmp), hl
+        ld      hl, (mac_tmp2)
+        ld      de, forbuf + 95
+        push    bc
+        ld      c, a
+        or      a
+        sbc     hl, de
+        ld      a, c
+        pop     bc
+        jp      nc, xp_big
+        ld      hl, (mac_tmp2)
+        ld      (hl), a
+        inc     hl
+        ld      (mac_tmp2), hl
+        jr      mef_slp
+mef_sdone:
+        ld      hl, (mac_tmp2)
+        ld      de, forbuf
+        or      a
+        sbc     hl, de
+        ld      (pp_len), hl
+        ld      hl, forbuf
+        ld      (pp_ptr), hl
+        ld      a, (pp_len)
+        or      a
+        jp      z, lex                  ; empty expansion
+        call    exp_push
+        jp      lex
+
+; mef_term: NUL-terminate the current argument at
+; (mac_tmp2), trimming trailing blanks (not before
+; the argument's own start).
+mef_term:
+        ld      a, (mac_idx)
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, mac_argp
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (mef_base2), de         ; argument start
+        ld      hl, (mac_tmp2)
+mef_tr:
+        ld      de, (mef_base2)
+        or      a
+        sbc     hl, de
+        jr      z, mef_tr2              ; at the start
+        add     hl, de
+        dec     hl
+        ld      a, (hl)
+        cp      ' '
+        jr      z, mef_tr
+        cp      009h
+        jr      z, mef_tr
+        cp      00dh
+        jr      z, mef_tr
+        inc     hl
+        jr      mef_tr3
+mef_tr2:
+        ld      hl, (mef_base2)
+mef_tr3:
+        xor     a
+        ld      (hl), a
+        inc     hl
+        ld      (mac_tmp2), hl
+        ret
+
+; mef_copy: copy the NUL-terminated text at HL to the
+; substitution output (mac_tmp2), with bounds check.
+mef_copy:
+        ld      a, (hl)
+        or      a
+        ret     z
+        push    hl
+        push    af
+        ld      hl, (mac_tmp2)
+        ld      de, forbuf + 95
+        or      a
+        sbc     hl, de
+        jp      nc, xp_big
+        pop     af
+        ld      hl, (mac_tmp2)
+        ld      (hl), a
+        inc     hl
+        ld      (mac_tmp2), hl
+        pop     hl
+        inc     hl
+        jr      mef_copy
+
+; mef_param: namebuf is a parameter name?  The encoding
+; base is in the replacement entry; (mac_tmp) now points
+; into the body, so the base was saved in (mef_base).
+; Carry clear: A = parameter index.
+mef_param:
+        ld      hl, (mef_base)
+        xor     a
+        ld      (mac_idx), a
+mef_p_lp:
+        ld      a, (mac_idx)
+        ld      de, mac_narg
+        ex      de, hl
+        cp      (hl)
+        ex      de, hl
+        jr      nc, mef_p_nf
+        push    hl
+        ld      de, namebuf
+mef_p_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, mef_p_dif
+        or      a
+        jr      z, mef_p_hit
+        inc     hl
+        inc     de
+        jr      mef_p_cmp
+mef_p_dif:
+        pop     hl
+mef_p_skip:
+        ld      a, (hl)
+        inc     hl
+        or      a
+        jr      nz, mef_p_skip
+        ld      a, (mac_idx)
+        inc     a
+        ld      (mac_idx), a
+        jr      mef_p_lp
+mef_p_hit:
+        pop     hl
+        ld      a, (mac_idx)
+        or      a
+        ret
+mef_p_nf:
+        scf
+        ret
+
+
+
+
+; pp_parse_name: parse an identifier from (pp_ptr)
+; into namebuf (zeroed 16-byte field); HL and (pp_ptr)
+; end just past the name.  Empty name is E_PP.
+pp_parse_name:
+        ld      hl, (pp_ptr)
+        call    pp_skipsp
+        push    hl
+        ld      hl, namebuf
+        ld      b, 16
+ppn_z:
+        ld      (hl), 0
+        inc     hl
+        djnz    ppn_z
+        pop     hl
+        ld      de, namebuf
+        ld      b, 15
+ppn_nm:
+        ld      a, (hl)
+        call    pp_idchar
+        jr      c, ppn_nd
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    ppn_nm
+ppn_nd:
+        xor     a
+        ld      (de), a
+        ld      a, b
+        cp      15
+        jp      z, pp_syn               ; empty name
+        ld      (pp_ptr), hl
+        ret
+
+; ppl_fndef: a function-like macro definition; HL
+; points at the '(' right after the name.  The stored
+; replacement encodes [param 0]...[body], at most 30
+; bytes, with (mac_flag) = nparams + 1.
+ppl_fndef:
+        inc     hl                      ; past '('
+        ld      de, strbuf              ; encoding dest
+        xor     a
+        ld      (mac_narg), a           ; nparams
+        call    pp_skipsp
+        ld      a, (hl)
+        cp      ')'
+        jr      z, ppf_done0
+ppf_plp:
+        ld      a, (mac_narg)
+        cp      8
+        jp      nc, pp_syn              ; too many params
+        xor     a
+        ld      (mac_idx), a            ; param name length
+ppf_pnm:
+        ld      a, (hl)
+        call    pp_idchar
+        jr      c, ppf_pnd
+        ld      (de), a
+        inc     hl
+        inc     de
+        ld      a, (mac_idx)
+        inc     a
+        ld      (mac_idx), a
+        cp      16
+        jp      nc, pp_syn
+        jr      ppf_pnm
+ppf_pnd:
+        ld      a, (mac_idx)
+        or      a
+        jp      z, pp_syn               ; empty param name
+        xor     a
+        ld      (de), a
+        inc     de
+        ld      a, (mac_narg)
+        inc     a
+        ld      (mac_narg), a
+        call    pp_skipsp
+        ld      a, (hl)
+        cp      ','
+        jr      nz, ppf_pclose
+        inc     hl
+        call    pp_skipsp
+        jr      ppf_plp
+ppf_pclose:
+        cp      ')'
+        jp      nz, pp_syn
+ppf_done0:
+        inc     hl                      ; past ')'
+        ld      a, (mac_narg)
+        inc     a
+        ld      (mac_flag), a
+        ; encoding length so far = DE - strbuf
+        push    hl                      ; body position
+        ex      de, hl
+        ld      de, strbuf
+        or      a
+        sbc     hl, de
+        ld      (mac_tmp), hl           ; params encoding len
+        pop     hl                      ; HL = body position
+        call    pp_skipsp
+        ld      (pp_ptr), hl            ; body starts here
+        ld      de, 0
+ppf_ll:
+        ld      a, (hl)
+        or      a
+        jr      z, ppf_ld
+        inc     hl
+        inc     de
+        jr      ppf_ll
+ppf_ld:
+        ld      a, d
+        or      e
+        jr      z, ppf_lz
+        dec     hl
+        ld      a, (hl)
+        cp      ' '
+        jr      z, ppf_lt
+        cp      009h
+        jr      z, ppf_lt
+        cp      00dh
+        jr      nz, ppf_lz
+ppf_lt:
+        dec     de
+        jr      ppf_ld
+ppf_lz:
+        ; total = params + body must fit 30
+        ld      hl, (mac_tmp)
+        add     hl, de
+        ld      a, h
+        or      a
+        jp      nz, pp_syn
+        ld      a, l
+        cp      31
+        jp      nc, pp_syn
+        ld      (pp_len), hl
+        ; copy the body after the params encoding
+        push    de                      ; body length
+        ld      hl, strbuf
+        ld      de, (mac_tmp)
+        add     hl, de
+        ex      de, hl                  ; DE = dest
+        ld      hl, (pp_ptr)
+        pop     bc                      ; body length
+        ld      a, b
+        or      c
+        jr      z, ppf_reg
+        ldir
+ppf_reg:
+        ld      hl, strbuf
+        ld      (pp_ptr), hl
+        jp      reg_macro
+
+
+lx_skip:
+        call    rd_raw
+        cp      01ah
+        jp      z, lx_eof
+        cp      00ah
+        jr      z, lx_skip
+        cp      ' '
+        jr      z, lx_skip
+        cp      009h
+        jr      z, lx_skip
+        cp      00dh
+        jr      z, lx_skip
+        cp      '#'
+        jr      nz, lx_skipline
+        call    pp_line
+        ld      a, (pp_act)
+        or      a
+        jr      z, lx_skip
+        jp      lx_ws
+lx_skipline:
+        call    rd_raw
+        cp      01ah
+        jp      z, lx_eof
+        cp      00ah
+        jr      nz, lx_skipline
+        jr      lx_skip
+
+pa_struct:
+        ; same-tag struct assignment: byte copy, the
+        ; result is the destination address
+        ld      a, (exprt)
+        cp      6
+        jp      nz, type_err
+        ld      a, (expr_stid)
+        ld      hl, asv_stid
+        cp      (hl)
+        jp      nz, type_err
+        ld      a, (asv_stid)
+        ld      (cur_stid), a
+        call    st_size_of              ; HL = byte count
+        push    hl
+        ld      a, 0d1h                 ; POP DE (dest)
+        call    e_b
+        ld      a, 0d5h                 ; PUSH DE (save dest)
+        call    e_b
+        ld      a, 001h                 ; LD BC, size
+        call    e_b
+        pop     hl
+        call    e_w
+        ld      a, 0edh                 ; LDIR
+        call    e_b
+        ld      a, 0b0h
+        call    e_b
+        ld      a, 0e1h                 ; POP HL (dest)
+        call    e_b
+        ld      a, 6
+        ld      (exprt), a
+        ld      a, (asv_stid)
+        ld      (expr_stid), a
+        xor     a
+        ld      (lv_valid), a
+        ret
+
+; emit_scale_hl: A = pointer type, (cur_stid) its stid;
+; emit HL *= element size.  DE is clobbered in the
+; emitted code (callers save the left operand around
+; the struct-size form).
+emit_scale_hl:
+        call    ptr_base
+        call    type_size2              ; HL = elem size
+        ld      a, h
+        or      a
+        jr      nz, esh_mul
+        ld      a, l
+        cp      1
+        ret     z                       ; size 1: no scale
+        cp      2
+        jr      nz, esh_mul
+        ld      a, 029h                 ; ADD HL, HL
+        jp      e_b
+esh_mul:
+        push    hl
+        ld      a, 011h                 ; LD DE, size
+        call    e_b
+        pop     hl
+        call    e_w
+        xor     a                       ; CALL mul (lib 0)
+        call    mark_used
+        ld      a, 0cdh
+        call    e_b
+        ld      hl, (libaddr)
+        jp      e_wm
+
+
+; pu_sizeof: sizeof(type), sizeof(struct Tag[*]),
+; sizeof(int[n]), sizeof expr, sizeof(expr).  The
+; operand expression is parsed with emission suppressed
+; (pass 0) and never evaluated.
+pu_sizeof:
+        call    lex                     ; past SIZEOF
+        ld      a, (tok)
+        cp      '('
+        jp      nz, psz_expr
+        call    lex                     ; token inside
+        ld      a, (tok)
+        cp      K_INT
+        jr      z, psz_type
+        cp      K_CHAR
+        jr      z, psz_type
+        cp      K_VOID
+        jr      z, psz_type
+        cp      K_STRUCT
+        jr      z, psz_type
+        cp      K_UNION
+        jr      z, psz_type
+        ; sizeof ( expr )
+        call    psz_suppress
+        call    parse_expr
+        call    psz_restore
+        ld      a, ')'
+        call    expect
+        jp      psz_from_expr
+psz_type:
+        ld      a, 2
+        ld      (ts_mode), a
+        call    parse_typespec
+        ld      (cast_type), a
+        ld      a, (ts_stid)
+        ld      (cast_stid), a
+        ld      a, (ts_complete)
+        ld      (gk_comp), a
+psz_star:
+        ld      a, (tok)
+        cp      '*'
+        jr      nz, psz_arrq
+        ld      a, (cast_type)
+        call    star_type
+        ld      (cast_type), a
+        call    lex
+        jr      psz_star
+psz_arrq:
+        ld      hl, 1
+        ld      (lv_elems), hl
+        ld      a, (tok)
+        cp      '['
+        jr      nz, psz_trp
+        call    lex
+        ld      a, (tok)
+        cp      T_NUM
+        jp      nz, syn_err
+        ld      hl, (tokval)
+        ld      (lv_elems), hl
+        call    lex
+        ld      a, ']'
+        call    expect
+psz_trp:
+        ld      a, ')'
+        call    expect
+        ld      a, (cast_type)
+        cp      2
+        jp      z, type_err             ; sizeof(void)
+        cp      6
+        jr      nz, psz_tsize
+        ld      a, (gk_comp)
+        or      a
+        jp      z, type_err             ; incomplete struct
+psz_tsize:
+        ld      a, (cast_stid)
+        ld      (cur_stid), a
+        ld      a, (cast_type)
+        call    type_size2              ; HL = element size
+        ex      de, hl
+        ld      hl, (lv_elems)
+        call    mul_hl_de
+        jr      psz_emit
+psz_expr:
+        call    psz_suppress
+        call    parse_unary
+        call    psz_restore
+psz_from_expr:
+        ld      a, (sz_str)
+        or      a
+        jr      z, psz_lvq
+        ld      hl, (sz_len)            ; string literal
+        jr      psz_emit
+psz_lvq:
+        ld      a, (lv_valid)
+        or      a
+        jr      z, psz_val
+        ld      a, (lv_stid)
+        ld      (cur_stid), a
+        ld      a, (lv_type)
+        call    type_size2
+        ld      a, (lv_isarray)
+        or      a
+        jr      z, psz_emit             ; scalar lvalue
+        ex      de, hl
+        ld      hl, (lv_elems)
+        call    mul_hl_de               ; whole array
+        jr      psz_emit
+psz_val:
+        ld      a, (exprt)
+        cp      2
+        jp      z, type_err             ; sizeof(void expr)
+        ld      a, (expr_stid)
+        ld      (cur_stid), a
+        ld      a, (exprt)
+        call    type_size2
+psz_emit:
+        push    hl
+        ld      a, 021h                 ; LD HL, size
+        call    e_b
+        pop     hl
+        call    e_w
+        xor     a
+        ld      (exprt), a
+        ld      (lv_valid), a
+        ld      (sz_str), a
+        ret
+; psz_suppress / psz_restore: pass 0 around the operand
+; parse (emission and literal registration are no-ops;
+; library marking is guarded in mark_used).
+psz_suppress:
+        ld      a, (pass)
+        push    af
+        xor     a
+        ld      (pass), a
+        ld      (sz_str), a
+        pop     af
+        ld      (psz_pass), a
+        ret
+psz_restore:
+        ld      a, (psz_pass)
+        ld      (pass), a
+        ret
+
+
+ppf_dot:
+        ld      a, (lv_valid)
+        or      a
+        jp      z, type_err
+        ld      a, (lv_isarray)
+        or      a
+        jp      nz, type_err
+        ld      a, (lv_type)
+        cp      6
+        jp      nz, type_err            ; . on a non-struct
+        ld      a, (lv_stid)
+        ld      (sub_stid), a
+        jr      ppf_mem
+ppf_arrow:
+        call    lv_load                 ; pointer value
+        call    chk_val
+        ld      a, (exprt)
+        cp      7
+        jp      nz, type_err            ; -> on non-struct*
+        ld      a, (expr_stid)
+        ld      (sub_stid), a
+ppf_mem:
+        call    lex                     ; member name
+        ld      a, (tok)
+        cp      T_IDENT
+        jp      nz, syn_err
+        ld      a, (sub_stid)
+        call    st_find_member
+        jp      c, type_err             ; no such member
+        call    lex                     ; token after the name
+        ld      hl, (mem_off)
+        ld      a, h
+        or      l
+        jr      z, ppf_mset
+        push    hl
+        ld      a, 011h                 ; LD DE, offset
+        call    e_b
+        pop     hl
+        call    e_w
+        ld      a, 019h                 ; ADD HL, DE
+        call    e_b
+ppf_mset:
+        ld      a, (mem_type)
+        ld      (lv_type), a
+        ld      a, (mem_stid)
+        ld      (lv_stid), a
+        ld      hl, (mem_elems)
+        ld      (lv_elems), hl
+        ld      a, (mem_arr)
+        ld      (lv_isarray), a
+        ld      a, 1
+        ld      (lv_valid), a
+        jp      ppf_lp
+
+; ---------------------------------------------------------------
+; Preprocessor lines. lex calls pp_line when a '#' is the
+; first non-whitespace character of a line ((lx_bol) = 1).
+; pp_line consumes the rest of the line (through the
+; newline) into linebuf and acts on it:
+;   #include "NAME"   -- open NAME as a new reader level
+;   #define NAME text -- object-like macro (text <= 31
+;                        chars); redefinition replaces
+; Anything else is E_PP. Macros are (re)registered in
+; every pass, in source order, exactly like the tokens
+; they expand to.
+; ---------------------------------------------------------------
+pp_line:
+        ld      hl, linebuf
+        ld      b, 80                   ; store at most 80
+ppl_rd:
+        push    hl
+        push    bc
+        call    rd_raw
+        pop     bc
+        pop     hl
+        cp      00ah
+        jr      z, ppl_dn
+        cp      01ah
+        jr      z, ppl_dn
+        ld      c, a
+        ld      a, b
+        or      a
+        jr      z, ppl_rd               ; full: discard rest
+        ld      (hl), c
+        inc     hl
+        dec     b
+        jr      ppl_rd
+ppl_dn:
+        xor     a
+        ld      (hl), a
+        ld      a, 1
+        ld      (lx_bol), a             ; the newline was consumed
+        ; parse the directive word into pp_word
+        ld      hl, linebuf
+        call    pp_skipsp
+        ld      de, pp_word
+        ld      b, 7
+ppl_w:
+        ld      a, (hl)
+        cp      'a'
+        jr      c, ppl_wd
+        cp      'z' + 1
+        jr      nc, ppl_wd
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    ppl_w
+ppl_wd:
+        xor     a
+        ld      (de), a
+        ld      (pp_ptr), hl
+        ld      a, (pp_word)
+        or      a
+        ret     z                       ; null directive
+        ld      hl, pp_word
+        ld      de, pp_s_ifdef
+        call    pp_eq
+        jp      z, pp_ifdef
+        ld      hl, pp_word
+        ld      de, pp_s_ifndef
+        call    pp_eq
+        jp      z, pp_ifndef
+        ld      hl, pp_word
+        ld      de, pp_s_else
+        call    pp_eq
+        jp      z, pp_else
+        ld      hl, pp_word
+        ld      de, pp_s_endif
+        call    pp_eq
+        jp      z, pp_endif
+        ld      a, (pp_act)
+        or      a
+        ret     z                       ; inactive: ignore
+        ld      hl, pp_word
+        ld      de, pp_include
+        call    pp_eq
+        jr      z, ppl_inc
+        ld      hl, pp_word
+        ld      de, pp_define
+        call    pp_eq
+        jr      z, ppl_def
+        ld      hl, pp_word
+        ld      de, pp_s_undef
+        call    pp_eq
+        jp      z, pp_undef_dir
+        ld      a, E_PP
+        jp      err
+ppl_inc:
+        ld      hl, (pp_ptr)
+        call    pp_skipsp
+        ld      a, (hl)
+        cp      '"'
+        jr      nz, pp_syn
+        inc     hl
+        ld      de, incname
+        ld      b, 15
+ppl_iq:
+        ld      a, (hl)
+        cp      '"'
+        jr      z, ppl_id
+        or      a
+        jr      z, pp_syn
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    ppl_iq
+        jr      pp_syn
+ppl_id:
+        xor     a
+        ld      (de), a
+        jp      do_include
+ppl_def:
+        call    pp_parse_name           ; namebuf, HL after
+        ld      a, (hl)
+        cp      '('
+        jp      z, ppl_fndef            ; function-like
+        xor     a
+        ld      (mac_flag), a
+        call    pp_skipsp
+        ld      (pp_ptr), hl            ; replacement starts here
+        ; length: to NUL, trailing blanks trimmed
+        ld      de, 0
+ppl_ll:
+        ld      a, (hl)
+        or      a
+        jr      z, ppl_ld
+        inc     hl
+        inc     de
+        jr      ppl_ll
+ppl_ld:
+        ; trim: walk back over ' ', '\t', '\r'
+        ld      a, d
+        or      e
+        jr      z, ppl_lz
+        dec     hl
+        ld      a, (hl)
+        cp      ' '
+        jr      z, ppl_lt
+        cp      009h
+        jr      z, ppl_lt
+        cp      00dh
+        jr      nz, ppl_lz
+ppl_lt:
+        dec     de
+        jr      ppl_ld
+ppl_lz:
+        ld      (pp_len), de
+        ld      a, d
+        or      a
+        jr      nz, pp_syn              ; replacement > 255
+        ld      a, e
+        cp      31
+        jr      nc, pp_syn              ; replacement > 30 chars
+        jp      reg_macro
+pp_syn:
+        ld      a, E_PP
+        jp      err
+
+; pp_skipsp: advance HL past spaces and tabs.
+pp_skipsp:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, pps_1
+        cp      009h
+        ret     nz
+pps_1:
+        inc     hl
+        jr      pp_skipsp
+
+; pp_eq: compare the NUL-terminated strings at HL and DE.
+; Z set iff equal. Clobbers A, HL, DE.
+pp_eq:
+        ld      a, (de)
+        cp      (hl)
+        ret     nz
+        or      a
+        ret     z
+        inc     hl
+        inc     de
+        jr      pp_eq
+
+; pp_idchar: carry set iff A is NOT an identifier char.
+pp_idchar:
+        cp      '_'
+        ret     z                       ; '_' ok (carry clear? no:)
+pp_idc:
+        cp      '0'
+        jr      c, pic_no
+        cp      '9' + 1
+        jr      c, pic_ok
+        cp      'A'
+        jr      c, pic_no
+        cp      'Z' + 1
+        jr      c, pic_ok
+        cp      'a'
+        jr      c, pic_no
+        cp      'z' + 1
+        jr      c, pic_ok
+pic_no:
+        scf
+        ret
+pic_ok:
+        or      a
+        ret
+
+pp_include: db  "include", 0
+pp_define: db   "define", 0
+pp_s_ifdef: db  "ifdef", 0
+pp_s_ifndef: db "ifndef", 0
+pp_s_else: db   "else", 0
+pp_s_endif: db  "endif", 0
+pp_s_undef: db  "undef", 0
+
+
+; ---------------------------------------------------------------
+; Layout (between the measure and emit passes): compute
+; the literal pool base, close the used-library set over
+; dependencies, assign library addresses, and derive all
+; TOSR sizes. (Same algorithm as TinyBASIC's layout.)
+; ---------------------------------------------------------------
+layout:
+        ld      hl, (epc)
+        ld      (litbase), hl           ; pool right after code
+        ld      de, (litcur)
+        add     hl, de
+        ld      (libbase), hl
+        ; dependency closure over used_mask
+        ld      b, 20
+lay_cl:
+        push    bc
+        call    lay_sweep
+        pop     bc
+        djnz    lay_cl
+        ; assign library addresses in id order
+        ld      hl, (libbase)
+        ld      (lay_cur), hl
+        xor     a
+        ld      (lay_id), a
+lay_al:
+        ld      a, (lay_id)
+        cp      LIB_NROUT
+        jr      nc, lay_sizes
+        call    used_test
+        jr      z, lay_inc
+        ld      hl, (lay_cur)
+        ld      de, ORIGIN
+        add     hl, de
+        ld      (lay_val), hl           ; absolute address
+        ld      a, (lay_id)
+        add     a, a
+        ld      l, a
+        ld      h, 0
+        ld      de, libaddr
+        add     hl, de                  ; HL = &libaddr[id]
+        ld      de, (lay_val)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      a, (lay_id)
+        call    lib_ptr
+        ld      de, 2
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; DE = routine length
+        ld      hl, (lay_cur)
+        add     hl, de
+        ld      (lay_cur), hl
+lay_inc:
+        ld      a, (lay_id)
+        inc     a
+        ld      (lay_id), a
+        jr      lay_al
+lay_sizes:
+        ld      hl, (lay_cur)
+        ld      de, (rt_stub)
+        or      a
+        sbc     hl, de                  ; body size excl. stub
+        ld      (bodysize), hl
+IF DEFINED SCI_BUILD
+        ; roadmap 141: no TOSR file is composed in SCI,
+        ; so bitmap_size / total_file / heap_blocks (the
+        ; SCC driver's values) are never computed here.
+        ; (total_padded) is the module size rounded up
+        ; to a page: the heap follows the module in RAM.
+        ld      de, 255
+        add     hl, de
+        xor     a
+        ld      l, a
+        ld      (total_padded), hl
+ELSE
+        ; bitmap_size = (stub + bodysize + 7) / 8
+        ld      de, (rt_stub)
+        add     hl, de
+        ld      de, 7
+        add     hl, de
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        ld      (bitmap_size), hl
+        ; total_file = 109 + bodysize + bitmap_size + 16
+        ld      hl, (bodysize)
+        ld      de, (bitmap_size)
+        add     hl, de
+        ld      de, STUB_LEN + 16
+        add     hl, de
+        ld      (total_file), hl
+        ; total_padded = total_file rounded up to a page
+        ld      de, 255
+        add     hl, de
+        xor     a
+        ld      l, a
+        ld      (total_padded), hl
+        ; heap_blocks = ceil(gtotal / 256)
+        ld      hl, (gtotal)
+        ld      de, 255
+        add     hl, de
+        ld      l, h
+        ld      h, 0
+        ld      (heap_blocks), hl
+ENDIF
+        ; the heap must fit behind the module at origin:
+        ; total_padded + gtotal <= (heap_limit), a driver
+        ; supplied cap (SCC 06000h as in TinyBASIC; SCI
+        ; 04800h so the module stays below the 0c800h
+        ; scratch while it runs)
+        ld      hl, (total_padded)
+        ld      de, (gtotal)
+        add     hl, de
+        ld      de, (heap_limit)
+        inc     de
+        or      a
+        sbc     hl, de
+        jr      nc, lay_big             ; over the cap: too big
+        ; Scheme cap (roadmap 61): a program carrying the
+        ; embedded core must end below SCMBASE (09000h):
+        ; total_padded + gtotal <= 01000h above ORIGIN.
+        ; The CFIO file module (roadmap 118, libid 28)
+        ; shares the same base and the same cap.
+        ld      a, 22
+        call    used_test
+        jr      nz, lay_cap
+        ld      a, 28
+        call    used_test
+        jr      z, lay_main             ; Z set: neither used
+lay_cap:
+        ld      hl, (total_padded)
+        ld      de, (gtotal)
+        add     hl, de
+        ld      de, 01000h
+        inc     de
+        or      a
+        sbc     hl, de
+        jr      nc, lay_big
+lay_main:
+        ; find main
+        ld      hl, namebuf
+        ld      b, 16
+lay_z:
+        ld      (hl), 0
+        inc     hl
+        djnz    lay_z
+        ld      hl, str_main
+        ld      de, namebuf
+        ld      bc, 5
+        ldir
+        call    find_func
+        jr      c, lay_nomain
+        ld      de, 16
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (main_addr), de
+        ret
+lay_big:
+        ld      a, E_BIG
+        jp      err
+lay_nomain:
+IF DEFINED SCI_BUILD
+        ; roadmap 141: in interactive mode a program
+        ; without main is still registerable (fragments
+        ; and function calls are the point); (main_addr)
+        ; stays 0 and the run operations refuse. The
+        ; -s run form keeps E_NOMAIN, as does SCC.
+        ld      a, (int_mode)
+        or      a
+        ret     nz
+ENDIF
+        ld      a, E_NOMAIN
+        jp      err
+
+; lay_sweep: for each used routine, OR its dependency
+; mask into used_mask.
+lay_sweep:
+        xor     a
+        ld      (lay_id), a
+lsw_lp:
+        ld      a, (lay_id)
+        cp      LIB_NROUT
+        ret     nc
+        call    used_test
+        jr      z, lsw_nx
+        ld      a, (lay_id)
+        call    lib_ptr
+        ld      de, 10
+        add     hl, de                  ; HL = &dep
+        ld      de, used_mask
+        ld      b, 5
+lsw_or:
+        ld      a, (de)
+        or      (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    lsw_or
+lsw_nx:
+        ld      a, (lay_id)
+        inc     a
+        ld      (lay_id), a
+        jr      lsw_lp
+
+; ---------------------------------------------------------------
+; emit_library: copy the used routines into the body and
+; patch their self references and cross references.
+; Runs after the emit parse; the cursor starts at libbase.
+; (Same algorithm as TinyBASIC's emit_library.)
+; ---------------------------------------------------------------
+emit_library:
+        ld      hl, (libbase)
+        ld      (lay_cur), hl           ; body offset cursor
+        xor     a
+        ld      (lay_id), a
+el_lp:
+        ld      a, (lay_id)
+        cp      LIB_NROUT
+        jp      nc, el_done
+        call    used_test
+        jp      z, el_inc
+        ld      a, (lay_id)
+        call    lib_ptr
+        ld      (el_tab), hl
+        ; copy the template bytes: libimg + off -> OUTBASE + cur
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; DE = off
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)                 ; BC = len
+        ld      (el_len), bc
+        ld      hl, libimg
+        add     hl, de                  ; source
+        push    hl
+        push    bc
+        ld      hl, (lay_cur)
+        ld      de, (outbase_v)
+        add     hl, de
+        ex      de, hl                  ; DE = dest
+        pop     bc
+        pop     hl
+        ldir
+        ; patch self references
+        ld      hl, (el_tab)
+        ld      de, 4
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; selfidx
+        inc     hl
+        ld      a, (hl)                 ; nself (low byte)
+        ld      (el_cnt), a
+        ld      hl, libself
+        add     hl, de
+        add     hl, de
+        add     hl, de
+        add     hl, de                  ; HL = &libself[selfidx]
+        ld      (el_ptr), hl
+        ld      a, (el_cnt)
+        or      a
+        jr      z, el_dum
+el_sf:
+        ld      hl, (el_ptr)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; pos
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)                 ; tgt (routine-relative)
+        inc     hl
+        ld      (el_ptr), hl
+        ; word address = OUTBASE + cur + pos
+        ld      hl, (lay_cur)
+        add     hl, de
+        ld      (el_wa), hl             ; body offset of word
+        ld      de, (outbase_v)
+        add     hl, de
+        ex      de, hl                  ; DE = memory address
+        ; value = ORIGIN + cur + tgt
+        ld      hl, (lay_cur)
+        add     hl, bc
+        push    de
+        ld      de, ORIGIN
+        add     hl, de
+        pop     de
+        ex      de, hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ; mark the high byte: offset = wa + 1
+        ld      hl, (el_wa)
+        inc     hl
+        call    bm_set
+        ld      a, (el_cnt)
+        dec     a
+        ld      (el_cnt), a
+        jr      nz, el_sf
+el_dum:
+        ; patch dummy (cross-routine) references
+        ld      hl, (el_tab)
+        ld      de, 7
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; dumidx
+        inc     hl
+        ld      a, (hl)                 ; ndum (low byte)
+        ld      (el_cnt), a
+        ld      hl, libdum
+        add     hl, de
+        add     hl, de
+        add     hl, de
+        add     hl, de                  ; HL = &libdum[dumidx]
+        ld      (el_ptr), hl
+        ld      a, (el_cnt)
+        or      a
+        jr      z, el_next
+el_df:
+        ld      hl, (el_ptr)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; pos
+        inc     hl
+        ld      a, (hl)                 ; tgtid
+        ld      (el_tgt), a
+        inc     hl
+        inc     hl                      ; skip pad
+        ld      (el_ptr), hl
+        ; word address = OUTBASE + cur + pos
+        ld      hl, (lay_cur)
+        add     hl, de
+        ld      (el_wa), hl
+        ld      de, (outbase_v)
+        add     hl, de
+        ex      de, hl                  ; DE = memory address
+        ; value = libaddr[tgtid]
+        ld      a, (el_tgt)
+        add     a, a
+        ld      l, a
+        ld      h, 0
+        push    de
+        ld      de, libaddr
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        pop     de
+        ex      de, hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ; mark the high byte
+        ld      hl, (el_wa)
+        inc     hl
+        call    bm_set
+        ld      a, (el_cnt)
+        dec     a
+        ld      (el_cnt), a
+        jr      nz, el_df
+el_next:
+        ld      hl, (lay_cur)
+        ld      de, (el_len)
+        add     hl, de
+        ld      (lay_cur), hl
+el_inc:
+        ld      a, (lay_id)
+        inc     a
+        ld      (lay_id), a
+        jp      el_lp
+el_done:
+        ret
+
+
+; p2_item: parse the declarator head (type, stars, name)
+; into (gk_*) and namebuf, then dispatch.
+p2_item:
+        ld      a, (tok)
+        cp      T_IDENT
+        jr      z, p2_impl
+        ld      a, 1
+        ld      (ts_mode), a            ; skip-match mode
+        call    parse_typespec
+        ld      (gk_base), a
+        ld      a, (ts_stid)
+        ld      (gk_stid), a
+        ld      a, (tok)
+        cp      ';'
+        jr      nz, p2_decl
+        ld      a, (gk_base)
+        cp      6
+        jp      nz, syn_err
+        jp         lex                  ; definition only
+p2_impl:
+        xor     a
+        ld      (gk_base), a
+        ld      (gk_type), a
+        ld      a, 0ffh
+        ld      (gk_stid), a
+        jr      p2_after_name
+p2_decl:
+        ld      a, (gk_base)
+        ld      (gk_type), a
+p2_star:
+        ld      a, (tok)
+        cp      '*'
+        jr      nz, p2_name
+        ld      a, (gk_type)
+        call    star_type
+        ld      (gk_type), a
+        call    lex
+        jr      p2_star
+p2_name:
+        ld      a, (tok)
+        cp      T_IDENT
+        jp      nz, syn_err
+p2_after_name:
+        call    lex
+        ld      a, (tok)
+        cp      '('
+        jp      z, parse_function
+        jr      parse_global2
+
+; parse_global2: consume the rest of a global declaration
+; (the first declarator's name/type are in namebuf /
+; (gk_type); the current token follows the name).
+parse_global2:
+pg2_lp:
+        ld      a, (tok)
+        cp      '['
+        jr      nz, pg2_nx
+        call    lex                     ; size
+        ld      a, (tok)
+        cp      T_NUM
+        jp      nz, syn_err
+        call    lex
+        ld      a, (tok)
+        cp      ']'
+        jp      nz, syn_err
+        call    lex
+pg2_nx:
+        ld      a, (tok)
+        cp      ','
+        jr      nz, pg2_end
+        call    lex                     ; next declarator
+        ld      a, (gk_base)
+        ld      (gk_type), a
+pg2_star:
+        ld      a, (tok)
+        cp      '*'
+        jr      nz, pg2_nm
+        ld      a, (gk_type)
+        call    star_type
+        ld      (gk_type), a
+        call    lex
+        jr      pg2_star
+pg2_nm:
+        ld      a, (tok)
+        cp      T_IDENT
+        jp      nz, syn_err
+        call    lex
+        jr      pg2_lp
+pg2_end:
+        cp      ';'
+        jp      nz, syn_err
+        jp         lex
+
+
+; parse_local_decl: the current token is a type keyword.
+parse_local_decl:
+        ld      a, 2
+        ld      (ts_mode), a            ; no local definition
+        call    parse_typespec
+        ld      (gk_base), a
+        ld      a, (ts_stid)
+        ld      (al_stid), a
+        ld      a, (ts_complete)
+        ld      (gk_comp), a
+pld_lp:
+        ld      a, (gk_base)
+        ld      (al_type), a
+pld_star:
+        ld      a, (tok)
+        cp      '*'
+        jr      nz, pld_nm
+        ld      a, (al_type)
+        call    star_type
+        ld      (al_type), a
+        call    lex
+        jr      pld_star
+pld_nm:
+        ld      a, (tok)
+        cp      T_IDENT
+        jp      nz, syn_err
+        xor     a
+        ld      (al_param), a
+        ld      (al_arr), a
+        ld      hl, 1
+        ld      (al_elems), hl
+        call    lex
+        ld      a, (tok)
+        cp      '['
+        jr      nz, pld_reg
+        call    lex
+        ld      a, (tok)
+        cp      T_NUM
+        jp      nz, syn_err
+        ld      hl, (tokval)
+        ld      a, h
+        or      l
+        jp      z, syn_err
+        ld      (al_elems), hl
+        ld      a, 1
+        ld      (al_arr), a
+        call    lex
+        ld      a, (tok)
+        cp      ']'
+        jp      nz, syn_err
+        call    lex
+pld_reg:
+        ld      a, (al_type)
+        cp      2
+        jp      z, type_err             ; void variable
+        cp      6
+        jr      nz, pld_reg2
+        ld      a, (gk_comp)
+        or      a
+        jp      z, type_err             ; incomplete struct
+pld_reg2:
+        call    add_local
+        ld      a, (tok)
+        cp      ','
+        jr      nz, pld_end
+        call    lex
+        jp      pld_lp
+pld_end:
+        cp      ';'
+        jp      nz, syn_err
+        jp         lex
+
+
+        end
