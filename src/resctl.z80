@@ -24,11 +24,21 @@
 ;   resctl i g [BLOCKS]    GRAM composite backing
 ;   resctl i NAME          EMM named extent backing
 ;   resctl n               list pool images + free
-;   resctl n i [BLOCKS]    initialise pool (hex)
+;   resctl n i             removed (TMSH TOS spec
+;                          2026-12-21): the pool starts
+;                          at size 0 and auto-grows on
+;                          demand (n s / i m / ENSURE)
 ;   resctl n s NAME A L    store memory A..A+L-1
-;   resctl n r NAME        load + call (HL = entry)
+;                          (pool auto-grows to fit)
+;   resctl n r NAME        load + call (HL = entry;
+;                          kept here - TMSH folded its
+;                          n r into g NAME, but external
+;                          shells have no g NAME, so
+;                          RESCTL n r is their path)
 ;   resctl n w NAME A      write back to A, do not run
-;   resctl n f NAME        free image
+;   resctl n f NAME        free image, then compact
+;                          the pool and return spare
+;                          blocks to MM0:
 ;   resctl z               list name ledger + free
 ;                          + owner breakdown (OWN)
 ;   resctl z NAME BLOCKS   allocate named extent (hex)
@@ -96,7 +106,9 @@ RD_BACK         equ     0e91dh
 RD_REQBACK      equ     0e91fh
 FR_OVR          equ     0e922h
 RD_GBANK        equ     0e925h
-MEMDIR          equ     09000h          ; pool directory (2.5)
+MEMBASE         equ     09000h
+MEMDIR          equ     MEMBASE         ; pool directory (2.5)
+MEMFAT          equ     MEMBASE + 256
 MEMMAXB         equ     64
 RDMAX           equ     256
 EP_UTAB         equ     0ec60h          ; user table (2.4)
@@ -547,6 +559,16 @@ ri_mmkeep:
 ri_mmset:
         ld      a, 1
         ld      (RD_REQBACK), a         ; MM backing
+        push    hl                      ; i m is a pool
+        ld      a, h                    ; demand: auto-grow
+        or      a
+        ld      a, l
+        jr      z, ri_mm_ens
+        ld      a, 63
+ri_mm_ens:
+        call    pg_ensure
+        pop     hl
+        jp      c, ri_fail
         call    ri_rinit
         jp      c, ri_fail
         jp      ri_format
@@ -821,8 +843,9 @@ rc_err1:
         ld      a, 1
         ld      (EXITCODE), a
         ret
-; cmn_list: list images + free blocks. Carry set (and
-; "NO MEMORY POOL" printed) when not initialised.
+; cmn_list: list images + free blocks. A size-0 pool
+; lists as "MEMORY 0000 ..." with no error (TMSH TOS
+; specification: size 0 is the normal start state).
 cmn_list:
         call    C_MDIR
         jr      c, cmn_none
@@ -839,7 +862,9 @@ cmnl_lp:
         ld      de, NAMEBUF
         ld      bc, 10
         ldir
-        call    prt_name                ; hl = entry + 10
+        push    hl                      ; entry + 10
+        call    prt_name                ; (clobbers hl)
+        pop     hl
         ld      a, ' '
         call    C_CONOUT
         inc     hl
@@ -880,27 +905,18 @@ cmnl_tail:
         or      a
         ret
 cmn_none:
-        ld      hl, msg_mmnone
+        ld      hl, msg_mmpre
         call    C_PRTMSG
-        scf
+        ld      hl, 0
+        call    C_HEX16
+        ld      hl, msg_rdsuf
+        call    C_PRTMSG
+        or      a
         ret
 cmn_init:
-        ld      a, (rc_argc)
-        cp      2
-        jp      z, cmni_def
-        cp      3
-        jp      nz, rc_usage
-        ld      a, 2
-        call    tok_hex
-        jp      c, rc_badarg
-        ex      de, hl
-        jr      cmni_go
-cmni_def:
-        ld      hl, MEMMAXB
-cmni_go:
-        call    C_MINIT
-        jp      c, cmn_fail
-        jp      rc_ok                   ; silent change
+        ld      hl, msg_ni_removed
+        call    C_PRTMSG
+        jp      rc_err1
 cmn_store:
         ld      a, (rc_argc)
         cp      5
@@ -915,13 +931,36 @@ cmn_store:
         ld      a, 4
         call    tok_hex                 ; length
         jp      c, rc_badarg
-        ld      b, d
-        ld      c, e
+        ld      a, d
+        or      e
+        jp      z, rc_badarg             ; length 0 refused
+        push    de                      ; duplicate check
+        call    C_MDIR                  ; before growing, so
+        jr      c, cmns_grow            ; a refusal leaves
+        ld      hl, NAMEBUF             ; the pool untouched
+        rst     008h
+        db      SYS_MM_FIND
+        jp      nc, cmns_dup
+cmns_grow:
+        pop     de
+        push    de
+        ld      a, e                    ; blocks = ceil(L/256)
+        or      a
+        ld      a, d
+        jr      z, cmns_ens
+        inc     a
+cmns_ens:
+        call    pg_ensure               ; auto-grow to fit
+        pop     bc                      ; bc = length
+        jp      c, cmn_fail
         ld      de, (MM_SRC)
         ld      hl, NAMEBUF
         call    C_MSTORE
         jp      c, cmn_fail
         jp      rc_ok
+cmns_dup:
+        pop     de
+        jp      cmn_fail
 cmn_free:
         ld      a, (rc_argc)
         cp      3
@@ -932,7 +971,8 @@ cmn_free:
         ld      hl, NAMEBUF
         call    C_MFREE
         jp      c, cmn_fail
-        jp      rc_ok
+        call    pg_shrink               ; compact + return
+        jp      rc_ok                   ; spare blocks to MM0:
 cmn_write:
         ld      a, (rc_argc)
         cp      4
@@ -1621,7 +1661,7 @@ msg_rdbem:      db      "BACKING: EMM", 13, 10, 0
 msg_rdbmm:      db      "BACKING: MEM", 13, 10, 0
 msg_rdbgr:      db      "BACKING: GRAM+MEM", 13, 10, 0
 msg_mmpre:      db      "MEMORY ", 0
-msg_mmnone:     db      "NO MEMORY POOL", 13, 10, 0
+msg_ni_removed: db      "N I REMOVED - POOL AUTO-GROWS", 13, 10, 0
 msg_mmfail:     db      "MEMORY POOL FAILED", 13, 10, 0
 msg_zfree:      db      "FREE ", 0
 msg_zown:       db      "OWN ", 0
@@ -1744,3 +1784,8 @@ ri_bignm:
 ri_freebig:
         call    ri_bigname
         jp      zp_name_free
+
+; Pool auto-grow / compaction / MM0: seat mirror (TMSH
+; TOS specification, shared with the TMSH front).
+PG_FULL         equ     1
+        include "src/poolgrow.inc"

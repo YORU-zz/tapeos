@@ -55,25 +55,98 @@ NM_KIND_DD      equ     2
 
 nm_find:
         ld      b, NM_FIND
-        jr      nm_call
+        jp      nm_call
 nm_ensure:
         ld      b, NM_ENSURE
-        jr      nm_call
+        jp      nm_call_grow
 nm_alloc:
         ld      b, NM_ALLOC
-        jr      nm_call
+        jp      nm_call_grow
 nm_free:
         ld      b, NM_FREE
-        jr      nm_call
+        jp      nm_call
 nm_resolve:
         ld      b, NM_RESOLVE
-        jr      nm_call
+        jp      nm_call
 nm_release:
         ld      b, NM_RELEASE
-        jr      nm_call
+        jp      nm_call
 nm_query:
         ld      b, NM_QUERY
-        ; fall through
+        jp      nm_call
+; nm_call_grow: ENSURE / ALLOC with pool auto-grow
+; (TMSH TOS specification, 2026-12-21). Kind 0 only,
+; X1 only: when the service reports 8 (pool absent,
+; size 0) or 3 (pool full), grow the main-memory pool
+; to fit (poolgrow.inc - it lives here, not in the
+; EPOOL driver seat, which has 108 bytes spare) and
+; retry once. A grow refusal (live occupant guards,
+; MM0: conflict, size over 62 blocks) returns the
+; original service error. Other kinds / machines go
+; straight to nm_call, behaviour unchanged.
+nm_call_grow:
+        IF      IOCS_BASE = 0e400h
+        ld      (nm_g_name), hl
+        ld      (nm_g_kind), a
+        ld      (nm_g_size), de
+        ld      a, b
+        ld      (nm_g_entry), a
+        ld      a, (nm_g_kind)
+        or      a
+        jr      nz, nm_g_plain          ; kind 1/2: no grow
+        call    nm_g_docall
+        ret     nc                      ; created / existed
+        cp      8
+        jr      z, nm_g_grow
+        cp      3
+        jr      nz, nm_g_fail           ; other error stands
+nm_g_grow:
+        ld      (nm_g_err), a
+        ld      de, (nm_g_size)
+        ld      a, d
+        or      a
+        jr      nz, nm_g_orig           ; > 255 blocks
+        ld      a, e
+        call    pg_ensure
+        jr      c, nm_g_orig            ; cannot grow
+        call    nm_g_docall             ; retry once
+        ret
+nm_g_orig:
+        ld      a, (nm_g_err)
+nm_g_fail:
+        scf
+        ret
+nm_g_plain:
+        ld      hl, (nm_g_name)
+        ld      de, (nm_g_size)
+        ld      a, (nm_g_entry)
+        ld      b, a
+        ld      a, (nm_g_kind)
+        jp      nm_call
+nm_g_docall:
+        ld      hl, (nm_g_name)
+        ld      de, (nm_g_size)
+        ld      a, (nm_g_entry)
+        ld      b, a
+        ld      a, (nm_g_kind)
+        jp      nm_call
+nm_g_name:  dw  0
+nm_g_size:  dw  0
+nm_g_kind:  db  0
+nm_g_entry: db  0
+nm_g_err:   db  0
+        IF      NOT DEFINED MEMDIR
+MEMBASE         equ     09000h
+MEMDIR          equ     MEMBASE
+MEMFAT          equ     MEMBASE + 256
+        ENDIF
+        IF      NOT DEFINED C_MINIT
+C_MINIT         equ     IOCS_BASE + 3 * 17
+        ENDIF
+        include "src/poolgrow.inc"
+        ELSE
+        jp      nm_call
+        ENDIF
 ; nm_call: B = entry index; HL / A / DE as the entry
 ; defines. The table address is fetched per call (the
 ; NMADR stub is a few instructions; caching it in the

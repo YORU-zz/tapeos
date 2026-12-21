@@ -200,7 +200,10 @@ rmw_bad:
 rd_mm_blkaddr:
         call    rd_mm_walk              ; a = pool block
         ret     c
-        jp      mm_blkaddr              ; hl = address
+        add     a, MEMBASE / 256        ; hl = block address
+        ld      h, a
+        ld      l, 0
+        ret
 
 ; rd_mm_freechain: free the chain headed at (rd_mmstart)
 ; and clear rd_mmstart. No-op when there is no chain.
@@ -247,10 +250,8 @@ rd_mm_alloc:
         cp      MEMMAXB + 1
         jr      nc, rma_bad             ; > 64
         ld      (rd_req), hl            ; countdown
-        ld      hl, (mm_blocks)
-        ld      a, h
-        or      l
-        jr      z, rma_bad              ; pool not initialised
+        call    mm_tmem
+        jr      nz, rma_bad             ; pool not initialised
         ld      b, 0ffh                 ; head: none yet
         ld      c, 0ffh                 ; prev: none yet
 rma_lp:
@@ -788,13 +789,16 @@ ri2m_rb_fail:
 ; and sets rd_gbank); without that ownership this is a
 ; defined failure and the live configuration is untouched.
 ; Entering the composite uninitialises the main-memory
-; pool (mm_blocks = 0: segment B is the pool area, so
+; pool (directory magic cleared: segment B is the pool
+; area, so
 ; MDIR/MSTORE/MFREE fail and MINIT stays refused while
 ; rd_back = 2) and drops any MM chain head. Leaving to
 ; the MM backing directly therefore fails in rd_mm_alloc
 ; (pool uninitialised) with the composite intact; the
 ; route back is I <blocks> (EMM, releases the plane),
-; then N I, then I M.
+; then I M (the pool auto-grows on demand since the
+; TMSH TOS specification; I M itself needs a live pool,
+; so store an image first with N S if none exists).
 ; ---------------------------------------------------------------
 ri2_gram:
         ld      a, (0e6f0h)             ; GRAMST owner
@@ -805,8 +809,9 @@ ri2_gram:
 ri2g_req:
         ld      (rd_blocks), hl
         xor     a
-        ld      (mm_blocks), a          ; pool uninitialised
-        ld      (mm_blocks + 1), a
+        ld      (MEMDIR), a             ; pool uninitialised
+        ld      (MEMDIR + 6), a
+        ld      (MEMDIR + 7), a
         ld      (rd_mmstart), a         ; no MM chain
         ld      a, 2
         ld      (rd_back), a            ; live backing = GRAM

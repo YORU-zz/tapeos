@@ -86,13 +86,20 @@
 ;   8 pool not initialised   11 name mismatch (ENSURE
 ;   size disagreement; name-layer code, like 5).
 ; A failed ENSURE / ALLOC changes nothing.
+; TMSH TOS specification (2026-12-21): the pool starts
+; at size 0 and auto-grows on demand, but the grow code
+; (poolgrow.inc, ~650 bytes) does not fit this driver
+; seat (3988 of 4096 bytes used), so ENSURE kind 0
+; still reports 8 (absent) / 3 (full) here and the
+; consumer library nmlib.inc grows the pool and
+; retries once. Direct NMADR callers keep the errors.
 ;
 ; Kind 0 areas made by ENSURE / ALLOC are data areas:
 ; a zeroed FAT chain whose recorded load address is its
 ; first block, so the first 256 bytes are directly
 ; addressable at HL. The chain is not linear beyond the
 ; first block (spec 2.5); a shared mailbox fits there,
-; bulk data belongs in kind 1. N R on such an area would
+; bulk data belongs in kind 1. G name on such an area would
 ; call into zeroed data - the same exposure as any data
 ; image stored with N S; the name is the contract.
 ; Kind 1 extents made here are owned by the pool user
@@ -319,7 +326,12 @@ nm_mm_ens:
         call    nm_mm_find
         jp      nc, nmme_have
         cp      6
-        ret     nz                      ; 8: not initialised
+        jr      z, nmme_alloc
+        scf                             ; 8: not initialised
+        ret                             ; (cp ate the carry;
+                                        ; size-0 pool exposed
+                                        ; it, 2026-12-21)
+nmme_alloc:
         ; ---- allocate a zeroed chain ----
         ld      hl, (nm_empty)
         ld      a, h
@@ -590,7 +602,10 @@ nm_em_ens:
         call    nm_em_find
         jp      nc, nmee_have
         cp      6
-        ret     nz                      ; 8: not initialised
+        jr      z, nmee_alloc
+        scf                             ; 8: not initialised
+        ret                             ; (cp ate the carry)
+nmee_alloc:
         ld      hl, (nm_empty)
         ld      a, h
         or      l

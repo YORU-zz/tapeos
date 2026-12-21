@@ -147,14 +147,15 @@ parse_lp:
         jp      parse_next
 kw_no:
         pop     hl
-        ; POOL [blocks] builtin: initialise the main-memory
-        ; pool (the TMSH N I equivalent). Resident
-        ; installers (RMM / HOOKSV / JCON) ENSURE named
-        ; pool areas and misbehave on an uninitialised
-        ; pool, so INITRC runs this before them. Only on
-        ; the executing pass: re-running it on a script
-        ; re-scan would reformat the pool under the
-        ; residents already installed.
+        ; POOL [blocks] builtin: accepted for INITRC
+        ; compatibility, now a no-op. TMSH TOS
+        ; specification (2026-12-21): the main-memory
+        ; pool starts at size 0 and auto-grows on demand
+        ; (ENSURE via nmlib, N S, I M), so pre-claiming
+        ; all 64 blocks at boot would defeat the MM0:
+        ; return. Resident installers grow what they
+        ; need; the optional blocks argument is parsed
+        ; as part of the line and ignored.
         push    hl
         ld      de, kw_pool
         ld      b, 4
@@ -171,11 +172,7 @@ kwp_yes:
         call    done_check
         jp      c, parse_next   ; already run: do not reformat
 kwp_run:
-        push    hl              ; line pointer survives MINIT
-        ld      hl, 64          ; MEMMAXB
-        call    C_MINIT
-        pop     hl
-        jp      parse_next
+        jp      parse_next      ; no-op (see above)
 prog_line:
         call    done_check
         jp      c, parse_next   ; already run in an earlier entry

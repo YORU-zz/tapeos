@@ -86,9 +86,9 @@ KEYMON ON (ID 02, ^T MARK)
   速やかに戻ることが規約です。キーコードの消費は
   できません。
 - プールが断片化していて RMM の2ブロックが連続に
-  取れない場合は `POOL FRAGMENTED (N I FIRST)` と
+  取れない場合は `POOL FRAGMENTED` と
   表示して何も常駐させません。プール未初期化なら
-  `NO MEMORY POOL (N I FIRST)`、RMM 未常駐で
+  `POOL CANNOT GROW`、RMM 未常駐で
   モジュールを登録しようとすると
   `NO RMM (INSTALL RMM FIRST)` です。
 

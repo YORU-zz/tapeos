@@ -8,63 +8,64 @@
 
 | 盤 | 用途 | 形式 | 起動 | ファイル数 | 空き |
 |---|---|---|---|---:|---:|
-| [calc.d88](#calc-d88) | 表計算 CALC 専用盤 | FS1 ver.0 | 可 | 13 | 1023 レコード |
-| [cc.d88](#cc-d88) | CC（フル K&R C）本体盤 | FS2 | 可 | 28 | 12 レコード |
-| [cc2.d88](#cc2-d88) | CC 相方盤 | FS2 | 可 | 35 | 9 レコード |
-| [cc3.d88](#cc3-d88) | CC 第3盤 | FS2 | 可 | 41 | 3 レコード |
-| [cdev.d88](#cdev-d88) | C 開発補助ツール盤 | FS1 ver.0 | 可 | 22 | 764 レコード |
-| [ddmap.d88](#ddmap-d88) | dd-mmap 展示・実証盤 | FS1 ver.0 | 可 | 30 | 796 レコード |
-| [disasm.d88](#disasm-d88) | DISASM 専用盤 | FS1 ver.0 | 可 | 5 | 1128 レコード |
-| [edas.d88](#edas-d88) | EDAS 専用盤 | FS1 ver.0 | 可 | 6 | 1095 レコード |
-| [ep56.d88](#ep56-d88) | 二層リモートデバッガ盤 | FS1 ver.0 | 可 | 15 | 1012 レコード |
-| [fd.d88](#fd-d88) | FS2 システム・実証盤 | FS2 | 可 | 79 | 19 レコード |
+| [calc.d88](#calc-d88) | 表計算 CALC 専用盤 | FS1 ver.0 | 可 | 13 | 1014 レコード |
+| [cc.d88](#cc-d88) | CC（フル K&R C）本体盤 | FS2 | 可 | 28 | 3 レコード |
+| [cc2.d88](#cc2-d88) | CC 相方盤 | FS2 | 可 | 35 | 0 レコード |
+| [cc3.d88](#cc3-d88) | CC 第3盤 | FS2 | 可 | 40 | 2 レコード |
+| [cdev.d88](#cdev-d88) | C 開発補助ツール盤 | FS1 ver.0 | 可 | 22 | 755 レコード |
+| [ddmap.d88](#ddmap-d88) | dd-mmap 展示・実証盤 | FS1 ver.0 | 可 | 30 | 781 レコード |
+| [disasm.d88](#disasm-d88) | DISASM 専用盤 | FS1 ver.0 | 可 | 5 | 1119 レコード |
+| [edas.d88](#edas-d88) | EDAS 専用盤 | FS1 ver.0 | 可 | 6 | 1086 レコード |
+| [ep56.d88](#ep56-d88) | 二層リモートデバッガ盤 | FS1 ver.0 | 可 | 15 | 1003 レコード |
+| [fd.d88](#fd-d88) | FS2 システム・実証盤 | FS2 | 可 | 77 | 47 レコード |
 | [font.d88](#font-d88) | 漢字フォント盤 | FS1 ver.0 | 可 | 5 | 926 レコード |
-| [man.d88](#man-d88) | man ページ盤 1/3 | FS2 | 可 | 64 | 0 レコード |
-| [man2.d88](#man2-d88) | man ページ盤 2/3 | FS2 | 可 | 64 | 1 レコード |
-| [man3.d88](#man3-d88) | man ページ盤 3/3 | FS2 | 可 | 65 | 0 レコード |
-| [mced.d88](#mced-d88) | MCED 専用盤 | FS1 ver.0 | 可 | 5 | 1116 レコード |
-| [mdv.d88](#mdv-d88) | MDV／漢字エディタ盤 | FS1 ver.0 | 可 | 20 | 537 レコード |
-| [pagebin.d88](#pagebin-d88) | ページングバイナリ盤 | FS2 | 可 | 19 | 622 レコード |
-| [prt.d88](#prt-d88) | PRT 専用盤 | FS1 ver.0 | 可 | 7 | 1145 レコード |
-| [rdbg.d88](#rdbg-d88) | RDBG 専用盤 | FS1 ver.0 | 可 | 5 | 1116 レコード |
-| [root.d88](#root-d88) | ルート盤 | FS2 | 可 | 61 | 0 レコード |
-| [shell.d88](#shell-d88) | 標準シェル盤 | FS2 | 可 | 65 | 16 レコード |
-| [smallc.d88](#smallc-d88) | SmallC 盤 | FS1 ver.0 | 可 | 29 | 783 レコード |
-| [tash.d88](#tash-d88) | TASH 専用盤 | FS1 ver.0 | 可 | 26 | 798 レコード |
-| [tclas.d88](#tclas-d88) | Tiny 古典言語盤 | FS1 ver.0 | 可 | 20 | 548 レコード |
-| [tforth.d88](#tforth-d88) | Tiny Forth 専用盤 | FS1 ver.0 | 可 | 16 | 876 レコード |
-| [thsp.d88](#thsp-d88) | Tiny HSP 専用盤 | FS1 ver.0 | 可 | 16 | 874 レコード |
-| [tiad.d88](#tiad-d88) | TIAD／TUPL 盤 | FS1 ver.0 | 可 | 18 | 802 レコード |
-| [tinybasic.d88](#tinybasic-d88) | TinyBASIC 盤 | FS1 ver.0 | 可 | 23 | 848 レコード |
-| [tools.d88](#tools-d88) | ツール盤（データ盤） | FS2 | 不可（データ盤） | 55 | 3 レコード |
-| [tperl.d88](#tperl-d88) | Tiny Perl 専用盤 | FS1 ver.0 | 可 | 34 | 632 レコード |
-| [tpjs.d88](#tpjs-d88) | Tiny PocketJS 専用盤 | FS1 ver.0 | 可 | 16 | 889 レコード |
-| [tprolog.d88](#tprolog-d88) | Tiny Prolog 専用盤 | FS1 ver.0 | 可 | 24 | 756 レコード |
-| [tpython.d88](#tpython-d88) | Tiny Python 専用盤 | FS1 ver.0 | 可 | 16 | 888 レコード |
-| [uni.d88](#uni-d88) | Tiny UNI# DISK 1/3 | FS2 | 可 | 38 | 16 レコード |
-| [uni2.d88](#uni2-d88) | Tiny UNI# DISK 2/3 | FS2 | 可 | 41 | 7 レコード |
-| [uni3.d88](#uni3-d88) | Tiny UNI# DISK 3/3 | FS2 | 可 | 74 | 19 レコード |
-| [yahbi.d88](#yahbi-d88) | YAHBI 単体パッケージ盤 | FS1 ver.0 | 可（YAHBI 直行） | 9 | 1020 レコード |
+| [man.d88](#man-d88) | man ページ盤 1/4 | FS2 | 可 | 48 | 260 レコード |
+| [man2.d88](#man2-d88) | man ページ盤 2/4 | FS2 | 可 | 50 | 261 レコード |
+| [man3.d88](#man3-d88) | man ページ盤 3/4 | FS2 | 可 | 50 | 261 レコード |
+| [man4.d88](#man4-d88) | man ページ盤 4/4 | FS2 | 可 | 50 | 261 レコード |
+| [mced.d88](#mced-d88) | MCED 専用盤 | FS1 ver.0 | 可 | 5 | 1107 レコード |
+| [mdv.d88](#mdv-d88) | MDV／漢字エディタ盤 | FS1 ver.0 | 可 | 20 | 528 レコード |
+| [pagebin.d88](#pagebin-d88) | ページングバイナリ盤 | FS2 | 可 | 19 | 613 レコード |
+| [prt.d88](#prt-d88) | PRT 専用盤 | FS1 ver.0 | 可 | 7 | 1136 レコード |
+| [rdbg.d88](#rdbg-d88) | RDBG 専用盤 | FS1 ver.0 | 可 | 5 | 1107 レコード |
+| [root.d88](#root-d88) | ルート盤 | FS2 | 可 | 60 | 31 レコード |
+| [shell.d88](#shell-d88) | 標準シェル盤 | FS2 | 可 | 64 | 29 レコード |
+| [smallc.d88](#smallc-d88) | SmallC 盤 | FS1 ver.0 | 可 | 29 | 774 レコード |
+| [tash.d88](#tash-d88) | TASH 専用盤 | FS1 ver.0 | 可 | 26 | 789 レコード |
+| [tclas.d88](#tclas-d88) | Tiny 古典言語盤 | FS1 ver.0 | 可 | 20 | 539 レコード |
+| [tforth.d88](#tforth-d88) | Tiny Forth 専用盤 | FS1 ver.0 | 可 | 16 | 867 レコード |
+| [thsp.d88](#thsp-d88) | Tiny HSP 専用盤 | FS1 ver.0 | 可 | 16 | 865 レコード |
+| [tiad.d88](#tiad-d88) | TIAD／TUPL 盤 | FS1 ver.0 | 可 | 18 | 793 レコード |
+| [tinybasic.d88](#tinybasic-d88) | TinyBASIC 盤 | FS1 ver.0 | 可 | 23 | 839 レコード |
+| [tools.d88](#tools-d88) | ツール盤（データ盤） | FS2 | 不可（データ盤） | 54 | 29 レコード |
+| [tperl.d88](#tperl-d88) | Tiny Perl 専用盤 | FS1 ver.0 | 可 | 34 | 623 レコード |
+| [tpjs.d88](#tpjs-d88) | Tiny PocketJS 専用盤 | FS1 ver.0 | 可 | 16 | 880 レコード |
+| [tprolog.d88](#tprolog-d88) | Tiny Prolog 専用盤 | FS1 ver.0 | 可 | 24 | 747 レコード |
+| [tpython.d88](#tpython-d88) | Tiny Python 専用盤 | FS1 ver.0 | 可 | 16 | 879 レコード |
+| [uni.d88](#uni-d88) | Tiny UNI# DISK 1/3 | FS2 | 可 | 38 | 7 レコード |
+| [uni2.d88](#uni2-d88) | Tiny UNI# DISK 2/3 | FS2 | 可 | 40 | 32 レコード |
+| [uni3.d88](#uni3-d88) | Tiny UNI# DISK 3/3 | FS2 | 可 | 72 | 47 レコード |
+| [yahbi.d88](#yahbi-d88) | YAHBI 単体パッケージ盤 | FS1 ver.0 | 可（YAHBI 直行） | 9 | 1012 レコード |
 
 ## calc.d88
 
 CALC／CALCCFG と拡張モジュール、サンプルシートを収めた起動盤です。
 
-- 形式：FS1 ver.0／ファイル数：13／空き：1023 レコード（261888 バイト）
+- 形式：FS1 ver.0／ファイル数：13／空き：1014 レコード（259584 バイト）
 
 ### 起動・システム要素
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
-| `.EPOOL` | 3988 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
+| `.EPOOL` | 3994 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
 | `.EXCALC` | 1534 | 0x0000 | CALC 拡張オーバーレイ（[個別文書](programs/excalc.md)） |
 | `.EXCLAY` | 1300 | 0x0000 | CALC 列幅・書式レイアウト・モジュール |
 | `.EXCSFX` | 1533 | 0x0000 | CALC 副作用系特殊形式モジュール |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 6906 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
@@ -89,18 +90,18 @@ CALC／CALCCFG と拡張モジュール、サンプルシートを収めた起�
 
 CPP／CC、CC オーバーレイ、ランタイムと基本ライブラリ、TLINK を収めた作業盤です。生成物は RAMDISK へ書く運用を想定しています。
 
-- 形式：FS2／ファイル数：28／空き：12 レコード（3072 バイト）
+- 形式：FS2／ファイル数：28／空き：3 レコード（768 バイト）
 
 ### 起動・システム要素
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `.EPOOL` | 3988 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
+| `.EPOOL` | 3994 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
 | `.FS2MOD` | 3964 | 0xD000 | FS2 主モジュール |
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
-| `.SHELL` | 6906 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `PATHRUN` | 3579 | 0x4000 | PATH／LIBPATH 検索ローダー |
 
 ### コマンド・プログラム
@@ -148,21 +149,21 @@ CPP／CC、CC オーバーレイ、ランタイムと基本ライブラリ、TLI
 
 CLIB2.A／MATHLIB2.A／SCHEME.A、M4、SAR／TMAKE、サンプル等、cc.d88 に収まらない CC 周辺を収めた起動盤です。
 
-- 形式：FS2／ファイル数：35／空き：9 レコード（2304 バイト）
+- 形式：FS2／ファイル数：35／空き：0 レコード（0 バイト）
 
 ### 起動・システム要素
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
-| `.EPOOL` | 3988 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
+| `.EPOOL` | 3994 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
 | `.FS2MOD` | 3964 | 0xD000 | FS2 主モジュール |
 | `.FS2UTL` | 3639 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 6906 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `PATHRUN` | 3579 | 0x4000 | PATH／LIBPATH 検索ローダー |
 
 ### コマンド・プログラム
@@ -172,11 +173,11 @@ CLIB2.A／MATHLIB2.A／SCHEME.A、M4、SAR／TMAKE、サンプル等、cc.d88 �
 | `BIN/CAPDET` | 359 | 0x4000 | 能力サマリ／詳細表ドライバ（[個別文書](programs/capability.md)） |
 | `BIN/CAPSUM` | 342 | 0x4000 | 能力サマリ／詳細表ドライバ（[個別文書](programs/capability.md)） |
 | `BIN/CFIOTST` | 10598 | 0x4000 | CFIO の検証プログラム |
-| `BIN/COPY` | 8791 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
+| `BIN/COPY` | 8787 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
 | `BIN/DIR` | 5085 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `BIN/M4` | 20457 | 0x4000 | マクロプロセッサ（NEWASM 前段）（[個別文書](programs/m4.md)） |
 | `BIN/MON` | 7016 | 0x4000 | 単独機械語モニタ（標準シェル E／M の分離先、逆アセンブル付き）（[個別文書](programs/mon.md)） |
-| `BIN/SAR` | 7689 | 0x4000 | オブジェクトアーカイブ（Small AR、TOSAR 1）（[個別文書](programs/sar.md)） |
+| `BIN/SAR` | 7683 | 0x4000 | オブジェクトアーカイブ（Small AR、TOSAR 1）（[個別文書](programs/sar.md)） |
 | `BIN/TLINK` | 8432 | 0x4000 | 機上リンカー（TOSOBJ 1／TOSAR 1 アーカイブ）（[個別文書](programs/tlink.md)） |
 | `BIN/TMAKE` | 2448 | 0x4000 | Tiny Make（依存関係による再ビルド）（[個別文書](programs/tmake.md)） |
 
@@ -214,21 +215,21 @@ CLIB2.A／MATHLIB2.A／SCHEME.A、M4、SAR／TMAKE、サンプル等、cc.d88 �
 
 CLIB3.A／CLIB4.A、新規ヘッダ一式、自己検査サンプル、C版ツールを収めた起動盤です。
 
-- 形式：FS2／ファイル数：41／空き：3 レコード（768 バイト）
+- 形式：FS2／ファイル数：40／空き：2 レコード（512 バイト）
 
 ### 起動・システム要素
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
-| `.EPOOL` | 3988 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
+| `.EPOOL` | 3994 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
 | `.FS2MOD` | 3964 | 0xD000 | FS2 主モジュール |
 | `.FS2UTL` | 3639 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 6906 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `PATHRUN` | 3579 | 0x4000 | PATH／LIBPATH 検索ローダー |
 
 ### コマンド・プログラム
@@ -237,10 +238,10 @@ CLIB3.A／CLIB4.A、新規ヘッダ一式、自己検査サンプル、C版ツ�
 |---|---:|---|---|
 | `BIN/CCAT` | 23906 | 0x4000 | C版ツール CCAT／CWC／CGREP（[個別文書](programs/c-tools.md)） |
 | `BIN/CGREP` | 24610 | 0x4000 | C版ツール CCAT／CWC／CGREP（[個別文書](programs/c-tools.md)） |
-| `BIN/COPY` | 8791 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
+| `BIN/COPY` | 8787 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
 | `BIN/CWC` | 24402 | 0x4000 | C版ツール CCAT／CWC／CGREP（[個別文書](programs/c-tools.md)） |
 | `BIN/DIR` | 5085 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
-| `BIN/SAR` | 7689 | 0x4000 | オブジェクトアーカイブ（Small AR、TOSAR 1）（[個別文書](programs/sar.md)） |
+| `BIN/SAR` | 7683 | 0x4000 | オブジェクトアーカイブ（Small AR、TOSAR 1）（[個別文書](programs/sar.md)） |
 | `BIN/TLINK` | 8432 | 0x4000 | 機上リンカー（TOSOBJ 1／TOSAR 1 アーカイブ）（[個別文書](programs/tlink.md)） |
 | `BIN/TMAKE` | 2448 | 0x4000 | Tiny Make（依存関係による再ビルド）（[個別文書](programs/tmake.md)） |
 | `BIN/TUPL` | 14947 | 0x4000 | Tiny Update Propagation Language（スロット伝播、旧TIAD）（[個別文書](programs/tupl.md)） |
@@ -280,13 +281,12 @@ CLIB3.A／CLIB4.A、新規ヘッダ一式、自己検査サンプル、C版ツ�
 |---|---:|---|---|
 | `SAMPLE/CLIBTST.C` | 6846 | 0x0000 | サンプル／付随ファイル |
 | `SAMPLE/CLIBTST2.C` | 2367 | 0x0000 | サンプル／付随ファイル |
-| `SAMPLE/CLIBTST3.C` | 2038 | 0x0000 | サンプル／付随ファイル |
 
 ## cdev.d88
 
 LINT／PROF／SDBG とそのサンプルを収めた起動盤です。
 
-- 形式：FS1 ver.0／ファイル数：22／空き：764 レコード（195584 バイト）
+- 形式：FS1 ver.0／ファイル数：22／空き：755 レコード（193280 バイト）
 
 ### 起動・システム要素
 
@@ -294,20 +294,20 @@ LINT／PROF／SDBG とそのサンプルを収めた起動盤です。
 |---|---:|---|---|
 | `.CFIO` | 12794 | 0x9000 | 共通ファイル入出力モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
-| `.EPOOL` | 3988 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
+| `.EPOOL` | 3994 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
 | `.FS2MOD` | 3964 | 0xD000 | FS2 主モジュール |
 | `.FS2UTL` | 3639 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 6906 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `COPY` | 8791 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
+| `COPY` | 8787 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
 | `DIR` | 5085 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `ECHO` | 252 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `FALSE` | 143 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
@@ -329,7 +329,7 @@ LINT／PROF／SDBG とそのサンプルを収めた起動盤です。
 
 DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラムを収めた起動盤です。
 
-- 形式：FS1 ver.0／ファイル数：30／空き：796 レコード（203776 バイト）
+- 形式：FS1 ver.0／ファイル数：30／空き：781 レコード（199936 バイト）
 
 ### 起動・システム要素
 
@@ -340,15 +340,15 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 | `.CFIO` | 12794 | 0x9000 | 共通ファイル入出力モジュール |
 | `.CFLOOVL` | 584 | 0xC600 | CFIO の LO0: ループデバイス・オーバーレイ |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
-| `.EPOOL` | 3988 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
+| `.EPOOL` | 3994 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
 | `.FS2MOD` | 3964 | 0xD000 | FS2 主モジュール |
 | `.FS2UTL` | 3639 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
-| `.INIT` | 1226 | 0x4000 | 外部 init（起動スクリプト INITRC の実行と初期シェル選択） |
-| `.SHELL` | 6906 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.INIT` | 1218 | 0x4000 | 外部 init（起動スクリプト INITRC の実行と初期シェル選択） |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `DDOVL` | 1280 | 0x0000 | dd-mmap 用オーバーレイ |
 | `INITRC` | 232 | 0x0000 | 起動スクリプト（常駐読み込み・初期シェル指定） |
 | `PATHRUN` | 3579 | 0x4000 | PATH／LIBPATH 検索ローダー |
@@ -360,15 +360,15 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 | `CFIOTST` | 10598 | 0x4000 | CFIO の検証プログラム |
 | `DD` | 2480 | 0x4000 | ブロックコピー（[個別文書](programs/dd.md)） |
 | `DDHELLO` | 411 | 0xBC00 | dd-mmap 実行サンプル（TOSR） |
-| `DDMAP` | 14331 | 0x4000 | デバイス直結 mmap（dd-mmap）（[個別文書](programs/ddmap.md)） |
-| `DDTST` | 1204 | 0x4000 | dd-mmap の検証プログラム |
-| `HDDRV` | 1829 | 0x4000 | SASI HDD ブロックドライバと実証（[個別文書](programs/hddrv.md)） |
+| `DDMAP` | 14335 | 0x4000 | デバイス直結 mmap（dd-mmap）（[個別文書](programs/ddmap.md)） |
+| `DDTST` | 1980 | 0x4000 | dd-mmap の検証プログラム |
+| `HDDRV` | 2583 | 0x4000 | SASI HDD ブロックドライバと実証（[個別文書](programs/hddrv.md)） |
 | `LOTST` | 1800 | 0x4000 | ループデバイス LO0: の検証プログラム |
 | `OVLMGR` | 3436 | 0x4000 | OVLS オーバーレイ容器の差し替え・呼び出し（席は MM0: 高位ピン確保） |
 | `PROCMGR` | 4053 | 0x4000 | プロセスイメージのファイル化と簡易マルチタスク受け皿（[個別文書](programs/procmgr.md)） |
 | `PROCSAMP` | 662 | 0x4000 | PROCMGR 用サンプル・プロセスイメージ |
 | `RRELDEMO` | 1267 | 0x4000 | RREL 形式の実証プログラム |
-| `USELOOP` | 3342 | 0x4000 | ループデバイス LO0: の束縛（[個別文書](programs/useloop.md)） |
+| `USELOOP` | 3336 | 0x4000 | ループデバイス LO0: の束縛（[個別文書](programs/useloop.md)） |
 
 ### データ
 
@@ -380,7 +380,7 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 
 逆アセンブラ DISASM を収めた最小構成の起動盤です。
 
-- 形式：FS1 ver.0／ファイル数：5／空き：1128 レコード（288768 バイト）
+- 形式：FS1 ver.0／ファイル数：5／空き：1119 レコード（286464 バイト）
 
 ### 起動・システム要素
 
@@ -388,8 +388,8 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 |---|---:|---|---|
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
-| `.SHELL` | 6906 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
@@ -401,7 +401,7 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 
 行エディタ＋アセンブラ EDAS と逆アセンブル用 .EDIS を収めた起動盤です。
 
-- 形式：FS1 ver.0／ファイル数：6／空き：1095 レコード（280320 バイト）
+- 形式：FS1 ver.0／ファイル数：6／空き：1086 レコード（278016 バイト）
 
 ### 起動・システム要素
 
@@ -410,8 +410,8 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.EDIS` | 6333 | 0x9000 | EDAS 内蔵逆アセンブラ・モジュール |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
-| `.SHELL` | 6906 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
@@ -423,7 +423,7 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 
 原作第56話の二層リモートデバッガ一式（RSTUB／RHIO／RHFMT／RHDEMO／RHDBG.TB）と TBI、HELP、KANJI、EP56TEST を収めた起動盤です。
 
-- 形式：FS1 ver.0／ファイル数：15／空き：1012 レコード（259072 バイト）
+- 形式：FS1 ver.0／ファイル数：15／空き：1003 レコード（256768 バイト）
 
 ### 起動・システム要素
 
@@ -433,18 +433,18 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.SCMCORE` | 11583 | 0x9000 | Scheme エンジン ABI（SCMCORE） |
 | `.SCMCORE2` | 2004 | 0xC800 | SCMCORE 数値塔モジュール |
-| `.SHELL` | 6906 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `EP56TEST` | 266 | 0x4000 | IOCS 診断テスト（[個別文書](programs/ep56test.md)） |
-| `HELP` | 881 | 0x4000 | 詳細ヘルプ（[個別文書](programs/help.md)） |
+| `HELP` | 955 | 0x4000 | 詳細ヘルプ（[個別文書](programs/help.md)） |
 | `KANJI` | 975 | 0x4000 | 漢字表示（[個別文書](programs/kanji.md)） |
 | `RHDEMO` | 97 | 0x8F00 | 二層リモートデバッガの自己書き換え検証デモ |
-| `RHFMT` | 73 | 0x371B | 二層リモートデバッガの16進ダンプ整形ヘルパ |
+| `RHFMT` | 73 | 0x371F | 二層リモートデバッガの16進ダンプ整形ヘルパ |
 | `RHIO` | 217 | 0xD000 | 二層リモートデバッガの機械語 I/O ヘルパ |
 | `RSTUB` | 1971 | 0x4000 | 二層リモートデバッガのターゲット側最小スタブ |
 | `TBI` | 10729 | 0x4000 | TinyBASIC インタープリタ |
@@ -459,7 +459,7 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 
 外来形式対応、テープ操作、常駐ドライバ群と実証プログラムを広く収めた FS2 起動盤です。
 
-- 形式：FS2／ファイル数：79／空き：19 レコード（4864 バイト）
+- 形式：FS2／ファイル数：77／空き：47 レコード（12032 バイト）
 
 ### 起動・システム要素
 
@@ -467,14 +467,14 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 |---|---:|---|---|
 | `.CPMOD` | 3822 | 0xD000 | CP/M 外来形式モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
-| `.EPOOL` | 3988 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
+| `.EPOOL` | 3994 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
 | `.FATMOD` | 3951 | 0xD000 | DOS-FAT16 外来形式主モジュール |
 | `.FATUTL` | 2606 | 0xD000 | DOS-FAT16 ユーティリティ・オーバーレイ |
 | `.FS2MOD` | 3964 | 0xD000 | FS2 主モジュール |
 | `.FS2UTL` | 3639 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
-| `.INIT` | 1226 | 0x4000 | 外部 init（起動スクリプト INITRC の実行と初期シェル選択） |
+| `.INIT` | 1218 | 0x4000 | 外部 init（起動スクリプト INITRC の実行と初期シェル選択） |
 | `.MNXCMT` | 3940 | 0xD000 | minix-fs 確定オーバーレイ |
 | `.MNXDEL` | 2895 | 0xD000 | minix-fs 削除オーバーレイ |
 | `.MNXFMT` | 2375 | 0xD000 | minix-fs 整形オーバーレイ |
@@ -483,11 +483,11 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 | `.MNXRB` | 3327 | 0xD000 | minix-fs 改名・再構築オーバーレイ |
 | `.MNXUTL` | 2903 | 0xD000 | minix-fs 列挙オーバーレイ |
 | `.MNXWRT` | 2828 | 0xD000 | minix-fs 書込みオーバーレイ |
-| `.SHELL` | 6906 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.SOSMOD` | 3961 | 0xD000 | S-OS／Hu-BASIC 外来形式主モジュール |
 | `.SOSUTL` | 2454 | 0xD000 | S-OS／Hu-BASIC ユーティリティ・オーバーレイ |
 | `.SYSOVL` | 1620 | 0xEFA0 | 核サービス用オーバーレイ（PCG ライタ等） |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `ETC/INITRC` | 232 | 0x0000 | 起動スクリプト（常駐読み込み・初期シェル指定） |
 | `PATHRUN` | 3579 | 0x4000 | PATH／LIBPATH 検索ローダー |
 
@@ -496,55 +496,53 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `BIN/ARGTEST` | 159 | 0x4000 | 引数規約の実証プログラム |
-| `BIN/BLINK` | 2300 | 0x4000 | カーソル点滅の常駐モジュール（RMM 上） |
+| `BIN/BLINK` | 3054 | 0x4000 | カーソル点滅の常駐モジュール（RMM 上） |
 | `BIN/CAL` | 1165 | 0x4000 | 日時・カレンダー（[個別文書](programs/datetime.md)） |
 | `BIN/CPMTST` | 759 | 0x4000 | CP/M 外来形式の破壊的 FD 検証プログラム（スクラッチ像専用） |
 | `BIN/DATE` | 794 | 0x4000 | 日時・カレンダー（[個別文書](programs/datetime.md)） |
-| `BIN/DIFF` | 7313 | 0x4000 | 差分作成と適用（unified diff）（[個別文書](programs/diffpatch.md)） |
+| `BIN/DIFF` | 7307 | 0x4000 | 差分作成と適用（unified diff）（[個別文書](programs/diffpatch.md)） |
 | `BIN/FATTST` | 1021 | 0x4000 | DOS-FAT16 外来形式の破壊的 FD 検証プログラム（スクラッチ像専用） |
 | `BIN/FCOPY` | 12249 | 0x4000 | 外来形式⇔TOSD のファイル複写（[個別文書](programs/fcopy.md)） |
-| `BIN/FDIR` | 10099 | 0x4000 | 外来形式ディスクの一覧（[個別文書](programs/fdir.md)） |
+| `BIN/FDIR` | 10093 | 0x4000 | 外来形式ディスクの一覧（[個別文書](programs/fdir.md)） |
 | `BIN/FNEW` | 9144 | 0x4000 | 外来ディスクの新規フォーマット（[個別文書](programs/fnew.md)） |
-| `BIN/FS1T` | 7447 | 0x4000 | テープ・ブロックデバイス（FS2 をテープへ）（[個別文書](programs/fs1t.md)） |
+| `BIN/FS1T` | 7435 | 0x4000 | テープ・ブロックデバイス（FS2 をテープへ）（[個別文書](programs/fs1t.md)） |
 | `BIN/FS2TST` | 3384 | 0x4000 | FS2 の検証プログラム（破壊的スイート含む） |
-| `BIN/FSUTIL` | 5492 | 0x4000 | FS2 ディレクトリ／リンク操作（[個別文書](programs/fsutil.md)） |
+| `BIN/FSUTIL` | 5480 | 0x4000 | FS2 ディレクトリ／リンク操作（[個別文書](programs/fsutil.md)） |
 | `BIN/GGTST` | 1879 | 0x4000 | ゲーム専用グラフィックドライバ（PCGテキスト面ダブルバッファ＋差分描画＋表示リスト）と実証（[個別文書](programs/ggdrv.md)） |
 | `BIN/GRMTST` | 823 | 0x4000 | GRAM リソース管理層と実証（[個別文書](programs/gramsv.md)） |
 | `BIN/GWTST` | 1318 | 0x4000 | GRAM 窓ドライバと実証（[個別文書](programs/gwdrv.md)） |
-| `BIN/HDDTST` | 1000 | 0x4000 | SASI HDD ブロックドライバと実証（[個別文書](programs/hddrv.md)） |
-| `BIN/HOOKTST` | 2193 | 0x4000 | フック管理者（KEYIN／CONOUT チェーン＋GETLIN 単一所有）と実証（[個別文書](programs/hooksv.md)） |
-| `BIN/JCONTST` | 953 | 0x4000 | 日本語コンソールドライバ（全角2セル表示＋SKK変換）と実証（[個別文書](programs/jcon.md)） |
-| `BIN/KEYMON` | 1776 | 0x4000 | キー監視サンプル常駐モジュール（RMM 上） |
+| `BIN/HDDTST` | 1776 | 0x4000 | SASI HDD ブロックドライバと実証（[個別文書](programs/hddrv.md)） |
+| `BIN/HOOKTST` | 2969 | 0x4000 | フック管理者（KEYIN／CONOUT チェーン＋GETLIN 単一所有）と実証（[個別文書](programs/hooksv.md)） |
+| `BIN/JCONTST` | 1729 | 0x4000 | 日本語コンソールドライバ（全角2セル表示＋SKK変換）と実証（[個別文書](programs/jcon.md)） |
+| `BIN/KEYMON` | 2530 | 0x4000 | キー監視サンプル常駐モジュール（RMM 上） |
 | `BIN/MKTAPE` | 3512 | 0x4000 | 起動可能テープの作成（[個別文書](programs/mktape.md)） |
 | `BIN/MKTOSD` | 3530 | 0x4000 | 起動可能FDの作成（[個別文書](programs/mktosd.md)） |
-| `BIN/MMLDRV` | 3844 | 0x4000 | MML音楽ドライバ（PSG 3チャンネル、CTC割込み／ポーリング）と実証（[個別文書](programs/mmldrv.md)） |
-| `BIN/MMLTST` | 1220 | 0x4000 | MML音楽ドライバ（PSG 3チャンネル、CTC割込み／ポーリング）と実証（[個別文書](programs/mmldrv.md)） |
+| `BIN/MMLDRV` | 4598 | 0x4000 | MML音楽ドライバ（PSG 3チャンネル、CTC割込み／ポーリング）と実証（[個別文書](programs/mmldrv.md)） |
+| `BIN/MMLTST` | 1996 | 0x4000 | MML音楽ドライバ（PSG 3チャンネル、CTC割込み／ポーリング）と実証（[個別文書](programs/mmldrv.md)） |
 | `BIN/MNXTST` | 3113 | 0x4000 | minix-fs 外来形式の破壊的 FD 検証プログラム（スクラッチ像専用） |
 | `BIN/MT` | 2454 | 0x4000 | テープ操作（mt 相当）（[個別文書](programs/mt.md)） |
-| `BIN/NEWFILE` | 3313 | 0x4000 | サイズ0ファイルの作成（[個別文書](programs/newfile.md)） |
-| `BIN/PATCH` | 6841 | 0x4000 | 差分作成と適用（unified diff）（[個別文書](programs/diffpatch.md)） |
-| `BIN/RCS` | 7426 | 0x4000 | 単一ファイルの版管理（ci/co/log）（[個別文書](programs/rcs.md)） |
+| `BIN/NEWFILE` | 3307 | 0x4000 | サイズ0ファイルの作成（[個別文書](programs/newfile.md)） |
+| `BIN/PATCH` | 6835 | 0x4000 | 差分作成と適用（unified diff）（[個別文書](programs/diffpatch.md)） |
 | `BIN/RDGTST` | 275 | 0x4000 | GRAM 合成 RAMDISK の実証（[個別文書](programs/rdgtst.md)） |
-| `BIN/REBUILD` | 2997 | 0x4000 | 空き目次の再構築（[個別文書](programs/rebuild.md)） |
-| `BIN/REN` | 10660 | 0x4000 | ファイル名変更（[個別文書](programs/ren.md)） |
+| `BIN/REBUILD` | 2991 | 0x4000 | 空き目次の再構築（[個別文書](programs/rebuild.md)） |
 | `BIN/RGEDIT` | 17964 | 0x4000 | RGCS エディタ群（マップ／シナリオ／ミュージック／マップチップ／効果音、原作第25話）（[個別文書](programs/rgedit.md)） |
-| `BIN/RMM` | 2262 | 0x4000 | 常駐モジュール基盤と BLINK／KEYMON（[個別文書](programs/rmm.md)） |
-| `BIN/SAR` | 7689 | 0x4000 | オブジェクトアーカイブ（Small AR、TOSAR 1）（[個別文書](programs/sar.md)） |
-| `BIN/SEDRV` | 1943 | 0x4000 | 効果音ドライバ（MMLとは別系統、後勝ち上書き、BGM共存仲裁）と実証（[個別文書](programs/sedrv.md)） |
-| `BIN/SETST` | 1264 | 0x4000 | 効果音ドライバ（MMLとは別系統、後勝ち上書き、BGM共存仲裁）と実証（[個別文書](programs/sedrv.md)） |
+| `BIN/RMM` | 3016 | 0x4000 | 常駐モジュール基盤と BLINK／KEYMON（[個別文書](programs/rmm.md)） |
+| `BIN/SAR` | 7683 | 0x4000 | オブジェクトアーカイブ（Small AR、TOSAR 1）（[個別文書](programs/sar.md)） |
+| `BIN/SEDRV` | 2697 | 0x4000 | 効果音ドライバ（MMLとは別系統、後勝ち上書き、BGM共存仲裁）と実証（[個別文書](programs/sedrv.md)） |
+| `BIN/SETST` | 2040 | 0x4000 | 効果音ドライバ（MMLとは別系統、後勝ち上書き、BGM共存仲裁）と実証（[個別文書](programs/sedrv.md)） |
 | `BIN/SOSGST` | 207 | 0x8000 | SOSWRAP 検証用 S-OS ゲスト |
 | `BIN/SOSMTST` | 885 | 0x4000 | S-OS 外来形式の破壊的 FD 検証プログラム（スクラッチ像専用） |
 | `BIN/SOSTST` | 36 | 0x8000 | SOSFIL 検証対象サンプル |
-| `BIN/STDIOTST` | 1129 | 0x4000 | stdio ライブラリ実証（入出力切り替え） |
+| `BIN/STDIOTST` | 1905 | 0x4000 | stdio ライブラリ実証（入出力切り替え） |
 | `BIN/SYSTST` | 2178 | 0x4000 | システムコール層（RST 08H）実証 |
-| `BIN/TAR` | 14285 | 0x4000 | ustar アーカイバ（LZRC 圧縮対応）（[個別文書](programs/tar.md)） |
+| `BIN/TAR` | 14279 | 0x4000 | ustar アーカイバ（LZRC 圧縮対応）（[個別文書](programs/tar.md)） |
 | `BIN/TIME` | 680 | 0x4000 | 日時・カレンダー（[個別文書](programs/datetime.md)） |
 | `BIN/TISH` | 6562 | 0x4000 | 小さいシェル（[個別文書](programs/tshell.md)） |
 | `BIN/TLINK` | 8432 | 0x4000 | 機上リンカー（TOSOBJ 1／TOSAR 1 アーカイブ）（[個別文書](programs/tlink.md)） |
-| `BIN/TOUCH` | 3010 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `BIN/TOUCH` | 3004 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/TSHELL` | 6562 | 0x4000 | TISH（小さいシェル）の旧ファイル名 |
 | `BIN/TVI` | 7039 | 0x4000 | 小さい vi 風スクリーンエディタ（[個別文書](programs/tvi.md)） |
-| `BIN/VSHOOT` | 9944 | 0x4000 | 縦スクロールシューティング（原作第21話、GGDRV＋SEDRV消費者、2本目の展示ゲーム）（[個別文書](programs/vshoot.md)） |
+| `BIN/VSHOOT` | 10720 | 0x4000 | 縦スクロールシューティング（原作第21話、GGDRV＋SEDRV消費者、2本目の展示ゲーム）（[個別文書](programs/vshoot.md)） |
 
 ### 共有モジュール・データ（/SHARE）
 
@@ -585,16 +583,15 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 
 MAN 本体、全トピック索引 MANINDEX と、個別文書から生成した man ページの一部を収めた起動盤です。
 
-- 形式：FS2／ファイル数：64／空き：0 レコード（0 バイト）
+- 形式：FS2／ファイル数：48／空き：260 レコード（66560 バイト）
 
 ### 起動・システム要素
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `.FS2MOD` | 3964 | 0xD000 | FS2 主モジュール |
-| `.SHELL` | 6906 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
-| `PATHRUN` | 3579 | 0x4000 | PATH／LIBPATH 検索ローダー |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
@@ -612,79 +609,63 @@ MAN 本体、全トピック索引 MANINDEX と、個別文書から生成した
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
+| `MAN/CAL.1` | 1985 | 0x0000 | man ページ |
 | `MAN/CALC.1` | 40694 | 0x0000 | man ページ |
-| `MAN/CAPABILI.1` | 1746 | 0x0000 | man ページ |
-| `MAN/CAPSUM.1` | 1746 | 0x0000 | man ページ |
-| `MAN/CGREP.1` | 2687 | 0x0000 | man ページ |
-| `MAN/COBASE.1` | 6183 | 0x0000 | man ページ |
-| `MAN/CPMWRAP.1` | 2707 | 0x0000 | man ページ |
-| `MAN/CPP.1` | 7120 | 0x0000 | man ページ |
-| `MAN/DATETIME.1` | 1985 | 0x0000 | man ページ |
-| `MAN/DD.1` | 2615 | 0x0000 | man ページ |
-| `MAN/DIFF.1` | 3775 | 0x0000 | man ページ |
-| `MAN/DIFFPATC.1` | 3775 | 0x0000 | man ページ |
-| `MAN/ECHO.1` | 3177 | 0x0000 | man ページ |
-| `MAN/ESCM-TSC.1` | 4135 | 0x0000 | man ページ |
-| `MAN/FDDIAG.1` | 2146 | 0x0000 | man ページ |
+| `MAN/COPY.1` | 9359 | 0x0000 | man ページ |
+| `MAN/DATE.1` | 1985 | 0x0000 | man ページ |
+| `MAN/EDAS.1` | 8166 | 0x0000 | man ページ |
+| `MAN/EDIS.1` | 2687 | 0x0000 | man ページ |
+| `MAN/EMMDIAG.1` | 2540 | 0x0000 | man ページ |
+| `MAN/EP56TEST.1` | 3025 | 0x0000 | man ページ |
+| `MAN/FCOPY.1` | 6627 | 0x0000 | man ページ |
 | `MAN/FDIR.1` | 3162 | 0x0000 | man ページ |
-| `MAN/FILER.1` | 5302 | 0x0000 | man ページ |
+| `MAN/FNEW.1` | 3790 | 0x0000 | man ページ |
 | `MAN/GGDRV.1` | 5719 | 0x0000 | man ページ |
-| `MAN/GRAMOFF.1` | 2087 | 0x0000 | man ページ |
-| `MAN/GRAMSV.1` | 2879 | 0x0000 | man ページ |
-| `MAN/GREP.1` | 3702 | 0x0000 | man ページ |
-| `MAN/HELP.1` | 2347 | 0x0000 | man ページ |
-| `MAN/HOOKTST.1` | 3409 | 0x0000 | man ページ |
-| `MAN/INDEX.1` | 7580 | 0x0000 | man ページ |
+| `MAN/GWDRV.1` | 2351 | 0x0000 | man ページ |
+| `MAN/HOOKSV.1` | 3431 | 0x0000 | man ページ |
+| `MAN/JCONTST.1` | 4744 | 0x0000 | man ページ |
 | `MAN/KANJI.1` | 2945 | 0x0000 | man ページ |
 | `MAN/KSCED.1` | 9849 | 0x0000 | man ページ |
-| `MAN/MANINDEX` | 7084 | 0x0000 | man 全トピック索引 |
+| `MAN/MANINDEX` | 7151 | 0x0000 | man 全トピック索引 |
+| `MAN/MATCH3.1` | 3587 | 0x0000 | man ページ |
 | `MAN/MMLTST.1` | 5151 | 0x0000 | man ページ |
-| `MAN/MORE.1` | 5741 | 0x0000 | man ページ |
-| `MAN/MT.1` | 3614 | 0x0000 | man ページ |
-| `MAN/OVLMGR.1` | 2625 | 0x0000 | man ページ |
-| `MAN/PROCMGR.1` | 5061 | 0x0000 | man ページ |
-| `MAN/PROF.1` | 1878 | 0x0000 | man ページ |
-| `MAN/RCS.1` | 4364 | 0x0000 | man ページ |
-| `MAN/RDBG.1` | 6378 | 0x0000 | man ページ |
-| `MAN/RMM.1` | 4881 | 0x0000 | man ページ |
+| `MAN/PAGER.1` | 5735 | 0x0000 | man ページ |
+| `MAN/RCS.1` | 4358 | 0x0000 | man ページ |
+| `MAN/RDGTST.1` | 934 | 0x0000 | man ページ |
+| `MAN/RESCTL.1` | 5402 | 0x0000 | man ページ |
+| `MAN/RGCS.1` | 2723 | 0x0000 | man ページ |
 | `MAN/RREL.1` | 4112 | 0x0000 | man ページ |
-| `MAN/SDBG.1` | 2742 | 0x0000 | man ページ |
-| `MAN/SHELL-I.1` | 5001 | 0x0000 | man ページ |
-| `MAN/SHELL-J.1` | 785 | 0x0000 | man ページ |
-| `MAN/SHELL-K.1` | 1481 | 0x0000 | man ページ |
-| `MAN/SHELL-S.1` | 1618 | 0x0000 | man ページ |
-| `MAN/SHELL-V.1` | 765 | 0x0000 | man ページ |
-| `MAN/SOSCRN.1` | 5735 | 0x0000 | man ページ |
-| `MAN/SOSFIL.1` | 6933 | 0x0000 | man ページ |
-| `MAN/SOSWRAP.1` | 2158 | 0x0000 | man ページ |
-| `MAN/TAIL.1` | 3153 | 0x0000 | man ページ |
-| `MAN/TFORT.1` | 729 | 0x0000 | man ページ |
-| `MAN/TINYBASI.1` | 12006 | 0x0000 | man ページ |
+| `MAN/SCALC.1` | 1567 | 0x0000 | man ページ |
+| `MAN/SCED.1` | 7082 | 0x0000 | man ページ |
+| `MAN/SEDRV.1` | 4954 | 0x0000 | man ページ |
+| `MAN/SHELL-D.1` | 1281 | 0x0000 | man ページ |
+| `MAN/SHELL-G.1` | 3865 | 0x0000 | man ページ |
+| `MAN/SHELL-M.1` | 1077 | 0x0000 | man ページ |
+| `MAN/SHELL-Q.1` | 792 | 0x0000 | man ページ |
+| `MAN/SHELL-R.1` | 1975 | 0x0000 | man ページ |
+| `MAN/STDIO.1` | 3763 | 0x0000 | man ページ |
+| `MAN/TAIL.1` | 3147 | 0x0000 | man ページ |
+| `MAN/TAR.1` | 5987 | 0x0000 | man ページ |
 | `MAN/TPASCAL.1` | 729 | 0x0000 | man ページ |
-| `MAN/TPJS.1` | 1070 | 0x0000 | man ページ |
-| `MAN/TPROLOG.1` | 1496 | 0x0000 | man ページ |
-| `MAN/TSCMSH.1` | 8444 | 0x0000 | man ページ |
-| `MAN/TVI.1` | 3812 | 0x0000 | man ページ |
-| `MAN/USELOOP.1` | 3049 | 0x0000 | man ページ |
-| `MAN/WAVTAPE.1` | 3424 | 0x0000 | man ページ |
-| `MAN/WICS-TOO.1` | 2298 | 0x0000 | man ページ |
-| `MAN/WICS.1` | 2766 | 0x0000 | man ページ |
-| `MAN/YAHBI.1` | 9586 | 0x0000 | man ページ |
+| `MAN/TPERL.1` | 1490 | 0x0000 | man ページ |
+| `MAN/WC.1` | 3489 | 0x0000 | man ページ |
+| `MAN/WCAT.1` | 2298 | 0x0000 | man ページ |
+| `MAN/WICSC.1` | 2956 | 0x0000 | man ページ |
+| `MAN/WIDTH.1` | 2434 | 0x0000 | man ページ |
 
 ## man2.d88
 
 MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収めた起動盤です。
 
-- 形式：FS2／ファイル数：64／空き：1 レコード（256 バイト）
+- 形式：FS2／ファイル数：50／空き：261 レコード（66816 バイト）
 
 ### 起動・システム要素
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `.FS2MOD` | 3964 | 0xD000 | FS2 主モジュール |
-| `.SHELL` | 6906 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
-| `PATHRUN` | 3579 | 0x4000 | PATH／LIBPATH 検索ローダー |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
@@ -702,79 +683,65 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `MAN/AWK.1` | 2951 | 0x0000 | man ページ |
-| `MAN/CALCCFG.1` | 7949 | 0x0000 | man ページ |
-| `MAN/CAPDET.1` | 1746 | 0x0000 | man ページ |
-| `MAN/CAT.1` | 5741 | 0x0000 | man ページ |
-| `MAN/COPY.1` | 9391 | 0x0000 | man ページ |
-| `MAN/DDMAP.1` | 14850 | 0x0000 | man ページ |
-| `MAN/DEL.1` | 5444 | 0x0000 | man ページ |
-| `MAN/DIAGNOST.1` | 20260 | 0x0000 | man ページ |
-| `MAN/EDIS.1` | 2687 | 0x0000 | man ページ |
-| `MAN/EMMDIAG.1` | 2540 | 0x0000 | man ページ |
-| `MAN/EP56TEST.1` | 3025 | 0x0000 | man ページ |
-| `MAN/EXCALC.1` | 14924 | 0x0000 | man ページ |
-| `MAN/FCOPY.1` | 6635 | 0x0000 | man ページ |
-| `MAN/FNEW.1` | 3790 | 0x0000 | man ページ |
-| `MAN/FSUTIL.1` | 3331 | 0x0000 | man ページ |
-| `MAN/GGTST.1` | 5719 | 0x0000 | man ページ |
-| `MAN/GRAMON.1` | 2087 | 0x0000 | man ページ |
-| `MAN/GRMTST.1` | 2879 | 0x0000 | man ページ |
-| `MAN/GWDRV.1` | 2351 | 0x0000 | man ページ |
-| `MAN/HDDTST.1` | 3438 | 0x0000 | man ページ |
-| `MAN/IME.1` | 3950 | 0x0000 | man ページ |
-| `MAN/INIT.1` | 3536 | 0x0000 | man ページ |
-| `MAN/JCON.1` | 4731 | 0x0000 | man ページ |
-| `MAN/MAN.1` | 4311 | 0x0000 | man ページ |
-| `MAN/MANINDEX` | 7084 | 0x0000 | man 全トピック索引 |
-| `MAN/MATCH3.1` | 3587 | 0x0000 | man ページ |
-| `MAN/MCED.1` | 7137 | 0x0000 | man ページ |
+| `MAN/AWK.1` | 2945 | 0x0000 | man ページ |
+| `MAN/C-TOOLS.1` | 2687 | 0x0000 | man ページ |
+| `MAN/CALCCFG.1` | 7941 | 0x0000 | man ページ |
+| `MAN/CPMWRAP.1` | 2699 | 0x0000 | man ページ |
+| `MAN/DATETIME.1` | 1985 | 0x0000 | man ページ |
+| `MAN/DIAGNOST.1` | 20268 | 0x0000 | man ページ |
+| `MAN/DIFF.1` | 3769 | 0x0000 | man ページ |
+| `MAN/DIR.1` | 5745 | 0x0000 | man ページ |
+| `MAN/FALSE.1` | 3165 | 0x0000 | man ページ |
+| `MAN/FDDIAG.1` | 2146 | 0x0000 | man ページ |
+| `MAN/FS1T.1` | 3650 | 0x0000 | man ページ |
+| `MAN/GRAMSV.1` | 2879 | 0x0000 | man ページ |
+| `MAN/GWTST.1` | 2351 | 0x0000 | man ページ |
+| `MAN/INDEX.1` | 7655 | 0x0000 | man ページ |
+| `MAN/LESS.1` | 5735 | 0x0000 | man ページ |
+| `MAN/LINT.1` | 2572 | 0x0000 | man ページ |
+| `MAN/MAN.1` | 4338 | 0x0000 | man ページ |
+| `MAN/MANINDEX` | 7151 | 0x0000 | man 全トピック索引 |
+| `MAN/MDV.1` | 12429 | 0x0000 | man ページ |
+| `MAN/MKTAPE.1` | 3633 | 0x0000 | man ページ |
 | `MAN/MKTOSD.1` | 3050 | 0x0000 | man ページ |
-| `MAN/MON.1` | 1878 | 0x0000 | man ページ |
-| `MAN/NEWASM.1` | 9814 | 0x0000 | man ページ |
-| `MAN/NEWFILE.1` | 3152 | 0x0000 | man ページ |
-| `MAN/PAGER.1` | 5741 | 0x0000 | man ページ |
-| `MAN/PATCH.1` | 3775 | 0x0000 | man ページ |
-| `MAN/PRT.1` | 2697 | 0x0000 | man ページ |
-| `MAN/REN.1` | 4090 | 0x0000 | man ページ |
-| `MAN/RESCTL.1` | 4967 | 0x0000 | man ページ |
-| `MAN/RGEDIT.1` | 5234 | 0x0000 | man ページ |
-| `MAN/SCALC.1` | 1567 | 0x0000 | man ページ |
-| `MAN/SEDRV.1` | 4954 | 0x0000 | man ページ |
-| `MAN/SHELL-E.1` | 1243 | 0x0000 | man ページ |
-| `MAN/SHELL-G.1` | 2807 | 0x0000 | man ページ |
-| `MAN/SHELL-H.1` | 1091 | 0x0000 | man ページ |
-| `MAN/SHELL-M.1` | 1393 | 0x0000 | man ページ |
-| `MAN/SHELL-R.1` | 1975 | 0x0000 | man ページ |
-| `MAN/SHELL-T.1` | 1588 | 0x0000 | man ページ |
-| `MAN/TAR.1` | 5993 | 0x0000 | man ページ |
-| `MAN/TCLAS.1` | 729 | 0x0000 | man ページ |
-| `MAN/TFORTH.1` | 610 | 0x0000 | man ページ |
-| `MAN/TISH.1` | 6787 | 0x0000 | man ページ |
-| `MAN/TLINK.1` | 10070 | 0x0000 | man ページ |
-| `MAN/TMAKE.1` | 4775 | 0x0000 | man ページ |
-| `MAN/TOUCH.1` | 3177 | 0x0000 | man ページ |
-| `MAN/TPYTHON.1` | 1098 | 0x0000 | man ページ |
-| `MAN/TUPL.1` | 2315 | 0x0000 | man ページ |
-| `MAN/WC.1` | 3495 | 0x0000 | man ページ |
-| `MAN/WCAT.1` | 2298 | 0x0000 | man ページ |
-| `MAN/WICSC.1` | 2956 | 0x0000 | man ページ |
-| `MAN/WWC.1` | 2298 | 0x0000 | man ページ |
+| `MAN/MMLDRV.1` | 5151 | 0x0000 | man ページ |
+| `MAN/PROCMGR.1` | 5061 | 0x0000 | man ページ |
+| `MAN/RDBG.1` | 6378 | 0x0000 | man ページ |
+| `MAN/REBUILD.1` | 4080 | 0x0000 | man ページ |
+| `MAN/SDBG.1` | 2742 | 0x0000 | man ページ |
+| `MAN/SETST.1` | 4954 | 0x0000 | man ページ |
+| `MAN/SHELL-E.1` | 1447 | 0x0000 | man ページ |
+| `MAN/SHELL-F.1` | 2158 | 0x0000 | man ページ |
+| `MAN/SHELL-J.1` | 785 | 0x0000 | man ページ |
+| `MAN/SHELL-S.1` | 1618 | 0x0000 | man ページ |
+| `MAN/SHELL-U.1` | 1066 | 0x0000 | man ページ |
+| `MAN/SHELL-V.1` | 765 | 0x0000 | man ページ |
+| `MAN/SMALLC.1` | 9898 | 0x0000 | man ページ |
+| `MAN/SORT.1` | 3199 | 0x0000 | man ページ |
+| `MAN/SOSCRN.1` | 5735 | 0x0000 | man ページ |
+| `MAN/TFORT.1` | 729 | 0x0000 | man ページ |
+| `MAN/TIME.1` | 1985 | 0x0000 | man ページ |
+| `MAN/TINYBASI.1` | 12006 | 0x0000 | man ページ |
+| `MAN/TMAKE.1` | 4757 | 0x0000 | man ページ |
+| `MAN/TPROLOG.1` | 1496 | 0x0000 | man ページ |
+| `MAN/TSHELL.1` | 6785 | 0x0000 | man ページ |
+| `MAN/TVI.1` | 3806 | 0x0000 | man ページ |
+| `MAN/WAVTAPE.1` | 3424 | 0x0000 | man ページ |
+| `MAN/WGREP.1` | 2298 | 0x0000 | man ページ |
 
 ## man3.d88
 
 MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収めた起動盤です。
 
-- 形式：FS2／ファイル数：65／空き：0 レコード（0 バイト）
+- 形式：FS2／ファイル数：50／空き：261 レコード（66816 バイト）
 
 ### 起動・システム要素
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `.FS2MOD` | 3964 | 0xD000 | FS2 主モジュール |
-| `.SHELL` | 6906 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
-| `PATHRUN` | 3579 | 0x4000 | PATH／LIBPATH 検索ローダー |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
@@ -792,71 +759,133 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `MAN/C-TOOLS.1` | 2687 | 0x0000 | man ページ |
-| `MAN/CAL.1` | 1985 | 0x0000 | man ページ |
-| `MAN/CC.1` | 18982 | 0x0000 | man ページ |
+| `MAN/CAPABILI.1` | 1746 | 0x0000 | man ページ |
+| `MAN/CAPSUM.1` | 1746 | 0x0000 | man ページ |
 | `MAN/CCAT.1` | 2687 | 0x0000 | man ページ |
 | `MAN/CFIOTST.1` | 3231 | 0x0000 | man ページ |
+| `MAN/COBASE.1` | 6183 | 0x0000 | man ページ |
+| `MAN/CPP.1` | 7114 | 0x0000 | man ページ |
 | `MAN/CWC.1` | 2687 | 0x0000 | man ページ |
-| `MAN/DATE.1` | 1985 | 0x0000 | man ページ |
-| `MAN/DIR.1` | 5765 | 0x0000 | man ページ |
+| `MAN/DEL.1` | 5428 | 0x0000 | man ページ |
+| `MAN/DIFFPATC.1` | 3769 | 0x0000 | man ページ |
 | `MAN/DISASM.1` | 5193 | 0x0000 | man ページ |
-| `MAN/EDAS.1` | 8172 | 0x0000 | man ページ |
-| `MAN/FALSE.1` | 3177 | 0x0000 | man ページ |
-| `MAN/FS1T.1` | 3670 | 0x0000 | man ページ |
-| `MAN/GWTST.1` | 2351 | 0x0000 | man ページ |
-| `MAN/HDDRV.1` | 3438 | 0x0000 | man ページ |
-| `MAN/HEAD.1` | 3066 | 0x0000 | man ページ |
-| `MAN/HOOKSV.1` | 3409 | 0x0000 | man ページ |
-| `MAN/JCONTST.1` | 4731 | 0x0000 | man ページ |
-| `MAN/LESS.1` | 5741 | 0x0000 | man ページ |
-| `MAN/LINT.1` | 2572 | 0x0000 | man ページ |
-| `MAN/M4.1` | 6216 | 0x0000 | man ページ |
-| `MAN/MANINDEX` | 7084 | 0x0000 | man 全トピック索引 |
-| `MAN/MDV.1` | 12435 | 0x0000 | man ページ |
-| `MAN/MKTAPE.1` | 3633 | 0x0000 | man ページ |
-| `MAN/MMLDRV.1` | 5151 | 0x0000 | man ページ |
+| `MAN/EXCALC.1` | 14924 | 0x0000 | man ページ |
+| `MAN/FSUTIL.1` | 3305 | 0x0000 | man ページ |
+| `MAN/GRAMOFF.1` | 2087 | 0x0000 | man ページ |
+| `MAN/GREP.1` | 3696 | 0x0000 | man ページ |
+| `MAN/GRMTST.1` | 2879 | 0x0000 | man ページ |
+| `MAN/HDDRV.1` | 3426 | 0x0000 | man ページ |
+| `MAN/HELP.1` | 2347 | 0x0000 | man ページ |
+| `MAN/HOOKTST.1` | 3431 | 0x0000 | man ページ |
+| `MAN/MANINDEX` | 7151 | 0x0000 | man 全トピック索引 |
+| `MAN/MON.1` | 1931 | 0x0000 | man ページ |
+| `MAN/MORE.1` | 5735 | 0x0000 | man ページ |
+| `MAN/MT.1` | 3614 | 0x0000 | man ページ |
 | `MAN/OBASE.1` | 4550 | 0x0000 | man ページ |
-| `MAN/PAGEBIN.1` | 1803 | 0x0000 | man ページ |
-| `MAN/RAYDEMO.1` | 5768 | 0x0000 | man ページ |
-| `MAN/RDGTST.1` | 934 | 0x0000 | man ページ |
-| `MAN/REBUILD.1` | 4090 | 0x0000 | man ページ |
-| `MAN/RGCS.1` | 2729 | 0x0000 | man ページ |
-| `MAN/SAR.1` | 5209 | 0x0000 | man ページ |
-| `MAN/SCED.1` | 7088 | 0x0000 | man ページ |
-| `MAN/SED.1` | 2990 | 0x0000 | man ページ |
-| `MAN/SETST.1` | 4954 | 0x0000 | man ページ |
-| `MAN/SHELL-A.1` | 1346 | 0x0000 | man ページ |
-| `MAN/SHELL-C.1` | 672 | 0x0000 | man ページ |
-| `MAN/SHELL-D.1` | 1281 | 0x0000 | man ページ |
-| `MAN/SHELL-F.1` | 1723 | 0x0000 | man ページ |
+| `MAN/OVLMGR.1` | 2625 | 0x0000 | man ページ |
+| `MAN/REN.1` | 4078 | 0x0000 | man ページ |
+| `MAN/RGEDIT.1` | 5234 | 0x0000 | man ページ |
+| `MAN/SED.1` | 2984 | 0x0000 | man ページ |
+| `MAN/SHELL-B.1` | 1214 | 0x0000 | man ページ |
+| `MAN/SHELL-C.1` | 1105 | 0x0000 | man ページ |
+| `MAN/SHELL-I.1` | 5046 | 0x0000 | man ページ |
 | `MAN/SHELL-L.1` | 2640 | 0x0000 | man ページ |
-| `MAN/SHELL-N.1` | 4553 | 0x0000 | man ページ |
-| `MAN/SHELL-U.1` | 1066 | 0x0000 | man ページ |
+| `MAN/SHELL-N.1` | 4579 | 0x0000 | man ページ |
+| `MAN/SHELL-T.1` | 1588 | 0x0000 | man ページ |
 | `MAN/SHELL-W.1` | 2303 | 0x0000 | man ページ |
+| `MAN/SOSFIL.1` | 6933 | 0x0000 | man ページ |
+| `MAN/TCLAS.1` | 729 | 0x0000 | man ページ |
+| `MAN/TFORTH.1` | 610 | 0x0000 | man ページ |
+| `MAN/TIAD.1` | 6016 | 0x0000 | man ページ |
+| `MAN/TOUCH.1` | 3165 | 0x0000 | man ページ |
+| `MAN/TPJS.1` | 1070 | 0x0000 | man ページ |
+| `MAN/TSCM.1` | 19555 | 0x0000 | man ページ |
+| `MAN/TSCMSH.1` | 8440 | 0x0000 | man ページ |
+| `MAN/VSHOOT.1` | 10105 | 0x0000 | man ページ |
+| `MAN/WICS-TOO.1` | 2298 | 0x0000 | man ページ |
+| `MAN/YAHBI.1` | 9586 | 0x0000 | man ページ |
+
+## man4.d88
+
+MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収めた起動盤です（2026-12-21 追加）。
+
+- 形式：FS2／ファイル数：50／空き：261 レコード（66816 バイト）
+
+### 起動・システム要素
+
+| パス | サイズ | ロード | 説明 |
+|---|---:|---|---|
+| `.FS2MOD` | 3964 | 0xD000 | FS2 主モジュール |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+
+### コマンド・プログラム
+
+| パス | サイズ | ロード | 説明 |
+|---|---:|---|---|
+| `BIN/MAN` | 2702 | 0x4000 | マニュアルページの表示（[個別文書](programs/man.md)） |
+
+### 共有モジュール・データ（/SHARE）
+
+| パス | サイズ | ロード | 説明 |
+|---|---:|---|---|
+| `SHARE/.CFIO` | 12794 | 0x9000 | 共通ファイル入出力モジュール |
+
+### man ページ・索引
+
+| パス | サイズ | ロード | 説明 |
+|---|---:|---|---|
+| `MAN/CAPDET.1` | 1746 | 0x0000 | man ページ |
+| `MAN/CAT.1` | 5735 | 0x0000 | man ページ |
+| `MAN/CC.1` | 18953 | 0x0000 | man ページ |
+| `MAN/CGREP.1` | 2687 | 0x0000 | man ページ |
+| `MAN/DD.1` | 2615 | 0x0000 | man ページ |
+| `MAN/DDMAP.1` | 14850 | 0x0000 | man ページ |
+| `MAN/ECHO.1` | 3165 | 0x0000 | man ページ |
+| `MAN/ESCM-TSC.1` | 4135 | 0x0000 | man ページ |
+| `MAN/FILER.1` | 5284 | 0x0000 | man ページ |
+| `MAN/GGTST.1` | 5719 | 0x0000 | man ページ |
+| `MAN/GRAMON.1` | 2087 | 0x0000 | man ページ |
+| `MAN/HDDTST.1` | 3426 | 0x0000 | man ページ |
+| `MAN/HEAD.1` | 3060 | 0x0000 | man ページ |
+| `MAN/IME.1` | 3967 | 0x0000 | man ページ |
+| `MAN/INIT.1` | 3626 | 0x0000 | man ページ |
+| `MAN/JCON.1` | 4744 | 0x0000 | man ページ |
+| `MAN/M4.1` | 6216 | 0x0000 | man ページ |
+| `MAN/MANINDEX` | 7151 | 0x0000 | man 全トピック索引 |
+| `MAN/MCED.1` | 7131 | 0x0000 | man ページ |
+| `MAN/NEWASM.1` | 9808 | 0x0000 | man ページ |
+| `MAN/NEWFILE.1` | 3146 | 0x0000 | man ページ |
+| `MAN/PAGEBIN.1` | 1791 | 0x0000 | man ページ |
+| `MAN/PATCH.1` | 3769 | 0x0000 | man ページ |
+| `MAN/PROF.1` | 1878 | 0x0000 | man ページ |
+| `MAN/PRT.1` | 2697 | 0x0000 | man ページ |
+| `MAN/RAYDEMO.1` | 5768 | 0x0000 | man ページ |
+| `MAN/RMM.1` | 4859 | 0x0000 | man ページ |
+| `MAN/SAR.1` | 5203 | 0x0000 | man ページ |
+| `MAN/SHELL-A.1` | 1346 | 0x0000 | man ページ |
+| `MAN/SHELL-H.1` | 1091 | 0x0000 | man ページ |
+| `MAN/SHELL-K.1` | 1481 | 0x0000 | man ページ |
 | `MAN/SHELL-X.1` | 3936 | 0x0000 | man ページ |
-| `MAN/SMALLC.1` | 9898 | 0x0000 | man ページ |
-| `MAN/SORT.1` | 3205 | 0x0000 | man ページ |
-| `MAN/STDIO.1` | 3763 | 0x0000 | man ページ |
+| `MAN/SOSWRAP.1` | 2158 | 0x0000 | man ページ |
 | `MAN/TASH.1` | 3432 | 0x0000 | man ページ |
 | `MAN/TCOBOL.1` | 729 | 0x0000 | man ページ |
 | `MAN/THSP.1` | 634 | 0x0000 | man ページ |
-| `MAN/TIAD.1` | 6016 | 0x0000 | man ページ |
-| `MAN/TIME.1` | 1985 | 0x0000 | man ページ |
 | `MAN/TINY-SCH.1` | 8943 | 0x0000 | man ページ |
-| `MAN/TPERL.1` | 1490 | 0x0000 | man ページ |
-| `MAN/TRUE.1` | 3177 | 0x0000 | man ページ |
-| `MAN/TSCM.1` | 19597 | 0x0000 | man ページ |
-| `MAN/TSHELL.1` | 6787 | 0x0000 | man ページ |
-| `MAN/VSHOOT.1` | 10111 | 0x0000 | man ページ |
-| `MAN/WGREP.1` | 2298 | 0x0000 | man ページ |
-| `MAN/WIDTH.1` | 2434 | 0x0000 | man ページ |
+| `MAN/TISH.1` | 6785 | 0x0000 | man ページ |
+| `MAN/TLINK.1` | 10064 | 0x0000 | man ページ |
+| `MAN/TPYTHON.1` | 1098 | 0x0000 | man ページ |
+| `MAN/TRUE.1` | 3165 | 0x0000 | man ページ |
+| `MAN/TUPL.1` | 2315 | 0x0000 | man ページ |
+| `MAN/USELOOP.1` | 3041 | 0x0000 | man ページ |
+| `MAN/WICS.1` | 2766 | 0x0000 | man ページ |
+| `MAN/WWC.1` | 2298 | 0x0000 | man ページ |
 
 ## mced.d88
 
 モードレス Emacs 風エディタ MCED を収めた最小構成の起動盤です。
 
-- 形式：FS1 ver.0／ファイル数：5／空き：1116 レコード（285696 バイト）
+- 形式：FS1 ver.0／ファイル数：5／空き：1107 レコード（283392 バイト）
 
 ### 起動・システム要素
 
@@ -864,8 +893,8 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 |---|---:|---|---|
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
-| `.SHELL` | 6906 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
@@ -877,22 +906,22 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 
 MDV／SCED／KSCED、漢字表示・SKK 変換の付随ファイルとサンプル文書を収めた起動盤です。
 
-- 形式：FS1 ver.0／ファイル数：20／空き：537 レコード（137472 バイト）
+- 形式：FS1 ver.0／ファイル数：20／空き：528 レコード（135168 バイト）
 
 ### 起動・システム要素
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
-| `.EPOOL` | 3988 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
+| `.EPOOL` | 3994 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
 | `.KJDICT` | 43149 | 0x0000 | SKK かな漢字変換辞書 |
 | `.KJOVL` | 6809 | 0x8000 | KSCED 漢字表示・SKK 変換オーバーレイ |
 | `.MDVOVL` | 2865 | 0x8000 | MDV 漢字描画オーバーレイ |
 | `.MISAKI8` | 63184 | 0x0000 | 美咲フォント由来の漢字グリフ |
-| `.SHELL` | 6906 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `MDV.CFG` | 6 | 0x0000 | MDV チェーン先エディタ設定 |
 
 ### コマンド・プログラム
@@ -918,7 +947,7 @@ MDV／SCED／KSCED、漢字表示・SKK 変換の付随ファイルとサンプ�
 
 PAGEBIN と 80KB 超のデモ容器 PGDEMO を収めた FS2 起動盤です。64KB 超容器はサイズ欄 16bit の ver.0 盤には置けません。
 
-- 形式：FS2／ファイル数：19／空き：622 レコード（159232 バイト）
+- 形式：FS2／ファイル数：19／空き：613 レコード（156928 バイト）
 
 ### 起動・システム要素
 
@@ -927,16 +956,16 @@ PAGEBIN と 80KB 超のデモ容器 PGDEMO を収めた FS2 起動盤です。64
 | `.CFDDOVL` | 1869 | 0xC600 | CFIO の dd: ストリーム・オーバーレイ |
 | `.CFIO` | 12794 | 0x9000 | 共通ファイル入出力モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
-| `.EPOOL` | 3988 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
+| `.EPOOL` | 3994 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
 | `.FS2MOD` | 3964 | 0xD000 | FS2 主モジュール |
 | `.FS2UTL` | 3639 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
-| `.INIT` | 1226 | 0x4000 | 外部 init（起動スクリプト INITRC の実行と初期シェル選択） |
-| `.SHELL` | 6906 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.INIT` | 1218 | 0x4000 | 外部 init（起動スクリプト INITRC の実行と初期シェル選択） |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.SYSOVL` | 1620 | 0xEFA0 | 核サービス用オーバーレイ（PCG ライタ等） |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `INITRC` | 232 | 0x0000 | 起動スクリプト（常駐読み込み・初期シェル指定） |
 | `PATHRUN` | 3579 | 0x4000 | PATH／LIBPATH 検索ローダー |
 
@@ -963,7 +992,7 @@ PAGEBIN と 80KB 超のデモ容器 PGDEMO を収めた FS2 起動盤です。64
 
 印刷プログラム PRT とサンプルを収めた起動盤です。
 
-- 形式：FS1 ver.0／ファイル数：7／空き：1145 レコード（293120 バイト）
+- 形式：FS1 ver.0／ファイル数：7／空き：1136 レコード（290816 バイト）
 
 ### 起動・システム要素
 
@@ -971,8 +1000,8 @@ PAGEBIN と 80KB 超のデモ容器 PGDEMO を収めた FS2 起動盤です。64
 |---|---:|---|---|
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
-| `.SHELL` | 6906 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
@@ -991,7 +1020,7 @@ PAGEBIN と 80KB 超のデモ容器 PGDEMO を収めた FS2 起動盤です。64
 
 単独デバッガ RDBG を収めた最小構成の起動盤です。
 
-- 形式：FS1 ver.0／ファイル数：5／空き：1116 レコード（285696 バイト）
+- 形式：FS1 ver.0／ファイル数：5／空き：1107 レコード（283392 バイト）
 
 ### 起動・システム要素
 
@@ -999,8 +1028,8 @@ PAGEBIN と 80KB 超のデモ容器 PGDEMO を収めた FS2 起動盤です。64
 |---|---:|---|---|
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
-| `.SHELL` | 6906 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
@@ -1012,24 +1041,24 @@ PAGEBIN と 80KB 超のデモ容器 PGDEMO を収めた FS2 起動盤です。64
 
 Minix root disk 的な1枚完結起動盤です。dd-mmap 環境、TISH 初期シェル、TSCM／SCED／TVI／RESCTL、ファイル操作とフィルター系を収めています。詳細は root-disk.md を参照してください。
 
-- 形式：FS2／ファイル数：61／空き：0 レコード（0 バイト）
+- 形式：FS2／ファイル数：60／空き：31 レコード（7936 バイト）
 
 ### 起動・システム要素
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
-| `.EPOOL` | 3988 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
+| `.EPOOL` | 3994 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
 | `.FS2MOD` | 3964 | 0xD000 | FS2 主モジュール |
 | `.FS2UTL` | 3639 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
-| `.INIT` | 1226 | 0x4000 | 外部 init（起動スクリプト INITRC の実行と初期シェル選択） |
+| `.INIT` | 1218 | 0x4000 | 外部 init（起動スクリプト INITRC の実行と初期シェル選択） |
 | `.SHBODY` | 9145 | 0x0000 | TSCMSH シェル本体（Scheme スクリプト） |
-| `.SHELL` | 6906 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.SYSOVL` | 1620 | 0xEFA0 | 核サービス用オーバーレイ（PCG ライタ等） |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `DDOVL` | 1280 | 0x0000 | dd-mmap 用オーバーレイ |
 | `ETC/INITRC` | 280 | 0x0000 | 起動スクリプト（常駐読み込み・初期シェル指定） |
 | `PATHRUN` | 3579 | 0x4000 | PATH／LIBPATH 検索ローダー |
@@ -1038,44 +1067,43 @@ Minix root disk 的な1枚完結起動盤です。dd-mmap 環境、TISH 初期�
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `BIN/AWK` | 12934 | 0x4000 | TinyAWK（小さい AWK）（[個別文書](programs/awk.md)） |
-| `BIN/BLINK` | 2300 | 0x4000 | カーソル点滅の常駐モジュール（RMM 上） |
+| `BIN/BLINK` | 3054 | 0x4000 | カーソル点滅の常駐モジュール（RMM 上） |
 | `BIN/CAL` | 1165 | 0x4000 | 日時・カレンダー（[個別文書](programs/datetime.md)） |
 | `BIN/CAT` | 1046 | 0x4000 | テキストファイル表示（[個別文書](programs/pager.md)） |
-| `BIN/COPY` | 8791 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
+| `BIN/COPY` | 8787 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
 | `BIN/DATE` | 794 | 0x4000 | 日時・カレンダー（[個別文書](programs/datetime.md)） |
 | `BIN/DD` | 2480 | 0x4000 | ブロックコピー（[個別文書](programs/dd.md)） |
-| `BIN/DDMAP` | 14331 | 0x4000 | デバイス直結 mmap（dd-mmap）（[個別文書](programs/ddmap.md)） |
-| `BIN/DEL` | 2873 | 0x4000 | ファイルの削除（[個別文書](programs/del.md)） |
+| `BIN/DDMAP` | 14335 | 0x4000 | デバイス直結 mmap（dd-mmap）（[個別文書](programs/ddmap.md)） |
+| `BIN/DEL` | 2867 | 0x4000 | ファイルの削除（[個別文書](programs/del.md)） |
 | `BIN/DIR` | 5085 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `BIN/ECHO` | 252 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/FALSE` | 143 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/FCOPY` | 12249 | 0x4000 | 外来形式⇔TOSD のファイル複写（[個別文書](programs/fcopy.md)） |
-| `BIN/FDIR` | 10099 | 0x4000 | 外来形式ディスクの一覧（[個別文書](programs/fdir.md)） |
+| `BIN/FDIR` | 10093 | 0x4000 | 外来形式ディスクの一覧（[個別文書](programs/fdir.md)） |
 | `BIN/FNEW` | 9144 | 0x4000 | 外来ディスクの新規フォーマット（[個別文書](programs/fnew.md)） |
-| `BIN/FSUTIL` | 5492 | 0x4000 | FS2 ディレクトリ／リンク操作（[個別文書](programs/fsutil.md)） |
+| `BIN/FSUTIL` | 5480 | 0x4000 | FS2 ディレクトリ／リンク操作（[個別文書](programs/fsutil.md)） |
 | `BIN/GREP` | 2945 | 0x4000 | テキスト検索（[個別文書](programs/grep.md)） |
 | `BIN/HEAD` | 2716 | 0x4000 | 先頭行・先頭バイトの表示（[個別文書](programs/head.md)） |
 | `BIN/LESS` | 2005 | 0x4000 | テキストファイル表示（[個別文書](programs/pager.md)） |
 | `BIN/MORE` | 1532 | 0x4000 | テキストファイル表示（[個別文書](programs/pager.md)） |
-| `BIN/NEWFILE` | 3313 | 0x4000 | サイズ0ファイルの作成（[個別文書](programs/newfile.md)） |
+| `BIN/NEWFILE` | 3307 | 0x4000 | サイズ0ファイルの作成（[個別文書](programs/newfile.md)） |
 | `BIN/OVLMGR` | 3436 | 0x4000 | OVLS オーバーレイ容器の差し替え・呼び出し（席は MM0: 高位ピン確保） |
-| `BIN/REBUILD` | 2997 | 0x4000 | 空き目次の再構築（[個別文書](programs/rebuild.md)） |
+| `BIN/REBUILD` | 2991 | 0x4000 | 空き目次の再構築（[個別文書](programs/rebuild.md)） |
 | `BIN/REN` | 10660 | 0x4000 | ファイル名変更（[個別文書](programs/ren.md)） |
-| `BIN/RESCTL` | 3327 | 0x4000 | リソース管理（標準シェル i／n／z の外部コマンド版）（[個別文書](programs/resctl.md)） |
-| `BIN/RMM` | 2262 | 0x4000 | 常駐モジュール基盤と BLINK／KEYMON（[個別文書](programs/rmm.md)） |
+| `BIN/RESCTL` | 4357 | 0x4000 | リソース管理（標準シェル i／n／z の外部コマンド版）（[個別文書](programs/resctl.md)） |
+| `BIN/RMM` | 3016 | 0x4000 | 常駐モジュール基盤と BLINK／KEYMON（[個別文書](programs/rmm.md)） |
 | `BIN/SCED` | 9954 | 0x4000 | モーダル tiny-vim 風エディタ（[個別文書](programs/sced.md)） |
 | `BIN/SED` | 4933 | 0x4000 | ストリームエディタ（[個別文書](programs/sed.md)） |
 | `BIN/SORT` | 3751 | 0x4000 | 行の並べ替え（[個別文書](programs/sort.md)） |
 | `BIN/TAIL` | 2856 | 0x4000 | 末尾行・末尾バイトの表示（[個別文書](programs/tail.md)） |
 | `BIN/TIME` | 680 | 0x4000 | 日時・カレンダー（[個別文書](programs/datetime.md)） |
 | `BIN/TISH` | 6562 | 0x4000 | 小さいシェル（[個別文書](programs/tshell.md)） |
-| `BIN/TOUCH` | 3010 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `BIN/TOUCH` | 3004 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/TRUE` | 141 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/TSCM` | 18381 | 0x4000 | 単体版 Tiny Scheme（[個別文書](programs/tscm.md)） |
 | `BIN/TSCMSH` | 18381 | 0x4000 | 拡張シェル（TSCMSH＋.SHBODY）（[個別文書](programs/tscmsh.md)） |
 | `BIN/TVI` | 7039 | 0x4000 | 小さい vi 風スクリーンエディタ（[個別文書](programs/tvi.md)） |
-| `BIN/USELOOP` | 3342 | 0x4000 | ループデバイス LO0: の束縛（[個別文書](programs/useloop.md)） |
+| `BIN/USELOOP` | 3336 | 0x4000 | ループデバイス LO0: の束縛（[個別文書](programs/useloop.md)） |
 | `BIN/WC` | 2260 | 0x4000 | 行数・文字数・バイト数カウント（[個別文書](programs/wc.md)） |
 | `BIN/WIDTH` | 350 | 0x4000 | テキスト桁数の切替（40／80）（[個別文書](programs/width.md)） |
 
@@ -1099,7 +1127,7 @@ Minix root disk 的な1枚完結起動盤です。dd-mmap 環境、TISH 初期�
 
 TMSH 標準シェルを中心に、TSCM／TSCMSH、フィルター系、外来形式モジュール等を収めた FS2 起動盤です。まず試す1枚として使えます。
 
-- 形式：FS2／ファイル数：65／空き：16 レコード（4096 バイト）
+- 形式：FS2／ファイル数：64／空き：29 レコード（7424 バイト）
 
 ### 起動・システム要素
 
@@ -1107,7 +1135,7 @@ TMSH 標準シェルを中心に、TSCM／TSCMSH、フィルター系、外来�
 |---|---:|---|---|
 | `.CPMOD` | 3822 | 0xD000 | CP/M 外来形式モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
-| `.EPOOL` | 3988 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
+| `.EPOOL` | 3994 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
 | `.FATMOD` | 3951 | 0xD000 | DOS-FAT16 外来形式主モジュール |
 | `.FATUTL` | 2606 | 0xD000 | DOS-FAT16 ユーティリティ・オーバーレイ |
 | `.FS2MOD` | 3964 | 0xD000 | FS2 主モジュール |
@@ -1115,7 +1143,7 @@ TMSH 標準シェルを中心に、TSCM／TSCMSH、フィルター系、外来�
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
-| `.INIT` | 1226 | 0x4000 | 外部 init（起動スクリプト INITRC の実行と初期シェル選択） |
+| `.INIT` | 1218 | 0x4000 | 外部 init（起動スクリプト INITRC の実行と初期シェル選択） |
 | `.MNXCMT` | 3940 | 0xD000 | minix-fs 確定オーバーレイ |
 | `.MNXDEL` | 2895 | 0xD000 | minix-fs 削除オーバーレイ |
 | `.MNXFMT` | 2375 | 0xD000 | minix-fs 整形オーバーレイ |
@@ -1125,11 +1153,11 @@ TMSH 標準シェルを中心に、TSCM／TSCMSH、フィルター系、外来�
 | `.MNXUTL` | 2903 | 0xD000 | minix-fs 列挙オーバーレイ |
 | `.MNXWRT` | 2828 | 0xD000 | minix-fs 書込みオーバーレイ |
 | `.SHBODY` | 9145 | 0x0000 | TSCMSH シェル本体（Scheme スクリプト） |
-| `.SHELL` | 6906 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.SOSMOD` | 3961 | 0xD000 | S-OS／Hu-BASIC 外来形式主モジュール |
 | `.SOSUTL` | 2454 | 0xD000 | S-OS／Hu-BASIC ユーティリティ・オーバーレイ |
 | `.SYSOVL` | 1620 | 0xEFA0 | 核サービス用オーバーレイ（PCG ライタ等） |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `ETC/INITRC` | 232 | 0x0000 | 起動スクリプト（常駐読み込み・初期シェル指定） |
 | `PATHRUN` | 3579 | 0x4000 | PATH／LIBPATH 検索ローダー |
 
@@ -1142,18 +1170,18 @@ TMSH 標準シェルを中心に、TSCM／TSCMSH、フィルター系、外来�
 | `BIN/CPMGST` | 1044 | 0x0100 | CPMWRAP 検証用 CP/M ゲスト |
 | `BIN/CPMWRAP` | 10549 | 0x4000 | TapeOS用CP/Mラッパー（互換レイヤ＋ローダー）（[個別文書](programs/cpmwrap.md)） |
 | `BIN/DATE` | 794 | 0x4000 | 日時・カレンダー（[個別文書](programs/datetime.md)） |
-| `BIN/FSUTIL` | 5492 | 0x4000 | FS2 ディレクトリ／リンク操作（[個別文書](programs/fsutil.md)） |
+| `BIN/FSUTIL` | 5480 | 0x4000 | FS2 ディレクトリ／リンク操作（[個別文書](programs/fsutil.md)） |
 | `BIN/GRAMOFF` | 147 | 0x4000 | グラフィック面の表示切替（[個別文書](programs/gramon.md)） |
 | `BIN/GRAMON` | 147 | 0x4000 | グラフィック面の表示切替（[個別文書](programs/gramon.md)） |
 | `BIN/GREP` | 2945 | 0x4000 | テキスト検索（[個別文書](programs/grep.md)） |
 | `BIN/HEAD` | 2716 | 0x4000 | 先頭行・先頭バイトの表示（[個別文書](programs/head.md)） |
-| `BIN/IME` | 3403 | 0x4000 | ローマ字→半角カタカナ入力（[個別文書](programs/ime.md)） |
+| `BIN/IME` | 4157 | 0x4000 | ローマ字→半角カタカナ入力（[個別文書](programs/ime.md)） |
 | `BIN/LESS` | 2005 | 0x4000 | テキストファイル表示（[個別文書](programs/pager.md)） |
 | `BIN/MKTAPE` | 3512 | 0x4000 | 起動可能テープの作成（[個別文書](programs/mktape.md)） |
 | `BIN/MKTOSD` | 3530 | 0x4000 | 起動可能FDの作成（[個別文書](programs/mktosd.md)） |
 | `BIN/MORE` | 1532 | 0x4000 | テキストファイル表示（[個別文書](programs/pager.md)） |
-| `BIN/RESCTL` | 3327 | 0x4000 | リソース管理（標準シェル i／n／z の外部コマンド版）（[個別文書](programs/resctl.md)） |
-| `BIN/RMM` | 2262 | 0x4000 | 常駐モジュール基盤と BLINK／KEYMON（[個別文書](programs/rmm.md)） |
+| `BIN/RESCTL` | 4357 | 0x4000 | リソース管理（標準シェル i／n／z の外部コマンド版）（[個別文書](programs/resctl.md)） |
+| `BIN/RMM` | 3016 | 0x4000 | 常駐モジュール基盤と BLINK／KEYMON（[個別文書](programs/rmm.md)） |
 | `BIN/SED` | 4933 | 0x4000 | ストリームエディタ（[個別文書](programs/sed.md)） |
 | `BIN/SORT` | 3751 | 0x4000 | 行の並べ替え（[個別文書](programs/sort.md)） |
 | `BIN/SOSCRN` | 2042 | 0x4000 | S-OS画面・キーコールのTOS実装（[個別文書](programs/soscrn.md)） |
@@ -1161,7 +1189,6 @@ TMSH 標準シェルを中心に、TSCM／TSCMSH、フィルター系、外来�
 | `BIN/SOSWRAP` | 4378 | 0x4000 | TapeOS用S-OSラッパー（互換レイヤ＋ローダー）（[個別文書](programs/soswrap.md)） |
 | `BIN/TAIL` | 2856 | 0x4000 | 末尾行・末尾バイトの表示（[個別文書](programs/tail.md)） |
 | `BIN/TISH` | 6562 | 0x4000 | 小さいシェル（[個別文書](programs/tshell.md)） |
-| `BIN/TLINK` | 8432 | 0x4000 | 機上リンカー（TOSOBJ 1／TOSAR 1 アーカイブ）（[個別文書](programs/tlink.md)） |
 | `BIN/TSCM` | 18381 | 0x4000 | 単体版 Tiny Scheme（[個別文書](programs/tscm.md)） |
 | `BIN/TSCMSH` | 18381 | 0x4000 | 拡張シェル（TSCMSH＋.SHBODY）（[個別文書](programs/tscmsh.md)） |
 | `BIN/TVI` | 7039 | 0x4000 | 小さい vi 風スクリーンエディタ（[個別文書](programs/tvi.md)） |
@@ -1190,7 +1217,7 @@ TMSH 標準シェルを中心に、TSCM／TSCMSH、フィルター系、外来�
 
 SCC／SCI とサンプル、Scheme フロントエンド一式を収めた起動盤です。
 
-- 形式：FS1 ver.0／ファイル数：29／空き：783 レコード（200448 バイト）
+- 形式：FS1 ver.0／ファイル数：29／空き：774 レコード（198144 バイト）
 
 ### 起動・システム要素
 
@@ -1198,7 +1225,7 @@ SCC／SCI とサンプル、Scheme フロントエンド一式を収めた起動
 |---|---:|---|---|
 | `.CFIO` | 12794 | 0x9000 | 共通ファイル入出力モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
-| `.EPOOL` | 3988 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
+| `.EPOOL` | 3994 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
 | `.SCIOVL` | 1785 | 0xC800 | SCI 対話モード／Scheme フロントエンド用オーバーレイ |
@@ -1208,8 +1235,8 @@ SCC／SCI とサンプル、Scheme フロントエンド一式を収めた起動
 | `.SCIOVL5` | 730 | 0xD000 | SCI 対話モード／Scheme フロントエンド用オーバーレイ |
 | `.SCMCORE` | 11583 | 0x9000 | Scheme エンジン ABI（SCMCORE） |
 | `.SCMCORE2` | 2004 | 0xC800 | SCMCORE 数値塔モジュール |
-| `.SHELL` | 6906 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
@@ -1240,7 +1267,7 @@ SCC／SCI とサンプル、Scheme フロントエンド一式を収めた起動
 
 Tiny ash（POSIX sh サブセット）とオーバーレイ、HELLO.SH サンプルを収めた起動盤です。
 
-- 形式：FS1 ver.0／ファイル数：26／空き：798 レコード（204288 バイト）
+- 形式：FS1 ver.0／ファイル数：26／空き：789 レコード（201984 バイト）
 
 ### 起動・システム要素
 
@@ -1248,13 +1275,13 @@ Tiny ash（POSIX sh サブセット）とオーバーレイ、HELLO.SH サンプ
 |---|---:|---|---|
 | `.CFIO` | 12794 | 0x9000 | 共通ファイル入出力モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
-| `.EPOOL` | 3988 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
+| `.EPOOL` | 3994 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
 | `.FS2MOD` | 3964 | 0xD000 | FS2 主モジュール |
 | `.FS2UTL` | 3639 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 6906 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TA1.OVL` | 4290 | 0xC000 | TASH オーバーレイ |
 | `.TA2.OVL` | 4450 | 0xC000 | TASH オーバーレイ |
 | `.TA3.OVL` | 4597 | 0xC000 | TASH オーバーレイ |
@@ -1263,7 +1290,7 @@ Tiny ash（POSIX sh サブセット）とオーバーレイ、HELLO.SH サンプ
 | `.TA6.OVL` | 4550 | 0xC000 | TASH オーバーレイ |
 | `.TA7.OVL` | 3391 | 0xC000 | TASH オーバーレイ |
 | `.TA8.OVL` | 3066 | 0xC000 | TASH オーバーレイ |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `PATHRUN` | 3579 | 0x4000 | PATH／LIBPATH 検索ローダー |
 
 ### コマンド・プログラム
@@ -1287,7 +1314,7 @@ Tiny ash（POSIX sh サブセット）とオーバーレイ、HELLO.SH サンプ
 
 TCOBOL／TFORT／TPASCAL と HELLO サンプルを収めた起動盤です。
 
-- 形式：FS1 ver.0／ファイル数：20／空き：548 レコード（140288 バイト）
+- 形式：FS1 ver.0／ファイル数：20／空き：539 レコード（137984 バイト）
 
 ### 起動・システム要素
 
@@ -1295,14 +1322,14 @@ TCOBOL／TFORT／TPASCAL と HELLO サンプルを収めた起動盤です。
 |---|---:|---|---|
 | `.CFIO` | 12794 | 0x9000 | 共通ファイル入出力モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
-| `.EPOOL` | 3988 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
+| `.EPOOL` | 3994 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
 | `.FS2MOD` | 3964 | 0xD000 | FS2 主モジュール |
 | `.FS2UTL` | 3639 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 6906 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
@@ -1328,7 +1355,7 @@ TCOBOL／TFORT／TPASCAL と HELLO サンプルを収めた起動盤です。
 
 TFORTH と HELLO.FTH サンプルを収めた起動盤です。
 
-- 形式：FS1 ver.0／ファイル数：16／空き：876 レコード（224256 バイト）
+- 形式：FS1 ver.0／ファイル数：16／空き：867 レコード（221952 バイト）
 
 ### 起動・システム要素
 
@@ -1336,14 +1363,14 @@ TFORTH と HELLO.FTH サンプルを収めた起動盤です。
 |---|---:|---|---|
 | `.CFIO` | 12794 | 0x9000 | 共通ファイル入出力モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
-| `.EPOOL` | 3988 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
+| `.EPOOL` | 3994 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
 | `.FS2MOD` | 3964 | 0xD000 | FS2 主モジュール |
 | `.FS2UTL` | 3639 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 6906 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
@@ -1365,7 +1392,7 @@ TFORTH と HELLO.FTH サンプルを収めた起動盤です。
 
 THSP と HELLO.HSP サンプルを収めた起動盤です。
 
-- 形式：FS1 ver.0／ファイル数：16／空き：874 レコード（223744 バイト）
+- 形式：FS1 ver.0／ファイル数：16／空き：865 レコード（221440 バイト）
 
 ### 起動・システム要素
 
@@ -1373,14 +1400,14 @@ THSP と HELLO.HSP サンプルを収めた起動盤です。
 |---|---:|---|---|
 | `.CFIO` | 12794 | 0x9000 | 共通ファイル入出力モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
-| `.EPOOL` | 3988 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
+| `.EPOOL` | 3994 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
 | `.FS2MOD` | 3964 | 0xD000 | FS2 主モジュール |
 | `.FS2UTL` | 3639 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 6906 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
@@ -1402,7 +1429,7 @@ THSP と HELLO.HSP サンプルを収めた起動盤です。
 
 TIAD（パッド GUI 環境）と TUPL、サンプルアプリを収めた起動盤です。
 
-- 形式：FS1 ver.0／ファイル数：18／空き：802 レコード（205312 バイト）
+- 形式：FS1 ver.0／ファイル数：18／空き：793 レコード（203008 バイト）
 
 ### 起動・システム要素
 
@@ -1410,14 +1437,14 @@ TIAD（パッド GUI 環境）と TUPL、サンプルアプリを収めた起動
 |---|---:|---|---|
 | `.CFIO` | 12794 | 0x9000 | 共通ファイル入出力モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
-| `.EPOOL` | 3988 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
+| `.EPOOL` | 3994 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
 | `.FS2MOD` | 3964 | 0xD000 | FS2 主モジュール |
 | `.FS2UTL` | 3639 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 6906 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
@@ -1441,7 +1468,7 @@ TIAD（パッド GUI 環境）と TUPL、サンプルアプリを収めた起動
 
 TBC／TBI とサンプル、.SCMCORE／.CFIO を収めた起動盤です。
 
-- 形式：FS1 ver.0／ファイル数：23／空き：848 レコード（217088 バイト）
+- 形式：FS1 ver.0／ファイル数：23／空き：839 レコード（214784 バイト）
 
 ### 起動・システム要素
 
@@ -1449,17 +1476,17 @@ TBC／TBI とサンプル、.SCMCORE／.CFIO を収めた起動盤です。
 |---|---:|---|---|
 | `.CFIO` | 12794 | 0x9000 | 共通ファイル入出力モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
-| `.EPOOL` | 3988 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
+| `.EPOOL` | 3994 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
 | `.SCMCORE` | 11583 | 0x9000 | Scheme エンジン ABI（SCMCORE） |
 | `.SCMCORE2` | 2004 | 0xC800 | SCMCORE 数値塔モジュール |
-| `.SHELL` | 6906 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TBIOVL` | 3316 | 0xC800 | TBI 対話基盤／Scheme フロントエンド用オーバーレイ |
 | `.TBIOVL2` | 1077 | 0x7000 | TBI 対話基盤／Scheme フロントエンド用オーバーレイ |
 | `.TBIOVL3` | 1692 | 0xC800 | TBI 対話基盤／Scheme フロントエンド用オーバーレイ |
 | `.TBIOVL4` | 719 | 0xD800 | TBI 対話基盤／Scheme フロントエンド用オーバーレイ |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
@@ -1485,17 +1512,17 @@ TBC／TBI とサンプル、.SCMCORE／.CFIO を収めた起動盤です。
 
 FS2 標準ディレクトリ配置のデータ盤です。単体では起動しません。起動盤で立ち上げてから FD0: へ交換し、PATH 経由で使います。詳細は tools-disk.md を参照してください。
 
-- 形式：FS2／ファイル数：55／空き：3 レコード（768 バイト）
+- 形式：FS2／ファイル数：54／空き：29 レコード（7424 バイト）
 
 ### 起動・システム要素
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `.EPOOL` | 3988 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
+| `.EPOOL` | 3994 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
 | `.FS2MOD` | 3964 | 0xD000 | FS2 主モジュール |
 | `.FS2UTL` | 3639 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
-| `.SHELL` | 6906 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `ETC/INITRC` | 232 | 0x0000 | 起動スクリプト（常駐読み込み・初期シェル指定） |
 | `PATHRUN` | 3579 | 0x4000 | PATH／LIBPATH 検索ローダー |
 
@@ -1505,29 +1532,29 @@ FS2 標準ディレクトリ配置のデータ盤です。単体では起動し�
 |---|---:|---|---|
 | `BIN/AWK` | 12934 | 0x4000 | TinyAWK（小さい AWK）（[個別文書](programs/awk.md)） |
 | `BIN/CAT` | 1046 | 0x4000 | テキストファイル表示（[個別文書](programs/pager.md)） |
-| `BIN/COPY` | 8791 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
-| `BIN/DEL` | 2873 | 0x4000 | ファイルの削除（[個別文書](programs/del.md)） |
-| `BIN/DIFF` | 7313 | 0x4000 | 差分作成と適用（unified diff）（[個別文書](programs/diffpatch.md)） |
+| `BIN/COPY` | 8787 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
+| `BIN/DEL` | 2867 | 0x4000 | ファイルの削除（[個別文書](programs/del.md)） |
+| `BIN/DIFF` | 7307 | 0x4000 | 差分作成と適用（unified diff）（[個別文書](programs/diffpatch.md)） |
 | `BIN/DIR` | 5085 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
-| `BIN/FSUTIL` | 5492 | 0x4000 | FS2 ディレクトリ／リンク操作（[個別文書](programs/fsutil.md)） |
+| `BIN/FSUTIL` | 5480 | 0x4000 | FS2 ディレクトリ／リンク操作（[個別文書](programs/fsutil.md)） |
 | `BIN/GREP` | 2945 | 0x4000 | テキスト検索（[個別文書](programs/grep.md)） |
 | `BIN/HEAD` | 2716 | 0x4000 | 先頭行・先頭バイトの表示（[個別文書](programs/head.md)） |
 | `BIN/LESS` | 2005 | 0x4000 | テキストファイル表示（[個別文書](programs/pager.md)） |
 | `BIN/MORE` | 1532 | 0x4000 | テキストファイル表示（[個別文書](programs/pager.md)） |
 | `BIN/MT` | 2454 | 0x4000 | テープ操作（mt 相当）（[個別文書](programs/mt.md)） |
-| `BIN/NEWFILE` | 3313 | 0x4000 | サイズ0ファイルの作成（[個別文書](programs/newfile.md)） |
-| `BIN/PATCH` | 6841 | 0x4000 | 差分作成と適用（unified diff）（[個別文書](programs/diffpatch.md)） |
-| `BIN/RCS` | 7426 | 0x4000 | 単一ファイルの版管理（ci/co/log）（[個別文書](programs/rcs.md)） |
-| `BIN/REBUILD` | 2997 | 0x4000 | 空き目次の再構築（[個別文書](programs/rebuild.md)） |
+| `BIN/NEWFILE` | 3307 | 0x4000 | サイズ0ファイルの作成（[個別文書](programs/newfile.md)） |
+| `BIN/PATCH` | 6835 | 0x4000 | 差分作成と適用（unified diff）（[個別文書](programs/diffpatch.md)） |
+| `BIN/RCS` | 7420 | 0x4000 | 単一ファイルの版管理（ci/co/log）（[個別文書](programs/rcs.md)） |
+| `BIN/REBUILD` | 2991 | 0x4000 | 空き目次の再構築（[個別文書](programs/rebuild.md)） |
 | `BIN/REN` | 10660 | 0x4000 | ファイル名変更（[個別文書](programs/ren.md)） |
-| `BIN/SAR` | 7689 | 0x4000 | オブジェクトアーカイブ（Small AR、TOSAR 1）（[個別文書](programs/sar.md)） |
+| `BIN/SAR` | 7683 | 0x4000 | オブジェクトアーカイブ（Small AR、TOSAR 1）（[個別文書](programs/sar.md)） |
 | `BIN/SED` | 4933 | 0x4000 | ストリームエディタ（[個別文書](programs/sed.md)） |
 | `BIN/SORT` | 3751 | 0x4000 | 行の並べ替え（[個別文書](programs/sort.md)） |
 | `BIN/TAIL` | 2856 | 0x4000 | 末尾行・末尾バイトの表示（[個別文書](programs/tail.md)） |
 | `BIN/TISH` | 6562 | 0x4000 | 小さいシェル（[個別文書](programs/tshell.md)） |
 | `BIN/TLINK` | 8432 | 0x4000 | 機上リンカー（TOSOBJ 1／TOSAR 1 アーカイブ）（[個別文書](programs/tlink.md)） |
 | `BIN/TMAKE` | 2448 | 0x4000 | Tiny Make（依存関係による再ビルド）（[個別文書](programs/tmake.md)） |
-| `BIN/TOUCH` | 3010 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `BIN/TOUCH` | 3004 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/TSCM` | 18381 | 0x4000 | 単体版 Tiny Scheme（[個別文書](programs/tscm.md)） |
 | `BIN/WAVTAPE` | 2863 | 0x4000 | テープ音声と WAV の往復（/DEV/AUX）（[個別文書](programs/wavtape.md)） |
 | `BIN/WC` | 2260 | 0x4000 | 行数・文字数・バイト数カウント（[個別文書](programs/wc.md)） |
@@ -1565,13 +1592,12 @@ FS2 標準ディレクトリ配置のデータ盤です。単体では起動し�
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `FILER.SCM` | 6150 | 0x0000 | FILER 本体（Scheme スクリプト、TSCM 上で実行） |
-| `OBASE.SCM` | 8588 | 0x0000 | OBASE 本体（Scheme スクリプト、TSCM 上で実行） |
 
 ## tperl.d88
 
 TPERL とオーバーレイ一式、サンプルを収めた起動盤です。
 
-- 形式：FS1 ver.0／ファイル数：34／空き：632 レコード（161792 バイト）
+- 形式：FS1 ver.0／ファイル数：34／空き：623 レコード（159488 バイト）
 
 ### 起動・システム要素
 
@@ -1579,14 +1605,14 @@ TPERL とオーバーレイ一式、サンプルを収めた起動盤です。
 |---|---:|---|---|
 | `.CFIO` | 12794 | 0x9000 | 共通ファイル入出力モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
-| `.EPOOL` | 3988 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
+| `.EPOOL` | 3994 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
 | `.FS2MOD` | 3964 | 0xD000 | FS2 主モジュール |
 | `.FS2UTL` | 3639 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 6906 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `.TP1.OVL` | 4509 | 0xC000 | TPERL オーバーレイ |
 | `.TP2.OVL` | 4160 | 0xC000 | TPERL オーバーレイ |
 | `.TP3.OVL` | 4383 | 0xC000 | TPERL オーバーレイ |
@@ -1626,7 +1652,7 @@ TPERL とオーバーレイ一式、サンプルを収めた起動盤です。
 
 TPJS と HELLO.JS サンプルを収めた起動盤です。
 
-- 形式：FS1 ver.0／ファイル数：16／空き：889 レコード（227584 バイト）
+- 形式：FS1 ver.0／ファイル数：16／空き：880 レコード（225280 バイト）
 
 ### 起動・システム要素
 
@@ -1634,14 +1660,14 @@ TPJS と HELLO.JS サンプルを収めた起動盤です。
 |---|---:|---|---|
 | `.CFIO` | 12794 | 0x9000 | 共通ファイル入出力モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
-| `.EPOOL` | 3988 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
+| `.EPOOL` | 3994 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
 | `.FS2MOD` | 3964 | 0xD000 | FS2 主モジュール |
 | `.FS2UTL` | 3639 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 6906 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
@@ -1663,7 +1689,7 @@ TPJS と HELLO.JS サンプルを収めた起動盤です。
 
 TPROLOG と FAMILY.PRO サンプルを収めた起動盤です。
 
-- 形式：FS1 ver.0／ファイル数：24／空き：756 レコード（193536 バイト）
+- 形式：FS1 ver.0／ファイル数：24／空き：747 レコード（191232 バイト）
 
 ### 起動・システム要素
 
@@ -1671,14 +1697,14 @@ TPROLOG と FAMILY.PRO サンプルを収めた起動盤です。
 |---|---:|---|---|
 | `.CFIO` | 12794 | 0x9000 | 共通ファイル入出力モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
-| `.EPOOL` | 3988 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
+| `.EPOOL` | 3994 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
 | `.FS2MOD` | 3964 | 0xD000 | FS2 主モジュール |
 | `.FS2UTL` | 3639 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 6906 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `.TQ1.OVL` | 5553 | 0xC000 | TPROLOG オーバーレイ |
 | `.TQ2.OVL` | 4498 | 0xC000 | TPROLOG オーバーレイ |
 | `.TQ3.OVL` | 3539 | 0xC000 | TPROLOG オーバーレイ |
@@ -1708,7 +1734,7 @@ TPROLOG と FAMILY.PRO サンプルを収めた起動盤です。
 
 TPYTHON と HELLO.PY サンプルを収めた起動盤です。
 
-- 形式：FS1 ver.0／ファイル数：16／空き：888 レコード（227328 バイト）
+- 形式：FS1 ver.0／ファイル数：16／空き：879 レコード（225024 バイト）
 
 ### 起動・システム要素
 
@@ -1716,14 +1742,14 @@ TPYTHON と HELLO.PY サンプルを収めた起動盤です。
 |---|---:|---|---|
 | `.CFIO` | 12794 | 0x9000 | 共通ファイル入出力モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
-| `.EPOOL` | 3988 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
+| `.EPOOL` | 3994 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
 | `.FS2MOD` | 3964 | 0xD000 | FS2 主モジュール |
 | `.FS2UTL` | 3639 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 6906 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
@@ -1745,24 +1771,24 @@ TPYTHON と HELLO.PY サンプルを収めた起動盤です。
 
 全部入り3枚組の1枚目です。TSCMSH／TSCM／SCED、フィルター系、ファイル・メディア系、MDV、EDAS／NEWASM 等を収めています。詳細は uni-disk.md を参照してください。
 
-- 形式：FS2／ファイル数：38／空き：16 レコード（4096 バイト）
+- 形式：FS2／ファイル数：38／空き：7 レコード（1792 バイト）
 
 ### 起動・システム要素
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
-| `.EPOOL` | 3988 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
+| `.EPOOL` | 3994 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
 | `.FS2MOD` | 3964 | 0xD000 | FS2 主モジュール |
 | `.FS2UTL` | 3639 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
-| `.INIT` | 1226 | 0x4000 | 外部 init（起動スクリプト INITRC の実行と初期シェル選択） |
+| `.INIT` | 1218 | 0x4000 | 外部 init（起動スクリプト INITRC の実行と初期シェル選択） |
 | `.SHBODY` | 9145 | 0x0000 | TSCMSH シェル本体（Scheme スクリプト） |
-| `.SHELL` | 6906 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.SYSOVL` | 1620 | 0xEFA0 | 核サービス用オーバーレイ（PCG ライタ等） |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `ETC/INITRC` | 232 | 0x0000 | 起動スクリプト（常駐読み込み・初期シェル指定） |
 | `PATHRUN` | 3579 | 0x4000 | PATH／LIBPATH 検索ローダー |
 
@@ -1772,7 +1798,7 @@ TPYTHON と HELLO.PY サンプルを収めた起動盤です。
 |---|---:|---|---|
 | `BIN/AWK` | 12934 | 0x4000 | TinyAWK（小さい AWK）（[個別文書](programs/awk.md)） |
 | `BIN/FCOPY` | 12249 | 0x4000 | 外来形式⇔TOSD のファイル複写（[個別文書](programs/fcopy.md)） |
-| `BIN/FDIR` | 10099 | 0x4000 | 外来形式ディスクの一覧（[個別文書](programs/fdir.md)） |
+| `BIN/FDIR` | 10093 | 0x4000 | 外来形式ディスクの一覧（[個別文書](programs/fdir.md)） |
 | `BIN/FNEW` | 9144 | 0x4000 | 外来ディスクの新規フォーマット（[個別文書](programs/fnew.md)） |
 | `BIN/GREP` | 2945 | 0x4000 | テキスト検索（[個別文書](programs/grep.md)） |
 | `BIN/HEAD` | 2716 | 0x4000 | 先頭行・先頭バイトの表示（[個別文書](programs/head.md)） |
@@ -1780,7 +1806,7 @@ TPYTHON と HELLO.PY サンプルを収めた起動盤です。
 | `BIN/MDV` | 10230 | 0x4000 | Markdown ビューワー（[個別文書](programs/mdv.md)） |
 | `BIN/MKTOSD` | 3530 | 0x4000 | 起動可能FDの作成（[個別文書](programs/mktosd.md)） |
 | `BIN/MORE` | 1532 | 0x4000 | テキストファイル表示（[個別文書](programs/pager.md)） |
-| `BIN/NEWASM` | 11225 | 0x4000 | アセンブラ単体（[個別文書](programs/newasm.md)） |
+| `BIN/NEWASM` | 11219 | 0x4000 | アセンブラ単体（[個別文書](programs/newasm.md)） |
 | `BIN/REN` | 10660 | 0x4000 | ファイル名変更（[個別文書](programs/ren.md)） |
 | `BIN/SCED` | 9954 | 0x4000 | モーダル tiny-vim 風エディタ（[個別文書](programs/sced.md)） |
 | `BIN/SED` | 4933 | 0x4000 | ストリームエディタ（[個別文書](programs/sed.md)） |
@@ -1804,22 +1830,22 @@ TPYTHON と HELLO.PY サンプルを収めた起動盤です。
 
 全部入り3枚組の2枚目です。SCC／SCI、TBC／TBI、YAHBI、CALC、MCED、KSCED、ラッパー群、テープ音声等を収めています。
 
-- 形式：FS2／ファイル数：41／空き：7 レコード（1792 バイト）
+- 形式：FS2／ファイル数：40／空き：32 レコード（8192 バイト）
 
 ### 起動・システム要素
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
-| `.EPOOL` | 3988 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
+| `.EPOOL` | 3994 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
 | `.FS2MOD` | 3964 | 0xD000 | FS2 主モジュール |
 | `.FS2UTL` | 3639 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
 | `.FSMVEN` | 1623 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 6906 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.SYSOVL` | 1620 | 0xEFA0 | 核サービス用オーバーレイ（PCG ライタ等） |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `PATHRUN` | 3579 | 0x4000 | PATH／LIBPATH 検索ローダー |
 
 ### コマンド・プログラム
@@ -1865,13 +1891,12 @@ TPYTHON と HELLO.PY サンプルを収めた起動盤です。
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `FILER.SCM` | 6150 | 0x0000 | FILER 本体（Scheme スクリプト、TSCM 上で実行） |
-| `OBASE.SCM` | 8588 | 0x0000 | OBASE 本体（Scheme スクリプト、TSCM 上で実行） |
 
 ## uni3.d88
 
 全部入り3枚組の3枚目です。FS2 一式、TISH、開発・常駐ドライバ群、ゲーム等を収めています。
 
-- 形式：FS2／ファイル数：74／空き：19 レコード（4864 バイト）
+- 形式：FS2／ファイル数：72／空き：47 レコード（12032 バイト）
 
 ### 起動・システム要素
 
@@ -1879,7 +1904,7 @@ TPYTHON と HELLO.PY サンプルを収めた起動盤です。
 |---|---:|---|---|
 | `.CPMOD` | 3822 | 0xD000 | CP/M 外来形式モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
-| `.EPOOL` | 3988 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
+| `.EPOOL` | 3994 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
 | `.FATMOD` | 3951 | 0xD000 | DOS-FAT16 外来形式主モジュール |
 | `.FATUTL` | 2606 | 0xD000 | DOS-FAT16 ユーティリティ・オーバーレイ |
 | `.FS2MOD` | 3964 | 0xD000 | FS2 主モジュール |
@@ -1895,46 +1920,45 @@ TPYTHON と HELLO.PY サンプルを収めた起動盤です。
 | `.MNXRB` | 3327 | 0xD000 | minix-fs 改名・再構築オーバーレイ |
 | `.MNXUTL` | 2903 | 0xD000 | minix-fs 列挙オーバーレイ |
 | `.MNXWRT` | 2828 | 0xD000 | minix-fs 書込みオーバーレイ |
-| `.SHELL` | 6906 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9164 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.SOSMOD` | 3961 | 0xD000 | S-OS／Hu-BASIC 外来形式主モジュール |
 | `.SOSUTL` | 2454 | 0xD000 | S-OS／Hu-BASIC ユーティリティ・オーバーレイ |
 | `.SYSOVL` | 1620 | 0xEFA0 | 核サービス用オーバーレイ（PCG ライタ等） |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `PATHRUN` | 3579 | 0x4000 | PATH／LIBPATH 検索ローダー |
 
 ### コマンド・プログラム
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `BIN/BLINK` | 2300 | 0x4000 | カーソル点滅の常駐モジュール（RMM 上） |
+| `BIN/BLINK` | 3054 | 0x4000 | カーソル点滅の常駐モジュール（RMM 上） |
 | `BIN/CAL` | 1165 | 0x4000 | 日時・カレンダー（[個別文書](programs/datetime.md)） |
 | `BIN/COBASE` | 13163 | 0x4000 | OUROBase 小さいデータベース C版（形式互換、2048バイト上限）（[個別文書](programs/cobase.md)） |
 | `BIN/DATE` | 794 | 0x4000 | 日時・カレンダー（[個別文書](programs/datetime.md)） |
-| `BIN/DIFF` | 7313 | 0x4000 | 差分作成と適用（unified diff）（[個別文書](programs/diffpatch.md)） |
+| `BIN/DIFF` | 7307 | 0x4000 | 差分作成と適用（unified diff）（[個別文書](programs/diffpatch.md)） |
 | `BIN/DISASM` | 7106 | 0x4000 | 逆アセンブラ（[個別文書](programs/disasm.md)） |
 | `BIN/ECHO` | 252 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/EDAS` | 9210 | 0x4000 | 行エディタ＋アセンブラ（[個別文書](programs/edas.md)） |
-| `BIN/FSUTIL` | 5492 | 0x4000 | FS2 ディレクトリ／リンク操作（[個別文書](programs/fsutil.md)） |
+| `BIN/FSUTIL` | 5480 | 0x4000 | FS2 ディレクトリ／リンク操作（[個別文書](programs/fsutil.md)） |
 | `BIN/GRAMOFF` | 147 | 0x4000 | グラフィック面の表示切替（[個別文書](programs/gramon.md)） |
 | `BIN/GRAMON` | 147 | 0x4000 | グラフィック面の表示切替（[個別文書](programs/gramon.md)） |
-| `BIN/HDDRV` | 1829 | 0x4000 | SASI HDD ブロックドライバと実証（[個別文書](programs/hddrv.md)） |
-| `BIN/HELP` | 881 | 0x4000 | 詳細ヘルプ（[個別文書](programs/help.md)） |
-| `BIN/HOOKSV` | 3208 | 0x4000 | フック管理者（KEYIN／CONOUT チェーン＋GETLIN 単一所有）と実証（[個別文書](programs/hooksv.md)） |
-| `BIN/IME` | 3403 | 0x4000 | ローマ字→半角カタカナ入力（[個別文書](programs/ime.md)） |
-| `BIN/JCON` | 7555 | 0x4000 | 日本語コンソールドライバ（全角2セル表示＋SKK変換）と実証（[個別文書](programs/jcon.md)） |
+| `BIN/HDDRV` | 2583 | 0x4000 | SASI HDD ブロックドライバと実証（[個別文書](programs/hddrv.md)） |
+| `BIN/HELP` | 955 | 0x4000 | 詳細ヘルプ（[個別文書](programs/help.md)） |
+| `BIN/HOOKSV` | 3962 | 0x4000 | フック管理者（KEYIN／CONOUT チェーン＋GETLIN 単一所有）と実証（[個別文書](programs/hooksv.md)） |
+| `BIN/IME` | 4157 | 0x4000 | ローマ字→半角カタカナ入力（[個別文書](programs/ime.md)） |
+| `BIN/JCON` | 8309 | 0x4000 | 日本語コンソールドライバ（全角2セル表示＋SKK変換）と実証（[個別文書](programs/jcon.md)） |
 | `BIN/KANJI` | 975 | 0x4000 | 漢字表示（[個別文書](programs/kanji.md)） |
-| `BIN/MATCH3` | 6403 | 0x4000 | Match 3 tiles Unlimited（PCG／MML最初の消費者）（[個別文書](programs/match3.md)） |
+| `BIN/MATCH3` | 7179 | 0x4000 | Match 3 tiles Unlimited（PCG／MML最初の消費者）（[個別文書](programs/match3.md)） |
 | `BIN/MKTAPE` | 3512 | 0x4000 | 起動可能テープの作成（[個別文書](programs/mktape.md)） |
-| `BIN/MMLDRV` | 3844 | 0x4000 | MML音楽ドライバ（PSG 3チャンネル、CTC割込み／ポーリング）と実証（[個別文書](programs/mmldrv.md)） |
-| `BIN/PATCH` | 6841 | 0x4000 | 差分作成と適用（unified diff）（[個別文書](programs/diffpatch.md)） |
+| `BIN/MMLDRV` | 4598 | 0x4000 | MML音楽ドライバ（PSG 3チャンネル、CTC割込み／ポーリング）と実証（[個別文書](programs/mmldrv.md)） |
+| `BIN/PATCH` | 6835 | 0x4000 | 差分作成と適用（unified diff）（[個別文書](programs/diffpatch.md)） |
 | `BIN/PRT` | 1952 | 0x4000 | 印刷（[個別文書](programs/prt.md)） |
 | `BIN/RAYDEMO` | 3707 | 0x4000 | bf16 レイトレーシング・デモと自己検証（原作第41話）（[個別文書](programs/raydemo.md)） |
-| `BIN/RCS` | 7426 | 0x4000 | 単一ファイルの版管理（ci/co/log）（[個別文書](programs/rcs.md)） |
-| `BIN/REBUILD` | 2997 | 0x4000 | 空き目次の再構築（[個別文書](programs/rebuild.md)） |
-| `BIN/RESCTL` | 3327 | 0x4000 | リソース管理（標準シェル i／n／z の外部コマンド版）（[個別文書](programs/resctl.md)） |
+| `BIN/RCS` | 7420 | 0x4000 | 単一ファイルの版管理（ci/co/log）（[個別文書](programs/rcs.md)） |
+| `BIN/REBUILD` | 2991 | 0x4000 | 空き目次の再構築（[個別文書](programs/rebuild.md)） |
+| `BIN/RESCTL` | 4357 | 0x4000 | リソース管理（標準シェル i／n／z の外部コマンド版）（[個別文書](programs/resctl.md)） |
 | `BIN/RGCS` | 5082 | 0x4000 | PCG／外字エディタ（GAIJI8 作成・編集）（[個別文書](programs/rgcs.md)） |
-| `BIN/RMM` | 2262 | 0x4000 | 常駐モジュール基盤と BLINK／KEYMON（[個別文書](programs/rmm.md)） |
-| `BIN/SAR` | 7689 | 0x4000 | オブジェクトアーカイブ（Small AR、TOSAR 1）（[個別文書](programs/sar.md)） |
+| `BIN/RMM` | 3016 | 0x4000 | 常駐モジュール基盤と BLINK／KEYMON（[個別文書](programs/rmm.md)） |
 | `BIN/SOSCRN` | 2042 | 0x4000 | S-OS画面・キーコールのTOS実装（[個別文書](programs/soscrn.md)） |
 | `BIN/SOSFIL` | 3428 | 0x4000 | S-OSファイルコールのTOS実装（[個別文書](programs/sosfil.md)） |
 | `BIN/SOSGST` | 207 | 0x8000 | SOSWRAP 検証用 S-OS ゲスト |
@@ -1942,9 +1966,8 @@ TPYTHON と HELLO.PY サンプルを収めた起動盤です。
 | `BIN/SOSWRAP` | 4378 | 0x4000 | TapeOS用S-OSラッパー（互換レイヤ＋ローダー）（[個別文書](programs/soswrap.md)） |
 | `BIN/TIME` | 680 | 0x4000 | 日時・カレンダー（[個別文書](programs/datetime.md)） |
 | `BIN/TISH` | 6562 | 0x4000 | 小さいシェル（[個別文書](programs/tshell.md)） |
-| `BIN/TLINK` | 8432 | 0x4000 | 機上リンカー（TOSOBJ 1／TOSAR 1 アーカイブ）（[個別文書](programs/tlink.md)） |
 | `BIN/TMAKE` | 2448 | 0x4000 | Tiny Make（依存関係による再ビルド）（[個別文書](programs/tmake.md)） |
-| `BIN/TOUCH` | 3010 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `BIN/TOUCH` | 3004 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/TVI` | 7039 | 0x4000 | 小さい vi 風スクリーンエディタ（[個別文書](programs/tvi.md)） |
 | `BIN/WICS` | 8973 | 0x4000 | 整数インタープリタ互換サブセット（原作第14話）（[個別文書](programs/wics.md)） |
 | `BIN/WICSC` | 9488 | 0x4000 | WICSコンパイラ互換サブセット（原作第14話）（[個別文書](programs/wicsc.md)） |
@@ -1971,7 +1994,7 @@ TPYTHON と HELLO.PY サンプルを収めた起動盤です。
 
 起動すると標準シェルを経ずに Hu-BASIC 互換インタープリタ YAHBI のプロンプトへ入る単体パッケージです。
 
-- 形式：FS1 ver.0／ファイル数：9／空き：1020 レコード（261120 バイト）
+- 形式：FS1 ver.0／ファイル数：9／空き：1012 レコード（259072 バイト）
 
 ### 起動・システム要素
 
@@ -1981,8 +2004,8 @@ TPYTHON と HELLO.PY サンプルを収めた起動盤です。
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.SCMCORE` | 11583 | 0x9000 | Scheme エンジン ABI（SCMCORE） |
 | `.SCMCORE2` | 2004 | 0xC800 | SCMCORE 数値塔モジュール |
-| `.SHELL` | 6956 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10381 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9214 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10378 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 

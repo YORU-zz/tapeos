@@ -12,7 +12,18 @@
 ; (cur_drv, dirblk, fs_nblk, rd_blocks, fw_*, fr_*) are
 ; listed in spec 11.
 ; ---------------------------------------------------------------
-; F - list disk files. Roadmap 247: this command is the
+; F - list disk files. TMSH TOS specification
+; (2026-12-21): each line also shows the block count
+; (ceil(size/256), hex) and whether the file is a TOSR
+; image (trailer magic + version + body/bitmap size
+; equation + no external references, read from the
+; file's last records into IDXBUF - the FS1 index
+; buffer, reloaded by the next FS_BEGIN). On FS2
+; (module-format) volumes the trailer cannot be read
+; without a chain-walk service, so files show ???? and
+; directories ----: TOS treats FS2 as a foreign format
+; (tos-exhibit-spec.md), the stated empty cell.
+; Roadmap 247: this command is the
 ; first file-layer consumer migrated to the RST 08H
 ; system-call form (spec 12); the other commands still
 ; call through the service table (coexistence).
@@ -116,6 +127,11 @@ fl_pad:
         ld      d, (hl)
         ex      de, hl
         call    C_HEX16
+        pop     bc
+        pop     hl
+        push    hl
+        push    bc
+        call    fl_blocks_tosr          ; blocks + TOSR mark
         call    C_CRLF
         pop     bc
         pop     hl
@@ -189,10 +205,10 @@ fl_v_nm:
         inc     c
         djnz    fl_v_nm
 fl_v_pad:
-        pop     bc
-        pop     hl
+        pop     de                      ; outer count (keep
+        pop     hl                      ; c = name length)
         push    hl
-        push    bc
+        push    de
         ld      de, 16
         add     hl, de
         ld      a, (hl)
@@ -202,15 +218,18 @@ fl_v_pad:
         call    C_CONOUT
         inc     c
 fl_v_nodir:
-        ld      a, 18
-        sub     c
-        ld      b, a
+        ld      a, 16                   ; name field 16:
+        sub     c                       ; 16+8+1+4+1+4+1+4
+        jr      z, fl_v_padded          ; = 39 columns (40
+        jr      c, fl_v_padded          ; wraps before CRLF)
+        ld      b, a                    ; blocks + TOSR mark
 fl_v_pl:
         ld      a, ' '
         push    bc
         call    C_CONOUT
         pop     bc
         djnz    fl_v_pl
+fl_v_padded:
         pop     bc
         pop     hl
         push    hl
@@ -246,6 +265,11 @@ fl_v_pl:
         ld      d, (hl)
         ex      de, hl
         call    C_HEX16
+        pop     bc
+        pop     hl
+        push    hl
+        push    bc
+        call    fl_blocks_fs2           ; blocks + ???? mark
         call    C_CRLF
         pop     bc
         pop     hl
@@ -255,7 +279,8 @@ fl_v_pl:
         pop     hl
         ld      de, 32
         add     hl, de
-        djnz    fl_v_lp
+        dec     b
+        jp      nz, fl_v_lp
         ld      a, (0e9c0h + 1)
         and     1
         jp      z, shell_loop
@@ -266,6 +291,209 @@ fl_index:
         dw      0
 fl_buf:
         ds      64
+
+; fl_blocks_tosr: hl = ver.0/legacy entry. Print
+; " <blocks> TOSR" or " <blocks> ----".
+fl_blocks_tosr:
+        push    hl
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (fl_start), de          ; start record
+        inc     hl                      ; +12 size
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (fl_size), de
+        ex      de, hl
+        call    fl_prblocks             ; hl = size
+        pop     hl
+        call    fl_tosrck               ; carry = TOSR
+        ld      hl, msg_fltosr
+        jr      c, fl_bt_pr
+        ld      hl, msg_flnotosr
+fl_bt_pr:
+        jp      C_PRTMSG
+; fl_blocks_fs2: hl = FS2 ENUM entry (32B). Print
+; " <blocks> ????" (file) or " <blocks> ----" (dir).
+fl_blocks_fs2:
+        push    hl
+        ld      de, 24
+        add     hl, de                  ; size low
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (fl_size), de
+        inc     hl                      ; size high
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (fl_size + 2), de
+        ; blocks = ceil(size32 / 256), low 16 bits
+        ld      hl, (fl_size)
+        ld      a, l
+        or      a
+        ld      l, h
+        ld      h, 0
+        jr      z, fl_bf_noround
+        inc     hl
+fl_bf_noround:
+        ld      a, (fl_size + 2)        ; size >> 16: its low
+        add     a, h                    ; byte is blocks high
+        ld      h, a
+        call    fl_prblkhl
+        pop     hl
+        ld      de, 16
+        add     hl, de                  ; attr
+        ld      a, (hl)
+        and     1
+        ld      hl, msg_flnotosr        ; directory
+        jr      nz, fl_bt_pr
+        ld      hl, msg_flunk           ; file: unknown
+        jr      fl_bt_pr
+; fl_prblocks: hl = size bytes -> print " " + blocks hex.
+fl_prblocks:
+        ld      a, l
+        or      a
+        ld      l, h
+        ld      h, 0
+        jr      z, fl_prblkhl
+        inc     hl
+fl_prblkhl:
+        push    hl
+        ld      a, ' '
+        call    C_CONOUT
+        pop     hl
+        jp      C_HEX16
+; fl_tosrck: (fl_start)/(fl_size) -> carry set iff TOSR.
+; Reads the trailer records into IDXBUF (see header).
+fl_tosrck:
+        ld      hl, (fl_size)
+        ld      de, 32
+        or      a
+        sbc     hl, de
+        ret     c                       ; too small: not TOSR
+        ; trailer file offset = size - 16; record index
+        ; = offset >> 8, byte offset = offset & 255
+        ld      hl, (fl_size)
+        ld      de, 0 - 16
+        add     hl, de
+        ld      a, l
+        ld      (fl_toff), a
+        ld      a, h
+        ld      (fl_trec), a            ; records from start
+        ld      a, (fl_toff)
+        cp      241
+        jr      c, fl_t_one             ; trailer in one record
+        ; crossing: copy the tail part, then read next
+        call    fl_t_read               ; IDXBUF = first rec
+        ret     c
+        ld      a, (fl_toff)
+        ld      e, a
+        ld      d, 0
+        ld      hl, IDXBUF
+        add     hl, de
+        ld      de, fl_trl
+        ld      a, (fl_toff)
+        ld      b, a
+        ld      a, 0
+        sub     b                       ; bytes in first rec
+        ld      c, a
+        ld      b, 0
+        push    bc
+        ldir
+        pop     bc
+        ld      a, 16
+        sub     c
+        ld      (fl_tleft), a
+        ld      hl, fl_trec
+        inc     (hl)
+        call    fl_t_read               ; IDXBUF = next rec
+        ret     c
+        ld      hl, IDXBUF
+        ld      a, (fl_tleft)
+        ld      c, a
+        ld      b, 0
+        ld      a, 16
+        sub     c
+        ld      e, a
+        ld      d, 0
+        ex      de, hl
+        ld      hl, fl_trl
+        add     hl, de
+        ex      de, hl                   ; de = fl_trl + copied
+        ldir
+        jr      fl_t_check
+fl_t_one:
+        call    fl_t_read
+        ret     c
+        ld      a, (fl_toff)
+        ld      e, a
+        ld      d, 0
+        ld      hl, IDXBUF
+        add     hl, de
+        ld      de, fl_trl
+        ld      bc, 16
+        ldir
+fl_t_check:
+        ld      hl, fl_trl
+        ld      a, (hl)
+        cp      'T'
+        jr      nz, fl_t_no
+        inc     hl
+        ld      a, (hl)
+        cp      'R'
+        jr      nz, fl_t_no
+        inc     hl
+        ld      a, (hl)
+        cp      1
+        jr      nz, fl_t_no
+        ld      hl, (fl_trl + 8)        ; body
+        ld      de, (fl_trl + 10)       ; bitmap
+        add     hl, de
+        ld      de, 16
+        add     hl, de
+        ld      de, (fl_size)
+        or      a
+        sbc     hl, de
+        jr      nz, fl_t_no             ; size equation
+        ld      hl, (fl_trl + 12)       ; external refs
+        ld      a, h
+        or      l
+        jr      nz, fl_t_no
+        scf
+        ret
+fl_t_no:
+        or      a
+        ret
+; fl_t_read: IDXBUF <- record (fl_start)+(fl_trec) on
+; the current drive. Carry = read error.
+fl_t_read:
+        ld      hl, (fl_start)
+        ld      a, (fl_trec)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ex      de, hl                  ; de = record/block
+        ld      hl, IDXBUF
+        ld      a, (cur_drv)
+        or      a
+        jp      z, C_DREAD
+        jp      C_RREAD
+msg_fltosr:
+        db      " TOSR", 0
+msg_flnotosr:
+        db      " ----", 0
+msg_flunk:
+        db      " ????", 0
+fl_start: dw    0
+fl_size:  dw    0, 0
+fl_toff:  db    0
+fl_trec:  db    0
+fl_tleft: db    0
+fl_trl:   ds    16
 
 ; fl_page: called before printing each entry, with
 ; hl = entry and b = entries left in the block (both
@@ -565,7 +793,7 @@ hook_pool_live:
         ; cursor_hook ledger seat: probe the assembled
         ; address first, then the relocated one, exactly
         ; as the HOOKSV installer does (spec 2.15)
-        ld      hl, 03718h
+        ld      hl, 0371ch
         ld      a, (hl)
         cp      0c3h
         jr      z, hpl_cur
@@ -820,6 +1048,19 @@ ri_mmkeep:
 ri_mmset:
         ld      a, 1
         ld      (rd_reqback), a         ; ask for MM backing
+        ; TMSH TOS specification: I M is a pool demand,
+        ; so the pool auto-grows to hold the chain
+        ; (N I no longer exists to pre-size it).
+        push    hl
+        ld      a, h
+        or      a
+        ld      a, l
+        jr      z, ri_mm_ens
+        ld      a, 63                   ; > 62: cannot grow
+ri_mm_ens:
+        call    pg_ensure
+        pop     hl
+        jp      c, err_exit             ; pool cannot grow
         call    ri_rinit                 ; hl = granted blocks
         jp      c, err_exit             ; pool full / not init:
                                         ; RINIT leaves the live

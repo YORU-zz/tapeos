@@ -275,12 +275,12 @@ dd_version:
         call    C_PRTMSG
         call    C_CRLF
         xor     a
-        jp      dd_exit
+        jr      dd_exit
 dd_usage:
         ld      hl, msg_usage
         call    C_PRTMSG
         ld      a, 1
-        jp      dd_exit
+        jr      dd_exit
 dd_fail:
         push    hl
         ld      hl, msg_prefix
@@ -289,7 +289,7 @@ dd_fail:
         call    C_PRTMSG
         call    C_CRLF
         ld      a, 1
-        jp      dd_exit
+        jr      dd_exit
 dd_ok:
         xor     a
 dd_exit:
@@ -491,7 +491,7 @@ dd_br_mm:
         ret
 dd_br_gr:
         xor     a
-        jp      dd_gram_io
+        jr      dd_gram_io
 dd_blk_wr:
         ld      a, (dd_dev)
         or      a
@@ -499,7 +499,7 @@ dd_blk_wr:
         cp      2
         jr      z, dd_bw_gr
         ld      a, 9
-        jp      dd_blk_em
+        jr      dd_blk_em
 dd_bw_mm:
         ld      hl, (dd_buf)
         push    hl
@@ -512,7 +512,7 @@ dd_bw_mm:
         ret
 dd_bw_gr:
         ld      a, 1
-        jp      dd_gram_io
+        jr      dd_gram_io
 ; dd_mm_addr: (dd_blk) -> hl = blk*256 (block =
 ; page number over the whole 64KB)
 dd_mm_addr:
@@ -2167,7 +2167,7 @@ dd_do_pool:
         ld      a, 1
         ld      (dd_verb), a
         call    dd_need_init
-        jp      dd_dir_sg
+        jr      dd_dir_sg
 dd_do_dir:
         call    dd_need_init
         call    dd_arg
@@ -2791,7 +2791,7 @@ dd_put_mk:
         call    dd_make_entry
         jr      nc, dd_put_load
         call    dd_undo_alloc
-        jp      dd_put_full
+        jr      dd_put_full
 dd_put_load:
         ld      (dd_ent), hl
         ld      a, (dd_dev)
@@ -3023,7 +3023,7 @@ dd_wrap_ck_nc:
         ld      (dd_left), hl
         ld      hl, STAGE
         ld      (dd_ptr), hl
-        jp      dd_dev_write_bytes
+        jr      dd_dev_write_bytes
 ; dd_wrap_checksum: sum of body bytes on the device
 dd_wrap_checksum:
         ld      hl, 0
@@ -3301,7 +3301,7 @@ dd_clear_old_vector:
         ld      hl, (dd_val2)
         ld      (dd_size), hl
         call    dd_size_nblk
-        jp      dd_vector_clear
+        jr      dd_vector_clear
 ; dd_do_cleanup: the resident's own cleanup report,
 ; generalised per entry (judgement 4): flag the
 ; entry and unpublish its vector slot.  The body
@@ -3612,7 +3612,7 @@ dd_del_flush:
         jp      dd_ok
 dd_do_pin:
         ld      a, 1
-        jp      dd_pin_mode
+        jr      dd_pin_mode
 dd_do_unpin:
         xor     a
 dd_pin_mode:
@@ -3721,7 +3721,7 @@ dd_pin_cp_lp:
         ld      hl, (dd_left)
         dec     hl
         ld      (dd_left), hl
-        jp      dd_pin_cp_lp
+        jr      dd_pin_cp_lp
 dd_pin_cp_done:
         xor     a
         ld      (dd_dev), a
@@ -3744,7 +3744,7 @@ dd_pin_cp_done:
         ld      (hl), d
         ld      hl, msg_pin_moved
         call    dd_verbmsg
-        jp      dd_pin_flush
+        jr      dd_pin_flush
 dd_pin_stay_free:
         xor     a
         ld      (dd_dev), a
@@ -3755,7 +3755,7 @@ dd_pin_stay_free:
 dd_pin_stay:
         ld      hl, msg_pin_stay
         call    dd_verbmsg
-        jp      dd_pin_flush
+        jr      dd_pin_flush
 dd_unpin_it:
         ld      hl, (dd_ent)
         ld      de, E_FLAGS
@@ -3798,7 +3798,7 @@ dd_at_grow:
         ld      hl, (dd_run_len)
         inc     hl
         ld      (dd_run_len), hl
-        jp      dd_at_next
+        jr      dd_at_next
 dd_at_used:
         call    dd_at_consider
         ld      hl, 0
@@ -3807,7 +3807,7 @@ dd_at_next:
         ld      hl, (dd_blk)
         inc     hl
         ld      (dd_blk), hl
-        jp      dd_at_lp
+        jr      dd_at_lp
 dd_at_end:
         call    dd_at_consider
         ld      hl, (dd_val2)
@@ -4392,7 +4392,7 @@ dd_si_next:
         ld      (dd_swap_dst), a
         cp      4
         jr      c, dd_si_try
-        jp      dd_swap_no
+        jr      dd_swap_no
 dd_si_found:
         call    dd_ent_globals
         ld      hl, (dd_start)
@@ -4654,7 +4654,7 @@ dd_exec_go_sys:
         jr      dd_exec_go
 dd_exec_bad:
         ld      hl, msg_badimage
-        jp      dd_exec_fail
+        jr      dd_exec_fail
 dd_exec_bad_free:
         call    dd_sys_free
         jr      dd_exec_bad
@@ -4663,14 +4663,14 @@ dd_exec_notreloc:
         or      a
         call    nz, dd_sys_free
         ld      hl, msg_notreloc
-        jp      dd_exec_fail
+        jr      dd_exec_fail
 dd_exec_nospace:
         ld      hl, msg_nospace
-        jp      dd_exec_fail
+        jr      dd_exec_fail
 dd_exec_iofail:
         call    dd_sys_free
         ld      hl, msg_io
-        jp      dd_exec_fail
+        jr      dd_exec_fail
 dd_exec_fail:
         push    hl
         call    dd_exec_release_ref
@@ -4792,7 +4792,7 @@ dd_sys_try:
         ld      a, 1
         ld      (dd_sys_borrowed), a
         ld      hl, 0fffeh
-        jp      dd_sys_have
+        jr      dd_sys_have
 dd_sys_fail:
         scf
         ret
@@ -4909,7 +4909,7 @@ dd_auto_lp:
         ld      (dd_swap_dst), a
         call    dd_swapout_name
         ret     nc
-        jp      dd_auto_fail
+        jr      dd_auto_fail
 dd_auto_next:
         ld      a, (dd_slot)
         inc     a
@@ -5159,13 +5159,13 @@ dd_seat_scan:
         jr      nz, dd_seat_next        ; reservation
         ld      a, (dd_flags)
         and     1 + 2 + 8
-        jr      nz, dd_seat_refuse
+        jp      nz, dd_seat_refuse
         ld      a, (dd_kind)
         or      a
-        jr      nz, dd_seat_refuse
+        jp      nz, dd_seat_refuse
         ld      a, (dd_ref)
         or      a
-        jr      nz, dd_seat_refuse
+        jp      nz, dd_seat_refuse
         ld      hl, (dd_ent)
         ld      de, dd_name10
         ld      bc, 10
@@ -5192,7 +5192,24 @@ dd_seat_claim_go:
         xor     a
         ld      (dd_dev), a
         call    dd_find
-        jr      nc, dd_seat_claim_flag
+        jr      c, dd_seat_claim_make
+        ; TMSH TOS specification: the seat entry may be
+        ; a partial claim (pool auto-grow mirrors only
+        ; the grown total); a full claim restores the
+        ; whole 64-block entry, not just the bitmap.
+        ld      de, E_START
+        add     hl, de
+        ld      (hl), SEAT_START
+        inc     hl
+        ld      (hl), 0
+        inc     hl                      ; E_SIZE
+        ld      (hl), 0
+        inc     hl
+        ld      (hl), SEAT_BLK
+        inc     hl                      ; E_FLAGS
+        ld      (hl), 1 + 16 + 32
+        jr      dd_seat_claim_flag
+dd_seat_claim_make:
         ld      hl, SEAT_START
         ld      (dd_start), hl
         ld      hl, SEAT_BLK * 256
@@ -5208,6 +5225,8 @@ dd_seat_claim_go:
         ld      (dd_load), hl
         call    dd_make_entry
 dd_seat_claim_flag:
+        ld      a, SEAT_BLK
+        ld      (dd_mmmeta + 26), a     ; seat blocks
         ld      a, (dd_mmmeta + 5)
         or      8
         ld      (dd_mmmeta + 5), a
@@ -5440,7 +5459,7 @@ dd_rd_mark_done:
         ld      (dd_start), a
         xor     a
         ld      (dd_start + 1), a
-        jp      dd_rd_entry
+        jr      dd_rd_entry
 ; dd_rd_chain_next: (dd_rd_blk) -> next or 0.
 ; FAT at 0x9100, 64 x LE16: 0x8000|next / 0xFFFF.
 dd_rd_chain_next:

@@ -294,7 +294,7 @@ PATHRUN `-x -r 配置先` で任意ページ配置実行できます。
   CC を使う前に JCON／IME を OFF し、HOOKSV を STOP
   してください（例：`r jcon` → `g 4000 OFF` →
   `r hooksv` → `g 4000 STOP` → `r cc`）。CC 終了後は
-  `n i` でプールを初期化し直してから HOOKSV／JCON を
+  HOOKSV／JCON を再導入して
   再導入してください。
   バッファ上限も EMM モードでは引き上がります（下表）。
 - EMM が無い、またはオーバーレイ分しか確保できない

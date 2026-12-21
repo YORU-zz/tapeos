@@ -21,14 +21,13 @@ of a redirect stub.
 MANINDEX (also Shift_JIS) lists every topic and alias, one
 per line: TOPIC<TAB>DISK<TAB>TITLE, where DISK is the man
 disk set member (1..3) the page is packed on.  Pages are
-packed across the three disks balanced by size (largest
+packed across the four disks balanced by size (largest
 first onto the least loaded disk; the contiguous-range
 split overflowed man.d88 once the page set grew past
 what three disks hold with alphabetical ranges, cp -r
 2026-12-19).  MANINDEX carries the disk number, so the
 packing order is not user-visible.
-The split is written to <outdir>/man1.list, man2.list and
-man3.list (one page file name per line) for build.sh.
+The split is written to <outdir>/man1.list .. man4.list (one page file name per line) for build.sh.
 """
 import os
 import re
@@ -96,16 +95,19 @@ def main():
         if fn in seen:
             raise SystemExit(f"name collision {fn}: {seen[fn]} / {topic}")
         seen[fn] = topic
-    # pack into 3 disks balanced by records: largest
+    # pack into 4 disks balanced by records: largest
     # page first onto the least loaded disk, so the
     # system set + index headroom is the same on all
-    # three (contiguous alphabetical ranges overflowed
-    # once the set outgrew them)
+    # four (contiguous alphabetical ranges overflowed
+    # once the set outgrew them; the fourth disk was
+    # added 2026-12-21 when the TMSH TOS front growth
+    # plus the shell-q/shell-b pages overflowed the
+    # three-disk set with no extras left to remove)
     ordered = sorted(topics)
     rec_of = {t: (len(topics[t][1]) + 255) // 256
               for t in ordered}
-    disks = [[], [], []]
-    loads = [0, 0, 0]
+    disks = [[], [], [], []]
+    loads = [0, 0, 0, 0]
     for topic in sorted(ordered,
                         key=lambda t: (-rec_of[t], t)):
         k = loads.index(min(loads))
@@ -115,7 +117,7 @@ def main():
     # leave the fullest disk one record over the
     # optimum, which is exactly the man.d88
     # overflow margin once the page set fills the
-    # three disks (THSP page, 2026-12-21).  Try
+    # disks (THSP page, 2026-12-21).  Try
     # every move/swap between disks and keep any
     # that lowers the sorted load vector, until
     # none does.  Deterministic: topics are
@@ -125,8 +127,8 @@ def main():
         return sorted(ld, reverse=True)
     while True:
         best = (score(loads), None)
-        for a in range(3):
-            for b in range(3):
+        for a in range(4):
+            for b in range(4):
                 if a == b:
                     continue
                 for t in sorted(disks[a]):
@@ -136,8 +138,8 @@ def main():
                     if score(nl) < best[0]:
                         best = (score(nl),
                                 ("move", a, b, t, None))
-        for a in range(3):
-            for b in range(a + 1, 3):
+        for a in range(4):
+            for b in range(a + 1, 4):
                 for t in sorted(disks[a]):
                     for u in sorted(disks[b]):
                         nl = loads[:]

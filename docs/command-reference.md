@@ -29,7 +29,9 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 |---|---|---|
 | H | 簡易ヘルプ | [programs/shell-h.md](programs/shell-h.md) |
 | V | バージョン表示 | [programs/shell-v.md](programs/shell-v.md) |
-| C | 日時表示（X1のみ） | [programs/shell-c.md](programs/shell-c.md) |
+| Q | 日時表示（X1のみ） | [programs/shell-q.md](programs/shell-q.md) |
+| C | 範囲コピー | [programs/shell-c.md](programs/shell-c.md) |
+| B | バイトパターンフィル | [programs/shell-b.md](programs/shell-b.md) |
 | F | ファイル一覧 | [programs/shell-f.md](programs/shell-f.md) |
 | R | ファイルの読み込み | [programs/shell-r.md](programs/shell-r.md) |
 | W | ファイルの保存 | [programs/shell-w.md](programs/shell-w.md) |
@@ -39,8 +41,8 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | S | テープへの保存・新規（X1・MZのみ） | [programs/shell-s.md](programs/shell-s.md) |
 | A | テープへの追加保存（X1・MZのみ） | [programs/shell-a.md](programs/shell-a.md) |
 | D | メモリダンプ | [programs/shell-d.md](programs/shell-d.md) |
-| E | バイトの検査・変更 | [programs/shell-e.md](programs/shell-e.md) |
-| M | バイト列の書き込み | [programs/shell-m.md](programs/shell-m.md) |
+| E | バイトの検査・変更（MON） | [programs/shell-e.md](programs/shell-e.md) |
+| M | MM0 インデックスからの削除（X1標準ビルドのみ） | [programs/shell-m.md](programs/shell-m.md) |
 | G | 実行 | [programs/shell-g.md](programs/shell-g.md) |
 | J | G の別名 | [programs/shell-j.md](programs/shell-j.md) |
 | N | 常駐イメージ（X1標準ビルドのみ） | [programs/shell-n.md](programs/shell-n.md) |
@@ -52,9 +54,10 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 
 | コマンド | X1 標準 | X1 4800版 | MZ-80B／MZ-80K | PC-8801 |
 |---|:---:|:---:|:---:|:---:|
-| H, D, E, M, G, J, V, F, W, R, U, I | ○ | ○ | ○ | ○ |
+| H, D, C, B, G, J, V, F, W, R, U, I | ○ | ○ | ○ | ○ |
 | T, S, A（テープ） | ○ | ○ | ○ | — |
-| C（日時） | ○ | ○ | — | — |
+| Q（日時） | ○ | ○ | — | — |
+| M（MM0 削除） | ○ | — | — | — |
 | X（デバッグスタブ） | ○ | — | — | — |
 | N（常駐イメージ） | ○ | — | — | — |
 | K（漢字デモ） | —（※） | —（※） | ○ | ○ |
@@ -75,16 +78,28 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 - 標準シェルのバージョン表示です。機種で表示文字列が違います（X1 は `TAPEOS M5 - OUROBO/ROS REPRO PROJECT`）。
 - 詳細：[programs/shell-v.md](programs/shell-v.md)
 
-### C：日時
+### Q：日時
 
-- 形式：`c`（X1のみ）
-- RTC から現在の日時を読み取って `20YY-MM-DD HH:MM:SS` の形式で表示します。
+- 形式：`q`（X1のみ）
+- RTC から現在の日時を読み取って `20YY-MM-DD HH:MM:SS` の形式で表示します。2026-12-21 の TMSH TOS 仕様変更で旧 `C` から移りました。
+- 詳細：[programs/shell-q.md](programs/shell-q.md)
+
+### C：範囲コピー
+
+- 形式：`c 転送元 転送先 長さ`（16進数）
+- メモリ範囲をコピーします。重なり安全、長さ0は成功、成功時は無言です。
 - 詳細：[programs/shell-c.md](programs/shell-c.md)
+
+### B：バイトパターンフィル
+
+- 形式：`b アドレス 長さ パターン [パターン ...]`（16進数、パターン1〜8バイト）
+- 範囲をパターンの繰り返しで埋めます。コードバリア用途。成功時は無言で、不正トークン時は1バイトも書かれません。
+- 詳細：[programs/shell-b.md](programs/shell-b.md)
 
 ### F：ファイル一覧
 
 - 形式：`f`
-- 現在のドライブ（`u` で選択中）のファイル一覧を表示します。先頭にドライブ名（`FD:`／`RAMDISK:`）が出て、各行に名前・サイズ・ロードアドレスが出ます。FS2 ではルート目次を列挙し、名前 16 文字（ディレクトリは末尾 `/`）・サイズ 16 進 32 ビットで表示します（ページ表示あり）。媒体が読めない／目録が無いときは `NO FILES`、ファイルが0件のときはドライブ名の行だけを表示します（ロードマップ 251）。
+- 現在のドライブ（`u` で選択中）のファイル一覧を表示します。先頭にドライブ名（`FD:`／`RAMDISK:`）が出て、各行に名前・サイズ・ロードアドレス・ブロック数・TOSR か否か（`TOSR`／`----`、FS2 盤では判定不能 `????`）が出ます。FS2 ではルート目次を列挙し、名前 16 文字（ディレクトリは末尾 `/`）・サイズ 16 進 32 ビットで表示します（ページ表示あり）。媒体が読めない／目録が無いときは `NO FILES`、ファイルが0件のときはドライブ名の行だけを表示します（ロードマップ 251）。
 - 詳細：[programs/shell-f.md](programs/shell-f.md)
 
 ### R：ファイルの読み込み
@@ -139,31 +154,30 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 - 128バイトを表示します（1行＝16バイトの16進表示＋文字表示）。アドレスを省略すると、前回の続きから表示します。`d zz` のように16進数字が無い引数は、エラーにならず継続ダンプになります。
 - 詳細：[programs/shell-d.md](programs/shell-d.md)
 
-### E：バイトの検査・変更
+### E：バイトの検査・変更（MON）
 
-- 形式：`e アドレス`
+- 形式：`e アドレス`（外部プログラム MON のコマンド。TMSH 内蔵にはありません）
 - 対話式に1バイトずつ検査・変更します。各バイトで `アドレス: 現在の値` と表示されるので、16進のバイト値を入力すると書き換えて次へ進みます。空行では書き換えずに次へ進み、`.` を入力すると終了します。
-- 詳細：[programs/shell-e.md](programs/shell-e.md)
+- 詳細：[programs/shell-e.md](programs/shell-e.md)、[programs/mon.md](programs/mon.md)
 
-### M：バイト列の書き込み
+### M：MM0 インデックスからの削除
 
-- 形式：`m アドレス バイト [バイト ...]`
-- アドレスから、指定したバイト列を順に書き込みます。
-- 例：`m 8000 3e 01 c9`（0x8000 から 3E 01 C9 を書く）
+- 形式：`m [MM0:]名前`（X1標準ビルドのみ）
+- MM0 台帳のエントリを削除し、ビットマップのランを解放します。SYS／予約は `RESERVED ENTRY`、常駐は `RESIDENT - CLEANUP FIRST`、参照中は `IN USE` で拒否します。成功時は無言です。旧モニタのバイト列書き込み `M` は MON の機能で、別物です。
 - 詳細：[programs/shell-m.md](programs/shell-m.md)
 
 ### G／J：実行
 
-- 形式：`g [アドレス] [引数 ...]`／`j [アドレス] [引数 ...]`（`J` は `G` の別名です）
-- 指定アドレスのルーチンを呼び出します。ルーチンが `RET` で戻ると、標準シェルに帰ってきます。アドレスを省略すると、内蔵のデモ（案内文の表示）が動きます。アドレスの後に書いた引数は、起動するプログラムへコマンドライン引数として渡されます（ロードマップ82、最大 8 個）。
+- 形式：`g [アドレス] [引数 ...]`／`g 名前 [引数 ...]`／`g MM0:名前 [引数 ...]`（`J` は `G` の別名です。名前形式は X1標準ビルドのみ）
+- 指定アドレスのルーチンを呼び出します。ルーチンが `RET` で戻ると、標準シェルに帰ってきます。アドレスを省略すると、内蔵のデモ（案内文の表示）が動きます。アドレスの後に書いた引数は、起動するプログラムへコマンドライン引数として渡されます（ロードマップ82、最大 8 個）。16進数字でない文字を含むトークンは名前形式で、メモリプールのイメージ（記録ロードアドレスへ復元してコール、HL＝エントリポイント。旧 `n r` の統合）を優先し、無ければ MM0 台帳のエントリをその場実行します。名前衝突はプール優先、`MM0:` 接頭辞で MM0 強制。16進数字だけの名前はアドレス解釈で到達不可。origin 不一致・外部参照ありの TOSR は拒否し DDMAP exec を案内します。
 - `g 4000` の連続実行（2026-12-19、PATH 検索経由は 2026-12-21）：標準シェルの前面像も 0x4000 にあり、プログラム終了時に前面像が復元されてプログラム像は消えます。そのため以前は2回目の `g 4000` が `4000 IS THE SHELL - R <PROG> FIRST` になりました（メモリ破壊ではなく席の共有です）。現在は `r` で 0x4000 配置のプログラムを読み込んだ時に名前（トークン）とドライブを記録し、前面像が戻った状態で `g 4000 [引数 ...]` と打つと、記録したプログラムをディスクから再読み込みして新しい引数で実行します。FS2 階層盤（root 盤・UNI# 盤など）ではプログラムが `/BIN` 配下にあり `r` が PATHRUN 経由になるため、PATHRUN が読み込み成功時に記録します（2026-12-21 修正。それ以前は階層盤では記録されず連続実行できませんでした）。像は毎回ディスクから新しくなる点が、他アドレスのプログラムの連続 `g`（メモリ上の像をそのまま再実行）と違います。記録が無い場合と、再読み込みに失敗した場合（ディスク交換等）は明示エラーになります。記録されないのは、テープから読み込んだプログラム、名前トークンが 10 文字を超える場合、`#!` スクリプトと `-r` 再配置実行（`r`＋`g` では再現できないため）、配置アドレス上書き（`r 名前 4000` で記録配置が 0x4000 でない場合。再読み込みは記録配置で行われるためエラーになります）です。TISH から実行して TMSH へ戻った場合も、前面像の起動で記録が消えるため記録は残りません。PC-8801 は記録の置き場所（ワークページの穴）が無いため従来どおり `r` からやり直しです。
 - 詳細：[programs/shell-g.md](programs/shell-g.md)、[programs/shell-j.md](programs/shell-j.md)
 
 ### N：常駐イメージ
 
-- 形式：`n`／`n i [ブロック数]`／`n s 名前 アドレス 長さ`／`n r 名前`／`n w 名前 アドレス`／`n f 名前`（X1標準ビルドのみ）
-- メモリ上のプール（0x9000–0xCFFF、最大64ブロック）に、プログラムを「イメージ」として名前付きで保持・再利用するための仕組みです。一覧・初期化・格納・実行・書き戻し・解放の6機能を持ちます。`n w` は指定アドレスへの書き戻し（実行しません）。`n r` のコール時は HL＝復元先アドレスが入る規約です（モジュールが自分の配置を知るため）。
-- 注意：`n i 0` は照会（再フォーマットしません）。`n i zz` のように16進数字の無い引数は、最大値での再フォーマットになります。
+- 形式：`n`／`n s 名前 アドレス 長さ`／`n w 名前 アドレス`／`n f 名前`（X1標準ビルドのみ）
+- メモリ上のプール（0x9000–0xCFFF、最大64ブロック）に、プログラムを「イメージ」として名前付きで保持・再利用するための仕組みです。一覧・格納・書き戻し・解放の4機能を持ちます。実行は `g 名前` です。`n w` は指定アドレスへの書き戻し（実行しません）。
+- プールは初期サイズ0で開始し、`n s`／ENSURE（nmlib 経由）／`i m` の需要で自動伸長します。`n f` はコンパクト化して余りブロックを MM0 へ返却します。旧 `n i`／`n r` は廃止で、打つと案内が出ます。総量0の一覧は `MEMORY 0000 BLOCKS` で正常表示です。
 - 詳細：[programs/shell-n.md](programs/shell-n.md)
 
 ### X：常駐デバッグスタブ
@@ -253,7 +267,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 
 ### DATE／TIME／CAL：日時・カレンダー
 
-- スクリプトから使える日時コマンドです。DATE は `2026-12-15 TUE 14:06:06`、TIME は `14:06:06`、CAL は月カレンダー（今日に `*`）を表示します。CAL は `g 4000 [MM [YYYY]|YYYY]` で任意の月・年も出せます。時計の源は IOCS RTGET 席（X1 のサブ CPU RTC）で、RTC の無い機種では `NO RTC` と表示して終了コード 1 で終わります（CAL の年月明示は RTC 不要）。バナーは `-v` のときだけ、`-V` はバナーのみです。標準シェルの `C` コマンドのスクリプト形式に当たります。
+- スクリプトから使える日時コマンドです。DATE は `2026-12-15 TUE 14:06:06`、TIME は `14:06:06`、CAL は月カレンダー（今日に `*`）を表示します。CAL は `g 4000 [MM [YYYY]|YYYY]` で任意の月・年も出せます。時計の源は IOCS RTGET 席（X1 のサブ CPU RTC）で、RTC の無い機種では `NO RTC` と表示して終了コード 1 で終わります（CAL の年月明示は RTC 不要）。バナーは `-v` のときだけ、`-V` はバナーのみです。標準シェルの `Q` コマンドのスクリプト形式に当たります。
 - 詳細：[programs/datetime.md](programs/datetime.md)
 
 ### DIFF／PATCH：差分作成と適用
@@ -693,7 +707,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 ### MAN：マニュアルページの表示
 
 - 個別文書（`docs/programs/`）を機上で man ページとして引くコマンドです（2026-12-19 追加）。`r man` → `g 4000 [1] NAME...` でページ表示（MORE と同じ SPACE／ENTER／q）、`-k KEYWORD` は索引検索（apropos）、`-f NAME` は索引1行（whatis）、`-w NAME` は所在表示、`-l FILE` は任意ファイルのページ表示、引数なしは `TOPIC?` 対話形式です。セクションは1だけ、トピック名の大小は不問、別名（CAT／MORE／LESS 等）も直接開けます。
-- ページ実体はビルド時に `tools/mkmanpages` が全個別文書から生成する Shift_JIS テキスト（`<トピック先頭8文字>.1`＋別名コピー＋索引 `MANINDEX`）で、専用の man 盤3枚組（`images/man.d88`／`man2.d88`／`man3.d88`、起動可能）に分けて収録しています。無いページは所在盤を示します。日本語表示は JCON 環境で（無ければ半角グリフ化け、ASCII 骨格は読めます。MDV でも開けます）。
+- ページ実体はビルド時に `tools/mkmanpages` が全個別文書から生成する Shift_JIS テキスト（`<トピック先頭8文字>.1`＋別名コピー＋索引 `MANINDEX`）で、専用の man 盤4枚組（`images/man.d88`／`man2.d88`／`man3.d88`／`man4.d88`、起動可能）に分けて収録しています。無いページは所在盤を示します。日本語表示は JCON 環境で（無ければ半角グリフ化け、ASCII 骨格は読めます。MDV でも開けます）。
 - ファイル入出力は CFIO 経由（自分で読み込みます）。X1 のみです。
 - 詳細：[programs/man.md](programs/man.md)
 
@@ -713,7 +727,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 
 ### RMM／BLINK／KEYMON：常駐モジュール基盤
 
-- キーボード入力待ちのポーリングで駆動される常駐モジュールの基盤です（ロードマップ104）。`n i` でメインメモリプールを初期化し、`r rmm` → `g 4000` でディスパッチャを常駐させてから、`r blink` → `g 4000`、`r keymon` → `g 4000` のようにモジュールを登録します。引数形式は引数規約適合です。
+- キーボード入力待ちのポーリングで駆動される常駐モジュールの基盤です（ロードマップ104）。プールは ENSURE 需要で自動伸長するので事前初期化は不要です。`r rmm` → `g 4000` でディスパッチャを常駐させてから、`r blink` → `g 4000`、`r keymon` → `g 4000` のようにモジュールを登録します。引数形式は引数規約適合です。
 - `RMM` は引数なしでインストール／再開、`g 4000 list` で登録一覧、`g 4000 stop` で停止します。停止中と未常駐時は従来挙動と同一です。再インストールしても登録表は保持されます。dd-mmap 台帳が生きている環境では本体は台帳常駐エントリ（低位ピン留め席）へ置かれ、既存プール本体は移行します（棚卸し B5、[programs/rmm.md](programs/rmm.md)）。
 - `BLINK`（id 1）は行入力カーソルの点滅で、ロードマップ173の核内暫定単位から常駐モジュールへ移行しました。未インストール時は点滅しません。`g 4000 PERIOD`（半周期のポーリング回数、100〜20000、既定3000）で点滅タイミングを変更できます。スクロールで運ばれたブロックの残像は同列上方走査で消します（2026-12-17）。`KEYMON`（id 2）はサンプルで、ポーリング回数・キー押下回数を数え、Ctrl+T で画面右上の印をトグルします。どちらも `g 4000 off` で登録解除します。
 - モジュール領域を解放する前に登録解除し、RMM 領域を解放する前に停止してください（プール形 `n f`／台帳形 `ddmap cleanup`→`del`）。X1 classic のみです。
@@ -721,7 +735,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 
 ### IME：ローマ字→半角カタカナ入力
 
-- `n i` でプール初期化し HOOKSV 導入後、`r ime` → `g 4000` で常駐し（HOOKSV 無しでは旧方式フォールバック）、ESC（Ctrl+ESCも同コード）でかなモードをトグルします。かなモードでは標準シェルの行入力でも KEYIN を使うプログラムでもローマ字が半角カタカナ（0xA1〜0xDF）になります。`g 4000 off` でフック解除、`g 4000 query` で状態表示です。引数規約適合です。
+- HOOKSV 導入後（プールは自動伸長）、`r ime` → `g 4000` で常駐し（HOOKSV 無しでは旧方式フォールバック）、ESC（Ctrl+ESCも同コード）でかなモードをトグルします。かなモードでは標準シェルの行入力でも KEYIN を使うプログラムでもローマ字が半角カタカナ（0xA1〜0xDF）になります。`g 4000 off` でフック解除、`g 4000 query` で状態表示です。引数規約適合です。
 - HOOKSV の KEYIN／CONOUT 段（優先度100）として登録され、GETLIN は空いていれば単一所有します（JCON 所有時は段のみ登録し所有者を表示）。半角カタカナの表示（VRAM直書き）と行入力への取り込みが可能です。GETLIN 所有中は GTLEDIT の行内編集は使えず、ESC は消費されます。変換表は EMM 名前領域 `IMEDICT` へも書かれます（EMM無しでも変換は働きます）。X1 classic のみです。
 - 詳細：[programs/ime.md](programs/ime.md)
 
@@ -808,14 +822,14 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 ### HOOKSV／HOOKTST：フック管理者
 
 - JP リソース（特定アドレスの JP 命令）の管理者です（仕様 §2.15、v2）。事前登録は KEYIN／CONOUT／cursor チェーン、GETLIN 単一所有、POLLVEC（RMM 所有の宣言済み）で、任意の JP 命令も登録できます。モジュール側常駐（RMM 型）。登録者は優先度付きチェーン（共有16段）へ入り、登録時に渡される「次」トランポリンで下流へ届きます。登録・解除は順序自由で、旧方式の解除順序違反による黙った孤児化を防ぎます。
-- `n i` → `r hooksv` → `g 4000` で導入、`g 4000 LIST` で照会表示、`g 4000 STOP` で停止（登録保持）。IME／stdio／JCON は登録者として移行済みです。旧方式で自前パッチした層より先に導入してください。
+- `r hooksv` → `g 4000` で導入（プールは ENSURE 需要で自動伸長）、`g 4000 LIST` で照会表示、`g 4000 STOP` で停止（登録保持）。IME／stdio／JCON は登録者として移行済みです。旧方式で自前パッチした層より先に導入してください。
 - `r hooktst` → `g 4000` でダミー登録者による12群の実証が走り `HOOKTST PASS` と表示します。
 - 詳細：[programs/hooksv.md](programs/hooksv.md)
 
 ### JCON／JCONTST：日本語コンソールドライバ
 
 - HOOKSV の登録者として働く日本語コンソールドライバです（仕様 §2.16）。SJIS ペアを全角2セルで表示し（.MISAKI8 横倍角。漢字 ROM は当面不使用で、これは主人公構成とのズレです）、GETLIN 行入力で SKK 方式のかな漢字変換ができます。IME は吸収せずチェーンの下流として利用します。
-- `n i` → `r hooksv` → `g 4000` → `r jcon` → `g 4000` で導入、`g 4000 QUERY` で照会、`g 4000 OFF` で解除（照会・解除の前に毎回 `r jcon`）。HOOKSV が無い環境では導入を拒否し、GRAM 他所有時も所有者を表示して拒否します。導入中はプールと重なる像の `r` ロード（CC 等）と `l`／`i g` が `HOOK LIVE IN POOL: OFF/STOP FIRST` で明示拒否されます。
+- `r hooksv` → `g 4000` → `r jcon` → `g 4000` で導入、`g 4000 QUERY` で照会、`g 4000 OFF` で解除（照会・解除の前に毎回 `r jcon`）。HOOKSV が無い環境では導入を拒否し、GRAM 他所有時も所有者を表示して拒否します。導入中はプールと重なる像の `r` ロード（CC 等）と `l`／`i g` が `HOOK LIVE IN POOL: OFF/STOP FIRST` で明示拒否されます。
 - フォント／辞書は共有 EMM 割当て `MDVFONT`／`.KJDICT` の再利用のみで、ファイル読み込みは未実装です。先に MDV／KSCED で割当てを作ってください。無ければ〓表示・かな確定のみに縮退します。IME 併用時の導入順序は HOOKSV→JCON→IME→JCON 再導入です（GETLIN は JCON が所有し、IME は変換段として登録されます。再導入は IME 本体解決のため）。
 - `r jcontst` → `g 4000` で6群の実証が走り `JCONTST PASS` と表示します（引数 `SKK` で変換確定も検査）。
 - 詳細：[programs/jcon.md](programs/jcon.md)
@@ -823,14 +837,14 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 ### HDDRV／HDDTST：SASI HDD ブロックドライバ
 
 - SASI ハードディスク（原作第128話 X1turbo SASI-IF の延長、I/O ページ 0x0E は再現側選定）のブロックデバイスドライバ層です（仕様 §2.17）。モジュール側常駐（RMM 型）で核は不変。256 バイトブロック読み書き（32 ビット版含む）と容量照会を提供し、CFIO `/DEV/HD0` 生ストリームが消費者です。ファイル層の消費者（`HD0:` パス）は後続項目です。
-- エミュレータ側で `XMIL_HDD_IMAGE` にイメージ（`tools/hddimg create` で作成、`tools/fs1v1 --raw` で FS2 整形可）を接続し、`n i` → `r hddrv` → `g 4000` で導入・プローブ、`g 4000 INFO` で容量表示です。デバイス無しでは `NO HDD` です。
+- エミュレータ側で `XMIL_HDD_IMAGE` にイメージ（`tools/hddimg create` で作成、`tools/fs1v1 --raw` で FS2 整形可）を接続し、`r hddrv` → `g 4000` で導入・プローブ、`g 4000 INFO` で容量表示です。デバイス無しでは `NO HDD` です。
 - `r hddtst` → `g 4000` で6群の実証が走り `HDDTST PASS` と表示します（末尾3ブロックはスクラッチとして壊れます）。
 - 詳細：[programs/hddrv.md](programs/hddrv.md)
 
 ### MMLDRV／MMLTST：MML音楽ドライバ
 
 - PSG 3チャンネルのMMLインタープリタ／スケジューラです（仕様 §2.18）。モジュール側常駐（RMM型）で核は不変、PSGアクセスはコアサービス層（§14.1）経由のみです。ティックは公称60Hzで、CTCが応答すればチャンネル0のIM 2割込み駆動、無ければ消費者がフレームペースで呼ぶポーリング駆動に落ちます（自動選択）。CTC確保中はチャンネル0とIM 2ベクタを排他所有し、`EI` は消費者の責任です。
-- `n i` → `r mmldrv` → `g 4000` で導入、`g 4000 PLAY` でデモ曲、`g 4000 INFO` で照会、`g 4000 STOP` で全停止＋CTC解放です。消費者接口は `src/mmllib.inc`（play／stop／tick／status／setmode／getmml）です。playは255文字以下のMMLをドライバのチャンネル別バッファへコピー保持し（呼び出し側の保持不要）、getmmlで停止・終了後も読み戻せます。256文字以上はポインタ形式です。
+- `r mmldrv` → `g 4000` で導入、`g 4000 PLAY` でデモ曲、`g 4000 INFO` で照会、`g 4000 STOP` で全停止＋CTC解放です。消費者接口は `src/mmllib.inc`（play／stop／tick／status／setmode／getmml）です。playは255文字以下のMMLをドライバのチャンネル別バッファへコピー保持し（呼び出し側の保持不要）、getmmlで停止・終了後も読み戻せます。256文字以上はポインタ形式です。
 - `r mmltst` → `g 4000` で7群の実証が走り `MMLTST PASS` と表示します。
 - 詳細：[programs/mmldrv.md](programs/mmldrv.md)
 
@@ -844,7 +858,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 ### SEDRV／SETST：効果音ドライバ
 
 - MML音楽ドライバとは別系統の効果音ドライバです（仕様 §2.19、原作第21話）。モジュール側常駐（RMM型）で核は不変、PSGアクセスはコアサービス層（§14.1）経由のみです。1チャンネル（既定2）を奪ってティックごとに再主張する仲裁で BGM と共存し（推奨は BGM 2チャンネル＋効果音1チャンネル）、効果音同士は後勝ち上書き（原作準拠）です。ティックはゲームループからの消費者ポーリングで、CTC駆動BGM中でも呼べます。
-- `n i` → `r sedrv` / `g 4000` で導入、`g 4000 PLAY` で全プリセット再生、`g 4000 INFO` で照会、`g 4000 STOP` で停止です。消費者接口は `src/selib.inc`（play／playp／stop／tick／status／setchan）で、プリセット6種（SHOOT／EXPLODE／PICKUP／HIT／JUMP／BEEP）とパラメータ指定（周期／スイープ／長さ／音量／ノイズ）の両方があります。SEDRV 不在時は全呼出しが定義済み失敗になり無音へ縮退できます。
+- `r sedrv` / `g 4000` で導入、`g 4000 PLAY` で全プリセット再生、`g 4000 INFO` で照会、`g 4000 STOP` で停止です。消費者接口は `src/selib.inc`（play／playp／stop／tick／status／setchan）で、プリセット6種（SHOOT／EXPLODE／PICKUP／HIT／JUMP／BEEP）とパラメータ指定（周期／スイープ／長さ／音量／ノイズ）の両方があります。SEDRV 不在時は全呼出しが定義済み失敗になり無音へ縮退できます。
 - `r setst` → `g 4000` で6群の実証が走り `SETST PASS` と表示します（BGM共存・CTC群は MMLDRV 不在／CTC不在で証拠フラグ2の縮退）。fd.d88に収録（uni3.d88の空き1レコードに入らないため。.EPOOL も fd.d88 へ追加し、fd単独起動でも導入可能にしました）。
 - 詳細：[programs/sedrv.md](programs/sedrv.md)
 
@@ -885,7 +899,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | TAPEDMO | テープデモ | テープから 0x8000 へ | [programs/diagnostics.md](programs/diagnostics.md) |
 | FDDEMO | FD デモ（保存・読込の往復用） | テープから持ち込み、`w` で FD 保存→`r`→`g 8000` | [programs/diagnostics.md](programs/diagnostics.md) |
 | DEMO1 | EDAS 用サンプルソース | EDAS に打ち込み→`B DEMO1` でアセンブル→`r demo1`→`g 8000` | [programs/diagnostics.md](programs/diagnostics.md) |
-| EXTDEMO | 拡張 IOCS デモ | `r extdemo` → `n i` → `n s extdemo 8000 29` → `n r extdemo` | [programs/diagnostics.md](programs/diagnostics.md) |
+| EXTDEMO | 拡張 IOCS デモ | `r extdemo` → `n s extdemo 8000 29` → `g extdemo`（プールは `n s` で自動伸長） | [programs/diagnostics.md](programs/diagnostics.md) |
 | EXTTEST | 拡張 IOCS テスト | `r exttest` → `g 4000` | [programs/diagnostics.md](programs/diagnostics.md) |
 | FNTTST／GRAMTST | フォント／GRAM の切り分け診断 | IPLロード型（起動手順は未確認） | [programs/diagnostics.md](programs/diagnostics.md) |
 | TPDIAG／TPDIAG2 | テープ診断 | IPLロード型（起動手順は未確認） | [programs/diagnostics.md](programs/diagnostics.md) |

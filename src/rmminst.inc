@@ -794,9 +794,9 @@ msg_insterr:
 msg_instnosvc:
         db      "NO NAME SERVICE", 13, 10, 0
 msg_instnopool:
-        db      "NO MEMORY POOL (N I FIRST)", 13, 10, 0
+        db      "POOL CANNOT GROW", 13, 10, 0
 msg_instfrag:
-        db      "POOL FRAGMENTED (N I FIRST)", 13, 10, 0
+        db      "POOL FRAGMENTED", 13, 10, 0
 msg_instready:
         db      "READY AT ", 0
 

@@ -14,20 +14,20 @@
 ; before a service call and never relies on them across one.
 ; ---------------------------------------------------------------
 ; Shell command N - memory images (ep.31 shell side)
+; TMSH TOS specification (2026-12-21): the pool starts
+; at size 0 and auto-grows on demand (poolgrow.inc);
+; N I is abolished and resident execution moved to
+; G name (cg_name below), so N R is abolished too.
 ;   N            list resident images + free blocks
-;   N I [n]      initialise the pool (n blocks, hex;
-;                default = MEMMAXB). Reformats.
+;                (size 0 lists as MEMORY 0000 BLOCKS)
 ;   N S name a l store memory a..a+l-1 under name
-;   N R name     load the image to its recorded address
-;                and call it (RET returns, as with G).
-;                HL convention (roadmap 147): the image is
-;                called with HL = the address it was loaded
-;                to (its entry point), so a module can
-;                locate itself without stack tricks.
+;                (grows the pool to fit, exactly)
 ;   N W name a   write the image back to address a
 ;                without running it (roadmap 147). The
 ;                recorded load address is not changed.
-;   N F name     free the image
+;   N F name     free the image, compact the pool and
+;                return the tail blocks to MM0:
+;   N I / N R    abolished: explicit guidance message
 ; ---------------------------------------------------------------
 cmd_mem:
         call    skip_sp
@@ -36,8 +36,10 @@ cmd_mem:
         jr      z, cmn_list
         call    upcase
         cp      'I'
-        jp      z, cmn_init
-        ld      (mm_sub), a             ; S / R / F all take
+        jr      z, cmn_no_i
+        cp      'R'
+        jr      z, cmn_no_r
+        ld      (mm_sub), a             ; S / W / F all take
         inc     hl                      ; a name argument
         call    skip_sp
         call    parse_name
@@ -45,17 +47,26 @@ cmd_mem:
         ld      a, (mm_sub)
         cp      'S'
         jp      z, cmn_store
-        cp      'R'
-        jp      z, cmn_run
         cp      'W'
         jp      z, cmn_write
         cp      'F'
         jp      z, cmn_free
         jp      err_exit
+cmn_no_i:
+        ld      hl, msg_no_ni
+        jp      cmn_msg
+cmn_no_r:
+        ld      hl, msg_no_nr
+cmn_msg:
+        call    C_PRTMSG
+        jp      shell_loop
 
 cmn_list:
-        call    C_MDIR                  ; initialised?
-        jp      c, cmn_none
+        call    C_MDIR                  ; live pool?
+        jr      nc, cmn_list_go
+        ld      hl, 0                   ; size 0 is a state,
+        jp      cmn_tail                ; not an error
+cmn_list_go:
         call    SVC_MM_FREE            ; hl = free blocks
         push    hl
         ld      hl, MEMDIR + 16         ; first entry
@@ -67,8 +78,10 @@ cmnl_lp:
         push    bc
         ld      de, NAMEBUF             ; print the name via
         ld      bc, 10                  ; prt_name (trims at
-        ldir                            ; the first space)
-        call    prt_name                ; hl = entry + 10 now
+        ldir                            ; the first space);
+        push    hl                      ; hl = entry + 10,
+        call    prt_name                ; prt_name clobbers hl
+        pop     hl
         ld      a, ' '
         call    C_CONOUT
         inc     hl                      ; +12: size
@@ -100,14 +113,10 @@ cmnl_next:
 cmnl_tail:
         pop     hl                      ; free blocks
         jr      cmn_tail
-cmn_none:
-        ld      hl, msg_mmnone
-        call    C_PRTMSG
-        jp      shell_loop
 
 ; cmn_tail: print "MEMORY " + HEX16(hl) + the shared
 ; " BLOCKS (X256 BYTES)" suffix and return to the shell.
-; Used by N (list) and N I.
+; Used by N (list).
 cmn_tail:
         push    hl
         ld      hl, msg_mmpre
@@ -118,20 +127,6 @@ cmn_tail:
         call    C_PRTMSG
         jp      shell_loop
 
-cmn_init:
-        inc     hl                      ; past the subcommand
-        call    skip_sp
-        call    parse_hex               ; de = blocks
-        jr      c, cmni_def
-        ex      de, hl                  ; hl = requested
-        jr      cmni_go
-cmni_def:
-        ld      hl, MEMMAXB
-cmni_go:
-        call    C_MINIT                 ; hl = granted
-        jp      c, err_exit
-        jr      cmn_tail                ; "MEMORY 0040 BLOCKS..."
-
 cmn_store:                              ; name in NAMEBUF
         call    skip_sp
         call    parse_hex               ; de = address
@@ -140,8 +135,35 @@ cmn_store:                              ; name in NAMEBUF
         call    skip_sp
         call    parse_hex               ; de = length
         jp      c, err_exit
-        ld      b, d
-        ld      c, e                    ; bc = length
+        ld      a, d
+        or      e
+        jp      z, err_exit             ; length 0
+        ld      (cmn_len), de
+        ; pre-checks so a refused store does not grow
+        ; the pool first: duplicate name / directory full
+        call    pg_tmem
+        jr      nz, cmn_grow
+        ld      hl, NAMEBUF
+        call    SVC_MM_FIND
+        jp      nc, err_exit            ; duplicate name
+        ld      hl, MEMDIR + 16
+        ld      b, 8
+cmn_dirck:
+        ld      a, (hl)
+        or      a
+        jr      z, cmn_grow             ; a free slot exists
+        ld      de, 16
+        add     hl, de
+        djnz    cmn_dirck
+        jp      err_exit                ; directory full
+cmn_grow:
+        ld      hl, (cmn_len)           ; need = ceil(len/256)
+        dec     hl
+        ld      a, h
+        inc     a
+        call    pg_ensure               ; auto-grow (exact)
+        jr      c, cmn_nogrow
+        ld      bc, (cmn_len)
         ld      de, (mm_src)
         ld      hl, NAMEBUF
         call    C_MSTORE
@@ -150,12 +172,18 @@ cmn_store:                              ; name in NAMEBUF
         ld      hl, msg_fdsave          ; " SAVED"
         call    C_PRTMSG
         jp      shell_loop
+cmn_nogrow:
+        ld      hl, msg_nogrow
+        jp      cmn_msg
+cmn_len:
+        dw      0
 
 cmn_free:                               ; name in NAMEBUF
         ld      hl, NAMEBUF
         call    C_MFREE
         jp      c, err_exit
-        jp      shell_loop
+        call    pg_shrink              ; compact + return
+        jp      shell_loop              ; tail to MM0:
 
 cmn_write:                              ; name in NAMEBUF
         call    skip_sp
@@ -235,15 +263,13 @@ cmnr_go:
         ld      a, (mm_sub)             ; N W stops here: the
         cp      'W'                     ; image is written back,
         jp      z, shell_loop           ; not run
-        xor     a                       ; n r: no arguments
-        ld      (ARGBUF), a             ; (roadmap 82: clear the
-                                        ;  buffer, like the G demo)
         ld      hl, (mm_tgt)            ; HL = the entry address
-                                        ; (the N R convention,
-                                        ; roadmap 147: the module
-                                        ; reads its own load
-                                        ; address from HL)
-        ld      de, ARGBUF              ; empty argument text
+                                        ; (the old N R
+                                        ; convention, roadmap
+                                        ; 147: the module reads
+                                        ; its own load address
+                                        ; from HL)
+        ld      de, (cg_args)           ; G name argument text
         call    SVC_EXEC_ADDR           ; launch; the target's
                                         ; RET returns to the front
                                         ; (single image) or to the
@@ -251,8 +277,180 @@ cmnr_go:
                                         ; (separated, roadmap 163-S2)
         jp      shell_loop
 
+; ---------------------------------------------------------------
+; cg_name: G name [args...] (hl = token start, cmd_core
+; dispatch). Pool image first, MM0: index entry second
+; (name collision: the pool wins). An optional MM0:
+; prefix forces the MM0: side. Pool execution copies
+; the image to its recorded address and calls it with
+; HL = entry (the old N R convention) and the argument
+; text after the name. MM0: execution is in place at
+; the entry's start page (flat / RREL form); a TOSR
+; image runs only at its origin page (entry offset
+; applied) - off-origin TOSR is refused explicitly and
+; DDMAP exec (SYS: copy + relocation) is the route,
+; the stated empty cell of this command. The MM0:
+; refcount is held across the run.
+; ---------------------------------------------------------------
+cg_name:
+        push    hl
+        ld      de, pin_w_mm0
+        call    pin_prefix              ; optional MM0:
+        jr      c, cg_plain
+        pop     de                      ; discard saved ptr
+        ld      a, 1
+        ld      (cg_force), a
+        jr      cg_parse
+cg_plain:
+        pop     hl
+        xor     a
+        ld      (cg_force), a
+cg_parse:
+        call    parse_name              ; NAMEBUF, hl past it
+        jp      c, err_exit
+        call    skip_sp
+        ld      (cg_args), hl           ; argument text
+        ld      a, (cg_force)
+        or      a
+        jr      nz, cg_mm0
+        call    pg_tmem
+        jr      nz, cg_mm0              ; no pool: MM0: side
+        ld      hl, NAMEBUF
+        call    SVC_MM_FIND
+        jr      c, cg_mm0               ; not in pool: MM0:
+        ld      a, 'G'
+        ld      (mm_sub), a
+        jp      cmn_run                 ; copy + call (above)
+cg_mm0:
+        call    pin_meta_ok
+        jp      c, cg_absent
+        call    pin_find
+        jp      c, cg_absent
+        ld      (pin_ent), hl
+        ld      de, 14
+        add     hl, de                  ; flags
+        ld      a, (hl)
+        and     2 + 16                  ; SYS / reservation
+        jp      nz, cmd_mdel_reserved   ; shared refusal
+        ld      hl, (pin_ent)
+        ld      de, 10
+        add     hl, de
+        ld      a, (hl)                 ; start page
+        ld      (cg_home + 1), a
+        xor     a
+        ld      (cg_home), a
+        inc     hl
+        inc     hl                      ; +12 size
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (cg_size), de
+        ; TOSR trailer check (in place, no copy)
+        ld      hl, (cg_home)
+        ld      (cg_entry), hl          ; flat entry default
+        ld      hl, (cg_size)
+        ld      de, 32
+        or      a
+        sbc     hl, de
+        jr      c, cg_run               ; too small: flat
+        ld      hl, (cg_home)
+        ld      de, (cg_size)
+        add     hl, de
+        ld      de, 0 - 16
+        add     hl, de                  ; trailer
+        ld      (cg_trl), hl
+        ld      a, (hl)
+        cp      'T'
+        jr      nz, cg_run
+        inc     hl
+        ld      a, (hl)
+        cp      'R'
+        jr      nz, cg_run
+        inc     hl
+        ld      a, (hl)
+        cp      1
+        jr      nz, cg_run
+        ; body + bitmap + 16 must equal size, no ext refs
+        ld      hl, (cg_trl)
+        ld      de, 8
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (cg_body), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = bitmap bytes
+        inc     hl
+        ld      a, (hl)
+        inc     hl
+        or      (hl)
+        jr      nz, cg_off              ; ext refs: refuse
+        ld      hl, (cg_body)
+        add     hl, de
+        ld      de, 16
+        add     hl, de
+        ld      de, (cg_size)
+        or      a
+        sbc     hl, de
+        jr      nz, cg_run              ; size mismatch: flat
+        ; TOSR confirmed: origin page must be the home page
+        ld      hl, (cg_trl)
+        ld      de, 4
+        add     hl, de
+        ld      a, (cg_home + 1)
+        cp      (hl)
+        jr      nz, cg_off              ; off origin: refuse
+        inc     hl                      ; +5 entry offset
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      hl, (cg_home)
+        add     hl, de
+        ld      (cg_entry), hl
+cg_run:
+        ld      hl, (pin_ent)
+        ld      de, 16
+        add     hl, de                  ; refcount
+        inc     (hl)
+        ld      hl, (cg_entry)
+        ld      de, (cg_args)
+        call    SVC_EXEC_ADDR
+        ld      hl, (pin_ent)
+        ld      de, 16
+        add     hl, de
+        ld      a, (hl)
+        or      a
+        jr      z, cg_done
+        dec     (hl)
+cg_done:
+        jp      shell_loop
+cg_absent:
+        ld      hl, pin_msg_absent
+        jp      cmn_msg
+cg_off:
+        ld      hl, msg_tosr_off
+        jp      cmn_msg
+cg_force: db    0
+cg_args:  dw    0
+cg_home:  dw    0
+cg_size:  dw    0
+cg_entry: dw    0
+cg_trl:   dw    0
+cg_body:  dw    0
+
 ; front messages (moved here with the N command)
 msg_mmpre:
         db      "MEMORY ", 0
-msg_mmnone:
-        db      "NO MEMORY POOL", 13, 10, 0
+msg_no_ni:
+        db      "N I REMOVED - POOL AUTO-GROWS", 13, 10, 0
+msg_no_nr:
+        db      "N R REMOVED - USE G NAME", 13, 10, 0
+msg_nogrow:
+        db      "POOL CANNOT GROW", 13, 10, 0
+msg_tosr_off:
+        db      "TOSR OFF ORIGIN - DDMAP EXEC", 13, 10, 0
+
+PG_FULL equ     1                       ; compact + shrink
+        include "src/poolgrow.inc"

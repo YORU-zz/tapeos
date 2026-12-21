@@ -58,6 +58,13 @@
 ;   27 MFREE   hl = name. Frees the image's chain and
 ;              clears its entry. carry = error
 ;              (uninitialised / not found). bc/de/hl kept.
+; Pool total / liveness (2026-12-21, TMSH TOS spec):
+; the directory itself is the single source of truth -
+; "TMEM" magic at MEMDIR and total blocks at MEMDIR + 6.
+; The old mm_blocks cell (0E91Bh) overlapped the shared
+; rd_base cell and is gone; auto-grow / compact /
+; shrink live in the demand paths (poolgrow.inc), not
+; in this nucleus (3 bytes of seat spare).
 ; Loading an image back to its recorded address and
 ; running it is a shell-layer function (the N R command),
 ; built on the directory interface above - the same split
@@ -112,8 +119,23 @@ mm_fatset:
         ld      (hl), d
         ret
 
-; mm_blkaddr: a = block -> hl = block address.
-; (MEMBASE is page-aligned by design.)
+; mm_tmem: zero flag iff the pool directory is live
+; ("TMEM" magic; the total at MEMDIR + 6 is then the
+; granted block count). Destroys AF/DE/HL.
+mm_tmem:
+        ld      hl, (MEMDIR)
+        ld      de, 'T' + 'M' * 256
+        or      a
+        sbc     hl, de
+        ret     nz
+        ld      hl, (MEMDIR + 2)
+        ld      de, 'E' + 'M' * 256
+        or      a
+        sbc     hl, de
+        ret
+
+; mm_blkaddr: a = block -> hl = block address (shell
+; service 11). (MEMBASE is page-aligned by design.)
 mm_blkaddr:
         add     a, MEMBASE / 256
         ld      h, a
@@ -121,8 +143,7 @@ mm_blkaddr:
         ret
 
 ; mm_probe: write a test byte at hl and read it back.
-; carry set on mismatch. hl preserved. (The pool is plain
-; main RAM; the probe's job is "RAM is really there".)
+; carry set on mismatch. hl preserved.
 mm_probe:
         ld      (hl), 0a5h
         ld      a, (hl)
@@ -165,72 +186,56 @@ mf_next:
         scf
         ret
 
-; mm_findfree: -> hl = first free entry, or carry set.
-mm_findfree:
-        ld      hl, MEMDIR + 16
-        ld      b, 8
-mff_lp:
-        ld      a, (hl)
-        or      a
-        jr      z, mff_ok
-        ld      de, 16
-        add     hl, de
-        djnz    mff_lp
-        scf
-        ret
-mff_ok:
-        or      a
-        ret
-
-; mm_countfree: -> hl = free blocks among 2..mm_blocks-1.
-; (the count accumulates in bc; mm_fatget preserves bc.)
+; mm_countfree: -> hl = free blocks among 2..total-1.
+; (b = block cursor, c = count; mm_fatget keeps bc.)
 mm_countfree:
-        ld      bc, 0
-        ld      a, 2
-        ld      (mm_b), a
+        ld      bc, 0200h               ; b = 2, c = 0
 mcf_lp:
-        ld      a, (mm_b)
-        ld      hl, (mm_blocks)
-        cp      l                       ; block vs total (< 256)
-        jr      nc, mcf_done
+        ld      a, (MEMDIR + 6)
+        cp      b                       ; block vs total
+        jr      z, mcf_done
+        jr      c, mcf_done
+        ld      a, b
         call    mm_fatget               ; hl = FAT value
         ld      a, h
         or      l
         jr      nz, mcf_next
-        inc     bc
+        inc     c
 mcf_next:
-        ld      hl, mm_b                ; (194: nucleus golf)
-        inc     (hl)
+        inc     b
         jr      mcf_lp
 mcf_done:
-        ld      h, b
         ld      l, c
+        ld      h, 0
         ret
 
-; mm_alloc1: -> a = first free block (>= 2), carry if none.
+; mm_alloc1: -> a = first free block (>= 2), carry if
+; none. bc preserved (rd_mm_alloc rides head/prev there).
 mm_alloc1:
-        ld      a, 2
-        ld      (mm_b), a
+        push    bc
+        ld      b, 2
 ma_lp:
-        ld      a, (mm_b)
-        ld      hl, (mm_blocks)
-        cp      l
-        jr      nc, ma_none
+        ld      a, (MEMDIR + 6)
+        cp      b
+        jr      z, ma_none
+        jr      c, ma_none
+        ld      a, b
         call    mm_fatget
         ld      a, h
         or      l
         jr      z, ma_found
-        ld      hl, mm_b
-        inc     (hl)
+        inc     b
         jr      ma_lp
 ma_found:
         ld      de, 0ffffh              ; mark it allocated at
-        ld      a, (mm_b)               ; once (MSTORE patches
+        ld      a, b                    ; once (MSTORE patches
         call    mm_fatset               ; in the real link, or
-        ld      a, (mm_b)               ; the end mark, later)
+        ld      a, b                    ; the end mark, later)
+        pop     bc
         or      a
         ret
 ma_none:
+        pop     bc
         scf
         ret
 
@@ -315,10 +320,12 @@ mi_z1:
         ld      hl, 0ffffh              ; system blocks: end
         ld      (MEMFAT), hl
         ld      (MEMFAT + 2), hl
-        ld      hl, (mm_len)
-        ld      (mm_blocks), hl
 mi_query:
-        ld      hl, (mm_blocks)
+        call    mm_tmem
+        ld      hl, 0
+        jr      nz, mi_qdone            ; no pool: granted 0
+        ld      hl, (MEMDIR + 6)
+mi_qdone:
         or      a                       ; carry clear
         jr      mi_out
 mi_fail:
@@ -332,10 +339,8 @@ mi_out:
 ; MDIR (18)
 ; ---------------------------------------------------------------
 i_mdir:
-        ld      hl, (mm_blocks)
-        ld      a, h
-        or      l
-        jr      z, md_fail
+        call    mm_tmem
+        jr      nz, md_fail
         ld      hl, MEMBASE
         or      a
         ret
@@ -353,10 +358,8 @@ i_mstore:
         ld      (mm_nptr), hl
         ld      (mm_src), de
         ld      (mm_len), bc
-        ld      hl, (mm_blocks)
-        ld      a, h
-        or      l
-        jr      z, ms_fj                ; uninitialised
+        call    mm_tmem
+        jr      nz, ms_fj               ; uninitialised
         ld      a, b
         or      c
         jr      z, ms_fj                ; length 0 (bc = len)
@@ -371,8 +374,17 @@ i_mstore:
         ; a name already in use is an error (see header)
         call    mm_find
         jr      nc, ms_fj               ; duplicate name
-        call    mm_findfree
-        jr      c, ms_fj                ; directory full
+        ld      hl, MEMDIR + 16         ; first free entry
+        ld      b, 8
+ms_ff:
+        ld      a, (hl)
+        or      a
+        jr      z, ms_ffok
+        ld      de, 16
+        add     hl, de
+        djnz    ms_ff
+        jr      ms_fj                   ; directory full
+ms_ffok:
         ld      (mm_ent), hl
 ms_haveent:
         call    mm_countfree            ; hl = free blocks
@@ -410,18 +422,15 @@ ms_first:
         ld      (mm_first), a
 ms_copy:
         ld      a, b
-        call    mm_blkaddr              ; hl = destination
-        ex      de, hl                  ; de = destination
+        add     a, MEMBASE / 256        ; block address
+        ld      d, a                    ; de = destination
+        ld      e, 0
         push    bc                      ; keep b across ldir
         ; n = min(256, remaining)
-        ld      hl, (mm_rem)
-        ld      a, h
+        ld      bc, (mm_rem)
+        ld      a, b
         or      a
-        jr      nz, ms_full
-        ld      b, h                    ; b = 0 (h is 0 here)
-        ld      c, l
-        jr      ms_cp
-ms_full:
+        jr      z, ms_cp
         ld      bc, 256
 ms_cp:
         push    bc                      ; keep the chunk size
@@ -482,10 +491,8 @@ i_mfree:
         push    de
         push    hl
         ld      (mm_nptr), hl
-        ld      hl, (mm_blocks)
-        ld      a, h
-        or      l
-        jr      z, mfr_fail
+        call    mm_tmem
+        jr      nz, mfr_fail
         call    mm_find
         jr      c, mfr_fail
         ld      (mm_ent), hl
@@ -502,18 +509,10 @@ mfr_fail:
 ; ---------------------------------------------------------------
 mm_magic:
         db      "TMEM"
-        IF      DEFINED NUCLEUS
-mm_blocks equ   0e91bh                  ; granted blocks (0 = none;
-                                        ; shared-cell table hole,
-                                        ; boot-cleared with them)
-        ELSE
-mm_blocks:
-        dw      0
-        ENDIF
 ; Roadmap 163-S2: the mm_* scratch cells shared with the
 ; front (cmd_mem.inc) are work-RAM equates (machine_x1.inc)
 ; in the separated build; the labels live here only for the
-; single-image builds. mm_magic/mm_blocks/mm_len/mm_need/
+; single-image builds. mm_magic/mm_len/mm_need/
 ; mm_prev/mm_first stay image labels (nucleus-private).
         IF      NOT DEFINED FRONT_SEPARATE
 mm_nptr:

@@ -60,9 +60,16 @@ cd_ok:
         jp      shell_loop
 
 ; ---------------------------------------------------------------
-; G [addr] [args...] / J [addr] [args...] - call a routine
-; (RET returns to the shell). With no address, calls the
-; built-in demo routine.
+; G [addr|name] [args...] / J ... - call a routine
+; (RET returns to the shell). With no argument, calls
+; the built-in demo routine. TMSH TOS specification
+; (2026-12-21): a token that is not all hex digits is a
+; name - a memory-pool image first, then an MM0: index
+; entry (cg_name, cmd_mem.inc; X1 classic only, other
+; builds report the name form as an error). An all-hex
+; token stays an address, so a pool/MM0: name made only
+; of hex digits (FACE) is not reachable by name, the
+; same stated limitation as the I command's name form.
 ; The text after the address is the launched program's
 ; command-line arguments (roadmap 82): the launch service
 ; (SVC_EXEC_ADDR, shellsvc.inc) builds ARGBUF before the
@@ -74,6 +81,31 @@ cd_ok:
 ; ---------------------------------------------------------------
 cmd_go:
         call    skip_sp
+        ld      (cg_line), hl
+        ld      a, (hl)
+        or      a
+        jp      z, cg_demo              ; no argument: demo
+        ; all-hex token = address; anything else = name
+        push    hl
+cg_scan:
+        ld      a, (hl)
+        or      a
+        jr      z, cg_addr
+        cp      ' '
+        jr      z, cg_addr
+        call    hexval
+        jr      c, cg_nameform
+        inc     hl
+        jr      cg_scan
+cg_nameform:
+        pop     hl
+        IF      DEFINED EXTIOCS
+        jp      cg_name                 ; cmd_mem.inc
+        ELSE
+        jp      err_exit                ; no pool / MM0: here
+        ENDIF
+cg_addr:
+        pop     hl
         call    parse_hex
         IF      DEFINED FRONT_SEPARATE
         jp      c, cg_demo              ; reload block in between
@@ -301,6 +333,155 @@ cg_demo:
 demo_g:
         ld      hl, msg_demo
         jp      C_PRTMSG
+cg_line:
+        dw      0
+
+; ---------------------------------------------------------------
+; C src dst len - range copy (TMSH TOS specification,
+; 2026-12-21; the date command that held C is Q now).
+; Overlap-safe: a destination inside (src, src+len)
+; copies backwards. Length 0 is a no-op. Silent on
+; success. No protection: copying over the shell front,
+; the kernel or the pool does exactly what it says.
+; ---------------------------------------------------------------
+cmd_copy_range:
+        call    skip_sp
+        call    parse_hex               ; de = src
+        jp      c, err_exit
+        ld      (cc_src), de
+        call    skip_sp
+        call    parse_hex               ; de = dst
+        jp      c, err_exit
+        ld      (cc_dst), de
+        call    skip_sp
+        call    parse_hex               ; de = len
+        jp      c, err_exit
+        ld      a, d
+        or      e
+        jp      z, shell_loop           ; len 0: no-op
+        ld      (cc_len), de
+        ; backward iff src < dst < src + len
+        ld      hl, (cc_dst)
+        ld      de, (cc_src)
+        or      a
+        sbc     hl, de                  ; dst - src
+        jr      z, cc_fwd               ; same: forward
+        jr      c, cc_fwd               ; dst < src: forward
+        ld      de, (cc_len)
+        or      a
+        sbc     hl, de                  ; (dst-src) - len
+        jr      nc, cc_fwd              ; dst >= src+len
+        ; backward: hl = src+len-1, de = dst+len-1
+        ld      hl, (cc_src)
+        ld      de, (cc_len)
+        add     hl, de
+        dec     hl
+        ex      de, hl
+        ld      hl, (cc_dst)
+        ld      bc, (cc_len)
+        add     hl, bc
+        dec     hl
+        ex      de, hl                  ; hl = src end,
+                                        ; de = dst end
+        lddr
+        jp      shell_loop
+cc_fwd:
+        ld      hl, (cc_src)
+        ld      de, (cc_dst)
+        ld      bc, (cc_len)
+        ldir
+        jp      shell_loop
+cc_src: dw      0
+cc_dst: dw      0
+cc_len: dw      0
+
+; ---------------------------------------------------------------
+; B addr len pat [pat...] - byte-pattern range fill
+; (TMSH TOS specification, 2026-12-21). The pattern
+; (1..8 hex bytes, low byte of each token) repeats over
+; addr..addr+len-1: a code barrier of e.g. C3 xx xx
+; (JP debugger) or F7 (RST 30H) against a runaway jump.
+; The whole pattern is parsed before any byte is
+; written, so a bad token fills nothing. Length 0 is a
+; no-op (a pattern is still required). Silent.
+; ---------------------------------------------------------------
+cmd_fill:
+        call    skip_sp
+        call    parse_hex               ; de = addr
+        jp      c, err_exit
+        ld      (cc_dst), de
+        call    skip_sp
+        call    parse_hex               ; de = len
+        jp      c, err_exit
+        ld      (cc_len), de
+        ld      de, cb_pat
+        ld      b, 0                    ; pattern count
+cb_parse:
+        push    bc
+        push    de
+        call    skip_sp
+        ld      a, (hl)
+        or      a
+        jr      z, cb_parsed
+        call    parse_hex               ; de = pattern byte
+        jr      c, cb_bad
+        ld      a, e
+        pop     de
+        pop     bc
+        ld      c, a                    ; c = pattern byte
+        ld      a, b
+        cp      8
+        jp      nc, err_exit            ; pattern too long
+        ld      a, c
+        ld      (de), a
+        inc     de
+        inc     b
+        jr      cb_parse
+cb_bad:
+        pop     de
+        pop     bc
+        jp      err_exit
+cb_parsed:
+        pop     de
+        pop     bc
+        ld      a, b
+        or      a
+        jp      z, err_exit             ; no pattern
+        ld      (cb_n), a
+        ld      hl, (cc_len)
+        ld      a, h
+        or      l
+        jp      z, shell_loop           ; len 0: no-op
+        ld      de, (cc_dst)
+        xor     a
+        ld      (cb_i), a
+cb_fill:
+        ld      a, (cb_i)
+        ld      hl, cb_pat
+        ld      c, a
+        ld      b, 0
+        add     hl, bc
+        ld      a, (hl)
+        ld      (de), a
+        inc     de
+        ld      a, (cb_i)
+        inc     a
+        ld      hl, cb_n
+        cp      (hl)
+        jr      c, cb_iok
+        xor     a
+cb_iok:
+        ld      (cb_i), a
+        ld      hl, (cc_len)
+        dec     hl
+        ld      (cc_len), hl
+        ld      a, h
+        or      l
+        jr      nz, cb_fill
+        jp      shell_loop
+cb_pat: ds      8
+cb_n:   db      0
+cb_i:   db      0
 
 
 ; ---------------------------------------------------------------

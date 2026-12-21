@@ -1,5 +1,6 @@
-; cmd_pin.inc - TMSH built-in PIN / UNPIN (dd-mmap,
-; spec 3.7.8).  X1 classic only (EMMPOOL front).
+; cmd_pin.inc - TMSH built-in PIN / UNPIN / M (dd-mmap,
+; spec 3.7.8).  X1 classic only (EMMPOOL front). M is
+; the TMSH TOS specification MM0: index delete.
 ; ---------------------------------------------------------------
 ;   PIN            list MM0: files with pin state
 ;   PIN [MM0:]NAME swap-prohibit an MM0: file and pack
@@ -475,6 +476,88 @@ pin_bm_sh:
 pin_bm_done:
         ret
 
+; ---------------------------------------------------------------
+; M [MM0:]name - delete an MM0: index entry (TMSH TOS
+; specification, 2026-12-21). Frees the entry's bitmap
+; run and unlinks the name; the bytes stay until the
+; allocator reuses them. Reservation / SYS entries,
+; resident entries (cleanup first, as in DDMAP) and
+; ref-held entries refuse explicitly. Silent on
+; success, like N F. This is the TOS face of DDMAP del
+; for MM0: only; other segments keep DDMAP.
+; ---------------------------------------------------------------
+cmd_mdel:
+        call    skip_sp
+        push    hl
+        ld      de, pin_w_mm0
+        call    pin_prefix              ; optional MM0:
+        jr      nc, cmd_mdel_name
+        pop     hl
+        push    hl
+cmd_mdel_name:
+        pop     de                      ; discard saved ptr
+        call    parse_name              ; NAMEBUF
+        jp      c, err_exit
+        call    pin_meta_ok
+        jr      c, cmd_mdel_nometa
+        call    pin_find
+        jr      c, cmd_mdel_absent
+        ld      (pin_ent), hl
+        ld      de, 14
+        add     hl, de                  ; flags
+        ld      a, (hl)
+        and     2 + 16                  ; SYS / reservation
+        jr      nz, cmd_mdel_reserved
+        inc     hl                      ; kind
+        ld      a, (hl)
+        cp      1
+        jr      z, cmd_mdel_resident
+        inc     hl                      ; refcount
+        ld      a, (hl)
+        or      a
+        jr      nz, cmd_mdel_inuse
+        ; free the bitmap run: start page, ceil(size/256)
+        ld      hl, (pin_ent)
+        ld      de, 10
+        add     hl, de
+        ld      a, (hl)                 ; start block (page)
+        ld      (pin_old), a
+        inc     hl
+        inc     hl                      ; +12 size
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      hl, 255
+        add     hl, de
+        ld      a, h
+        ld      (pin_nblk), a
+        or      a
+        jr      z, cmd_mdel_unlink      ; size 0: no run
+        ld      a, (pin_old)
+        ld      c, 0
+        call    pin_mark_run            ; clear the bits
+cmd_mdel_unlink:
+        ld      hl, (pin_ent)
+        ld      (hl), 0                 ; name unlinked
+        jp      shell_loop
+cmd_mdel_nometa:
+        ld      hl, pin_msg_nometa
+        jr      cmd_mdel_msg
+cmd_mdel_absent:
+        ld      hl, pin_msg_absent
+        jr      cmd_mdel_msg
+cmd_mdel_reserved:
+        ld      hl, pin_msg_reserved
+        jr      cmd_mdel_msg
+cmd_mdel_resident:
+        ld      hl, pin_msg_resident
+        jr      cmd_mdel_msg
+cmd_mdel_inuse:
+        ld      hl, pin_msg_inuse
+cmd_mdel_msg:
+        call    C_PRTMSG
+        jp      shell_loop
+
 pin_w_pin:      db      "PIN", 0
 pin_w_unpin:    db      "UNPIN", 0
 pin_w_mm0:      db      "MM0", 0
@@ -482,6 +565,8 @@ pin_sig:        db      "DDMM"
 pin_msg_nometa: db      "NO MM0: - DDMAP INIT FIRST", 0
 pin_msg_absent: db      "NO SUCH FILE", 0
 pin_msg_reserved: db      "RESERVED ENTRY", 0
+pin_msg_resident: db      "RESIDENT - CLEANUP FIRST", 0
+pin_msg_inuse:  db      "IN USE", 0
 pin_msg_pin:    db      " PIN", 0
 pin_msg_unpin:  db      " -", 0
 pin_line:       dw      0

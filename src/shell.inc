@@ -196,9 +196,21 @@ seq_dispatch:
         cp      'K'
         jp      z, cmd_kanji
         ENDIF
+        ; TMSH TOS specification (2026-12-21): the old
+        ; C (date) is Q now; C / B are the range copy /
+        ; pattern fill (cmd_core.inc), M deletes an
+        ; MM0: index entry (cmd_pin.inc, EMMPOOL only).
         IF      DEFINED HAS_DATE
-        cp      'C'
+        cp      'Q'
         jp      z, cmd_date
+        ENDIF
+        cp      'C'
+        jp      z, cmd_copy_range
+        cp      'B'
+        jp      z, cmd_fill
+        IF      DEFINED EMMPOOL
+        cp      'M'
+        jp      z, cmd_mdel
         ENDIF
         jr      err_exit
 

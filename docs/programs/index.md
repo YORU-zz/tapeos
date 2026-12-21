@@ -8,7 +8,9 @@
 |---|---|
 | [shell-h.md](shell-h.md) | H：ヘルプ |
 | [shell-v.md](shell-v.md) | V：バージョン |
-| [shell-c.md](shell-c.md) | C：日時（X1のみ） |
+| [shell-q.md](shell-q.md) | Q：日時（X1のみ） |
+| [shell-c.md](shell-c.md) | C：範囲コピー |
+| [shell-b.md](shell-b.md) | B：バイトパターンフィル |
 | [shell-f.md](shell-f.md) | F：ファイル一覧 |
 | [shell-r.md](shell-r.md) | R：ファイルの読み込み |
 | [shell-w.md](shell-w.md) | W：ファイルの保存 |
@@ -18,8 +20,8 @@
 | [shell-s.md](shell-s.md) | S：テープへの保存（新規） |
 | [shell-a.md](shell-a.md) | A：テープへの追加保存 |
 | [shell-d.md](shell-d.md) | D：メモリダンプ |
-| [shell-e.md](shell-e.md) | E：バイトの検査・変更 |
-| [shell-m.md](shell-m.md) | M：バイト列の書き込み |
+| [shell-e.md](shell-e.md) | E：バイトの検査・変更（MON） |
+| [shell-m.md](shell-m.md) | M：MM0 インデックスからの削除 |
 | [shell-g.md](shell-g.md) | G：実行 |
 | [shell-j.md](shell-j.md) | J：G の別名 |
 | [shell-n.md](shell-n.md) | N：常駐イメージ |

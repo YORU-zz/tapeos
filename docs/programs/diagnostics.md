@@ -149,9 +149,8 @@ X1 用です。MZ 版は別ソースです。
 
 ```
 r extdemo
-n i
 n s extdemo 8000 29
-n r extdemo
+g extdemo
 ```
 
 `n s extdemo 8000 29` は 41 バイト（＝0x29）をプールへ格納します。`g 8000` での直接実行もソース上は可能ですが（PRTMSG＋署名書き込み＋RET だけのプログラムなので）、それではプール機能のデモになりません。
@@ -160,7 +159,7 @@ n r extdemo
 
 ### 基本操作・コマンド一覧
 
-操作は標準シェルの `N` コマンドで行います（`n i`＝プール初期化、`n s`＝格納、`n r`＝復元して実行）。`N S` でプールに格納したあと `N R EXTDEMO` でプールから 0x8000 へ復元して実行すると、`EXTDEMO RUNS` を PRTMSG で表示し、実行署名 `EXT-RAN!` を RAM 0xE620 に書き込みます。`RET` で標準シェルへ戻ります。
+操作は標準シェルの `N` コマンドと `g 名前` で行います（プールは初期サイズ0で `n s` 時に自動伸長、`n s`＝格納、`g 名前`＝復元して実行）。`N S` でプールに格納したあと `G EXTDEMO` でプールから 0x8000 へ復元して実行すると、`EXTDEMO RUNS` を PRTMSG で表示し、実行署名 `EXT-RAN!` を RAM 0xE620 に書き込みます。`RET` で標準シェルへ戻ります。
 
 ### 引数・オプション
 
@@ -170,9 +169,8 @@ n r extdemo
 
 ```
 r extdemo
-n i
 n s extdemo 8000 29
-n r extdemo
+g extdemo
 EXTDEMO RUNS
 ```
 

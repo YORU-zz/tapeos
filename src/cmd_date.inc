@@ -1,4 +1,4 @@
-; cmd_date.inc - C command: print the date and time (X1 only).
+; cmd_date.inc - Q command: print the date and time (X1 only).
 ; Moved here from serial_x1.inc in roadmap 163-S2: cmd_date is
 ; a front command (it only speaks IOCS seats), so it belongs
 ; in the front image. The front master (front_x1.z80) and the

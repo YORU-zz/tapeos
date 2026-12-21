@@ -6,7 +6,7 @@
 
 - 旧称 FS1 ver.1 は FS2 と呼ぶ（2026-12-21 確定）。独自 FAT16 は FS3（未実装）。ver.0 は削除しない。
 - 展示前の統一条件は「全プログラムが両形式で安全」であること：両対応、ルート互換、または明示拒否のいずれかで、FS2 ボリュームを無言で壊す経路を持たない。
-- システム盤は FS2 階層、単機能専用盤は平置き ver.0 （現行 37 盤中 FS2 14 枚 / ver.0 23 枚。盤毎の内訳は [disk-overview.md](disk-overview.md)）。
+- システム盤は FS2 階層、単機能専用盤は平置き ver.0 （現行 38 盤中 FS2 15 枚 / ver.0 23 枚。盤毎の内訳は [disk-overview.md](disk-overview.md)）。
 - 新規プログラムはこの表への登録が必須で、未登録は `tools/fscompat --check` が失敗する。
 
 ## 件数（文書単位）
@@ -18,8 +18,8 @@
 | C FS2のみ | 2 | ver.0 に対応物なし。非v1 は明示拒否 |
 | D ver.0のみ・安全 | 10 | FS2 では拒否/空/意図的整形。無言破壊なし |
 | M 混在 | 6 | 副機能ごとに A/B/D が割れる |
-| E FS操作なし | 51 | 表示・ドライバ・診断・テープ・メモリのみ |
-| 合計 | 139 | docs/programs の文書単位（1文書に複数コマンドを含む場合がある） |
+| E FS操作なし | 53 | 表示・ドライバ・診断・テープ・メモリのみ |
+| 合計 | 141 | docs/programs の文書単位（1文書に複数コマンドを含む場合がある） |
 
 ## A 両対応・階層（36）
 
@@ -144,7 +144,7 @@ FS2 では拒否/空/意図的整形。無言破壊なし。
 | [tscm](programs/tscm.md) | dir-list/delete/rename/copy は階層、load 等はルート |
 | [tscmsh](programs/tscmsh.md) | 外部実行は階層、スクリプト/リダイレクトはルート |
 
-## E FS操作なし（51）
+## E FS操作なし（53）
 
 表示・ドライバ・診断・テープ・メモリのみ。
 
@@ -182,6 +182,7 @@ FS2 では拒否/空/意図的整形。無言破壊なし。
 | [rrel](programs/rrel.md) |  |
 | [sedrv](programs/sedrv.md) | ドライバ |
 | [shell-a](programs/shell-a.md) | シェル組み込み |
+| [shell-b](programs/shell-b.md) | シェル組み込み |
 | [shell-c](programs/shell-c.md) | シェル組み込み |
 | [shell-d](programs/shell-d.md) | シェル組み込み |
 | [shell-e](programs/shell-e.md) | シェル組み込み |
@@ -192,6 +193,7 @@ FS2 では拒否/空/意図的整形。無言破壊なし。
 | [shell-l](programs/shell-l.md) | シェル組み込み |
 | [shell-m](programs/shell-m.md) | シェル組み込み |
 | [shell-n](programs/shell-n.md) | シェル組み込み |
+| [shell-q](programs/shell-q.md) | シェル組み込み |
 | [shell-s](programs/shell-s.md) | シェル組み込み |
 | [shell-t](programs/shell-t.md) | シェル組み込み |
 | [shell-u](programs/shell-u.md) | シェル組み込み |

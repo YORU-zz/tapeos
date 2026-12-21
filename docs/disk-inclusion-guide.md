@@ -31,7 +31,7 @@ FS2 ボリュームでは標準ディレクトリ配置
 フォールバックです。
 実物は [tools.d88](tools-disk.md) と、2026-12-19 から
 FS2 階層で起動する root／uni／uni2／uni3／shell／fd／
-man／man2／man3／cc／cc2／cc3 です（単機能専用盤は
+man／man2／man3／man4／cc／cc2／cc3 です（単機能専用盤は
 平置き ver.0 のまま。man ページは `/MAN`）。標準シェル TMSH
 単体では階層の中身は見えないため、一覧は DIR の `BIN/`
 形式、移動・実行は FILER を使います（現行の制限は
@@ -158,8 +158,8 @@ tools-disk.md の既知の問題を参照）。
 | CALCCFG | CALCCFG（0x4000）。編集対象 .CALC.CFG は無くてもよい | 対象が無い／壊れている場合は既定値から開始 |
 | HELP | HELP（0x4000）のみ | 付随ファイル依存なし |
 | KANJI | KANJI（0x4000）＋.MISAKI8（FD ドライブ0上） | フォントが無い／形式が違うと `<名前> FONT NOT FOUND ON DISK` で終了。RAMDISK 上の .MISAKI8 は読まない |
-| RMM / BLINK / KEYMON | RMM / BLINK / KEYMON（各 0x4000。KEYMON は fd.d88 のみ、RMM は shell.d88／fd.d88／uni3.d88、BLINK は fd.d88／uni3.d88（前面 PIN/UNPIN 成長で shell.d88 から移転））。事前に標準シェルの `n i` でプール初期化 | プール未初期化は `NO MEMORY POOL (N I FIRST)`。RMM 未常駐で登録すると `NO RMM (INSTALL RMM FIRST)`。BLINK 未インストール時はカーソル点滅なし |
-| IME | IME（0x4000）。事前に標準シェルの `n i` でプール初期化、HOOKSV 導入推奨（登録者として働く。無ければ旧方式フォールバック） | プール未初期化は `NO MEMORY POOL (N I FIRST)`。EMMが無い場合は辞書のEMMコピーなしで変換のみ働く（`IME ON (NO EMM DICT)`）。JCON 併用は HOOKSV→JCON→IME→JCON 再導入の順。shell.d88／fd.d88 に収録（2026-12-17 に uni3.d88 から移動）（uni.d88からは3枚目へ移動） |
+| RMM / BLINK / KEYMON | RMM / BLINK / KEYMON（各 0x4000。KEYMON は fd.d88 のみ、RMM は shell.d88／fd.d88／uni3.d88、BLINK は fd.d88／uni3.d88（前面 PIN/UNPIN 成長で shell.d88 から移転））。プールは ENSURE 需要で自動伸長（事前初期化不要） | プールが伸長できない場合は `POOL CANNOT GROW`。RMM 未常駐で登録すると `NO RMM (INSTALL RMM FIRST)`。BLINK 未インストール時はカーソル点滅なし |
+| IME | IME（0x4000）。プールは ENSURE 需要で自動伸長（事前初期化不要）、HOOKSV 導入推奨（登録者として働く。無ければ旧方式フォールバック） | プールが伸長できない場合は `POOL CANNOT GROW`。EMMが無い場合は辞書のEMMコピーなしで変換のみ働く（`IME ON (NO EMM DICT)`）。JCON 併用は HOOKSV→JCON→IME→JCON 再導入の順。shell.d88／fd.d88 に収録（2026-12-17 に uni3.d88 から移動）（uni.d88からは3枚目へ移動） |
 | PRT | PRT（0x4000）。サンプル PRTSMP.TXT / PRTSMP.BMP | 指定ファイルが無いと `NO FILE`。RAMDISK 上ファイルは読めない |
 | GRAMON / GRAMOFF | GRAMON / GRAMOFF（各 0x4000） | 付随ファイル依存なし。uni3.d88に収録（uni.d88からは移動）。無い場合はグラフィック面の表示切替ができない（デフォルト非表示のまま。K／MDV／KSCED の表示は各プログラムが自分で有効化する） |
 | RGCS | RGCS（0x4000） | 付随ファイル依存なし。外字フォント GAIJI8（0、任意。無ければ新規作成）の作成・編集。生ダンプ RGCS.PCG の書き出しは tools/mkgaiji の入力。uni3.d88／mdv.d88 に収録（shell.d88 は満杯で未収録） |
@@ -174,14 +174,14 @@ tools-disk.md の既知の問題を参照）。
 | GRAMSV / GRMTST | GRAMSV（0x9000 プール席モジュール）/ GRMTST（0x4000） | GRAMSV は単体で完結。GRMTST は GRAMSV を先に読み込む必要がある。GWDRV / .SCMCORE / .CFIO / .EDIS と同席で排他（所有状態はワークページに残る）。fd.d88 に収録（2026-12-17 に uni3.d88 から移動）（shell.d88 は満杯のため未収録）。WICS版ツール WCAT.WIC／WWC.WIC／WGREP.WIC も fd.d88 に収録（2026-12-17 に uni3.d88 から移動） |
 | RDGTST | RDGTST（0x4000） | GRAM 合成 RAMDISK の実証。先に `i g 100` が必要で、そのためドライブ 0 に GRAMSV / GWDRV が必要。対象ブロックを破壊するので実行後は `i g 100` で再フォーマットする。fd.d88 に収録（2026-12-17 に uni3.d88 から移動） |
 | GGTST | GGTST（0x4000） | GGDRV（`src/ggdrv.inc`、ゲーム取り込み型ライブラリ）の実証。付随ファイル依存なし（ダブルバッファは実行時に 0x6000 のワークRAMを使う）。fd.d88 に収録（uni3.d88 の空き 1 レコードに対し 8 レコード必要なため。実証プログラムの fd.d88 配置前例に倣う） |
-| SEDRV / SETST | SEDRV（0x4000 インストーラ、常駐体は MM プール3ブロック）/ SETST（0x4000） | SEDRV は単体で完結（要 `n i`）。SETST は SEDRV 導入後に実行し、BGM共存・CTC群には MMLDRV（fd.d88／uni3.d88）も要る（不在時は証拠フラグ2で縮退）。fd.d88 に収録（uni3.d88 の空き 1 レコードに対し 13 レコード必要なため）。名前参照サービスは .EPOOL 内にあるため、fd.d88 単独起動でも常駐インストーラ（SEDRV、RMM系）が働くよう .EPOOL（15レコード）も fd.d88 へ追加した |
+| SEDRV / SETST | SEDRV（0x4000 インストーラ、常駐体は MM プール3ブロック）/ SETST（0x4000） | SEDRV は単体で完結（プールは自動伸長）。SETST は SEDRV 導入後に実行し、BGM共存・CTC群には MMLDRV（fd.d88／uni3.d88）も要る（不在時は証拠フラグ2で縮退）。fd.d88 に収録（uni3.d88 の空き 1 レコードに対し 13 レコード必要なため）。名前参照サービスは .EPOOL 内にあるため、fd.d88 単独起動でも常駐インストーラ（SEDRV、RMM系）が働くよう .EPOOL（15レコード）も fd.d88 へ追加した |
 | VSHOOT | VSHOOT（0x4000） | 単体で完結（GGDRV は取り込み型ライブラリ、ダブルバッファは実行時に 0x7000 のワークRAM）。SEDRV 常駐時のみ効果音、無ければ無音。PCG 定義可否で表示が切り替わる（素のX1は代替グリフ）。fd.d88 に収録（UNI# 系は uni／uni2 満杯・uni3 空き1レコードに22レコードが入らず、SEDRV／GGTST と同じ盤で起動・導入・プレイが1枚で完結するため） |
 | RAYDEMO | RAYDEMO（0x4000）のみ。bf16 ライブラリは `src/bf16.inc` として組み込み済みで、表は実行時に生成する | 付随ファイル依存なし。グラフィック面が無い／層呼出し失敗時はテキスト陰影表示へ縮退。fd.d88 に収録（2026-12-17 に uni3.d88 から移動）（shell.d88 は満杯のため未収録） |
 | WICS / WICSC | WICS（0x4000）＋WICSC（0x4000）＋SAMPLE.WIC＋.CFIO（0x9000、ファイル入出力用） | .CFIO が無いディスクでは WICS は対話と自己検証のみ、WICSC は自己検証のみで、ファイル実行・コンパイルは失敗します。生成プログラムはランタイム込み単体で、ファイル入出力を使う場合のみ .CFIO が要ります。fd.d88 に収録（2026-12-17 に uni3.d88 から移動）（shell.d88 は満杯のため未収録） |
-| HOOKSV / HOOKTST | HOOKSV（0x4000 インストーラ、常駐体は MM プール）/ HOOKTST（0x4000） | HOOKSV は単体で完結（要 `n i`）。HOOKTST は HOOKSV 導入後に実行する。fd.d88 に収録（2026-12-17 に uni3.d88 から移動） |
+| HOOKSV / HOOKTST | HOOKSV（0x4000 インストーラ、常駐体は MM プール）/ HOOKTST（0x4000） | HOOKSV は単体で完結（プールは自動伸長）。HOOKTST は HOOKSV 導入後に実行する。fd.d88 に収録（2026-12-17 に uni3.d88 から移動） |
 | JCON / JCONTST | JCON（0x4000 インストーラ、常駐体は MM プール）/ JCONTST（0x4000） | JCON は HOOKSV 必須（無いと導入拒否）。フォント／辞書は共有 EMM 割当て MDVFONT／.KJDICT の再利用のみでファイル読み込み未実装のため、SKK 変換と実グリフには MDV／KSCED 系ディスクで先に割当てを作る必要がある。IME 併用時は HOOKSV→JCON→IME→JCON 再導入の順（IME は uni3.d88 にも収録。.KJDICT／.MISAKI8 は未収録）。JCONTST は容量都合で 2026-12-17 に uni3.d88 から fd.d88 へ移動 |
-| HDDRV / HDDTST | HDDRV（0x4000 インストーラ、常駐体は MM プール）/ HDDTST（0x4000） | HDDRV は単体で完結（要 `n i`）。SASI HDD デバイス（xmil コア、`XMIL_HDD_IMAGE`）が無い環境では `NO HDD`。HDDTST は HDDRV 導入後、FS2 整形済みイメージ接続時に実行する（末尾3ブロック破壊）。fd.d88 に収録（2026-12-17 に uni3.d88 から移動） |
-| MMLDRV / MMLTST | MMLDRV（0x4000 インストーラ、常駐体は MM プール12ブロック（読み戻しバッファ含む））/ MMLTST（0x4000） | MMLDRV は単体で完結（要 `n i`）。導入時に駆動モードを自動選択し、CTC（turbo系）が応答すれば割込み駆動、無ければポーリング駆動になる。MMLTST は MMLDRV 導入後に実行する。MMLDRV は fd.d88／uni3.d88、MMLTST は fd.d88 に収録（MMLDRV の fd.d88 収録は 2026-12-19、VSHOOT の BGM を1枚で完結させるため。MON が cc2.d88 へ移動） |
+| HDDRV / HDDTST | HDDRV（0x4000 インストーラ、常駐体は MM プール）/ HDDTST（0x4000） | HDDRV は単体で完結（プールは自動伸長）。SASI HDD デバイス（xmil コア、`XMIL_HDD_IMAGE`）が無い環境では `NO HDD`。HDDTST は HDDRV 導入後、FS2 整形済みイメージ接続時に実行する（末尾3ブロック破壊）。fd.d88 に収録（2026-12-17 に uni3.d88 から移動） |
+| MMLDRV / MMLTST | MMLDRV（0x4000 インストーラ、常駐体は MM プール12ブロック（読み戻しバッファ含む））/ MMLTST（0x4000） | MMLDRV は単体で完結（プールは自動伸長）。導入時に駆動モードを自動選択し、CTC（turbo系）が応答すれば割込み駆動、無ければポーリング駆動になる。MMLTST は MMLDRV 導入後に実行する。MMLDRV は fd.d88／uni3.d88、MMLTST は fd.d88 に収録（MMLDRV の fd.d88 収録は 2026-12-19、VSHOOT の BGM を1枚で完結させるため。MON が cc2.d88 へ移動） |
 | MATCH3 | MATCH3（0x4000） | 単体で完結。MMLDRV 常駐時のみ音楽（BGM＋効果音）、無ければ無音。PCG 定義可否で表示が切り替わる（素のX1でもラスタ同期ライタでPCG表示、定義失敗時のみ代替グリフ）。GRAM取得時はグラフィック背景、他所有者時はテキスト形式。uni3.d88 に収録 |
 
 ## 容量の目安

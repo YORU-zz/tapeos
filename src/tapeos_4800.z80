@@ -42,7 +42,7 @@
 ; table.
 
 TARGET_X1       equ     1
-HAS_DATE        equ     1               ; C command (roadmap 26)
+HAS_DATE        equ     1               ; Q command (roadmap 26; C until 2026-12-21)
 BRKFLAG         equ     1               ; BREAK flag in kb_poll (roadmap 26)
 HAS_CURSOR_SEAT equ     1               ; CONOUT cursor hook (roadmap 26)
 HAS_POLLHOOK    equ     1               ; polling hook in the KEYIN wait

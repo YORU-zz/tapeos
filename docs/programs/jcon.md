@@ -70,7 +70,7 @@ CC 常駐像と重なるため、JCON 導入中の `r cc` は
 プロンプトに戻りませんでした）。CC を使う前に
 `r jcon` → `g 4000 OFF` → `r hooksv` →
 `g 4000 STOP` としてから `r cc` してください。
-終了後は `n i` → HOOKSV 再導入 → JCON 再導入で
+終了後は HOOKSV 再導入 → JCON 再導入で（プールは自動伸長）
 戻ります。同じガードで、導入中の `l`（SCMCORE
 ロード）と `i g`（GRAMSV／GWDRV ロード）も
 明示拒否されます。
