@@ -41,10 +41,10 @@ images/tpjs.d88	934d13c31ab9860bd61fd3a4e4a7aa4808ba2497d742eb2656dd238a1618a940
 images/tash.d88	a12e950e437c3938d4db185354c3b3bf8aa728f94a3573ff5aaf129b8fcb0968	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny ash 専用盤、HELLO.SH 入り）	MIT	自家生成
 images/tclas.d88	9f8ad53ffd0b3226fef615ff66a6d5ba79cf2ecef677d90df7fb8ed1a0f43382	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny古典言語 TCOBOL/TFORT/TPASCAL 専用盤、HELLO サンプル3本入り）	MIT	自家生成
 images/tiad.d88	908853bcd5d14e3ea9c20f897e304f759f016833f7a9b1aa7fefd840ea8e2a1f	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（TIAD テキストモード専用盤、TIADAPP サンプルアプリと TUPL/SAMPLEPAD 入り）	MIT	自家生成
-images/man.d88	d2c0fc7c281705ac3d7f9ef7e69f0a362db1a04c0f4d27a8970796e03a3adabd	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（man ページ盤1枚目。MAN＋MANINDEX＋docs/programs 生成ページ（SJIS）入り）	MIT	自家生成
-images/man2.d88	9cf35b23c154fc6533c2333d46dd571845511dd639f063b71a53f90428899df6	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（man ページ盤2枚目。MAN＋MANINDEX＋docs/programs 生成ページ（SJIS）入り）	MIT	自家生成
-images/man3.d88	ebaaa593fd65649c399fde1daa42b02fc4d4dc420f7e5dfb5114a2e2f980e7ed	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（man ページ盤3枚目。MAN＋MANINDEX＋docs/programs 生成ページ（SJIS）入り）	MIT	自家生成
-images/man4.d88	0b5be3a0f917b2f28741f800ffd8f4962940644800473ab3aecbaf35dba719dd	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（man ページ盤 4/4、2026-12-21 追加）	MIT	自家生成
+images/man.d88	e00c48c804fce4bbc52dc249810c2d9de14930e1a537323016c62bdd23ea5bdb	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（man ページ盤1枚目。MAN＋MANINDEX＋docs/programs 生成ページ（SJIS）入り）	MIT	自家生成
+images/man2.d88	36b01e51f1f0c6bf66071efa31bdc43c83f9c7178642305ef6754a5583f30ecc	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（man ページ盤2枚目。MAN＋MANINDEX＋docs/programs 生成ページ（SJIS）入り）	MIT	自家生成
+images/man3.d88	364ef2d974f24741d4b0f5e49483ee6db7db13bc54b14ef33c68de38b21fc6ac	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（man ページ盤3枚目。MAN＋MANINDEX＋docs/programs 生成ページ（SJIS）入り）	MIT	自家生成
+images/man4.d88	c6e70a765032b24f4a4c00f1aad00b52ba1c80451d22849a27be691a20a23b29	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（man ページ盤 4/4、2026-12-21 追加）	MIT	自家生成
 images/pagebin.d88	333077c4c7a70d71f6fc7a6f98839f3fa1db3aff2283548a92e7380309fa8074	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（ページングバイナリ盤。PAGEBIN＋80KB超デモ容器 PGDEMO 入り、FS1 ver.1）	MIT	自家生成
 images/tforth.d88	562237db1c1f69989c74a280da6498dd55e6fae0da3a22a89645ada200a92ab7	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny Forth 専用盤、HELLO.FTH 入り）	MIT	自家生成
 images/thsp.d88	8833d19f9d9e855cbccda2b337a279ee991255711b84f93552a1490bb7e911b7	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny HSP 専用盤、HELLO.HSP 入り）	MIT	自家生成
