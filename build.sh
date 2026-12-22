@@ -1448,6 +1448,13 @@ PYEOF
 python3 tools/mkovlbase --sciovl build/sciovl.lst build/sciovl.inc
 "$PASMO" -I src -I build src/sciovl2.z80 build/sciovl2.bin build/sciovl2.lst
 "$PASMO" -I src -I build src/sciovl3.z80 build/sciovl3.bin build/sciovl3.lst
+python3 - <<'PYEOF2'
+import os
+for name in ("sciovl", "sciovl2", "sciovl3"):
+    n = os.path.getsize(f"build/{name}.bin")
+    assert n <= 1792, f"{name}.bin too big: {n} (cap 1792)"
+    print(f"{name}.bin: {n} bytes (cap 1792) PASS")
+PYEOF2
 # Scheme front-end driver (roadmap 158): SCIOVL4 (resident
 # overlay) embeds the swap orchestrator / trampoline
 # images; SCIOVL5 (auxiliary image, capstk seat) assembles

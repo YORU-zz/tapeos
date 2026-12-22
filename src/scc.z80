@@ -25,6 +25,14 @@
 ; ---------------------------------------------------------------
 driver_start:
         ld      (saved_sp), sp
+        ; GTLEDIT history off (see sci.z80 driver_start:
+        ; the EMM pool driver seat at 0d000h is this
+        ; program's scratch, so a history commit on
+        ; Enter would call into the overwritten EPOOL
+        ; image and hang; the shell re-marks the flag
+        ; at its next prompt).
+        xor     a
+        ld      (0e183h), a             ; GTLED_SEAT + 3
         ld      hl, STBLK
         ld      (hl), 'S'
         inc     hl

@@ -11,11 +11,23 @@
 ; The range-table hooks in the jump table are plain
 ; returns: while SCIOVL3 is resident no registration
 ; runs (that is SCIOVL's and SCIOVL2's business).
-; The one vector entry is +18 (roadmap 159): op 11,
+; The vector entries are +18 (roadmap 159): op 11,
 ; the file list, whose body is cmd_files itself (it
 ; modifies neither RANGETAB nor the compile state,
 ; so no sync_ret is owed on that path; its errors
-; unwind through the swap stub's vector trap).
+; unwind through the swap stub's vector trap), and
+; +36: op 7, the source line fetch, whose body is
+; this overlay's get_line2 (SCIOVL2 dropped its copy
+; to make room for the /e new-function skeleton
+; append at its +45).
+;
+; /e on a name with no definition (unknown, or a
+; prototype/extern only) creates the function: the
+; name is validated here, SCIOVL2 appends a skeleton
+; definition to the source, the editor opens on the
+; skeleton lines, and quitting asks SCIOVL (SWB+25)
+; to re-register the whole source (globals reset; the
+; new function has no slot in the old layout).
 ; RANGETAB discipline otherwise matches SCIOVL2's:
 ; the live table is authoritative, every command exit
 ; syncs it back to the stub's save area (sync_ret).
@@ -54,14 +66,20 @@ SWCSP   equ     0d0b1h                  ; the stub's sw_csp
         jp      cmd_files               ; +18 op11 file list
         jp      ovl3_ret                ; +21.. op entries
         jp      ovl3_ret                ;     (vector ops live
+        jp      ovl3_ret                ;     in SCIOVL2, except
+        jp      ovl3_ret                ;     op11/op7 here)
         jp      ovl3_ret
-        jp      ovl3_ret
-        jp      ovl3_ret
-        jp      ovl3_ret
+        jp      op7_body                ; +36 op7 line fetch
 
 ovl3_init:
 ovl3_ret:
         ret
+
+; op7_body: HL = line number -> FRAGBUF text, HL =
+; length, carry when there is no such line.
+op7_body:
+        call    get_line2
+        jp      sync_ret
 
 ; --- sync_ret: copy the live RANGETAB back to the
 ; stub's save area.  (Its only callers are the
@@ -477,12 +495,18 @@ pn_k:
 ; editor ends.
 ; ============================================================
 
-; swap_call3: like SCIOVL's swap_call (the caller
-; name at SWB+56 is this overlay's, from name_ovl).
 ; swap_call3: HL = the forward overlay's name.
 ; Snapshot the resident name at SWB+56 (the way
 ; back), write the forward name into the loader's
-; name_ovl, copy the stub and jump to it.
+; name_ovl, and jump to the swap stub.  The stub
+; image is not embedded here: the outer swap left it
+; resident at capstk, and nothing in a front-end
+; command overwrites that page (the compose area is
+; capstk+256, the editor input is MACEXP, and no
+; compile runs while this overlay is resident --
+; the created function's re-registration is deferred
+; to SCIOVL through SWB+25 for exactly that reason,
+; since a compile's for-capture stack is capstk).
 swap_call3:
         push    hl
         ld      hl, name_ovl
@@ -493,15 +517,7 @@ swap_call3:
         ld      de, name_ovl
         ld      bc, 10
         ldir
-        ld      hl, swstub3_img
-        ld      de, capstk
-        ld      bc, swstub3_end - swstub3_img
-        ldir
         jp      capstk
-
-swstub3_img:
-        include "swstub.inc"
-swstub3_end:
 
 nm_ovl2b:
         db      ".SCIOVL2  "
@@ -514,6 +530,7 @@ nm_ovl2b:
 ed_op8:
         ld      (SWB + 13), hl
         ld      hl, OVLBASE + 18
+ed_swap:                                ; HL = SCIOVL2 entry
         ld      (SWB + 1), hl
         xor     a
         ld      (SWB), a                ; vector mode
@@ -661,6 +678,30 @@ cf2_dn:
 ; ed_after: after a write-back, accumulate the mask,
 ; refresh the span, clamp and show the current line.
 ed_after:
+        ld      a, (ed_new)
+        or      a
+        jr      z, ed_a_old
+        ; a created function has no range slot yet: the
+        ; span is tracked by the line delta of each edit
+        ld      a, (ed_cy)
+        or      a
+        jr      nz, ed_a_clamp          ; write failed
+        ld      a, (ed_delta)
+        ld      e, a
+        add     a, a
+        sbc     a, a
+        ld      d, a                    ; sign-extended delta
+        ld      hl, (ed_last)
+        add     hl, de
+        ld      (ed_last), hl
+        ld      de, (ed_first)
+        or      a
+        sbc     hl, de
+        jr      nc, ed_a_clamp
+        ld      hl, (ed_first)          ; never below first
+        ld      (ed_last), hl
+        jr      ed_a_clamp
+ed_a_old:
         ld      a, (ed_cy)
         or      a
         jr      nz, ed_a_refr
@@ -709,6 +750,8 @@ ed_a_clamp:
                                         ; uses for moves)
 
 ed_change:
+        xor     a
+        ld      (ed_delta), a
         call    ed_gettext
         ld      hl, inbuf
         ld      bc, (ed_len)
@@ -725,77 +768,75 @@ ed_wb2:
         jp      ed_op8
 
 ed_ins_before:
-        ld      hl, (ed_cur)
-        call    get_line2
-        jp      c, ed_loop
-        ld      (ed_oldlen), hl
-        call    ed_gettext
-        ; CMPBUF = the new text, LF, the old line
-        ld      hl, inbuf
-        ld      de, CMPBUF
-        ld      bc, (ed_len)
-        ld      a, b
-        or      c
-        jr      z, cib_lf
-        ldir
-cib_lf:
-        ld      a, 10
-        ld      (de), a
-        inc     de
-        ld      hl, FRAGBUF
-        ld      bc, (ed_oldlen)
-        ld      a, b
-        or      c
-        jr      z, cib_cp
-        ldir
-cib_cp:
-        ld      hl, (ed_len)
-        ld      de, (ed_oldlen)
-        add     hl, de
-        inc     hl
-        ld      b, h
-        ld      c, l
-        call    ed_wb
-        jp      ed_after
-
+        xor     a
+        db      001h                    ; skip next ld a,n
 ed_ins_after:
+        ld      a, 1
+        ld      (ed_pm), a              ; 0 before, 1 after
+        ld      a, 1
+        ld      (ed_delta), a
         ld      hl, (ed_cur)
         call    get_line2
         jp      c, ed_loop
         ld      (ed_oldlen), hl
         call    ed_gettext
-        ; CMPBUF = the old line, LF, the new text
-        ld      hl, FRAGBUF
+        ; CMPBUF = first part, LF, second part; the new
+        ; text and the old line swap roles with ed_pm
         ld      de, CMPBUF
+        ld      hl, inbuf
+        ld      bc, (ed_len)
+        ld      a, (ed_pm)
+        or      a
+        jr      z, ei_1
+        ld      hl, FRAGBUF
         ld      bc, (ed_oldlen)
-        ld      a, b
-        or      c
-        jr      z, cia_lf
-        ldir
-cia_lf:
+ei_1:
+        call    ei_cp
         ld      a, 10
         ld      (de), a
         inc     de
+        ld      hl, FRAGBUF
+        ld      bc, (ed_oldlen)
+        ld      a, (ed_pm)
+        or      a
+        jr      z, ei_2
         ld      hl, inbuf
         ld      bc, (ed_len)
-        ld      a, b
-        or      c
-        jr      z, cia_cp
-        ldir
-cia_cp:
-        ld      hl, (ed_oldlen)
-        ld      de, (ed_len)
-        add     hl, de
+ei_2:
+        call    ei_cp
+        ld      hl, (ed_len)
+        ld      bc, (ed_oldlen)
+        add     hl, bc
         inc     hl
         ld      b, h
         ld      c, l
         call    ed_wb
+        ld      a, (ed_pm)
+        or      a
+        jp      z, ed_after
         ld      hl, (ed_cur)            ; the new line is
         inc     hl                      ; after this one
         ld      (ed_cur), hl
         jp      ed_after
+ei_cp:                                  ; HL/BC -> DE, advancing
+        ld      a, b
+        or      c
+        ret     z
+        ldir
+        ret
 
 ed_delete:
+        ld      a, (ed_new)             ; a created function
+        or      a                       ; keeps at least one
+        jr      z, ed_del_go            ; line of its span
+        ld      hl, (ed_first)
+        ld      de, (ed_last)
+        or      a
+        sbc     hl, de
+        jp      z, ed_loop
+ed_del_go:
+        ld      a, 0ffh
+        ld      (ed_delta), a
         ld      hl, (ed_cur)
         set     7, h                    ; the delete flag
         call    ed_op8
@@ -855,15 +896,121 @@ cmd_edit:
         or      a
         jp      z, what3                  ; a name is required
         call    arg_name2
+        xor     a
+        ld      (ed_new), a
+        ld      (ed_delta), a
         call    find_func
-        jp      c, what3
+        jr      c, ce_unknown
         ld      a, (find_i)
         ld      (ed_fn), a
+        ld      l, a
+        ld      h, 0
+        ld      de, fdef
+        add     hl, de
+        bit     0, (hl)                 ; defined?
+        jr      z, ce_create            ; prototype only: define
         call    ed_fspan
         jp      c, what3                  ; no range
+        jr      ce_show
+ce_unknown:
+        ld      a, 0ffh
+        ld      (ed_fn), a
+ce_create:
+        call    ed_validate
+        jp      c, what3
+        call    arg_name2               ; namebuf = the name
+        call    find_global
+        jp      nc, what3               ; a global owns it
+        ld      a, (ed_fn)
+        inc     a
+        jr      nz, ce_go               ; prototype: table has it
+        ld      a, (fcount)
+        cp      24
+        jp      nc, what3               ; function table full
+ce_go:
+        ld      hl, SWB + 32            ; name -> FRAGBUF
+        ld      de, FRAGBUF
+        ld      bc, 24
+        ldir
+        ld      hl, OVLBASE + 45        ; SCIOVL2 create
+        call    ed_swap
+        ld      a, (ed_cy)
+        or      a
+        ret     nz                      ; error already printed
+        ld      hl, (ed_res)            ; skeleton first line
+        ld      (ed_first), hl
+        inc     hl
+        inc     hl
+        inc     hl
+        ld      (ed_last), hl
+        ld      a, 1
+        ld      (ed_new), a
+        ld      hl, msg_new
+        call    C_PRTMSG
+ce_show:
         ld      hl, (ed_first)
         ld      (ed_cur), hl
         call    ed_show
+        jp      ed_loop
+
+; ed_validate: the SWB+32 name must lex as one
+; T_IDENT token spelling itself.  That refuses
+; keywords, macro names (object- and function-like),
+; predefined macros, names over 15 characters (the
+; lexer truncates, so the spelling differs) and any
+; non-identifier characters, with the language's own
+; rules.  Carry set on refusal.
+ed_validate:
+        ld      hl, SWB + 32
+        ld      bc, 0
+ev_len:
+        ld      a, (hl)
+        or      a
+        jr      z, ev_lv
+        inc     hl
+        inc     bc
+        jr      ev_len
+ev_lv:
+        ld      (pp_len), bc
+        ld      hl, SWB + 32
+        ld      (pp_ptr), hl
+        call    toksave
+        xor     a
+        ld      (exp_depth), a
+        ld      hl, 0
+        ld      (exp_sp), hl
+        ld      (src_left), hl
+        inc     hl
+        ld      (curline), hl
+        call    exp_push
+        call    lex
+        ld      a, (tok)
+        cp      1                       ; T_IDENT
+        jr      nz, ev_bad
+        ld      hl, namebuf
+        ld      de, SWB + 32
+ev_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, ev_bad
+        or      a
+        jr      z, ev_ok
+        inc     hl
+        inc     de
+        jr      ev_cmp
+ev_bad:
+        call    tokrestore
+        scf
+        ret
+ev_ok:
+        call    tokrestore
+        xor     a
+        ld      (exp_depth), a
+        ld      hl, 0
+        ld      (src_left), hl
+        or      a
+        ret
+
 ed_loop:
         ld      hl, msg_edp
         call    C_PRTMSG
@@ -890,6 +1037,17 @@ ed_loop:
         call    ed_clamp_show
         jr      ed_loop
 ed_quit:
+        ld      a, (ed_new)
+        or      a
+        ret     z                       ; existing: mask path
+        xor     a
+        ld      (ed_new), a
+        ld      hl, 0                   ; no slot recompile:
+        ld      (SWB + 21), hl          ; SCIOVL re-registers
+        xor     a                       ; the whole source
+        ld      (SWB + 24), a
+        inc     a
+        ld      (SWB + 25), a           ; register request
         ret
 
 ; ed_clamp_show: clamp (ed_cur) to the span and show it.
@@ -921,50 +1079,51 @@ msg_norange:
         db      "NO RANGE", 0
 msg_edp:
         db      "E> ", 0
+msg_new:
+        db      "NEW", 13, 10, 0
 
 i2_tgt: dw      0
 i2_ssp: dw      0
 i2_err: db      0
-sr_off2:
-        dw      0
-sr_rem2:
-        dw      0
-sr_rec2:
-        dw      0
-sr_ptr2:
-        dw      0
-sr_byte2:
-        db      0
-sl_line2:
-        dw      0
-sl_cur2:
-        dw      0
-sl_dst2:
-        dw      0
-pr_slot2:
-        db      0
-pr_len2:
-        dw      0
-fl_blk: db      0
-fl_col: db      0
 ed_fn:  db      0
 ed_first:
         dw      0
 ed_last:
         dw      0
 ed_cur: dw      0
-ed_sh:  dw      0
-ed_oldlen:
-        dw      0
-ed_len: dw      0
-ed_res: dw      0
-ed_cy:  db      0
-lr_start:
-        dw      0
-lr_len: dw      0
-lr_end: dw      0
-lr_line:
-        dw      0
-pln_n:  dw      0
-inbuf:  ds      81
-
+ed_new: db      0
+ed_delta:
+        db      0
+; The editor input line lives in MACEXP (the macro
+; expansion buffer): it is dead across every swap and
+; compile the editor can trigger (SCIOVL2 stages its
+; writes there, registration expands macros there),
+; and the text is always copied out before either.
+; Transient variables live in the base's for-capture
+; scratch (forbuf, 0d800h), as in SCIOVL2: none is
+; live across a compile, a macro expansion or a swap
+; (ed_res/ed_cy are written after the swap returns).
+inbuf equ       MACEXP
+sr_off2 equ     0d800h
+sr_rem2 equ     0d802h
+sr_rec2 equ     0d804h
+sr_ptr2 equ     0d806h
+sr_byte2 equ    0d808h
+sl_line2 equ    0d809h
+sl_cur2 equ     0d80bh
+sl_dst2 equ     0d80dh
+pr_slot2 equ    0d80fh
+pr_len2 equ     0d810h
+fl_blk equ      0d812h
+fl_col equ      0d813h
+ed_sh equ       0d814h
+ed_oldlen equ   0d816h
+ed_len equ      0d818h
+ed_res equ      0d81ah
+ed_cy equ       0d81ch
+lr_start equ    0d81dh
+lr_len equ      0d81fh
+lr_end equ      0d821h
+lr_line equ     0d823h
+pln_n equ       0d825h
+ed_pm equ       0d827h

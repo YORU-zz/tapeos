@@ -32,9 +32,14 @@
 ;   +27 op2  range start
 ;   +30 op3  range length
 ;   +33 op5  global read
-;   +36 op7  source line fetch
+;   +36 (unused: op7 lives in SCIOVL3, which already
+;       carries a get_line2 copy for the editor)
 ;   +39 (unused: op11 lives in SCIOVL3)
 ;   +42 op12 name resolve (roadmap 159)
+;   +45 create: append a new-function skeleton to the
+;       source (the /e new-function path; FRAGBUF holds
+;       the name, HL returns its first line; the caller
+;       validates the name and collisions first)
 
         include "ovlbase.inc"
         include "sciovl.inc"
@@ -77,9 +82,10 @@ K_FWLOAD equ    0e920h                  ; recorded load address
         jp      op2_body                ; +27
         jp      op3_body                ; +30
         jp      op5_body                ; +33
-        jp      op7_body                ; +36
+        jp      ovl2_init               ; +36 (unused)
         jp      ovl2_init               ; +39 (unused)
         jp      op12_body               ; +42
+        jp      create_body             ; +45
 
 ovl2_init:
         ret
@@ -320,57 +326,10 @@ sg2_ret:
         or      a                       ; carry clear
         ret
 
-; get_line2: HL = line number (1-based) -> the line's
-; text in FRAGBUF (NUL-terminated, CR stripped), HL =
-; its length; carry set when there is no such line.
-get_line2:
-        ld      (sl_line2), hl
+; seek0: rewind the source reader.
+seek0:
         ld      hl, 0
-        call    sr_seek2
-        ld      hl, 1
-        ld      (sl_cur2), hl
-gl_find:
-        ld      hl, (sl_cur2)
-        ld      de, (sl_line2)
-        or      a
-        sbc     hl, de
-        jr      z, gl_copy
-        call    sr_get2
-        ret     c
-        cp      10
-        jr      nz, gl_find
-        ld      hl, (sl_cur2)
-        inc     hl
-        ld      (sl_cur2), hl
-        jr      gl_find
-gl_copy:
-        ld      hl, FRAGBUF
-        ld      (sl_dst2), hl
-        ld      bc, 0
-gl_cl:
-        call    sr_get2
-        jr      c, gl_done
-        cp      10
-        jr      z, gl_done
-        cp      13
-        jr      z, gl_cl
-        ld      a, c
-        cp      255
-        jr      z, gl_done
-        ld      hl, (sl_dst2)
-        ld      a, (sr_byte2)
-        ld      (hl), a
-        inc     hl
-        ld      (sl_dst2), hl
-        inc     bc
-        jr      gl_cl
-gl_done:
-        ld      hl, (sl_dst2)
-        ld      (hl), 0
-        ld      h, b
-        ld      l, c
-        or      a
-        ret
+        jp      sr_seek2
 
 ; ============================================================
 ; Vector operation bodies
@@ -451,10 +410,6 @@ gg2_byte:
 
 op5_body:
         call    globget2
-        jp      sync_ret
-
-op7_body:
-        call    get_line2
         jp      sync_ret
 
 ; op12_body: resolve the name in FRAGBUF (roadmap
@@ -575,6 +530,10 @@ prod_get:                               ; -> A = byte / carry
         ld      a, (wf_mode)
         or      a
         jp      z, sr_get2              ; mode 0: plain copy
+        cp      2
+        jr      z, pg_app               ; mode 2: append
+        jp      pg_rw
+pg_rw:
         ld      a, (rw_phase)
         or      a
         jr      z, pg_0
@@ -607,6 +566,10 @@ pg_1:
         or      a
         ret
 pg_1lf:
+        ld      a, (wf_mode)
+        cp      2
+        scf
+        ret     z                       ; append: text done
         ld      a, (rw_keep)
         or      a
         jr      z, pg_1adv
@@ -621,6 +584,16 @@ pg_1adv:
         ld      hl, (rw_oe)
         call    sr_seek2
         jr      prod_get
+pg_app:
+        ld      a, (rw_phase)
+        or      a
+        jr      nz, pg_1                 ; text phase (no LF
+                                        ; keep: rw_keep = 0)
+        call    sr_get2
+        ret     nc                      ; still copying
+        ld      a, 1
+        ld      (rw_phase), a
+        jr      pg_1
 
 ; wf_write: write (wf_size) producer bytes to the file
 ; named by the 10-byte field at wf_name.  The exact
@@ -690,6 +663,15 @@ wf_secok:
                                         ; never stream past it
         ld      hl, OUTBUF
         ld      (wf_ptr), hl
+        call    seek0                   ; rewind AFTER the
+                                        ; service-table fetch
+                                        ; and ALLOC: DIRBUF
+                                        ; is SECBUF, so the
+                                        ; table scratch above
+                                        ; overwrote the first
+                                        ; source record the
+                                        ; producer was about
+                                        ; to copy
 ws_lp:
         call    prod_get
         jr      c, ws_flush
@@ -716,6 +698,24 @@ wf_err:
 wf_jp:
         jp      (hl)
 
+; adopt_image: the just-written image becomes the
+; current source.
+adopt_image:
+        ld      hl, (wf_rec0)
+        ld      (main_rec), hl
+        ld      hl, (wf_size)
+        ld      (main_size), hl
+        ret
+
+; wf_name_src: wf_name := name_src (the write target
+; is the current source file itself).
+wf_name_src:
+        ld      hl, name_src
+        ld      de, wf_name
+        ld      bc, 11
+        ldir
+        ret
+
 ; ============================================================
 ; rewrite_line: replace source line (rw_line) with the
 ; (rw_len0) bytes at (rw_ptr0) -- (rw_keep) != 0 keeps
@@ -729,8 +729,7 @@ wf_jp:
 ; line_span: (rw_line) -> (rw_ol), (rw_oe); carry when
 ; there is no such line.
 line_span:
-        ld      hl, 0
-        call    sr_seek2
+        call    seek0
         ld      hl, 1
         ld      (ls_cur), hl
         ld      hl, 0
@@ -789,10 +788,7 @@ rw_nk:
         or      a
         sbc     hl, de
         ld      (rw_delta), hl
-        ld      hl, name_src            ; the entry keeps
-        ld      de, wf_name             ; the source's name
-        ld      bc, 11
-        ldir
+        call    wf_name_src             ; entry keeps the name
         ld      a, 1
         ld      (wf_mode), a
         ld      (wf_noreuse), a         ; target = the source
@@ -804,8 +800,6 @@ rw_nk:
         ld      (rw_ptr), hl
         ld      hl, (rw_len0)
         ld      (rw_len), hl
-        ld      hl, 0
-        call    sr_seek2
         call    wf_write
         ld      hl, (wf_rec0)           ; adopt the new image
         ld      (main_rec), hl
@@ -988,8 +982,6 @@ ss_go:
         xor     a
         ld      (wf_mode), a
         ld      (wf_noreuse), a         ; target != source
-        ld      hl, 0
-        call    sr_seek2
         call    wf_write
         jp      ret_zero
 
@@ -1046,6 +1038,101 @@ o8_none:
         or      a
         jp      sync_ret
 
+
+; ============================================================
+; create_body (+45): append a skeleton definition for
+; the function named in FRAGBUF to the end of the
+; current source, for the /e new-function path in
+; SCIOVL3.  The caller has already validated the name
+; (plain identifier, no global/defined-function
+; collision, function table not full) and that a
+; source is registered; there is no refusal here.
+; A prototype/extern-only name is accepted by the
+; caller: the appended plain definition keeps a
+; static prototype static and makes an extern public,
+; exactly as in a hand-written source.  On success HL
+; is the skeleton's first line; the caller edits those
+; lines and re-registers the whole source on editor
+; exit (the new function has no slot in the old
+; layout, and the library set may grow), so globals
+; reset then.  Disk errors land in err.
+; ============================================================
+create_body:
+cr_scan:
+        ; count LFs and note the last byte
+        ld      hl, 0
+        ld      (cr_lf), hl
+        call    sr_seek2                ; HL = 0; sr_byte2
+                                        ; ends as last byte
+                                        ; (stale if empty:
+                                        ; both branches agree)
+cr_sclp:
+        call    sr_get2
+        jr      c, cr_scdn
+        cp      10
+        jr      nz, cr_sclp
+        ld      hl, (cr_lf)
+        inc     hl
+        ld      (cr_lf), hl
+        jr      cr_sclp
+cr_scdn:
+        ; skeleton text in CMPBUF: an LF first when the
+        ; source does not end with one (and is not empty)
+        ld      de, CMPBUF
+        ld      hl, (cr_lf)
+        inc     hl
+        ld      (cr_lf), hl
+        ld      a, (sr_byte2)
+        cp      10
+        jr      z, cr_name
+        ld      hl, (main_size)
+        ld      a, h
+        or      l
+        jr      z, cr_name
+        ld      a, 10
+        ld      (de), a
+        inc     de
+        ld      hl, (cr_lf)
+        inc     hl
+        ld      (cr_lf), hl
+cr_name:
+        ld      hl, FRAGBUF
+        call    cr_copy
+        ld      hl, cr_suffix
+        call    cr_copy
+        jr      cr_write
+cr_copy:                                ; HL -> DE until NUL
+        ld      a, (hl)
+        or      a
+        ret     z
+        ld      (de), a
+        inc     hl
+        inc     de
+        jr      cr_copy
+cr_write:
+        ld      hl, CMPBUF              ; text length
+        ex      de, hl
+        or      a
+        sbc     hl, de
+        ld      (rw_len), hl
+        ld      de, (main_size)
+        add     hl, de
+        ld      (wf_size), hl
+        call    wf_name_src
+        ld      hl, 0102h               ; wf_mode=2 append,
+        ld      (wf_mode), hl           ; wf_noreuse=1
+        ld      hl, 0
+        ld      (rw_keep), hl           ; rw_keep/rw_phase = 0
+        ld      hl, CMPBUF
+        ld      (rw_ptr), hl
+        call    wf_write
+        call    adopt_image
+        ld      hl, (cr_lf)
+        or      a
+        jp      sync_ret
+cr_suffix:
+        db      "()", 10, "{", 10, " return 0;", 10, "}", 10, 0
+
 ; ============================================================
 ; Command mode.  ovl2_exec is entered with the command
 ; line in FRAGBUF and the argument string at SWB+32.
@@ -1091,9 +1178,14 @@ cmd_save:
         ld      a, (SWB + 32)
         or      a
         jp      z, what2
-        ld      hl, cs_body
-        call    invoke2
-        ret     nz
+        call    cs_body                 ; ovl2_exec's invoke2
+                                        ; is the trap; a second
+                                        ; invoke2 here would
+                                        ; overwrite i2_ssp and
+                                        ; leave (saved_sp) at
+                                        ; the trap frame, so a
+                                        ; later /q ret'd into
+                                        ; the driver (ERR E1)
         jp      ok_print
 cs_body:
         ld      hl, SWB + 32
@@ -1104,9 +1196,7 @@ cmd_load:
         ld      a, (SWB + 32)
         or      a
         jp      z, what2
-        ld      hl, cl_body
-        call    invoke2
-        ret     nz
+        call    cl_body                 ; (see cmd_save)
         ld      hl, msg_ok
         call    C_PRTMSG
         ld      hl, (bodysize)
@@ -1141,61 +1231,41 @@ rng_start2:
         dw      0
 rng_g02:
         db      0
-sr_off2:
-        dw      0
-sr_rem2:
-        dw      0
-sr_rec2:
-        dw      0
-sr_ptr2:
-        dw      0
-sr_byte2:
-        db      0
-sl_line2:
-        dw      0
-sl_cur2:
-        dw      0
-sl_dst2:
-        dw      0
-wf_name:
-        ds      11
-wf_rec: dw      0
-wf_rec0:
-        dw      0
-wf_size:
-        dw      0
-wf_need:
-        dw      0
-wf_ptr: dw      0
-o23_sk: db      0
-wf_mode:
-        db      0
-wf_noreuse:
-        db      0
-wf_alloc_fn:
-        dw      0
-wf_commit_fn:
-        dw      0
-rw_line:
-        dw      0
-rw_ol:  dw      0
-rw_oe:  dw      0
-rw_delta:
-        dw      0
-rw_ptr0:
-        dw      0
-rw_len0:
-        dw      0
-rw_keep:
-        db      0
-rw_phase:
-        db      0
-rw_cnt: dw      0
-rw_ptr: dw      0
-rw_len: dw      0
-rw_fn:  db      0
-rs_i:   db      0
-rs_start:
-        dw      0
-rs_len: dw      0
-ls_cur: dw      0
+; Transient variables live in the base's for-capture
+; scratch (forbuf, 0d800h): none of them is live across
+; a compile or a macro expansion (the two forbuf users),
+; and moving them out of the image is what makes room
+; for create_body inside the 1,792-byte overlay cap.
+sr_off2 equ     0d800h
+sr_rem2 equ     0d802h
+sr_rec2 equ     0d804h
+sr_ptr2 equ     0d806h
+sr_byte2 equ    0d808h
+wf_name equ     0d809h                  ; 11 bytes
+wf_rec equ      0d814h
+wf_rec0 equ     0d816h
+wf_size equ     0d818h
+wf_need equ     0d81ah
+wf_ptr equ      0d81ch
+o23_sk equ      0d81eh
+wf_mode equ     0d81fh
+wf_noreuse equ  0d820h
+wf_alloc_fn equ 0d821h
+wf_commit_fn equ 0d823h
+rw_line equ     0d825h
+rw_ol equ       0d827h
+rw_oe equ       0d829h
+rw_delta equ    0d82bh
+rw_ptr0 equ     0d82dh
+rw_len0 equ     0d82fh
+rw_keep equ     0d831h
+rw_phase equ    0d832h
+rw_cnt equ      0d833h
+rw_ptr equ      0d835h
+rw_len equ      0d837h
+rw_fn equ       0d839h
+rs_i equ        0d83ah
+rs_start equ    0d83bh
+rs_len equ      0d83dh
+ls_cur equ      0d83fh
+cr_lf equ       0d841h

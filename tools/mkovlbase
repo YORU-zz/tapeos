@@ -395,7 +395,7 @@ def main():
             # flag through this slot; the stub's restore
             # installs it into SCIOVL on the way back.
             f.write("%-12s equ     0%04xH\n"
-                    % ("hs_save", 0xDB22 + (syms["have_src"] - 0xCE60)))
+                    % ("hs_save", 0xDB32 + (syms["have_src"] - 0xCE60)))
     print("mkovlbase: %d symbols -> %s" % (len(whitelist), out_path))
 
 

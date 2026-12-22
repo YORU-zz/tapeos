@@ -50,6 +50,18 @@ SCI_BUILD       equ     1               ; sccore.inc seams
 ; ---------------------------------------------------------------
 driver_start:
         ld      (saved_sp), sp
+        ; GTLEDIT history off for the whole session:
+        ; Enter would commit the line through .HISTMOD
+        ; into the EMM pool, whose driver seat (0d000h)
+        ; is this program's scratch (capstk / FRAGBUF /
+        ; RANGETAB / JIT stubs all live there, already
+        ; overwriting the resident EPOOL image) -- the
+        ; commit call then jumps into corrupted driver
+        ; code and the session hangs on the first line.
+        ; The shell's hist_ensure re-marks the flag at
+        ; its next prompt, so nothing is lost.
+        xor     a
+        ld      (0e183h), a             ; GTLED_SEAT + 3
         ld      hl, STBLK
         ld      (hl), 'S'
         inc     hl
@@ -81,8 +93,7 @@ driver_start:
         cp      2
         ld      a, E_FILE
         jp      c, err                  ; "-s" without a name
-        call    C_ARGADR
-        inc     hl
+        inc     hl                      ; HL = ARGBUF still
         inc     hl
         inc     hl
         ld      e, (hl)
@@ -97,8 +108,7 @@ drv_arg_int:
         ; argv[0] is the source; interactive session.
         pop     hl
         ld      de, name_src
-        call    name_copy
-        jr      drv_intmode
+        jr      dn_copy
 drv_prompt:
         ld      hl, msg_srcp
         call    C_PRTMSG
@@ -109,6 +119,7 @@ drv_prompt:
         jr      z, drv_nosrc            ; empty: no source
         ld      hl, linebuf
         ld      de, name_src
+dn_copy:
         call    name_copy
 drv_intmode:
         ld      a, 1
@@ -313,13 +324,20 @@ sk_stz:
         ret
 
 ; fdef_q: A = function index -> Z set iff undefined.
+; A is preserved: the skeleton loop passes it straight
+; to faddr_off (clobbering it wrote every JP stub into
+; the NEXT function's slot -- the first defined
+; function kept a zero slot, and a one-function
+; program wrote at offset 8000h and died E6).
 fdef_q:
+        ld      c, a
         ld      l, a
         ld      h, 0
         ld      de, fdef
         add     hl, de
         ld      a, (hl)
         and     1
+        ld      a, c                    ; LD keeps flags
         ret
 
 ; ---------------------------------------------------------------

@@ -212,7 +212,9 @@ ftab            equ     07a60h          ; FMAX * 32
 ; both builds.  SCC: LABMAX 512, labels 0..255 at
 ; 0d600h (the page SCI uses for VECTAB/FRAGBUF, dead
 ; in SCC) and 256..511 in labtab2.  SCI: LABMAX 128
-; at 0dc00h, above VARSAVE (0db32h..0dbd1h); the JIT
+; at 0dc00h, above VARSAVE (0db32h..0dbd1h) and the
+; SCI interactive overlay's variable gap (0dbd2h..
+; 0dbf1h, sciovl.z80); the JIT
 ; stubs follow at 0dd00h and fret_stid at 0dd80h, so
 ; the stack below 0e000h keeps ~600 bytes, the same
 ; margin SCC's scratch layout leaves.
