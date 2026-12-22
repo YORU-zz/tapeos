@@ -54,7 +54,17 @@
 ; directories on a ver.1 destination (existing ones
 ; are reused, files are replaced as usual); a NAME
 ; file copies as before, and "*" copies the whole
-; S directory tree into the D directory.  A NAME of
+; S directory tree into the D directory.  An EMPTY
+; ver.0 destination (the shell-I RAMDISK in
+; particular) is first formatted in the source's
+; hierarchy form -- FS1 from an FS1 source, FS2
+; otherwise -- for the bulk, directory and named-
+; file forms alike (2026-12-22: the named-file form
+; used to stay flat, so the TOS scaled-down
+; selective copy could never make RD0 hierarchical;
+; plain non-recursive copy keeps the flat FS0
+; destination, and a non-empty ver.0 destination is
+; never formatted).  A NAME of
 ; "/" / "." / a bare descriptor copies the contents
 ; without the extra component.  On a ver.0
 ; destination only the top-level files land (flat);
@@ -584,9 +594,12 @@ cd_diff:
 ; before any file is attempted.  Carry set (message
 ; and initialisation guidance printed) when it is
 ; not a TOSD medium -- an uninitialised RAMDISK in
-; particular.  COPY never formats: initialising
-; erases the medium, so that stays the user's own
-; command (shell I / MKTOSD).  FD -> FD swap is
+; particular.  COPY never initialises a blank
+; medium: that erases, so it stays the user's own
+; command (shell I / MKTOSD).  (The one formatting
+; COPY does is rec_dst_ver1's: an empty, already
+; initialised ver.0 destination of a recursive copy
+; from a hierarchy source.)  FD -> FD swap is
 ; exempt: the target disk is not inserted yet, so
 ; there is nothing to judge; that path still prints
 ; the message only once (cp_dst_notosd_msg).
@@ -1926,7 +1939,7 @@ rn_esrc:
         ld      (rec_esrc), a
         ld      (cp_src), a
         call    f2_is_ver1
-        jr      c, rn_file              ; ver.0: plain copy
+        jp      c, rn_file              ; ver.0: plain copy
         ; source path text -> rec_spath
         ld      a, (cp_namepfx)
         cp      0ffh
@@ -1944,10 +1957,11 @@ rn_scopy:
         ld      hl, rec_spath
         ld      a, (rec_esrc)
         call    f2_path
-        jr      c, rn_notfound
+        jp      c, rn_notfound
         ld      a, (F2PB + F2_FLAG)
         and     2
-        jr      z, rn_file              ; a file: plain copy
+        jr      z, rn_file_fmt          ; a file on a ver.1
+                                        ; source (below)
         call    rec_check_drives
         jp      c, rec_restore
         call    rec_dst_base
@@ -1974,6 +1988,38 @@ rn_walk:
         ld      (rec_depth), a
         call    rec_walk
         jp      rec_restore
+; rn_file_fmt: a named FILE from a ver.1 source in
+; recursive form.  The -r form is the explicit tree
+; intent, so an empty ver.0 destination is formatted
+; in the source's hierarchy form first, exactly as
+; the bulk and directory forms do (rec_dst_ver1);
+; without this the selective copy of the TOS
+; scaled-down procedure left RD0 flat FS0 and MKDIR
+; refused (2026-12-22).  Same-drive copies never
+; format (the FD -> FD swap target is not inserted
+; yet, and formatting it would erase the source).
+; When the destination ends up ver.1 and a D
+; directory operand names a subdirectory, create it
+; (the bulk form's rule) so the file has somewhere
+; to land; a non-empty ver.0 destination keeps the
+; old flat behaviour and its NO SUCH DIRECTORY.
+rn_file_fmt:
+        ld      a, (rec_esrc)
+        ld      hl, cp_dst
+        cp      (hl)
+        jr      z, rn_file             ; same drive: no format
+        call    rec_dst_ver1
+        jr      z, rn_file             ; ver.0 dest: flat
+        ld      a, (cp_ddir_on)
+        or      a
+        jr      z, rn_file
+        call    rec_dst_base
+        ld      hl, rec_dpath
+        call    rec_ensure_dir
+        jr      nc, rn_file
+        ld      hl, msg_nodir
+        call    C_PRTMSG
+        jp      rn_ng                   ; counted as failed
 rn_file:
         call    copy_one
         jr      c, rn_ng
@@ -2084,6 +2130,17 @@ rdv_fmt:
         rst     008h
         db      05bh                    ; FS2_FORMAT
         jr      c, rdv_no
+        ; the formatted volume is a new volume: its
+        ; ENV cwd cell may still name a subdirectory
+        ; block of the previous contents, so reset it
+        ; to the root (spec 3.7.4; failure ignored --
+        ; a drive ENV does not know keeps its cell)
+        ld      a, (cp_dst)
+        ld      b, a
+        ld      hl, 0
+        ld      a, 5
+        rst     008h
+        db      05fh                    ; ENV set cwd
         ld      a, (F2PB + 44)
         or      a
         ld      hl, msg_dst_v1

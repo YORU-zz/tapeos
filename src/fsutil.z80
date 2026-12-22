@@ -6,11 +6,21 @@
 ; parent/name pairs).
 ;
 ; Run: R FSUTIL, then
-;   G 4000 [-v] [0|1] mkdir PATH
-;   G 4000 [-v] [0|1] rmdir PATH
-;   G 4000 [-v] [0|1] link OLD NEW
-;   G 4000 [-v] [0|1] cd PATH     set cwd (spec 3.7.4)
-;   G 4000 [-v] [0|1] pwd         print cwd path
+;   G 4000 [-v] [0|1|2] mkdir PATH
+;   G 4000 [-v] [0|1|2] rmdir PATH
+;   G 4000 [-v] [0|1|2] link OLD NEW
+;   G 4000 [-v] [0|1|2] cd PATH   set cwd (spec 3.7.4)
+;   G 4000 [-v] [0|1|2] pwd       print cwd path
+;   G 4000 [-v] [0|1|2] format FS1|FS2
+;                           erase-format the drive in
+;                           that form (the explicit
+;                           RD0/RD1 hierarchy-volume
+;                           path: shell I writes flat
+;                           FS0, so I then FORMAT FS1
+;                           makes a hierarchical
+;                           RAMDISK; COPY -r from a
+;                           hierarchy source does the
+;                           same to an empty destination)
 ;   G 4000 [-v] path [VALUE]      show/set PATH
 ;   G 4000 [-v] libpath [VALUE]   show/set LIBPATH
 ;   G 4000 [-v] [0|1] which NAME  PATH search
@@ -47,8 +57,10 @@
 ; volume, which has no directories, pwd prints the
 ; drive root (FD0:/) and cd to the root forms (empty,
 ; ".", "..", "/", FD0:/) succeeds; mkdir / deldir
-; refuse explicitly (NOT AN FS2 VOLUME), because the
-; one-level FS1 hierarchy is not implemented yet.
+; refuse explicitly (NOT A HIERARCHY VOLUME).  On an
+; FS1 volume (spec 3.7.9, one hierarchy level) mkdir
+; / deldir / cd / pwd work and link / a second level
+; refuse explicitly.
 IOCS_BASE       equ     0e400h
 DIRBUF          equ     06800h
 IDXBUF          equ     06900h
@@ -293,6 +305,17 @@ fuf_go:
         rst     008h
         db      05bh                    ; FS2_FORMAT
         jp      c, fu_ioerr
+        ; the formatted volume is a new volume: reset
+        ; its ENV cwd cell to the root, which may
+        ; still name a subdirectory block of the
+        ; previous contents (spec 3.7.4; failure
+        ; ignored)
+        ld      a, (fs_drv)
+        ld      b, a
+        ld      hl, 0
+        ld      a, 5
+        rst     008h
+        db      05fh                    ; ENV set cwd
         jp      fu_done
         ENDIF
 fu_mkdir:
@@ -958,16 +981,11 @@ fa_drvchk:
         jp      z, fa_maybedrv
         cp      '2'
         jp      nz, fa_cmd
-        IF      DEFINED FSUTIL_PRESET
-        ; preset: a lone 2 is the RD1 drive only for
-        ; PWD/CWD; for MKDIR/DELDIR it is a path name
-        IF      FSUTIL_PRESET = 3
-        jp      fa_cmd
-        ENDIF
-        IF      FSUTIL_PRESET = 4
-        jp      fa_cmd
-        ENDIF
-        ENDIF
+        ; preset MKDIR/DELDIR: a lone 2 is a path name,
+        ; 2 with a following argument is the RD1 drive
+        ; (fa_maybedrv decides; an earlier unconditional
+        ; jump to fa_cmd here made "mkdir 2 work" create
+        ; a directory named 2 on the current drive)
 fa_maybedrv:
         push    af
         inc     hl

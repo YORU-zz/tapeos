@@ -1,18 +1,21 @@
-# FSUTIL：FS2 ディレクトリ／リンク／PATH 操作
+# FSUTIL：FS1／FS2 ディレクトリ／リンク／PATH／整形操作
 
 ## 用途
 
-FS2（interface-spec §3.7.2）の、ver.0 に対応物のない
-操作を担います。ディレクトリの作成・削除とハードリンクの
-作成に加え、カレントディレクトリと PATH／LIBPATH
-（interface-spec §3.7.4）の表示・設定と検索を行います。
-実体は FSMOD サービス（MKDIR／RMDIR／LINK）を PATH
-サービスで解決した親／名前の組で呼ぶ薄い消費者です。
+FS1（interface-spec §3.7.9）／FS2（§3.7.2）の、
+ver.0 に対応物のない操作を担います。ディレクトリの
+作成・削除とハードリンクの作成、ボリュームの明示整形
+（`format`）に加え、カレントディレクトリと
+PATH／LIBPATH（interface-spec §3.7.4）の表示・設定と
+検索を行います。実体は FSMOD サービス
+（MKDIR／RMDIR／LINK／FORMAT）を PATH サービスで
+解決した親／名前の組で呼ぶ薄い消費者です。
 
 ## 起動形式
 
-ロードアドレスは 0x4000 です。`images/shell.d88`、`images/fd.d88`、`images/uni3.d88` に
-収録しています。
+ロードアドレスは 0x4000 です。`images/tos.d88`、`images/shell.d88`、`images/fd.d88`、`images/uni3.d88` 等に
+収録しています（テープ `images/tos.cmt` には
+収録していません）。
 
 ```
 r fsutil
@@ -22,6 +25,7 @@ g 4000 [-v] [0|1|2] deldir PATH
 g 4000 [-v] [0|1|2] link OLD NEW
 g 4000 [-v] [0|1|2] cd PATH
 g 4000 [-v] [0|1|2] pwd
+g 4000 [-v] [0|1|2] format FS1|FS2
 g 4000 [-v] path [VALUE]
 g 4000 [-v] libpath [VALUE]
 g 4000 [-v] [0|1|2] which NAME
@@ -48,10 +52,28 @@ g 4000 [-v] [0|1|2] lwhich NAME
   空でないディレクトリは拒否します（`deldir` は TOS 標準名、2026-12-21）。
 - `cwd PATH` は `cd PATH` の別名です。`cd`／`cwd` の PATH 省略時は
   カレントディレクトリを表示します（PWD と同じ）。
-- 平坦な FS0／FS1（ver.0）ボリュームでは `pwd` はルート
+- `format FS1`／`format FS2`：指定ドライブの
+  ボリュームをその形式で整形します（**中身は消えます**。
+  形式名の指定自体を確認とみなし、追加の確認は
+  ありません。成功時は無言、`-v` でバナーと `DONE`）。
+  `i` で初期化した平坦 FS0 の RD0／RD1 を階層
+  ボリュームにする明示経路です（`i 100` →
+  `g 4000 1 format fs1`。裏付けが EMM／GRAM 合成／
+  メインメモリプールのいずれでも同じです。
+  ドライブ2（RD1）は現行 xmil で消費者アクセス
+  自体が失敗する既存不具合のため `DISK ERROR` に
+  なります。FS2 整形は FD では使えますが、RD0 を
+  FS2 整形すると現行コードでは読めないボリュームに
+  なります（2026-12-22 実測。RAMDISK の階層化は
+  FS1 を使ってください）。整形で
+  そのドライブのカレントディレクトリはルートに
+  戻ります（2026-12-22）。空の宛先への `COPY -r`
+  複写でも同じ整形が自動で行われます
+  （[copy.md](copy.md)、[tos-disk.md](../tos-disk.md)）。
+- 平坦な FS0 ボリュームでは `pwd` はルート
   （`FD0:/` 等）を表示し、`cd` はルート形式（空・`.`・`..`・`/`・
   `FD0:/` 等）だけ成功します。`mkdir`／`rmdir`／`deldir`／`link` は
-  従来どおり `NOT AN FS2 VOLUME` で明示拒否します。
+  `NOT A HIERARCHY VOLUME` で明示拒否します。
 - 本体にサブコマンドを焼き込んだ標準名コマンド
   [PWD](pwd.md)／[CWD・CD](cwd.md)／[MKDIR](mkdir.md)／
   [DELDIR](deldir.md) が `images/tos.d88` とテープ
@@ -79,8 +101,10 @@ g 4000 [-v] [0|1|2] lwhich NAME
   検索規則（cwd → 各エントリ順）で探し、見つかった候補
   パスを表示します。
 
-対象ボリュームが FS2 でない場合は
-`NOT AN FS1 VER.1 VOLUME` と表示して何も書き換えません。
+対象ボリュームが階層形式（FS1／FS2）でない場合、
+階層操作は `NOT A HIERARCHY VOLUME` と表示して
+何も書き換えません（`format` はその状態からでも
+整形できます）。
 
 ## 関連文書
 
@@ -95,4 +119,4 @@ g 4000 [-v] [0|1|2] lwhich NAME
 
 引数バッファは64バイトのため、長い記述子を複数並べると入り切らないことがあります。その場合は `FSUTIL cd FD0:/SAMPLE` のようにカレントディレクトリを移して短い相対名で指定してください。
 
-FS1 ボリューム（§3.7.9）でも同じサブコマンドが動きます。`format fs1`／`format fs2` で空ボリュームを FS1／FS2 に整形します（引数形 `FSUTIL [-v] [0|1] format FS1|FS2`、破壊的ですが形式名指定自体を確認とみなし成功時は無言）。FS1 では名前10文字・階層1段階で、2段階目と LINK は明示拒否します。サブディレクトリは15件から満杯時の作成で31件・63件へ段階成長します。平坦盤への階層操作は `NOT A HIERARCHY VOLUME` と明示拒否します。
+FS1 ボリューム（§3.7.9）でも同じサブコマンドが動きます。`format fs1`／`format fs2` でボリュームを FS1／FS2 に整形します（引数形 `FSUTIL [-v] [0|1|2] format FS1|FS2`、破壊的ですが形式名指定自体を確認とみなし成功時は無言。整形で対象ドライブの cwd はルートに戻ります）。FS1 では名前10文字・階層1段階で、2段階目と LINK は明示拒否します。サブディレクトリは15件から満杯時の作成で31件・63件へ段階成長します。平坦盤への階層操作は `NOT A HIERARCHY VOLUME` と明示拒否します。
