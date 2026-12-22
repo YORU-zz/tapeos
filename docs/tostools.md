@@ -84,3 +84,6 @@ tools/tostools dir mydisk.d88;
 してください。
 
 FS1（TOSD＋階層1段階・127件）に対応します：dir [PATH]、info、get／put／del の `DIR/FILE`、mkdir／rmdir、create `--fs0|--fs1|--fs2`（`--ver1` は FS2 別名、既定 FS0）、convert `--fs1|--fs0`（FS0→FS1 は記述子＋スーパーブロック書換えで、ロードアドレス 0xFFFF 使用時や記録41が非空白なら拒否。FS1→FS0 はサブディレクトリ無しの場合のみ）。
+
+ホストで SmallC をコンパイルして作業盤へ入れる一巡は
+[ホスト開発一巡](host-toolchain.md) を参照してください。

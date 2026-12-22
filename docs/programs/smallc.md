@@ -132,6 +132,7 @@ OUT: FIB
 
 ## 関連文書へのリンク
 
+- [ホスト開発一巡](../host-toolchain.md)（hostscc でホスト側コンパイル）
 - [言語仕様書：SmallC](../lang-smallc.md)
 - [標準シェルコマンド リファレンス](../command-reference.md)
 - [TinyBASIC](tinybasic.md)（同じ実行モデルを持つ関数定義型言語）

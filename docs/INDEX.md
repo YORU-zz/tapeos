@@ -23,6 +23,9 @@ TapeOS の公開文書の一覧です。目的別に並べています。
   標準シェル入りの起動ディスクに自分のファイルを入れる手順。
 - [tostools](tostools.md) ― ホスト側から .d88 イメージの
   目録表示・ファイル追加／取り出し／削除を行う CLI。
+- [ホスト開発一巡](host-toolchain.md) ― ホスト編集→hostscc
+  （実 SCC をホストで実行）→tostools put→RetroArch／xmil
+  テストの一巡と、pasmo／TLINK／tostools の役割分担。
 - [ホストツール リファレンス](host-tools.md) ― tools/ 配下の
   ホスト側コマンド全件（putfiles の --rawname 等を含む）。
 - [tos-mdv](tos-mdv.md) ― ゲスト側 MDV 互換のホスト用

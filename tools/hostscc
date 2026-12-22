@@ -1,0 +1,1053 @@
+#!/usr/bin/env -S python3
+# hostscc - run the real SCC Small-C compiler on the host.
+#
+# The guest SCC binary (build/scc.bin, load/entry 0x4000) and its
+# struct/preprocessor overlay (build/sccovl.bin, pre-placed at
+# 0xB600) execute on a small Python Z80 core derived from
+# cc-optimizer-work/z80bench.py.  The nine IOCS / shell-service
+# seats SCC actually calls are trapped:
+#
+#   CONOUT 0xE406  A = char            -> console capture
+#   PRTMSG 0xE409  HL = NUL string     -> console, HL past NUL
+#   CRLF   0xE40C                      -> console CRLF
+#   GETLIN 0xE40F  HL = buf, B = max   -> next queued name, A = len
+#   DREAD  0xE42D  DE = record, HL=buf -> synthetic virtual disk
+#   RREAD  0xE448  same as DREAD (K_CURDRV is pinned to 0 = FD,
+#                  so SCC never takes this path; kept for safety)
+#   MINFO  0xE45D  A = drive, HL = buf -> directory sector image
+#   SHLSVC 0xE463  HL = table, A = 4, B = 19
+#                  -> "SS" + version + 19 JP entries
+#   SVC_FS_WRITE (table entry 4)
+#                  NAMEBUF 0xE358, fw_addr 0xE907, fw_len 0xE909,
+#                  fw_sec 0xE90B, fw_load 0xE920, cur_drv 0xE904
+#                  -> capture (name, addr, len, load) as the output
+#
+# The virtual disk is a synthetic TOSD directory (record 32, one
+# directory block, 15 entries) plus the host files SCC needs:
+# the source, every #include target reachable from it, and
+# .SCCOVL.  Host file names are mapped to 10-character upper-case
+# TOSD staging names; the same mapping is applied to the SRC: /
+# OUT: answers fed through GETLIN, so SCC sees a consistent disk.
+#
+# Because the compiler itself is the unmodified guest binary, the
+# TOSR output is byte-identical to compiling the same source on
+# the guest (verified against xmil; see docs/host-toolchain.md).
+#
+# Usage: hostscc SRC.c [-o OUT] [-I dir]... [-v] [-V]
+#        [--scc build/scc.bin] [--ovl build/sccovl.bin]
+# Argument form is silent: stdout carries data only (the TOSR
+# image when -o - is given), diagnostics go to stderr, -v adds
+# the guest console transcript and staging details on stderr,
+# -V prints the banner and exits.
+
+import os
+import re
+import sys
+import time
+
+VERSION = "hostscc 1.0"
+
+SCC_LOAD = 0x4000
+OVL_LOAD = 0xB600
+STACK_TOP = 0xE000
+SENTINEL = 0xFF00
+
+# IOCS seats (interface-spec section 1.3) and shared cells.
+T_CONOUT = 0xE406
+T_PRTMSG = 0xE409
+T_CRLF = 0xE40C
+T_GETLIN = 0xE40F
+T_DREAD = 0xE42D
+T_RREAD = 0xE448
+T_MINFO = 0xE45D
+T_SHLSVC = 0xE463
+K_NAMEBUF = 0xE358
+K_CURDRV = 0xE904
+K_FWADDR = 0xE907
+K_FWLEN = 0xE909
+K_FWSEC = 0xE90B
+K_FWLOAD = 0xE920
+STBLK = 0xE640
+# Shell-service table entries point here; entry 4 is FS_WRITE,
+# the rest are defined-failure stubs (SCC reads only entry 4).
+SVC_BASE = 0xF000
+SVC_COUNT = 19
+SVC_FS_WRITE = 4
+
+DIR_RECORD = 32
+DATA_START = 48
+TOTAL_RECORDS = 1280
+MAX_ENTRIES = 15
+
+
+def s8(v):
+    return v - 256 if v >= 128 else v
+
+
+class CPU:
+    """Minimal Z80 core (from z80bench.py) + IOCS traps.
+
+    Only the instruction subset SCC/sccovl execute is modelled
+    faithfully; flags carry S/Z/C/N (and H for AND/BIT), which is
+    all the compiler tests.  DD and FD prefixes both address IX:
+    SCC itself never uses IY (only the code it generates does,
+    and that code is not run here).  An unimplemented opcode is a
+    hard error naming the PC, never a silent skip.
+    """
+
+    def __init__(self, host):
+        self.host = host
+        self.mem = bytearray(65536)
+        self.a = self.f = 0
+        self.b = self.c = self.d = self.e = 0
+        self.h = self.l = 0
+        self.a2 = self.f2 = 0
+        self.b2 = self.c2 = self.d2 = self.e2 = 0
+        self.h2 = self.l2 = 0
+        self.ix = 0
+        self.sp = STACK_TOP
+        self.pc = SCC_LOAD
+        self.insns = 0
+        # return sentinel
+        self.sp -= 2
+        self.mem[self.sp] = SENTINEL & 255
+        self.mem[self.sp + 1] = SENTINEL >> 8
+        self.traps = {
+            T_CONOUT: host.t_conout,
+            T_PRTMSG: host.t_prtmsg,
+            T_CRLF: host.t_crlf,
+            T_GETLIN: host.t_getlin,
+            T_DREAD: host.t_dread,
+            T_RREAD: host.t_dread,
+            T_MINFO: host.t_minfo,
+            T_SHLSVC: host.t_shlsvc,
+        }
+        for i in range(SVC_COUNT):
+            self.traps[SVC_BASE + 16 * i] = (
+                host.t_fs_write if i == SVC_FS_WRITE
+                else host.t_svc_stub)
+
+    def hl(self):
+        return (self.h << 8) | self.l
+
+    def de(self):
+        return (self.d << 8) | self.e
+
+    def bc(self):
+        return (self.b << 8) | self.c
+
+    def set_hl(self, v):
+        self.h, self.l = (v >> 8) & 255, v & 255
+
+    def set_de(self, v):
+        self.d, self.e = (v >> 8) & 255, v & 255
+
+    def set_bc(self, v):
+        self.b, self.c = (v >> 8) & 255, v & 255
+
+    def push(self, v):
+        self.sp = (self.sp - 2) & 0xFFFF
+        self.mem[self.sp] = v & 255
+        self.mem[self.sp + 1] = (v >> 8) & 255
+
+    def pop(self):
+        v = self.mem[self.sp] | (self.mem[self.sp + 1] << 8)
+        self.sp = (self.sp + 2) & 0xFFFF
+        return v
+
+    def rd16(self, a):
+        return self.mem[a] | (self.mem[(a + 1) & 0xFFFF] << 8)
+
+    def wr16(self, a, v):
+        self.mem[a] = v & 255
+        self.mem[(a + 1) & 0xFFFF] = (v >> 8) & 255
+
+    def set_sz(self, v):
+        self.f = ((self.f & 0x01) | (0x80 if v & 0x80 else 0)
+                  | (0x40 if (v & 255) == 0 else 0))
+
+    def cond(self, cc):
+        f = self.f
+        if cc == 0:
+            return not (f & 0x40)
+        if cc == 1:
+            return bool(f & 0x40)
+        if cc == 2:
+            return not (f & 0x01)
+        if cc == 3:
+            return bool(f & 0x01)
+        if cc == 4:
+            return not (f & 0x04)
+        if cc == 5:
+            return bool(f & 0x04)
+        if cc == 6:
+            return not (f & 0x80)
+        return bool(f & 0x80)
+
+    def alu(self, op, v):
+        a = self.a
+        if op == 0:
+            r = a + v
+            self.f = 0x01 if r > 255 else 0
+        elif op == 1:
+            r = a + v + (self.f & 1)
+            self.f = 0x01 if r > 255 else 0
+        elif op == 2:
+            r = a - v
+            self.f = (0x01 if r < 0 else 0) | 0x02
+        elif op == 3:
+            r = a - v - (self.f & 1)
+            self.f = (0x01 if r < 0 else 0) | 0x02
+        elif op == 4:
+            r = a & v
+            self.f = 0x10
+        elif op == 5:
+            r = a ^ v
+            self.f = 0
+        elif op == 6:
+            r = a | v
+            self.f = 0
+        else:
+            r = a - v
+            self.f = (0x01 if r < 0 else 0) | 0x02
+            self.set_sz(r & 255)
+            return
+        self.a = r & 255
+        self.set_sz(self.a)
+
+    def get_r(self, i):
+        if i == 0:
+            return self.b
+        if i == 1:
+            return self.c
+        if i == 2:
+            return self.d
+        if i == 3:
+            return self.e
+        if i == 4:
+            return self.h
+        if i == 5:
+            return self.l
+        if i == 6:
+            return self.mem[self.hl()]
+        return self.a
+
+    def set_r(self, i, v):
+        v &= 255
+        if i == 0:
+            self.b = v
+        elif i == 1:
+            self.c = v
+        elif i == 2:
+            self.d = v
+        elif i == 3:
+            self.e = v
+        elif i == 4:
+            self.h = v
+        elif i == 5:
+            self.l = v
+        elif i == 6:
+            self.mem[self.hl()] = v
+        else:
+            self.a = v
+
+    def step(self):
+        trap = self.traps.get(self.pc)
+        if trap is not None:
+            self.insns += 1
+            trap(self)
+            self.pc = self.pop()
+            return
+        op = self.mem[self.pc]
+        self.pc = (self.pc + 1) & 0xFFFF
+        self.insns += 1
+        if op == 0x00:
+            return
+        if 0x40 <= op <= 0x7F and op != 0x76:
+            self.set_r((op >> 3) & 7, self.get_r(op & 7))
+            return
+        if 0x80 <= op <= 0xBF:
+            self.alu((op >> 3) & 7, self.get_r(op & 7))
+            return
+        if op & 0xC7 == 0x06:
+            self.set_r((op >> 3) & 7, self.mem[self.pc])
+            self.pc = (self.pc + 1) & 0xFFFF
+            return
+        if op & 0xC7 == 0x04:
+            i = (op >> 3) & 7
+            v = (self.get_r(i) + 1) & 255
+            self.set_r(i, v)
+            c = self.f & 1
+            self.set_sz(v)
+            self.f = (self.f & ~1) | c
+            return
+        if op & 0xC7 == 0x05:
+            i = (op >> 3) & 7
+            v = (self.get_r(i) - 1) & 255
+            self.set_r(i, v)
+            c = self.f & 1
+            self.set_sz(v)
+            self.f = (self.f & ~1) | c | 2
+            return
+        if op & 0xCF == 0x01:
+            v = self.rd16(self.pc)
+            self.pc = (self.pc + 2) & 0xFFFF
+            [self.set_bc, self.set_de, self.set_hl,
+             lambda x: setattr(self, 'sp', x)][(op >> 4) & 3](v)
+            return
+        if op & 0xCF == 0x03:
+            i = (op >> 4) & 3
+            vals = [self.bc(), self.de(), self.hl(), self.sp]
+            vals[i] = (vals[i] + 1) & 0xFFFF
+            [self.set_bc, self.set_de, self.set_hl,
+             lambda x: setattr(self, 'sp', x)][i](vals[i])
+            return
+        if op & 0xCF == 0x0B:
+            i = (op >> 4) & 3
+            vals = [self.bc(), self.de(), self.hl(), self.sp]
+            vals[i] = (vals[i] - 1) & 0xFFFF
+            [self.set_bc, self.set_de, self.set_hl,
+             lambda x: setattr(self, 'sp', x)][i](vals[i])
+            return
+        if op & 0xCF == 0x09:
+            v = [self.bc(), self.de(), self.hl(), self.sp][(op >> 4) & 3]
+            r = self.hl() + v
+            self.f = (self.f & 0xC4) | (1 if r > 0xFFFF else 0)
+            self.set_hl(r & 0xFFFF)
+            return
+        if op & 0xC7 == 0xC6:
+            self.alu((op >> 3) & 7, self.mem[self.pc])
+            self.pc = (self.pc + 1) & 0xFFFF
+            return
+        if op & 0xC7 == 0xC0:
+            if self.cond((op >> 3) & 7):
+                self.pc = self.pop()
+            return
+        if op & 0xC7 == 0xC2:
+            addr = self.rd16(self.pc)
+            self.pc = (self.pc + 2) & 0xFFFF
+            if self.cond((op >> 3) & 7):
+                self.pc = addr
+            return
+        if op & 0xC7 == 0xC4:
+            addr = self.rd16(self.pc)
+            self.pc = (self.pc + 2) & 0xFFFF
+            if self.cond((op >> 3) & 7):
+                self.push(self.pc)
+                self.pc = addr
+            return
+        if op & 0xCF == 0xC1:
+            v = self.pop()
+            i = (op >> 4) & 3
+            if i == 3:
+                self.a, self.f = (v >> 8) & 255, v & 255
+            else:
+                [self.set_bc, self.set_de, self.set_hl][i](v)
+            return
+        if op & 0xCF == 0xC5:
+            i = (op >> 4) & 3
+            self.push((self.a << 8) | self.f if i == 3 else
+                      [self.bc(), self.de(), self.hl()][i])
+            return
+        if op in (0x18, 0x20, 0x28, 0x30, 0x38, 0x10):
+            d = s8(self.mem[self.pc])
+            self.pc = (self.pc + 1) & 0xFFFF
+            take = True
+            if op == 0x10:
+                self.b = (self.b - 1) & 255
+                take = self.b != 0
+            elif op != 0x18:
+                take = self.cond((op >> 3) & 3)
+            if take:
+                self.pc = (self.pc + d) & 0xFFFF
+            return
+        if op == 0xC3:
+            self.pc = self.rd16(self.pc)
+            return
+        if op == 0xCD:
+            addr = self.rd16(self.pc)
+            self.pc = (self.pc + 2) & 0xFFFF
+            self.push(self.pc)
+            self.pc = addr
+            return
+        if op == 0xC9:
+            self.pc = self.pop()
+            return
+        if op == 0x08:  # EX AF,AF'
+            self.a, self.a2 = self.a2, self.a
+            self.f, self.f2 = self.f2, self.f
+            return
+        if op == 0xD9:  # EXX
+            self.b, self.b2 = self.b2, self.b
+            self.c, self.c2 = self.c2, self.c
+            self.d, self.d2 = self.d2, self.d
+            self.e, self.e2 = self.e2, self.e
+            self.h, self.h2 = self.h2, self.h
+            self.l, self.l2 = self.l2, self.l
+            return
+        if op == 0xEB:
+            v = self.hl()
+            self.set_hl(self.de())
+            self.set_de(v)
+            return
+        if op == 0xE3:
+            v = self.rd16(self.sp)
+            self.wr16(self.sp, self.hl())
+            self.set_hl(v)
+            return
+        if op == 0xF9:
+            self.sp = self.hl()
+            return
+        if op == 0xE9:
+            self.pc = self.hl()
+            return
+        if op == 0x22:
+            addr = self.rd16(self.pc)
+            self.pc = (self.pc + 2) & 0xFFFF
+            self.wr16(addr, self.hl())
+            return
+        if op == 0x2A:
+            addr = self.rd16(self.pc)
+            self.pc = (self.pc + 2) & 0xFFFF
+            self.set_hl(self.rd16(addr))
+            return
+        if op == 0x32:
+            addr = self.rd16(self.pc)
+            self.pc = (self.pc + 2) & 0xFFFF
+            self.mem[addr] = self.a
+            return
+        if op == 0x3A:
+            addr = self.rd16(self.pc)
+            self.pc = (self.pc + 2) & 0xFFFF
+            self.a = self.mem[addr]
+            return
+        if op == 0x02:
+            self.mem[self.bc()] = self.a
+            return
+        if op == 0x12:
+            self.mem[self.de()] = self.a
+            return
+        if op == 0x0A:
+            self.a = self.mem[self.bc()]
+            return
+        if op == 0x1A:
+            self.a = self.mem[self.de()]
+            return
+        if op == 0x2F:
+            self.a ^= 255
+            self.f |= 0x12
+            return
+        if op == 0x3F:
+            self.f = (self.f & 0xC4) | (0 if self.f & 1 else 1)
+            return
+        if op == 0x37:
+            self.f = (self.f & 0xC4) | 1
+            return
+        if op in (0x07, 0x0F, 0x17, 0x1F):
+            a = self.a
+            if op == 0x07:
+                self.f = (a >> 7) & 1
+                self.a = ((a << 1) | (a >> 7)) & 255
+            elif op == 0x0F:
+                self.f = a & 1
+                self.a = ((a >> 1) | (a << 7)) & 255
+            elif op == 0x17:
+                c = self.f & 1
+                self.f = (a >> 7) & 1
+                self.a = ((a << 1) | c) & 255
+            else:
+                c = self.f & 1
+                self.f = a & 1
+                self.a = ((a >> 1) | (c << 7)) & 255
+            return
+        if op == 0xDD or op == 0xFD:
+            op2 = self.mem[self.pc]
+            self.pc = (self.pc + 1) & 0xFFFF
+            if op2 == 0xE5:
+                self.push(self.ix)
+                return
+            if op2 == 0xE1:
+                self.ix = self.pop()
+                return
+            if op2 == 0xF9:
+                self.sp = self.ix
+                return
+            if op2 == 0xE9:
+                self.pc = self.ix
+                return
+            if op2 == 0x21:
+                self.ix = self.rd16(self.pc)
+                self.pc = (self.pc + 2) & 0xFFFF
+                return
+            if op2 == 0x22:
+                addr = self.rd16(self.pc)
+                self.pc = (self.pc + 2) & 0xFFFF
+                self.wr16(addr, self.ix)
+                return
+            if op2 == 0x2A:
+                addr = self.rd16(self.pc)
+                self.pc = (self.pc + 2) & 0xFFFF
+                self.ix = self.rd16(addr)
+                return
+            if op2 & 0xCF == 0x09:
+                v = [self.bc(), self.de(), self.ix, self.sp][(op2 >> 4) & 3]
+                r = self.ix + v
+                self.f = (self.f & 0xC4) | (1 if r > 0xFFFF else 0)
+                self.ix = r & 0xFFFF
+                return
+            if op2 == 0x23:
+                self.ix = (self.ix + 1) & 0xFFFF
+                return
+            if op2 == 0x2B:
+                self.ix = (self.ix - 1) & 0xFFFF
+                return
+            # (IX+d) forms
+            d = s8(self.mem[self.pc])
+            self.pc = (self.pc + 1) & 0xFFFF
+            addr = (self.ix + d) & 0xFFFF
+            if 0x40 <= op2 <= 0x7F and op2 != 0x76:
+                dst, src = (op2 >> 3) & 7, op2 & 7
+                if src == 6:
+                    self.set_r(dst, self.mem[addr])
+                elif dst == 6:
+                    self.mem[addr] = self.get_r(src)
+                else:
+                    self.set_r(dst, self.get_r(src))
+                return
+            if 0x80 <= op2 <= 0xBF:
+                self.alu((op2 >> 3) & 7, self.mem[addr])
+                return
+            if op2 == 0x34:
+                v = (self.mem[addr] + 1) & 255
+                self.mem[addr] = v
+                c = self.f & 1
+                self.set_sz(v)
+                self.f = (self.f & ~1) | c
+                return
+            if op2 == 0x35:
+                v = (self.mem[addr] - 1) & 255
+                self.mem[addr] = v
+                c = self.f & 1
+                self.set_sz(v)
+                self.f = (self.f & ~1) | c | 2
+                return
+            if op2 == 0x36:
+                self.mem[addr] = self.mem[self.pc]
+                self.pc = (self.pc + 1) & 0xFFFF
+                return
+            raise Exception('DD/FD opcode %02x at %04x'
+                            % (op2, (self.pc - 2) & 0xFFFF))
+        if op == 0xED:
+            op2 = self.mem[self.pc]
+            self.pc = (self.pc + 1) & 0xFFFF
+            if op2 & 0xCF == 0x4B:
+                addr = self.rd16(self.pc)
+                self.pc = (self.pc + 2) & 0xFFFF
+                v = self.rd16(addr)
+                i = (op2 >> 4) & 3
+                [self.set_bc, self.set_de, self.set_hl,
+                 lambda x: setattr(self, 'sp', x)][i](v)
+                return
+            if op2 & 0xCF == 0x43:
+                addr = self.rd16(self.pc)
+                self.pc = (self.pc + 2) & 0xFFFF
+                v = [self.bc(), self.de(), self.hl(), self.sp][(op2 >> 4) & 3]
+                self.wr16(addr, v)
+                return
+            if op2 & 0xCF == 0x42:
+                v = [self.bc(), self.de(), self.hl(), self.sp][(op2 >> 4) & 3]
+                r = self.hl() - v - (self.f & 1)
+                self.f = (1 if r < 0 else 0) | 2
+                self.set_hl(r & 0xFFFF)
+                self.f |= 0x40 if self.hl() == 0 else 0
+                self.f |= 0x80 if self.hl() & 0x8000 else 0
+                return
+            if op2 & 0xCF == 0x4A:
+                v = [self.bc(), self.de(), self.hl(), self.sp][(op2 >> 4) & 3]
+                r = self.hl() + v + (self.f & 1)
+                self.f = 1 if r > 0xFFFF else 0
+                self.set_hl(r & 0xFFFF)
+                self.f |= 0x40 if self.hl() == 0 else 0
+                self.f |= 0x80 if self.hl() & 0x8000 else 0
+                return
+            if op2 == 0x44:
+                self.a = (-self.a) & 255
+                self.set_sz(self.a)
+                self.f |= 3
+                return
+            if op2 in (0xA0, 0xA8, 0xB0, 0xB8):  # LDI/LDD/LDIR/LDDR
+                step = 1 if op2 in (0xA0, 0xB0) else -1
+                while True:
+                    self.mem[self.de()] = self.mem[self.hl()]
+                    self.set_hl((self.hl() + step) & 0xFFFF)
+                    self.set_de((self.de() + step) & 0xFFFF)
+                    self.set_bc((self.bc() - 1) & 0xFFFF)
+                    self.insns += 1
+                    if op2 in (0xA0, 0xA8) or self.bc() == 0:
+                        break
+                self.f &= ~0x1E  # N/H clear; PV simplified
+                if self.bc() != 0:
+                    self.f |= 0x04
+                return
+            if op2 in (0xA1, 0xA9, 0xB1, 0xB9):  # CPI/CPD/CPIR/CPDR
+                step = 1 if op2 in (0xA1, 0xB1) else -1
+                while True:
+                    v = self.mem[self.hl()]
+                    self.set_hl((self.hl() + step) & 0xFFFF)
+                    self.set_bc((self.bc() - 1) & 0xFFFF)
+                    self.insns += 1
+                    if op2 in (0xA1, 0xA9) or self.bc() == 0 \
+                            or v == self.a:
+                        break
+                r = self.a - v
+                self.f = (self.f & 1) | 0x02
+                self.set_sz(r & 255)
+                if self.bc() != 0:
+                    self.f |= 0x04
+                return
+            if op2 in (0x4D, 0x45):  # RETI / RETN
+                self.pc = self.pop()
+                return
+            if op2 in (0x46, 0x56, 0x5E):  # IM 0/1/2: no interrupts
+                return
+            raise Exception('ED opcode %02x at %04x'
+                            % (op2, (self.pc - 2) & 0xFFFF))
+        if op == 0xCB:
+            op2 = self.mem[self.pc]
+            self.pc = (self.pc + 1) & 0xFFFF
+            i = op2 & 7
+            v = self.get_r(i)
+            kind = (op2 >> 3) & 7
+            if op2 < 0x40:
+                if kind == 0:
+                    c = (v >> 7) & 1
+                    v = ((v << 1) | c) & 255
+                elif kind == 1:
+                    c = v & 1
+                    v = ((v >> 1) | (c << 7)) & 255
+                elif kind == 2:
+                    c = (v >> 7) & 1
+                    v = ((v << 1) | (self.f & 1)) & 255
+                elif kind == 3:
+                    c = v & 1
+                    v = ((v >> 1) | ((self.f & 1) << 7)) & 255
+                elif kind == 4:
+                    c = (v >> 7) & 1
+                    v = (v << 1) & 255
+                elif kind == 5:
+                    c = v & 1
+                    v = ((v >> 1) | (v & 0x80)) & 255
+                elif kind == 6:
+                    c = (v >> 7) & 1
+                    v = ((v << 1) | 1) & 255
+                else:
+                    c = v & 1
+                    v = (v >> 1) & 255
+                self.set_r(i, v)
+                self.f = c
+                self.set_sz(v)
+            elif op2 < 0x80:
+                self.f = ((self.f & 1) | 0x10
+                          | (0x40 if not (v >> kind) & 1 else 0))
+            elif op2 < 0xC0:
+                self.set_r(i, v & ~(1 << kind))
+            else:
+                self.set_r(i, v | (1 << kind))
+            return
+        raise Exception('opcode %02x at %04x'
+                        % (op, (self.pc - 1) & 0xFFFF))
+
+    def run(self, limit):
+        while self.pc != SENTINEL:
+            self.step()
+            if self.insns > limit:
+                raise Exception('instruction limit %d exceeded '
+                                '(runaway?)' % limit)
+
+
+class Host:
+    """Virtual disk + IOCS trap state for one SCC run."""
+
+    def __init__(self, entries, answers):
+        # entries: list of (tosname, data, load_addr)
+        self.answers = list(answers)
+        self.console = bytearray()
+        self.captured = None  # (name, addr, data, load)
+        self.records = {}
+        self.directory = self._build_directory(entries)
+
+    def _build_directory(self, entries):
+        sector = bytearray(256)
+        sector[0:4] = b'TOSD'
+        sector[4] = 2            # descriptor generation
+        sector[5] = 1            # directory blocks
+        next_free = DATA_START
+        placed = []
+        for name, data, load in entries:
+            placed.append((name, next_free, len(data), load))
+            for off in range(0, max(len(data), 1), 256):
+                chunk = data[off:off + 256]
+                self.records[next_free] = chunk + bytes(256 - len(chunk))
+                next_free += 1
+        sector[6] = next_free & 255
+        sector[7] = next_free >> 8
+        sector[8] = DATA_START & 255     # data start
+        sector[9] = DATA_START >> 8
+        sector[10] = TOTAL_RECORDS & 255  # total records
+        sector[11] = TOTAL_RECORDS >> 8
+        # +12..13 free-index position: 0 (none)
+        # +14 incompatible flags: 0 (not FS1), +15: 0
+        for i, (name, start, size, load) in enumerate(placed):
+            e = 16 + 16 * i
+            sector[e:e + 10] = name.encode('ascii').ljust(10, b' ')
+            sector[e + 10] = start & 255
+            sector[e + 11] = start >> 8
+            sector[e + 12] = size & 255
+            sector[e + 13] = (size >> 8) & 255
+            sector[e + 14] = load & 255
+            sector[e + 15] = load >> 8
+        self.records[DIR_RECORD] = bytes(sector)
+        return bytes(sector)
+
+    # -- traps: each returns with the return address still on the
+    #    stack; CPU.step pops it.  Register preservation follows
+    #    the IOCS contract (interface-spec section 1.3).
+    def t_conout(self, cpu):
+        self.console.append(cpu.a)
+
+    def t_prtmsg(self, cpu):
+        hl = cpu.hl()
+        while cpu.mem[hl] != 0:
+            self.console.append(cpu.mem[hl])
+            hl = (hl + 1) & 0xFFFF
+        cpu.set_hl((hl + 1) & 0xFFFF)  # HL past the terminator
+
+    def t_crlf(self, cpu):
+        self.console += b'\r\n'
+
+    def t_getlin(self, cpu):
+        text = self.answers.pop(0) if self.answers else ''
+        data = text.encode('ascii')[:cpu.b]
+        hl = cpu.hl()
+        cpu.mem[hl:hl + len(data)] = data
+        cpu.mem[hl + len(data)] = 0
+        cpu.a = len(data)
+        # HL returns as the buffer address (unchanged)
+
+    def t_dread(self, cpu):
+        rec = cpu.de()
+        if rec >= TOTAL_RECORDS:
+            cpu.f |= 1  # carry: error
+            return
+        data = self.records.get(rec, bytes(256))
+        hl = cpu.hl()
+        cpu.mem[hl:hl + 256] = data
+        cpu.f &= ~1
+        # BC/DE/HL preserved
+
+    def t_minfo(self, cpu):
+        if cpu.a != 0:
+            cpu.f |= 1
+            return
+        hl = cpu.hl()
+        cpu.mem[hl:hl + 256] = self.directory
+        cpu.f &= ~1
+        # BC/DE/HL preserved
+
+    def t_shlsvc(self, cpu):
+        hl = cpu.hl()
+        cpu.mem[hl:hl + 2] = b'SS'
+        cpu.mem[hl + 2] = cpu.a  # table version as requested
+        for i in range(min(cpu.b, SVC_COUNT)):
+            target = SVC_BASE + 16 * i
+            cpu.mem[hl + 3 + 3 * i] = 0xC3  # JP
+            cpu.mem[hl + 4 + 3 * i] = target & 255
+            cpu.mem[hl + 5 + 3 * i] = target >> 8
+        cpu.f &= ~1
+
+    def t_fs_write(self, cpu):
+        name = bytes(cpu.mem[K_NAMEBUF:K_NAMEBUF + 10])
+        addr = cpu.rd16(K_FWADDR)
+        length = cpu.rd16(K_FWLEN)
+        load = cpu.rd16(K_FWLOAD)
+        data = bytes(cpu.mem[addr:addr + length])
+        self.captured = (name.decode('ascii', 'replace').rstrip(),
+                         addr, data, load)
+        cpu.f &= ~1
+
+    def t_svc_stub(self, cpu):
+        cpu.f |= 1  # defined failure for entries SCC never calls
+
+
+def tosname(hostname):
+    """Map a host file name to a 10-char upper-case TOSD name."""
+    return hostname.upper()[:10]
+
+
+INCLUDE_RE = re.compile(r'^\s*#\s*include\s*"([^"]+)"', re.M)
+
+
+def find_host_file(name, search_dirs):
+    """Resolve an include name against host directories.
+
+    Exact match first, then a case-insensitive match in the same
+    directory (the guest disk stores ALGO.C, the host tree may
+    hold algo.c).  Returns a path or None.
+    """
+    for d in search_dirs:
+        cand = os.path.join(d, name)
+        if os.path.isfile(cand):
+            return cand
+        try:
+            for entry in os.listdir(d or '.'):
+                if entry.upper() == name.upper() \
+                        and os.path.isfile(os.path.join(d, entry)):
+                    return os.path.join(d, entry)
+        except OSError:
+            pass
+    return None
+
+
+def collect_sources(src_path, include_dirs, verbose):
+    """Stage the source and its transitive #include files.
+
+    Returns (entries, missing) where entries is a list of
+    (tosname, data, load, hostpath) and missing lists include
+    names that could not be resolved.  A missing include is not
+    fatal here: it may sit in a dead #ifdef branch, in which
+    case SCC never opens it.  If SCC does fail, the caller
+    reports the missing names.
+    """
+    entries = []
+    by_tosname = {}
+    missing = []
+    queue = [(src_path, 0)]
+    seen_paths = set()
+    while queue:
+        path, depth = queue.pop(0)
+        real = os.path.realpath(path)
+        if real in seen_paths:
+            continue
+        seen_paths.add(real)
+        name = tosname(os.path.basename(path))
+        if name in by_tosname and by_tosname[name] != real:
+            raise Exception(
+                'staging name collision: %s and %s both map to '
+                'TOSD name %s (10-char upper-case truncation)'
+                % (by_tosname[name], real, name))
+        by_tosname[name] = real
+        with open(path, 'rb') as fh:
+            data = fh.read()
+        entries.append((name, data, 0x8000, path))
+        if verbose:
+            sys.stderr.write('hostscc: stage %s <- %s (%d bytes)\n'
+                             % (name, path, len(data)))
+        # Scan for includes.  SCC nests at most 2 deep; scan a
+        # little deeper so the staging is complete and SCC itself
+        # reports the depth error, exactly as on the guest.
+        if depth > 4:
+            continue
+        text = data.decode('latin-1')
+        for inc in INCLUDE_RE.findall(text):
+            dirs = [os.path.dirname(path)] + include_dirs + ['.']
+            found = find_host_file(inc, dirs)
+            if found is None:
+                if inc not in missing:
+                    missing.append(inc)
+            else:
+                queue.append((found, depth + 1))
+    return entries, missing
+
+
+def find_binary(explicit, filename):
+    if explicit:
+        return explicit
+    here = os.path.dirname(os.path.abspath(__file__))
+    for cand in (os.path.join(here, '..', 'build', filename),
+                 os.path.join('build', filename)):
+        if os.path.isfile(cand):
+            return cand
+    return None
+
+
+USAGE = """usage: hostscc SRC.c [-o OUT] [-I dir]... [-v] [-V]
+              [--scc PATH] [--ovl PATH] [--limit N]
+  SRC.c       SmallC source on the host (includes resolved from
+              the source directory, then -I dirs, then cwd;
+              case-insensitive fallback per directory)
+  -o OUT      TOSR output file (default: source stem upper-cased
+              in cwd; '-' writes the image to stdout)
+  -v          guest console transcript + staging details (stderr)
+  -V          print banner and exit
+The guest SCC binary and overlay are taken from ../build/
+relative to this tool (or ./build/), i.e. run ./build.sh first.
+"""
+
+
+def main(argv):
+    src = None
+    out = None
+    include_dirs = []
+    verbose = False
+    scc_path = None
+    ovl_path = None
+    limit = 500_000_000
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == '-V':
+            sys.stdout.write(VERSION + '\n')
+            return 0
+        elif arg in ('-h', '--help'):
+            sys.stdout.write(USAGE)
+            return 0
+        elif arg == '-v':
+            verbose = True
+        elif arg == '-o':
+            i += 1
+            if i >= len(argv):
+                sys.stderr.write('hostscc: -o needs an argument\n')
+                return 2
+            out = argv[i]
+        elif arg.startswith('-o') and len(arg) > 2:
+            out = arg[2:]
+        elif arg == '-I':
+            i += 1
+            if i >= len(argv):
+                sys.stderr.write('hostscc: -I needs an argument\n')
+                return 2
+            include_dirs.append(argv[i])
+        elif arg.startswith('-I') and len(arg) > 2:
+            include_dirs.append(arg[2:])
+        elif arg == '--scc':
+            i += 1
+            scc_path = argv[i] if i < len(argv) else None
+        elif arg == '--ovl':
+            i += 1
+            ovl_path = argv[i] if i < len(argv) else None
+        elif arg == '--limit':
+            i += 1
+            try:
+                limit = int(argv[i], 0)
+            except (IndexError, ValueError):
+                sys.stderr.write('hostscc: --limit needs a number\n')
+                return 2
+        elif arg.startswith('-') and arg != '-':
+            sys.stderr.write('hostscc: unknown option %s\n' % arg)
+            sys.stderr.write(USAGE)
+            return 2
+        elif src is None:
+            src = arg
+        else:
+            sys.stderr.write('hostscc: exactly one source file\n')
+            return 2
+        i += 1
+    if src is None:
+        sys.stderr.write(USAGE)
+        return 2
+    if not os.path.isfile(src):
+        sys.stderr.write('hostscc: no such source: %s\n' % src)
+        return 1
+
+    scc_path = find_binary(scc_path, 'scc.bin')
+    ovl_path = find_binary(ovl_path, 'sccovl.bin')
+    if not scc_path or not os.path.isfile(scc_path):
+        sys.stderr.write('hostscc: scc.bin not found; run '
+                         './build.sh first or pass --scc\n')
+        return 1
+    if not ovl_path or not os.path.isfile(ovl_path):
+        sys.stderr.write('hostscc: sccovl.bin not found; run '
+                         './build.sh first or pass --ovl\n')
+        return 1
+    with open(scc_path, 'rb') as fh:
+        scc = fh.read()
+    with open(ovl_path, 'rb') as fh:
+        ovl = fh.read()
+    if ovl[:4] != b'SCCV':
+        sys.stderr.write('hostscc: %s is not the SCC overlay '
+                         '(magic SCCV expected; SCI overlay is '
+                         'SCIV).  Body and overlay must be the '
+                         'same build.\n' % ovl_path)
+        return 1
+
+    if out is None:
+        stem = os.path.splitext(os.path.basename(src))[0]
+        out = tosname(stem)
+    src_tos = tosname(os.path.basename(src))
+    out_tos = 'OUT' if out == '-' else tosname(os.path.basename(out))
+    for host_name, tos in ((os.path.basename(src), src_tos),
+                           (os.path.basename(out), out_tos)):
+        if len(host_name) > 10 and out != '-':
+            sys.stderr.write('hostscc: note: %s truncates to '
+                             'TOSD name %s\n' % (host_name, tos))
+
+    try:
+        entries, missing = collect_sources(src, include_dirs, verbose)
+    except Exception as exc:
+        sys.stderr.write('hostscc: %s\n' % exc)
+        return 1
+    entries.append(('.SCCOVL', ovl, OVL_LOAD, ovl_path))
+    if len(entries) > MAX_ENTRIES:
+        sys.stderr.write(
+            'hostscc: %d files to stage, virtual disk holds %d '
+            '(source + includes + .SCCOVL)\n'
+            % (len(entries), MAX_ENTRIES))
+        return 1
+    if any(name == out_tos for name, _, _, _ in entries) \
+            and out_tos != src_tos:
+        sys.stderr.write('hostscc: note: output name %s shadows '
+                         'a staged input name\n' % out_tos)
+
+    host = Host([(n, d, load) for n, d, load, _ in entries],
+                [src_tos, out_tos])
+    cpu = CPU(host)
+    cpu.mem[SCC_LOAD:SCC_LOAD + len(scc)] = scc
+    cpu.mem[OVL_LOAD:OVL_LOAD + len(ovl)] = ovl
+    cpu.mem[K_CURDRV] = 0  # FD: DREAD path, as on the guest
+    start = time.monotonic()
+    try:
+        cpu.run(limit)
+    except Exception as exc:
+        sys.stderr.write('hostscc: %s\n' % exc)
+        sys.stderr.write(host.console.decode('latin-1'))
+        return 1
+    elapsed = time.monotonic() - start
+
+    code = cpu.mem[STBLK + 3]
+    if verbose or code != 0 or host.captured is None:
+        sys.stderr.write(host.console.decode('latin-1'))
+    if code != 0 or host.captured is None:
+        if missing:
+            sys.stderr.write('hostscc: unresolved #include(s): %s '
+                             '(searched source dir, -I dirs, cwd)\n'
+                             % ', '.join(missing))
+        if code == 0xFF:
+            sys.stderr.write('hostscc: SCC returned without '
+                             'compiling (empty SRC:/OUT:?)\n')
+        elif code != 0:
+            line = cpu.mem[STBLK + 4] | (cpu.mem[STBLK + 5] << 8)
+            sys.stderr.write('hostscc: SCC error E%d at line %d '
+                             '(see docs/lang-smallc.md)\n'
+                             % (code, line))
+        else:
+            sys.stderr.write('hostscc: SCC produced no output\n')
+        return 1
+
+    name, addr, data, load = host.captured
+    if out == '-':
+        sys.stdout.buffer.write(data)
+    else:
+        with open(out, 'wb') as fh:
+            fh.write(data)
+    if verbose:
+        sys.stderr.write(
+            'hostscc: %s %d bytes load 0x%04x -> %s '
+            '(%d insns, %.2f s)\n'
+            % (name, len(data), load,
+               'stdout' if out == '-' else out,
+               cpu.insns, elapsed))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

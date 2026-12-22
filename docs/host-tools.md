@@ -416,6 +416,26 @@ mkkjdict の入力辞書データは各自のライセンスに従います
 （SKK-JISYO.S 由来の KJDICT は GPL-2.0-or-later として
 隔離同梱。[KJDICT 辞書形式](kjdict-format.md) 参照）。
 
+## 言語処理系
+
+### hostscc
+
+実 SCC バイナリ（`build/scc.bin`＋`build/sccovl.bin`）を
+Python Z80 コア＋IOCS トラップ＋合成仮想ディスクで回し、
+ホストで SmallC ソースを TOSR へコンパイルします。生成物は
+機上 SCC とバイト一致します。詳細は
+[ホスト開発一巡](host-toolchain.md)。
+
+```
+tools/hostscc SRC.c [-o OUT] [-I dir]... [-v] [-V]
+```
+
+引数形式は無言（診断は標準エラー、`-o -` で像を標準出力へ、
+`-v` 詳細、`-V` バナー）。`#include` はソースの
+ディレクトリ→`-I`→カレントの順で解決します（大文字小文字
+区別なしのフォールバック付き）。名前は TOSD 10 文字
+大文字へ写像し、衝突はエラーにします。
+
 ## 変換・検証・その他
 
 ### tos-mdv
