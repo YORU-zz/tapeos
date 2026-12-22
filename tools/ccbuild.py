@@ -953,15 +953,15 @@ def main():
     tp_remaining = set(tp_tus)
     tp_groups = []
     while tp_remaining:
-        seed = max(tp_remaining,
-                   key=lambda t: tp_objs[t][0])
+        seed = max(sorted(tp_remaining),
+                   key=lambda t: (tp_objs[t][0], t))
         grp = [seed]
         tp_remaining.remove(seed)
         gsize = tp_objs[seed][0]
         while True:
             best = None
             bestscore = -1
-            for tu in tp_remaining:
+            for tu in sorted(tp_remaining):
                 if gsize + tp_objs[tu][0] > 4608:
                     continue
                 score = sum(
@@ -1170,15 +1170,15 @@ def main():
     ta_remaining = set(ta_tus)
     ta_groups = []
     while ta_remaining:
-        seed = max(ta_remaining,
-                   key=lambda t: ta_objs[t][0])
+        seed = max(sorted(ta_remaining),
+                   key=lambda t: (ta_objs[t][0], t))
         grp = [seed]
         ta_remaining.remove(seed)
         gsize = ta_objs[seed][0]
         while True:
             best = None
             bestscore = -1
-            for tu in ta_remaining:
+            for tu in sorted(ta_remaining):
                 if gsize + ta_objs[tu][0] > 4608:
                     continue
                 score = sum(
@@ -1586,15 +1586,15 @@ def main():
     tj_remaining = set(tj_tus)
     tj_groups = []
     while tj_remaining:
-        seed = max(tj_remaining,
-                   key=lambda t: tj_objs[t][0])
+        seed = max(sorted(tj_remaining),
+                   key=lambda t: (tj_objs[t][0], t))
         grp = [seed]
         tj_remaining.remove(seed)
         gsize = tj_objs[seed][0]
         while True:
             best = None
             bestscore = -1
-            for tu in tj_remaining:
+            for tu in sorted(tj_remaining):
                 if gsize + tj_objs[tu][0] > 3072:
                     continue
                 score = sum(
