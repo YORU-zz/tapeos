@@ -51,3 +51,4 @@ images/thsp.d88	c1012684d52a1f39d3a7e58fc43231a84efc35f1044d463daeebb5a28e30b6e3
 images/tos.d88	f18709e22919c600448e742eeeed4f71ea3be7e994028c1d93d0b6a09732e9a9	自家生成（MIT）	TOS標準セット盤／テープ（2026-12-21）
 images/tos.cmt	303fe1b9f057d5244393c82e5057df6731a55fcdf6a52b419dfcdd4ce8497df5	自家生成（MIT）	TOS標準セット盤／テープ（2026-12-21）
 images/tos.wav	72c1b48cbd163eefb6153c0349e5e8850230fe4db7b93da5b8d779a0f9e3bf32	自家生成（MIT）	TOS標準セット盤／テープ（2026-12-21）
+images/tjulia.d88	c3a0ac92badcd971d78b894953df40964aa7a9eea88c73ca9e68ca3baf2bcc73	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny Julia 専用盤、HELLO.JL 入り）	MIT	自家生成

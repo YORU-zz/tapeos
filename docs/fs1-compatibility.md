@@ -14,12 +14,12 @@
 | 分類 | 件数 | 意味 |
 |---|---:|---|
 | A 両対応・階層 | 41 | FS2 階層パス/16文字と ver.0 ルートの両方 |
-| B 両対応・ルート互換 | 33 | 両形式で動くがルート10文字まで |
+| B 両対応・ルート互換 | 34 | 両形式で動くがルート10文字まで |
 | C FS2のみ | 4 | ver.0 に対応物なし。非v1 は明示拒否 |
 | D ver.0のみ・安全 | 10 | FS2 では拒否/空/意図的整形。無言破壊なし |
 | M 混在 | 6 | 副機能ごとに A/B/D が割れる |
 | E FS操作なし | 53 | 表示・ドライバ・診断・テープ・メモリのみ |
-| 合計 | 147 | docs/programs の文書単位（1文書に複数コマンドを含む場合がある） |
+| 合計 | 148 | docs/programs の文書単位（1文書に複数コマンドを含む場合がある） |
 
 ## A 両対応・階層（41）
 
@@ -69,7 +69,7 @@ FS2 階層パス/16文字と ver.0 ルートの両方。
 | [vshoot](programs/vshoot.md) | fs2cons 結線済み |
 | [wc](programs/wc.md) | 記述子対応 |
 
-## B 両対応・ルート互換（33）
+## B 両対応・ルート互換（34）
 
 両形式で動くがルート10文字まで。
 
@@ -100,6 +100,7 @@ FS2 階層パス/16文字と ver.0 ルートの両方。
 | [tiad](programs/tiad.md) | 旧FSサービス、ルート10文字 |
 | [tiny-scheme](programs/tiny-scheme.md) | ルート10文字 |
 | [tinybasic](programs/tinybasic.md) | tblib poolload は v1 未対応 |
+| [tjulia](programs/tjulia.md) | 旧FSサービス、ルート10文字 |
 | [tperl](programs/tperl.md) | CFIO 経由、パス受付はルート |
 | [tpjs](programs/tpjs.md) | 旧FSサービス、ルート10文字 |
 | [tprolog](programs/tprolog.md) | 旧FSサービス、ルート10文字 |

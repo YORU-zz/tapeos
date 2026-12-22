@@ -347,6 +347,22 @@ def main():
                "thsp", "thsp2", "thsp3",
                "thsp4", "thsp5", "thsp6",
                "thsp7", "thsp8",
+               "tjulia", "tjulia2", "tjulia3",
+               "tjulia4", "tjulia5", "tjulia6",
+               "tjulia7", "tjulia8", "tjulia9",
+               "tjulia10", "tjulia11", "tjulia12",
+               "tjulia13", "tjulia14", "tjulia15", "tjulia16", "tjulia17", "tjulia18", "tjulia19", "tjulia20", "tjulia21", "tjulia22", "tjulia23", "tjulia24",
+               "tjulia25", "tjulia26", "tjulia27", "tjulia28", "tjulia29", "tjulia30", "tjulia31",
+               "tjulia32", "tjulia33", "tjulia34",
+               "tjulia35", "tjulia36", "tjulia37", "tjulia38", "tjulia39", "tjulia40", "tjulia41", "tjulia42", "tjulia43", "tjulia44", "tjulia45", "tjulia46",
+               "tjulia47", "tjulia48", "tjulia49",
+               "tjulia50", "tjulia51", "tjulia52",
+               "tjulia53", "tjulia54", "tjulia55",
+               "tjulia56", "tjulia57", "tjulia58", "tjulia59",
+               "tjulia60", "tjulia61", "tjulia62",
+               "tjulia63", "tjulia64", "tjulia65",
+               "tjulia66",
+               "tjuliaovl",
                "tprolog", "tprolog2",
                "tprolog3", "tprolog4", "tprolog5",
                "tprolog6", "tprolog7",
@@ -377,7 +393,9 @@ def main():
         # 2026-12-21) was the broken __enter0
         # helper, fixed 2026-12-22; all-Os THSP
         # runs mes on xmil after the fix.
-        compile_tu(f"{SRC}/{tu}.c", f"{OBJ}/{tu}.obj")
+        compile_tu(f"{SRC}/{tu}.c", f"{OBJ}/{tu}.obj",
+                   "-Os" if tu.startswith("tjulia")
+                   else None)
     # ccrt full (library) and truncated (CC resident:
     # cut the CFIO/signal/exec tail, library-only)
     run([PASMO, f"{SRC}/ccrt.z80", f"{OUT}/ccrt.bin",
@@ -1522,6 +1540,241 @@ def main():
            tq_resident_end,
            len(tq_groups), max(tq_group_sizes),
            SEAT_CAP))
+
+
+    # TJULIA (Tiny Julia): resident (ccrt_tp +
+    # globals + util/lexer/vars + init/main +
+    # overlay init + manager + stubs) below the
+    # 0xC000 overlay seat; parser, dispatch and
+    # built-ins in .TJn.OVL overlays (greedy
+    # grouping by call locality, seat cap 6144).
+    # All mutable state lives in the resident
+    # globals TU so overlay reloads keep it.
+    tj_tus = ["tjulia2", "tjulia3", "tjulia4",
+              "tjulia5", "tjulia6", "tjulia9",
+              "tjulia10", "tjulia11", "tjulia12",
+              "tjulia15", "tjulia16", "tjulia17",
+              "tjulia18", "tjulia19", "tjulia20",
+              "tjulia21", "tjulia22", "tjulia23",
+              "tjulia24", "tjulia25", "tjulia26",
+              "tjulia27", "tjulia28", "tjulia29", "tjulia30", "tjulia31",
+              "tjulia32", "tjulia33", "tjulia34",
+              "tjulia35", "tjulia36", "tjulia37", "tjulia38", "tjulia39", "tjulia40", "tjulia41", "tjulia42", "tjulia43", "tjulia44", "tjulia45", "tjulia46",
+              "tjulia47", "tjulia48", "tjulia49",
+              "tjulia50", "tjulia51", "tjulia52",
+              "tjulia53", "tjulia54", "tjulia55",
+              "tjulia56", "tjulia57", "tjulia58", "tjulia59",
+              "tjulia60", "tjulia61", "tjulia62",
+              "tjulia63", "tjulia64", "tjulia65",
+              "tjulia66"]
+    tj_resident = ["ccrt_tp", "ccosrt", "tjulia13",
+                   "tjulia",
+                   "tjulia14", "tjulia8", "tjulia7",
+                   "tjuliaovl"]
+    tj_objs = {tu: parse_obj(f"{OBJ}/{tu}.obj")
+               for tu in tj_tus + tj_resident}
+    tj_owner = {}
+    for tu, (size, pub, ext) in tj_objs.items():
+        for sym in pub:
+            tj_owner[sym] = tu
+    tj_refs = {tu: set() for tu in tj_tus}
+    for tu in tj_tus:
+        for sym in tj_objs[tu][2]:
+            o = tj_owner.get(sym)
+            if o in tj_refs and o != tu:
+                tj_refs[tu].add(o)
+    tj_remaining = set(tj_tus)
+    tj_groups = []
+    while tj_remaining:
+        seed = max(tj_remaining,
+                   key=lambda t: tj_objs[t][0])
+        grp = [seed]
+        tj_remaining.remove(seed)
+        gsize = tj_objs[seed][0]
+        while True:
+            best = None
+            bestscore = -1
+            for tu in tj_remaining:
+                if gsize + tj_objs[tu][0] > 3072:
+                    continue
+                score = sum(
+                    1 for g in grp
+                    if g in tj_refs[tu]
+                    or tu in tj_refs[g])
+                score = score * 10000 + tj_objs[tu][0]
+                if score > bestscore:
+                    bestscore = score
+                    best = tu
+            if best is None:
+                break
+            grp.append(best)
+            tj_remaining.remove(best)
+            gsize += tj_objs[best][0]
+        tj_groups.append(grp)
+    tj_group_of = {}
+    for gi, grp in enumerate(tj_groups, 1):
+        for tu in grp:
+            tj_group_of[tu] = gi
+    tj_cross = {}
+    def tj_scan(tu, mygroup):
+        for sym in tj_objs[tu][2]:
+            o = tj_owner.get(sym)
+            if o in tj_group_of and \
+                    tj_group_of[o] != mygroup:
+                tj_cross[sym] = tj_group_of[o]
+    for tu in tj_resident:
+        tj_scan(tu, 0)
+    for tu, gi in tj_group_of.items():
+        tj_scan(tu, gi)
+    tj_addr = 0x4000
+    tj_layout = {}
+    for mod in tj_resident:
+        tj_layout[mod] = tj_addr
+        tj_addr += tj_objs[mod][0]
+    tj_manager_org = tj_addr
+    tj_tmpl = open(TMPL).read()
+    tj_gen = tj_tmpl.replace(
+        "@ORG@", "0%04xh" % tj_manager_org).replace(
+        "@SEAT@", "0%04xh" % SEAT).replace(
+        "@NOVL@", str(len(tj_groups)))
+    tj_gen = tj_gen.replace(
+        "__ovl_rec:      ds      32",
+        "__ovl_rec:      ds      64")
+    tj_gen = tj_gen.replace(
+        "__ovl_size:     ds      32",
+        "__ovl_size:     ds      64")
+    tj_gen = tj_gen.replace(
+        "__ovl_emm_addr: ds      48",
+        "__ovl_emm_addr: ds      96")
+    # TJULIA recursion nests many cross-overlay
+    # calls; deepen the manager return stack
+    tj_gen = tj_gen.replace(
+        "OVL_DEPTH       equ     128",
+        "OVL_DEPTH       equ     255")
+    tj_gen = tj_gen.replace(
+        "ovl_ret_stack:  ds      256",
+        "ovl_ret_stack:  ds      512")
+    tj_gen = tj_gen.replace(
+        "ovl_id_stack:   ds      128",
+        "ovl_id_stack:   ds      256")
+    tj_gen = tj_gen.replace(
+        "ovl_bc_stack:   ds      256",
+        "ovl_bc_stack:   ds      512")
+    tj_gen = tj_gen.replace('db      "CCOV"',
+                            'db      "TJOV"')
+    tj_gen = tj_gen.replace(
+        'db      "CC: OVL LOAD FAIL"',
+        'db      "TJULIA: OVL LOAD FAIL"')
+    open(f"{OUT}/tjovl_gen.z80", "w").write(tj_gen)
+    run([PASMO, f"{OUT}/tjovl_gen.z80",
+         f"{OUT}/tjovl_gen.bin",
+         f"{OUT}/tjovl_gen.lst"])
+    tj_mgr_size = os.path.getsize(
+        f"{OUT}/tjovl_gen.bin")
+    tj_stub_org = tj_manager_org + tj_mgr_size
+    tj_stub_size = 8 * len(tj_cross)
+    tj_resident_end = tj_stub_org + tj_stub_size
+    assert tj_resident_end <= SEAT, \
+        "TJULIA resident 0x%04x over seat" % \
+        tj_resident_end
+    mkobj(f"{OUT}/tjovl_gen.bin",
+          f"{OUT}/tjovl_gen.lst",
+          f"{OBJ}/tjovl_mgr.obj", "tjovl_mgr",
+          base=tj_manager_org, extra=mgr_syms_list)
+    tj_mgr_syms = lst_syms(f"{OUT}/tjovl_gen.lst")
+    tj_ovl_call = tj_mgr_syms["__ovl_call"]
+    tj_func_addr = {}
+    tj_group_sizes = []
+    for gi, grp in enumerate(tj_groups, 1):
+        off = SEAT
+        for tu in grp:
+            for sym, o in tj_objs[tu][1].items():
+                tj_func_addr[sym] = off + o
+            off += tj_objs[tu][0]
+        tj_group_sizes.append(off - SEAT)
+        assert off - SEAT <= 3072, \
+            "TJULIA overlay %d over seat" % gi
+    tj_stub_names = sorted(tj_cross)
+    tj_stub_addr = {sym: tj_stub_org + 8 * i
+                    for i, sym in
+                    enumerate(tj_stub_names)}
+    with open(f"{OUT}/tjstubs.z80", "w") as f:
+        f.write("        org     0%04xh\n" %
+                tj_stub_org)
+        for sym in tj_stub_names:
+            f.write("stub_%s:\n" % sym)
+            f.write("        ld      a, %d\n" %
+                    tj_cross[sym])
+            f.write("        ld      hl, 0%04xh\n" %
+                    tj_func_addr[sym])
+            f.write("        jp      0%04xh\n" %
+                    tj_ovl_call)
+    run([PASMO, f"{OUT}/tjstubs.z80",
+         f"{OUT}/tjstubs.bin", f"{OUT}/tjstubs.lst"])
+    tj_data = open(f"{OUT}/tjstubs.bin", "rb").read()
+    tj_lines = ["TOSOBJ 1", "MODULE tjstubs",
+                "BASE 0x%04x" % tj_stub_org,
+                "SIZE %d" % len(tj_data)]
+    for i in range(0, len(tj_data), 32):
+        tj_lines.append(
+            "DATA " + tj_data[i:i+32].hex().upper())
+    for sym in tj_stub_names:
+        tj_lines.append(
+            "SYM %s %d PUB" %
+            (sym, tj_stub_addr[sym] - tj_stub_org))
+    tj_lines.append("END")
+    open(f"{OBJ}/tjstubs.obj", "w").write(
+        "\n".join(tj_lines) + "\n")
+    run([sys.executable, TLINK, "--out",
+         f"{OUT}/TJULIA", "--map",
+         f"{OUT}/tjulia-resident.map", "--sym",
+         f"{OUT}/tjulia-resident.sym", "--base",
+         "0x4000", f"{OBJ}/ccrt_tp.obj",
+         f"{OBJ}/ccosrt.obj", "--base",
+         hex(tj_layout["tjulia13"]),
+         f"{OBJ}/tjulia13.obj", f"{OBJ}/tjulia.obj",
+         f"{OBJ}/tjulia14.obj", f"{OBJ}/tjulia8.obj",
+         f"{OBJ}/tjulia7.obj", f"{OBJ}/tjuliaovl.obj",
+         "--at", hex(tj_manager_org),
+         f"{OBJ}/tjovl_mgr.obj", "--at",
+         hex(tj_stub_org), f"{OBJ}/tjstubs.obj"])
+    tj_res_syms = {}
+    for mod in tj_resident:
+        for sym, o in tj_objs[mod][1].items():
+            tj_res_syms[sym] = tj_layout[mod] + o
+    for sym in mgr_syms_list:
+        tj_res_syms[sym] = tj_mgr_syms[sym]
+    for gi, grp in enumerate(tj_groups, 1):
+        abs_syms = dict(tj_res_syms)
+        for sym in tj_stub_names:
+            if tj_cross[sym] != gi:
+                abs_syms[sym] = tj_stub_addr[sym]
+        for tu in grp:
+            for sym in tj_objs[tu][1]:
+                abs_syms.pop(sym, None)
+        lines = ["TOSOBJ 1", "MODULE tjabs%d" % gi,
+                 "BASE REL", "SIZE 0"]
+        for sym in sorted(abs_syms):
+            lines.append("SYM %s %d ABS" %
+                         (sym, abs_syms[sym]))
+        lines.append("END")
+        open(f"{OBJ}/tjabs{gi}.obj", "w").write(
+            "\n".join(lines) + "\n")
+        name = ".TJ%s.OVL" % (
+            gi if gi < 10 else chr(ord('A') + gi - 10))
+        run([sys.executable, TLINK, "--out",
+             f"{OUT}/{name}", "--map",
+             f"{OUT}/tj-ovl{gi}.map", "--at",
+             hex(SEAT), f"{OBJ}/tjabs{gi}.obj",
+             "--base", hex(SEAT)] +
+            [f"{OBJ}/{tu}.obj" for tu in grp])
+    tool_sizes["TJULIA"] = os.path.getsize(
+        f"{OUT}/TJULIA")
+    print("tjulia: resident %d (end 0x%04x), "
+          "overlays %d files, max %d/%d" %
+          (tj_resident_end - 0x4000, tj_resident_end,
+           len(tj_groups), max(tj_group_sizes),
+           3072))
 
     # size table + size checks (resident cap, seat cap)
     with open(f"{OUT}/cc-sizes.txt", "w") as f:

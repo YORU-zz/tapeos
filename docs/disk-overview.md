@@ -37,6 +37,7 @@
 | [thsp.d88](#thsp-d88) | Tiny HSP 専用盤 | FS0 | 可 | 16 | 859 レコード |
 | [tiad.d88](#tiad-d88) | TIAD／TUPL 盤 | FS0 | 可 | 18 | 787 レコード |
 | [tinybasic.d88](#tinybasic-d88) | TinyBASIC 盤 | FS0 | 可 | 23 | 839 レコード |
+| [tjulia.d88](#tjulia-d88) | Tiny Julia 専用盤 | FS0 | 可 | 47 | 528 レコード |
 | [tools.d88](#tools-d88) | ツール盤（データ盤） | FS2 | 不可（データ盤） | 53 | 30 レコード |
 | [tos.d88](#tos-d88) | TOS 標準セット盤 | FS1 | 可 | 33 | 554 レコード |
 | [tperl.d88](#tperl-d88) | Tiny Perl 専用盤 | FS0 | 可 | 34 | 623 レコード |
@@ -1544,6 +1545,74 @@ TBC／TBI とサンプル、.SCMCORE／.CFIO を収めた起動盤です。
 | `GAME.TB` | 1157 | 0x8000 | サンプル／付随ファイル |
 | `SCDRV.TB` | 468 | 0x8000 | サンプル／付随ファイル |
 | `SCM.TB` | 2095 | 0x8000 | サンプル／付随ファイル |
+
+## tjulia.d88
+
+TJULIA と HELLO.JL サンプルを収めた起動盤です。
+
+- 形式：FS0／ファイル数：47／空き：528 レコード（135168 バイト）
+
+### 起動・システム要素
+
+| パス | サイズ | ロード | 説明 |
+|---|---:|---|---|
+| `.CFIO` | 12800 | 0x9000 | 共通ファイル入出力モジュール |
+| `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
+| `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
+| `.FS2MOD` | 3962 | 0xD000 | FS2 主モジュール |
+| `.FS2UTL` | 3640 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
+| `.FSMVEN` | 1626 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
+| `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
+| `.HISTMOD` | 481 | 0x9000 | コマンドライン履歴モジュール |
+| `.SHELL` | 9210 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TJ1.OVL` | 3072 | 0xC000 | TJULIA オーバーレイ |
+| `.TJ2.OVL` | 3059 | 0xC000 | TJULIA オーバーレイ |
+| `.TJ3.OVL` | 3022 | 0xC000 | TJULIA オーバーレイ |
+| `.TJ4.OVL` | 2935 | 0xC000 | TJULIA オーバーレイ |
+| `.TJ5.OVL` | 3070 | 0xC000 | TJULIA オーバーレイ |
+| `.TJ6.OVL` | 2964 | 0xC000 | TJULIA オーバーレイ |
+| `.TJ7.OVL` | 2979 | 0xC000 | TJULIA オーバーレイ |
+| `.TJ8.OVL` | 2971 | 0xC000 | TJULIA オーバーレイ |
+| `.TJ9.OVL` | 2915 | 0xC000 | TJULIA オーバーレイ |
+| `.TJA.OVL` | 3055 | 0xC000 | TJULIA オーバーレイ |
+| `.TJB.OVL` | 3057 | 0xC000 | TJULIA オーバーレイ |
+| `.TJC.OVL` | 2586 | 0xC000 | TJULIA オーバーレイ |
+| `.TJD.OVL` | 2406 | 0xC000 | TJULIA オーバーレイ |
+| `.TJE.OVL` | 3029 | 0xC000 | TJULIA オーバーレイ |
+| `.TJF.OVL` | 2328 | 0xC000 | TJULIA オーバーレイ |
+| `.TJG.OVL` | 2291 | 0xC000 | TJULIA オーバーレイ |
+| `.TJH.OVL` | 3064 | 0xC000 | TJULIA オーバーレイ |
+| `.TJI.OVL` | 2189 | 0xC000 | TJULIA オーバーレイ |
+| `.TJJ.OVL` | 2134 | 0xC000 | TJULIA オーバーレイ |
+| `.TJK.OVL` | 2112 | 0xC000 | TJULIA オーバーレイ |
+| `.TJL.OVL` | 3039 | 0xC000 | TJULIA オーバーレイ |
+| `.TJM.OVL` | 3043 | 0xC000 | TJULIA オーバーレイ |
+| `.TJN.OVL` | 2960 | 0xC000 | TJULIA オーバーレイ |
+| `.TJO.OVL` | 3063 | 0xC000 | TJULIA オーバーレイ |
+| `.TJP.OVL` | 3064 | 0xC000 | TJULIA オーバーレイ |
+| `.TJQ.OVL` | 3040 | 0xC000 | TJULIA オーバーレイ |
+| `.TJR.OVL` | 3036 | 0xC000 | TJULIA オーバーレイ |
+| `.TJS.OVL` | 2893 | 0xC000 | TJULIA オーバーレイ |
+| `.TJT.OVL` | 3039 | 0xC000 | TJULIA オーバーレイ |
+| `.TJU.OVL` | 3061 | 0xC000 | TJULIA オーバーレイ |
+| `.TJV.OVL` | 2391 | 0xC000 | TJULIA オーバーレイ |
+| `.TOSBODY` | 10382 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+
+### コマンド・プログラム
+
+| パス | サイズ | ロード | 説明 |
+|---|---:|---|---|
+| `DIR` | 6621 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
+| `ECHO` | 252 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `FALSE` | 143 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `TJULIA` | 32675 | 0x4000 | Tiny Julia（多重ディスパッチ・構造体・内包表記）（[個別文書](programs/tjulia.md)） |
+| `TRUE` | 141 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+
+### データ
+
+| パス | サイズ | ロード | 説明 |
+|---|---:|---|---|
+| `HELLO.JL` | 526 | 0x0000 | 収録ファイル |
 
 ## tools.d88
 

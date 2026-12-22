@@ -44,6 +44,7 @@
 | [tforth.md](tforth.md) | TFORTH：Tiny Forth（スタック・コロン定義・制御構造） |
 | [thsp.md](thsp.md) | THSP：Tiny HSP（repeat・goto/gosub・deffunc） |
 | [tprolog.md](tprolog.md) | TPROLOG：Tiny Prolog（単一化・バックトラッキング・カット） |
+| [tjulia.md](tjulia.md) | TJULIA：Tiny Julia（多重ディスパッチ・構造体・内包表記） |
 | [tpjs.md](tpjs.md) | TPJS：Tiny PocketJS（関数・配列・console.log） |
 | [tclas.md](tclas.md) | TCOBOL / TFORT / TPASCAL：Tiny古典言語 |
 | [sed.md](sed.md) | SED：ストリームエディタ |

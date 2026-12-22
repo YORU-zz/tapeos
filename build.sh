@@ -242,6 +242,9 @@
 #   thsp.d88          bootable shell disk with THSP
 #                     (Tiny HSP) and the HELLO.HSP
 #                     sample
+#   tjulia.d88        bootable shell disk with TJULIA
+#                     (Tiny Julia) and the HELLO.JL
+#                     sample
 #   cdev.d88          bootable shell disk with the C
 #                     development aids LINT / FMT / PROF /
 #                     SDBG and their samples
@@ -2479,6 +2482,61 @@ python3 tools/putfiles build/thsp.d88 --fs0 \
     build/cfio.bin .CFIO 0x9000 \
     build/cc/THSP THSP 0x4000 \
     src/HELLO.HSP HELLO.HSP 0 \
+    build/dir.bin DIR 0x4000 \
+    build/echo.bin ECHO 0x4000 \
+    build/true.bin TRUE 0x4000 \
+    build/false.bin FALSE 0x4000
+# TJULIA disk: shell + TJULIA + HELLO.JL
+# sample.  Script reading uses the legacy FS
+# services, so no .CFIO is needed for TJULIA
+# itself; overlays load from the launch drive
+# like TPROLOG.  The shell set matches
+# tpython.d88.
+python3 tools/mkd88 build/bootstub.bin build/tjulia.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/tjulia.d88 --fs0 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
+    build/dbgovl.bin .DBGOVL 0xefa0 \
+    build/fsmven.bin .FSMVEN 0xefa0 \
+    build/fs2mod.bin .FS2MOD 0xd000 \
+    build/fs2utl.bin .FS2UTL 0xd000 \
+    build/epool.bin .EPOOL 0xd000 \
+    build/histmod.bin .HISTMOD 0x9000 \
+    build/cfio.bin .CFIO 0x9000 \
+    build/cc/TJULIA TJULIA 0x4000 \
+    build/cc/.TJ1.OVL .TJ1.OVL 0xc000 \
+    build/cc/.TJ2.OVL .TJ2.OVL 0xc000 \
+    build/cc/.TJ3.OVL .TJ3.OVL 0xc000 \
+    build/cc/.TJ4.OVL .TJ4.OVL 0xc000 \
+    build/cc/.TJ5.OVL .TJ5.OVL 0xc000 \
+    build/cc/.TJ6.OVL .TJ6.OVL 0xc000 \
+    build/cc/.TJ7.OVL .TJ7.OVL 0xc000 \
+    build/cc/.TJ8.OVL .TJ8.OVL 0xc000 \
+    build/cc/.TJ9.OVL .TJ9.OVL 0xc000 \
+    build/cc/.TJA.OVL .TJA.OVL 0xc000 \
+    build/cc/.TJB.OVL .TJB.OVL 0xc000 \
+    build/cc/.TJC.OVL .TJC.OVL 0xc000 \
+    build/cc/.TJD.OVL .TJD.OVL 0xc000 \
+    build/cc/.TJE.OVL .TJE.OVL 0xc000 \
+    build/cc/.TJF.OVL .TJF.OVL 0xc000 \
+    build/cc/.TJG.OVL .TJG.OVL 0xc000 \
+    build/cc/.TJH.OVL .TJH.OVL 0xc000 \
+    build/cc/.TJI.OVL .TJI.OVL 0xc000 \
+    build/cc/.TJJ.OVL .TJJ.OVL 0xc000 \
+    build/cc/.TJK.OVL .TJK.OVL 0xc000 \
+    build/cc/.TJL.OVL .TJL.OVL 0xc000 \
+    build/cc/.TJM.OVL .TJM.OVL 0xc000 \
+    build/cc/.TJN.OVL .TJN.OVL 0xc000 \
+    build/cc/.TJO.OVL .TJO.OVL 0xc000 \
+    build/cc/.TJP.OVL .TJP.OVL 0xc000 \
+    build/cc/.TJQ.OVL .TJQ.OVL 0xc000 \
+    build/cc/.TJR.OVL .TJR.OVL 0xc000 \
+    build/cc/.TJS.OVL .TJS.OVL 0xc000 \
+    build/cc/.TJT.OVL .TJT.OVL 0xc000 \
+    build/cc/.TJU.OVL .TJU.OVL 0xc000 \
+    build/cc/.TJV.OVL .TJV.OVL 0xc000 \
+    src/HELLO.JL HELLO.JL 0 \
     build/dir.bin DIR 0x4000 \
     build/echo.bin ECHO 0x4000 \
     build/true.bin TRUE 0x4000 \

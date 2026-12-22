@@ -377,6 +377,11 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 - `r tprolog` → `g 4000 SCRIPT.PRO [ARGS...]`（`-V` でバナーのみ、`-c` 一行実行、引数なしで対話プロンプト）。Prolog の核（事実・規則・単一化（occurs check 付き）・バックトラッキング・カット・失敗による否定・once/findall/forall、リスト処理と算術、assert/retract/listing）を持つ互換サブセットで、整数のみです。引数形式ではプログラムの出力と質問への回答以外は表示しません。スクリプト上限 2,048 バイト。収録は専用盤 `images/tprolog.d88`（サンプル FAMILY.PRO 入り）です。
 - 詳細：[programs/tprolog.md](programs/tprolog.md)、言語仕様：[lang-tinyprolog.md](lang-tinyprolog.md)
 
+### TJULIA：Tiny Julia
+
+- `r tjulia` → `g 4000 SCRIPT.JL [ARGS...]`（`-V` でバナーのみ、`-c` 一行実行、引数なしで対話プロンプト）。Julia の核（多重ディスパッチ、構造体、1始まり配列、範囲、内包表記、文字列補間、ブロードキャスト、Dict、クロージャ）を持つ互換サブセットで、整数のみ（`/` は切り捨て除算）です。引数形式ではプログラムの出力以外は表示しません。スクリプト上限 2,048 バイト。収録は専用盤 `images/tjulia.d88`（サンプル HELLO.JL 入り）です。
+- 詳細：[programs/tjulia.md](programs/tjulia.md)、言語仕様：[lang-tinyjulia.md](lang-tinyjulia.md)
+
 ### TPJS：Tiny PocketJS
 
 - `r tpjs` → `g 4000 SCRIPT.JS [ARGS...]`（`-V` でバナーのみ、`-c` 一行実行）。JavaScript の核（整数/文字列/配列/真偽値、let/const/var、if/else、while、for、for-of、function/return と再帰、console.log、Math、配列・文字列メソッド）を持つ互換サブセットで、整数のみ（`/` は切り捨て除算）。引数形式ではスクリプトの出力以外は表示しません。スクリプト上限 2,048 バイト。収録は専用盤 `images/tpjs.d88`（サンプル HELLO.JS 入り）です。
