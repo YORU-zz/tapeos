@@ -55,6 +55,7 @@ driver_start:
         ld      hl, linebuf
         ld      de, name_out
         call    name_copy
+        call    obj_detect              ; OUT *.OBJ?
         ; find the source file
         call    dir_begin
         ld      a, E_FILE
@@ -76,11 +77,19 @@ driver_start:
         ld      hl, ORIGIN
         ld      (outbase_v), hl
         ld      hl, STUB_LEN
+        ld      a, (obj_mode)
+        or      a
+        jr      z, drv_stub
+        ld      hl, 0                   ; OBJ: no TOSR stub
+drv_stub:
         ld      (rt_stub), hl
-        ld      hl, 03600h
+        ld      hl, 03540h
         ld      (heap_limit), hl
         ; ---- the three passes ----
         call    pass1
+        ld      a, (obj_mode)
+        or      a
+        call    nz, obj_mainchk
         ld      a, 1
         ld      (pass), a
         call    parse_program           ; measure
@@ -89,6 +98,9 @@ driver_start:
         ld      (pass), a
         call    emit_setup
         call    parse_program           ; emit
+        ld      a, (obj_mode)
+        or      a
+        jr      nz, drv_objwrite
         call    emit_library
         call    emit_finish
         ; ---- save the TOSR image ----
@@ -98,6 +110,34 @@ driver_start:
         ld      (sv_len), hl
         ld      hl, ORIGIN
         ld      (sv_load), hl
+        jr      drv_save
+drv_objwrite:
+        ; OBJ mode: clib stays external (EXT records);
+        ; the .SCCOBJ overlay writer composes the
+        ; TOSOBJ 1 text and sets (sv_addr)/(sv_len).
+        ld      hl, name_sccobj
+        ld      (find_name), hl
+        ld      hl, 0b540h
+        ld      (ov2_dest), hl
+        ld      hl, 00a00h
+        ld      (ov2_cap), hl
+        call    ov2_load
+        ld      hl, 0b540h
+        ld      de, obj_magic
+        ld      b, 4
+drv_mlp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, drv_objerr
+        inc     hl
+        inc     de
+        djnz    drv_mlp
+        call    0b544h                  ; writer entry
+        ld      hl, (sv_len)
+        ld      (total_file), hl        ; for the OK line
+        ld      hl, 0
+        ld      (sv_load), hl
+drv_save:
         call    save_file
         ; ---- status: OK ----
         ld      hl, STBLK + 3
@@ -116,6 +156,77 @@ driver_start:
         ld      hl, (total_file)
         call    print_dec
         call    C_CRLF
+        ret
+
+drv_objerr:
+        ld      a, E_FILE
+        jp      err
+name_sccobj: db ".SCCOBJ   "
+obj_magic: db   "SCOB"
+
+; obj_detect: OUT name ends in .OBJ (within the
+; 10-character TOSD name, so the stem is at most 6
+; characters) selects TOSOBJ output.
+obj_detect:
+        xor     a
+        ld      (obj_mode), a
+        ld      hl, name_out
+        ld      b, 7
+od_lp:
+        ld      a, (hl)
+        cp      '.'
+        jr      z, od_dot
+        inc     hl
+        djnz    od_lp
+        ret
+od_dot:
+        inc     hl
+        ld      a, (hl)
+        cp      'O'
+        ret     nz
+        inc     hl
+        ld      a, (hl)
+        cp      'B'
+        ret     nz
+        inc     hl
+        ld      a, (hl)
+        cp      'J'
+        ret     nz
+        ld      a, 1
+        ld      (obj_mode), a
+        ret
+
+; obj_mainchk: after pass 1, record whether main is
+; defined (the OBJ entry shape depends on it in both
+; the measure and emit passes).
+obj_mainchk:
+        ld      hl, namebuf
+        ld      b, 16
+        xor     a
+om_z:
+        ld      (hl), a
+        inc     hl
+        djnz    om_z
+        ld      hl, str_main
+        ld      de, namebuf
+        ld      bc, 5
+        ldir
+        call    find_func
+        jr      c, om_no
+        ld      a, (find_i)
+        ld      l, a
+        ld      h, 0
+        ld      de, fdef
+        add     hl, de
+        ld      a, (hl)
+        and     1
+        jr      z, om_no
+        xor     a
+        ld      (obj_nomain), a
+        ret
+om_no:
+        ld      a, 1
+        ld      (obj_nomain), a
         ret
 
 drv_banner: db  "SCC - Small-C COMPILER", 13, 10, 0
@@ -194,144 +305,18 @@ sv_jp:
 emit_setup:
         ld      hl, BITMAP
         ld      de, BITMAP + 1
-        ld      bc, 09ffh
+        ld      bc, 06ffh               ; largest bitmap
         ld      (hl), 0
         ldir
+        ld      a, (obj_mode)
+        or      a
+        ret     nz                      ; OBJ: no stub
         ld      hl, stubimg
         ld      de, ORIGIN
         ld      bc, STUB_LEN
         ldir
         ret
 
-
-; ---------------------------------------------------------------
-; emit_finish: append the bitmap and the TOSR trailer,
-; compute the checksum, and save the file.
-; ---------------------------------------------------------------
-emit_finish:
-        ; bitmap -> ORIGIN + rt_stub + bodysize
-        ld      hl, BITMAP
-        push    hl
-        ld      hl, (bodysize)
-        ld      de, (rt_stub)
-        add     hl, de
-        ld      de, (outbase_v)
-        add     hl, de
-        ex      de, hl                  ; DE = dest
-        pop     hl                      ; HL = BITMAP
-        ld      bc, (bitmap_size)
-        ldir
-        ; trailer at ORIGIN + rt_stub + bodysize + bitmap_size
-        ld      hl, (bodysize)
-        ld      de, (bitmap_size)
-        add     hl, de
-        ld      de, (rt_stub)
-        add     hl, de
-        ld      de, (outbase_v)
-        add     hl, de
-        ld      (ef_tr), hl
-        ld      (hl), 'T'
-        inc     hl
-        ld      (hl), 'R'
-        inc     hl
-        ld      (hl), 1                 ; version
-        inc     hl
-        ld      (hl), 6                 ; flags: stub + entry
-        inc     hl
-        ld      (hl), 080h              ; origin page
-        inc     hl
-        ld      de, STUB_LEN            ; entry offset
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        inc     hl
-        ld      de, (heap_blocks)
-        ld      (hl), e                 ; heap blocks: ONE byte
-        inc     hl
-        ; body size in the trailer counts the stub too
-        ; (mktosr.py / hostref.py convention)
-        push    hl
-        ld      hl, (bodysize)
-        ld      de, (rt_stub)
-        add     hl, de
-        ex      de, hl
-        pop     hl
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        inc     hl
-        ld      de, (bitmap_size)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        inc     hl
-        ld      (hl), 0                 ; ext size = 0
-        inc     hl
-        ld      (hl), 0
-        inc     hl
-        ld      (ef_ck), hl             ; checksum field
-        ; patch the stub immediates (hostref.py: total-16
-        ; at +7, total-2 at +24, origin page at +62, body
-        ; size (stub included) at +70 and +77)
-        ld      hl, (total_file)
-        ld      de, -16
-        add     hl, de
-        ld      (ef_val), hl
-        ld      de, 7
-        call    ef_patchw
-        ld      hl, (total_file)
-        dec     hl
-        dec     hl
-        ld      (ef_val), hl
-        ld      de, 24
-        call    ef_patchw
-        ld      hl, (outbase_v)
-        ld      de, 62
-        add     hl, de
-        ld      (hl), 080h
-        ld      hl, (bodysize)
-        ld      de, (rt_stub)
-        add     hl, de
-        ld      (ef_val), hl
-        ld      de, 70
-        call    ef_patchw
-        ld      de, 77
-        call    ef_patchw
-        ; checksum: the stub sums the whole image (stub
-        ; included) except the last two bytes.
-        ld      hl, (total_file)
-        dec     hl
-        dec     hl
-        ex      de, hl                  ; DE = byte count
-        ld      hl, (outbase_v)         ; HL = file base
-        ld      bc, 0                   ; sum in BC
-ef_cklp:
-        ld      a, (hl)
-        add     a, c
-        ld      c, a
-        jr      nc, ef_ckn
-        inc     b
-ef_ckn:
-        inc     hl
-        dec     de
-        ld      a, d
-        or      e
-        jr      nz, ef_cklp
-        ld      hl, (ef_ck)
-        ld      (hl), c
-        inc     hl
-        ld      (hl), b
-        ret
-
-; ef_patchw: store (ef_val) at (outbase_v) + DE.
-ef_patchw:
-        ld      hl, (outbase_v)
-        add     hl, de
-        ld      de, (ef_val)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        ret
 
 
         end

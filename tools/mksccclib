@@ -1,0 +1,154 @@
+#!/usr/bin/env -S python3
+"""mksccclib - generate the SCC clib archive (sccclib.a).
+
+SCC's .OBJ mode externalises the SmallC library: used
+routines become EXT references instead of embedded
+code (static/extern work, 2026-12-22).  This tool
+turns the generated library table (build/clibtab.inc,
+from tools/mkclibtab) into a TOSAR 1 archive whose
+members are TOSOBJ 1 objects, one per routine, so
+TLINK (host tools/tlink.py or the on-machine TLINK)
+pulls exactly the routines a link needs.
+
+Symbol names match the .SCCOBJ writer overlay
+(src/sccobj.z80): user-visible routines keep their C
+name (printf, puts, ...), internal routines take an
+underscore prefix (_rt_mul, _x_scmload, ...).
+
+Self references become REL A16 @SEG <target offset>
+(the routine bytes are the ORG-0 image, so the word
+already holds the offset; the REL form is exact at
+any placement).  Cross-routine dummy references
+become EXT + REL A16 <target symbol> 0.
+
+Usage: mksccclib [clibtab.inc] [sccclib.a]
+Defaults: build/clibtab.inc build/sccclib.a.
+Argument form is silent; diagnostics go to stderr.
+"""
+import re
+import sys
+
+# Library symbol names by routine id (src/clib.z80
+# order; must match src/sccobj.z80 clib_names).
+NAMES = [
+    "_rt_mul", "_rt_div", "_rt_mod", "_rt_shl", "_rt_shr",
+    "puts", "printf", "getchar", "input", "locate",
+    "cls", "inkey", "stick", "vsync", "peek",
+    "poke", "putchar", "_neg_hl", "_rtd_setup",
+    "_udiv_core", "scmeval", "scmcall", "_x_scmload",
+    "scmerr", "fopen", "fclose", "fgetc", "fputc",
+    "_x_fload", "_x_poolload", "scmbind", "fflush",
+    "gets", "fgets", "fputs", "signal", "raise",
+    "fsave", "fread", "rd", "wr",
+]
+
+
+def parse_clibtab(path):
+    """Return (routines, libself, libdum, libimg).
+
+    routines: list of (off, len, selfidx, nself,
+    dumidx, ndum).  libself: (pos, tgt) pairs.
+    libdum: (pos, tgtid) pairs.  libimg: bytes.
+    """
+    section = None
+    words = {"libtab": [], "libself": [], "libdum": []}
+    img = bytearray()
+    nrout = None
+    for line in open(path):
+        line = line.split(";")[0].strip()
+        if not line:
+            continue
+        m = re.match(r"LIB_NROUT\s+equ\s+(\d+)", line)
+        if m:
+            nrout = int(m.group(1))
+            continue
+        m = re.match(r"(libtab|libself|libdum|libimg):", line)
+        if m:
+            section = m.group(1)
+            continue
+        m = re.match(r"(db|dw)\s+(.*)", line)
+        if not m or section is None:
+            continue
+        vals = [int(v) for v in m.group(2).split(",")]
+        if section == "libimg":
+            img.extend(vals)
+        elif m.group(1) == "dw":
+            for v in vals:
+                words[section].append(v)
+        else:
+            # db values in libtab/libdum are single bytes;
+            # record them as-is (the entry parser below
+            # knows the layout).
+            for v in vals:
+                words[section].append(("b", v))
+    if nrout is None or nrout != len(NAMES):
+        raise SystemExit(
+            "mksccclib: LIB_NROUT %r, expected %d "
+            "(NAMES table out of date)" % (nrout, len(NAMES)))
+    # libtab entry stream: dw off, dw len, dw selfidx,
+    # db nself, dw dumidx, db ndum + 5 dep bytes.
+    routines = []
+    stream = words["libtab"]
+    i = 0
+    for _ in range(nrout):
+        off, length, selfidx = stream[i:i + 3]
+        nself = stream[i + 3][1]
+        dumidx = stream[i + 4]
+        ndum = stream[i + 5][1]
+        routines.append((off, length, selfidx, nself,
+                         dumidx, ndum))
+        i += 11
+    libself = [(words["libself"][j], words["libself"][j + 1])
+               for j in range(0, len(words["libself"]), 2)]
+    libdum = []
+    stream = words["libdum"]
+    for j in range(0, len(stream), 3):
+        libdum.append((stream[j], stream[j + 1][1]))
+    return routines, libself, libdum, bytes(img)
+
+
+def member_text(rid, routines, libself, libdum, img):
+    off, length, selfidx, nself, dumidx, ndum = routines[rid]
+    name = NAMES[rid]
+    data = img[off:off + length]
+    lines = ["TOSOBJ 1", "MODULE " + name, "BASE REL",
+             "SIZE %d" % length]
+    for i in range(0, length, 32):
+        lines.append("DATA " + data[i:i + 32].hex())
+    lines.append("SYM %s 0 PUB" % name)
+    exts = []
+    for pos, tgtid in libdum[dumidx:dumidx + ndum]:
+        if NAMES[tgtid] not in exts:
+            exts.append(NAMES[tgtid])
+    for ext in exts:
+        lines.append("EXT " + ext)
+    for pos, tgt in libself[selfidx:selfidx + nself]:
+        lines.append("REL %d A16 @SEG %d" % (pos, tgt))
+    for pos, tgtid in libdum[dumidx:dumidx + ndum]:
+        lines.append("REL %d A16 %s 0" % (pos, NAMES[tgtid]))
+    lines.append("END")
+    return "\n".join(lines) + "\n"
+
+
+def main(argv):
+    src = argv[1] if len(argv) > 1 else "build/clibtab.inc"
+    out = argv[2] if len(argv) > 2 else "build/sccclib.a"
+    if len(argv) > 3:
+        sys.stderr.write("usage: mksccclib [clibtab.inc] "
+                         "[sccclib.a]\n")
+        return 2
+    routines, libself, libdum, img = parse_clibtab(src)
+    parts = ["TOSAR 1\n"]
+    for rid in range(len(NAMES)):
+        text = member_text(rid, routines, libself, libdum, img)
+        parts.append("MEMBER %s %d\n" % (NAMES[rid],
+                                         len(text.encode())))
+        parts.append(text)
+    parts.append("END\n")
+    with open(out, "w") as fh:
+        fh.write("".join(parts))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -26,7 +26,7 @@ ELSE
         include "sccovlbase.inc"
 ENDIF
 
-        org     0b600h
+        org     0b540h
 ; The magic differs per base (SCCV / SCIV): the two
 ; images call into different base binaries, so a shared
 ; magic made SCC reuse SCI's resident overlay (and vice
@@ -63,6 +63,12 @@ ENDIF
         jp      emit_library
         jp      p2_item
         jp      parse_local_decl
+        jp      emit_rtentry
+IF DEFINED SCI_BUILD
+        jp      emit_rtentry            ; +79: SCC emit_finish
+ELSE
+        jp      emit_finish
+ENDIF
 
 ; ---------------------------------------------------------------
 ; Post chunk (07a90h..07dffh): struct/union registry and
@@ -2139,6 +2145,9 @@ lay_al:
         jr      nc, lay_sizes
         call    used_test
         jr      z, lay_inc
+        ld      a, (obj_mode)
+        or      a
+        jr      nz, lay_objlib
         ld      hl, (lay_cur)
         ld      de, ORIGIN
         add     hl, de
@@ -2163,6 +2172,29 @@ lay_al:
         ld      hl, (lay_cur)
         add     hl, de
         ld      (lay_cur), hl
+        jr      lay_inc
+lay_objlib:
+        ; OBJ mode: clib is not embedded; each used
+        ; routine gets the fake extern address
+        ; 0f000h + 44 + id (extern functions are
+        ; 0f000h + fidx, extern globals +24 + gidx),
+        ; and the object writer emits EXT/REL for the
+        ; marked words that carry them.
+        ld      a, (lay_id)
+        add     a, 44
+        ld      e, a
+        ld      d, 0f0h
+        ld      a, (lay_id)
+        add     a, a
+        ld      l, a
+        ld      h, 0
+        push    de
+        ld      de, libaddr
+        add     hl, de
+        pop     de
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
 lay_inc:
         ld      a, (lay_id)
         inc     a
@@ -2174,6 +2206,9 @@ lay_sizes:
         or      a
         sbc     hl, de                  ; body size excl. stub
         ld      (bodysize), hl
+        ld      a, (obj_mode)
+        or      a
+        jr      nz, lay_objsize
 IF DEFINED SCI_BUILD
         ; roadmap 141: no TOSR file is composed in SCI,
         ; so bitmap_size / total_file / heap_blocks (the
@@ -2219,6 +2254,37 @@ ELSE
         ld      h, 0
         ld      (heap_blocks), hl
 ENDIF
+        jr      lay_heap
+lay_objsize:
+        ; OBJ DATA layout: entry + code + literal pool
+        ; (bodysize), then the globals tail at
+        ; obj_globase (= bodysize; no clib is embedded).
+        ; total_padded doubles as the globals-tail
+        ; offset for emit_rtentry's heap computation.
+        ; The DATA cap keeps the TOSOBJ text (about
+        ; 3.5x the DATA size with REL records) inside
+        ; the writer's buffer below DIRBUF; the writer
+        ; also checks overflow itself.
+        ld      hl, (bodysize)
+        ld      (obj_globase), hl
+        ld      (total_padded), hl
+        ld      de, 7
+        add     hl, de
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        ld      (bitmap_size), hl
+        ld      hl, (bodysize)
+        ld      de, (gtotal)
+        add     hl, de
+        ld      de, 00a00h + 1
+        or      a
+        sbc     hl, de
+        jr      nc, lay_big             ; DATA over the cap
+lay_heap:
         ; the heap must fit behind the module at origin:
         ; total_padded + gtotal <= (heap_limit), a driver
         ; supplied cap (SCC 06000h as in TinyBASIC; SCI
@@ -2266,6 +2332,15 @@ lay_z:
         ldir
         call    find_func
         jr      c, lay_nomain
+        ld      a, (find_i)
+        ld      l, a
+        ld      h, 0
+        ld      de, fdef
+        add     hl, de
+        ld      a, (hl)
+        and     1
+        jr      z, lay_nomain           ; declared, not defined
+        call    find_func               ; HL = entry again
         ld      de, 16
         add     hl, de
         ld      e, (hl)
@@ -2287,6 +2362,13 @@ IF DEFINED SCI_BUILD
         or      a
         ret     nz
 ENDIF
+        ld      a, (obj_mode)
+        or      a
+        jr      z, lay_nomain2
+        ld      hl, 0                   ; OBJ module: main
+        ld      (main_addr), hl         ; need not exist
+        ret
+lay_nomain2:
         ld      a, E_NOMAIN
         jp      err
 
@@ -2360,102 +2442,32 @@ el_lp:
         pop     bc
         pop     hl
         ldir
-        ; patch self references
-        ld      hl, (el_tab)
-        ld      de, 4
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                 ; selfidx
-        inc     hl
-        ld      a, (hl)                 ; nself (low byte)
-        ld      (el_cnt), a
+        ; patch self references, then dummy
+        ; (cross-routine) references; both lists are
+        ; (pos, tgt) word pairs in libself/libdum.
+        ld      a, 4
         ld      hl, libself
-        add     hl, de
-        add     hl, de
-        add     hl, de
-        add     hl, de                  ; HL = &libself[selfidx]
-        ld      (el_ptr), hl
-        ld      a, (el_cnt)
-        or      a
+        call    el_prep
         jr      z, el_dum
 el_sf:
-        ld      hl, (el_ptr)
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                 ; pos
-        inc     hl
-        ld      c, (hl)
-        inc     hl
-        ld      b, (hl)                 ; tgt (routine-relative)
-        inc     hl
-        ld      (el_ptr), hl
-        ; word address = OUTBASE + cur + pos
-        ld      hl, (lay_cur)
-        add     hl, de
-        ld      (el_wa), hl             ; body offset of word
-        ld      de, (outbase_v)
-        add     hl, de
-        ex      de, hl                  ; DE = memory address
-        ; value = ORIGIN + cur + tgt
+        call    el_pair                 ; DE = pos, BC = tgt
         ld      hl, (lay_cur)
         add     hl, bc
-        push    de
-        ld      de, ORIGIN
-        add     hl, de
-        pop     de
-        ex      de, hl
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        ; mark the high byte: offset = wa + 1
-        ld      hl, (el_wa)
-        inc     hl
-        call    bm_set
+        ld      bc, ORIGIN
+        add     hl, bc                  ; value
+        call    el_patch
         ld      a, (el_cnt)
         dec     a
         ld      (el_cnt), a
         jr      nz, el_sf
 el_dum:
-        ; patch dummy (cross-routine) references
-        ld      hl, (el_tab)
-        ld      de, 7
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                 ; dumidx
-        inc     hl
-        ld      a, (hl)                 ; ndum (low byte)
-        ld      (el_cnt), a
+        ld      a, 7
         ld      hl, libdum
-        add     hl, de
-        add     hl, de
-        add     hl, de
-        add     hl, de                  ; HL = &libdum[dumidx]
-        ld      (el_ptr), hl
-        ld      a, (el_cnt)
-        or      a
+        call    el_prep
         jr      z, el_next
 el_df:
-        ld      hl, (el_ptr)
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                 ; pos
-        inc     hl
-        ld      a, (hl)                 ; tgtid
-        ld      (el_tgt), a
-        inc     hl
-        inc     hl                      ; skip pad
-        ld      (el_ptr), hl
-        ; word address = OUTBASE + cur + pos
-        ld      hl, (lay_cur)
-        add     hl, de
-        ld      (el_wa), hl
-        ld      de, (outbase_v)
-        add     hl, de
-        ex      de, hl                  ; DE = memory address
-        ; value = libaddr[tgtid]
-        ld      a, (el_tgt)
+        call    el_pair                 ; DE = pos, C = tgtid
+        ld      a, c
         add     a, a
         ld      l, a
         ld      h, 0
@@ -2465,20 +2477,66 @@ el_df:
         ld      e, (hl)
         inc     hl
         ld      d, (hl)
-        ex      de, hl
+        ex      de, hl                  ; value = libaddr[id]
         pop     de
-        ex      de, hl
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        ; mark the high byte
-        ld      hl, (el_wa)
-        inc     hl
-        call    bm_set
+        call    el_patch
         ld      a, (el_cnt)
         dec     a
         ld      (el_cnt), a
         jr      nz, el_df
+        jr      el_next
+; el_prep: A = libtab field offset (4 self / 7 dummy),
+; HL = pair table.  Sets (el_ptr)/(el_cnt); Z if none.
+el_prep:
+        push    hl
+        ld      hl, (el_tab)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; index
+        inc     hl
+        ld      a, (hl)                 ; count (low byte)
+        ld      (el_cnt), a
+        pop     hl
+        add     hl, de
+        add     hl, de
+        add     hl, de
+        add     hl, de                  ; &table[index]
+        ld      (el_ptr), hl
+        ld      a, (el_cnt)
+        or      a
+        ret
+; el_pair: DE = pos, BC = target word of the next pair.
+el_pair:
+        ld      hl, (el_ptr)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)
+        inc     hl
+        ld      (el_ptr), hl
+        ret
+; el_patch: store HL at body offset (lay_cur) + DE in
+; the image and mark its high byte for relocation.
+el_patch:
+        push    hl
+        ld      hl, (lay_cur)
+        add     hl, de
+        ld      (el_wa), hl
+        ld      de, (outbase_v)
+        add     hl, de
+        pop     de
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      hl, (el_wa)
+        inc     hl
+        jp      bm_set
 el_next:
         ld      hl, (lay_cur)
         ld      de, (el_len)
@@ -2496,6 +2554,25 @@ el_done:
 ; p2_item: parse the declarator head (type, stars, name)
 ; into (gk_*) and namebuf, then dispatch.
 p2_item:
+        ; storage class, as in pass 1 (the flags are
+        ; already recorded; this pass only consumes
+        ; the keyword and remembers it for the unsized
+        ; extern array form in parse_global2)
+        xor     a
+        ld      (gk_link), a
+        ld      a, (tok)
+        cp      K_STATIC
+        jr      z, p2_static
+        cp      K_EXTERN
+        jr      nz, p2_nolink
+        ld      a, 2
+        jr      p2_setlink
+p2_static:
+        ld      a, 1
+p2_setlink:
+        ld      (gk_link), a
+        call    lex
+p2_nolink:
         ld      a, (tok)
         cp      T_IDENT
         jr      z, p2_impl
@@ -2552,6 +2629,11 @@ pg2_lp:
         jr      nz, pg2_nx
         call    lex                     ; size
         ld      a, (tok)
+        cp      ']'
+        jr      nz, pg2_size
+        call    lex                     ; unsized extern array
+        jr      pg2_nx                  ; (pass 1 validated it)
+pg2_size:
         cp      T_NUM
         jp      nz, syn_err
         call    lex
@@ -2659,5 +2741,292 @@ pld_end:
         jp      nz, syn_err
         jp         lex
 
+
+        ; ---------------------------------------------------------------
+; emit_rtentry: the runtime entry at body offset 0.
+; (Moved to the overlay in the static/extern work:
+; the base binary had no room for the linkage code.)
+;   LD HL, entry   (marked: after relocation HL = the
+;                   runtime address of this instruction)
+;   LD DE, -109    -> HL = module base
+;   LD DE, total_padded ; ADD HL, DE -> heap base
+;   PUSH HL / POP IX
+;   zero the heap (globals area)
+;   CALL main (marked)
+;   RET
+; Sizes never depend on values, so the measure pass emits
+; the same byte count with placeholder operands.
+; ---------------------------------------------------------------
+emit_rtentry:
+        ; OBJ module without main: the entry is a bare
+        ; RET, so the module may sit first in a link
+        ; without being the program entry.  (obj_nomain
+        ; is set by the SCC driver after pass 1, before
+        ; the measure pass, so both passes agree.)
+        ld      a, (obj_mode)
+        or      a
+        jr      z, er_full
+        ld      a, (obj_nomain)
+        or      a
+        jr      z, er_full
+        ld      a, 0c9h                 ; RET
+        jp      e_b
+er_full:
+        ld      a, 021h
+        call    e_b
+        ld      hl, (rt_stub)
+        ld      de, ORIGIN
+        add     hl, de
+        call    e_wm                    ; LD HL, entry
+        ld      a, 011h
+        call    e_b
+        ld      hl, (rt_stub)
+        ld      a, l
+        cpl
+        ld      l, a
+        ld      a, h
+        cpl
+        ld      h, a
+        inc     hl
+        call    e_w                     ; LD DE, -stub_len
+        ld      a, 019h
+        call    e_b                     ; ADD HL, DE
+        ld      a, 011h
+        call    e_b
+        ld      hl, (total_padded)
+        call    e_w                     ; LD DE, total_padded
+        ld      a, 019h
+        call    e_b                     ; ADD HL, DE
+        ld      a, 0e5h
+        call    e_b                     ; PUSH HL
+        ld      a, 0ddh
+        call    e_b
+        ld      a, 0e1h
+        call    e_b                     ; POP IX
+        ; Scheme hook (roadmap 61): three bytes in every
+        ; entry -- NOPs, unless the closed used set says
+        ; the program carries the embedded Scheme core,
+        ; in which case they are a CALL to the loader
+        ; routine (libid 22, pulled in by the scm
+        ; routines' dependency masks).  The measure pass
+        ; cannot know yet and emits the NOPs; both forms
+        ; are 3 bytes, so the passes agree on the size.
+        ; (The hook sits before the heap-zero block: the
+        ; gtotal=0 shortcut must not skip it.)
+        ld      a, (pass)
+        cp      2
+        jr      nz, er_nop3
+        ld      a, 22
+        call    used_test
+        jr      nz, er_scm
+        ld      a, 28
+        call    used_test
+        jr      z, er_nop3              ; Z set: neither used
+        ld      a, 28
+        call    emit_call_lib           ; CALL x_fload
+        jr      er_zchk
+er_scm:
+        ld      a, 22
+        call    emit_call_lib           ; CALL x_scmload
+        jr      er_zchk
+er_nop3:
+        ld      b, 3
+er_nl:
+        xor     a
+        call    e_b
+        djnz    er_nl
+er_zchk:
+        ld      hl, (gtotal)
+        ld      a, h
+        or      l
+        jr      z, er_main
+        ld      a, 001h
+        call    e_b
+        ; (HL is still gtotal here: e_b preserves
+        ; registers, so the second load is gone.)
+        call    e_w                     ; LD BC, gtotal
+        ; zero loop: LD (HL),0 / INC HL / DEC BC /
+        ; LD A,B / OR C / JR NZ, -8
+        ld      hl, er_zloop
+        ld      b, 8
+        call    e_seq
+er_main:
+        ; ---- arguments (roadmap 123): push argc and
+        ; the argv table for main, in source order.
+        ; er_argseq fetches both from the shell's
+        ; ARGBUF through the ARGADR service (IOCS 32);
+        ; a bare launch leaves argc = 0. The sequence
+        ; holds no relocatable address (ARGADR is an
+        ; IOCS address), so it is emitted raw.
+        ld      hl, er_argseq
+        ld      b, 11
+        call    e_seq
+        ld      a, 0cdh
+        call    e_b
+        ld      hl, (main_addr)
+        call    e_wm                    ; CALL main
+        ; drop the two argument slots (POP DE, as in
+        ; pc_clean: HL keeps main's return value)
+        ld      b, 2
+er_pop:
+        ld      a, 0d1h
+        call    e_b                     ; POP DE
+        djnz    er_pop
+        ld      a, 0c9h
+        jp         e_b                     ; RET
+er_zloop:
+        db      036h, 0, 023h, 00bh, 078h, 0b1h, 020h, 0f8h
+; er_argseq: the argument fetch for the runtime entry
+; (roadmap 123). 11 bytes, no relocatable operand:
+;   CALL C_ARGADR       ; HL = ARGBUF
+;   PUSH HL             ; keep ARGBUF on the stack
+;   LD A,(HL) / LD L,A / LD H,0   ; HL = argc
+;   EX (SP),HL          ; stack top = argc, HL = ARGBUF
+;   INC HL              ; HL = argv table (ARGBUF + 1)
+;   PUSH HL             ; stack top = argv
+; The entry then CALLs main(argc, argv) and drops both
+; slots. (A second CALL ARGADR would read clearer but
+; costs 2 bytes more; the binary sits at its size cap.)
+er_argseq:
+        db      0cdh
+        dw      C_ARGADR                ; CALL ARGADR
+        db      0e5h                    ; PUSH HL (ARGBUF)
+        db      07eh, 06fh, 026h, 0     ; LD A,(HL) / LD L,A / LD H,0
+        db      0e3h                    ; EX (SP),HL
+        db      023h, 0e5h              ; INC HL / PUSH HL (argv)
+
+
+        IF NOT DEFINED SCI_BUILD
+; ---------------------------------------------------------------
+; emit_finish: append the bitmap and the TOSR trailer,
+; compute the checksum, and save the file.
+; ---------------------------------------------------------------
+emit_finish:
+        ; bitmap -> ORIGIN + rt_stub + bodysize
+        ld      hl, BITMAP
+        push    hl
+        ld      hl, (bodysize)
+        ld      de, (rt_stub)
+        add     hl, de
+        ld      de, (outbase_v)
+        add     hl, de
+        ex      de, hl                  ; DE = dest
+        pop     hl                      ; HL = BITMAP
+        ld      bc, (bitmap_size)
+        ldir
+        ; trailer at ORIGIN + rt_stub + bodysize + bitmap_size
+        ld      hl, (bodysize)
+        ld      de, (bitmap_size)
+        add     hl, de
+        ld      de, (rt_stub)
+        add     hl, de
+        ld      de, (outbase_v)
+        add     hl, de
+        ld      (ef_tr), hl
+        ld      (hl), 'T'
+        inc     hl
+        ld      (hl), 'R'
+        inc     hl
+        ld      (hl), 1                 ; version
+        inc     hl
+        ld      (hl), 6                 ; flags: stub + entry
+        inc     hl
+        ld      (hl), 080h              ; origin page
+        inc     hl
+        ld      de, STUB_LEN            ; entry offset
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (heap_blocks)
+        ld      (hl), e                 ; heap blocks: ONE byte
+        inc     hl
+        ; body size in the trailer counts the stub too
+        ; (mktosr.py / hostref.py convention)
+        push    hl
+        ld      hl, (bodysize)
+        ld      de, (rt_stub)
+        add     hl, de
+        ex      de, hl
+        pop     hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (bitmap_size)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      (hl), 0                 ; ext size = 0
+        inc     hl
+        ld      (hl), 0
+        inc     hl
+        ld      (ef_ck), hl             ; checksum field
+        ; patch the stub immediates (hostref.py: total-16
+        ; at +7, total-2 at +24, origin page at +62, body
+        ; size (stub included) at +70 and +77)
+        ld      hl, (total_file)
+        ld      de, -16
+        add     hl, de
+        ld      (ef_val), hl
+        ld      de, 7
+        call    ef_patchw
+        ld      hl, (total_file)
+        dec     hl
+        dec     hl
+        ld      (ef_val), hl
+        ld      de, 24
+        call    ef_patchw
+        ld      hl, (outbase_v)
+        ld      de, 62
+        add     hl, de
+        ld      (hl), 080h
+        ld      hl, (bodysize)
+        ld      de, (rt_stub)
+        add     hl, de
+        ld      (ef_val), hl
+        ld      de, 70
+        call    ef_patchw
+        ld      de, 77
+        call    ef_patchw
+        ; checksum: the stub sums the whole image (stub
+        ; included) except the last two bytes.
+        ld      hl, (total_file)
+        dec     hl
+        dec     hl
+        ex      de, hl                  ; DE = byte count
+        ld      hl, (outbase_v)         ; HL = file base
+        ld      bc, 0                   ; sum in BC
+ef_cklp:
+        ld      a, (hl)
+        add     a, c
+        ld      c, a
+        jr      nc, ef_ckn
+        inc     b
+ef_ckn:
+        inc     hl
+        dec     de
+        ld      a, d
+        or      e
+        jr      nz, ef_cklp
+        ld      hl, (ef_ck)
+        ld      (hl), c
+        inc     hl
+        ld      (hl), b
+        ret
+
+; ef_patchw: store (ef_val) at (outbase_v) + DE.
+ef_patchw:
+        ld      hl, (outbase_v)
+        add     hl, de
+        ld      de, (ef_val)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ret
+
+
+ENDIF
 
         end

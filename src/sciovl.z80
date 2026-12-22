@@ -76,7 +76,9 @@ K_RETURN        equ     08bh
 E_BIG           equ     6
 E_FILE          equ     7
 OVL_STKTOP      equ     0da40h          ; private stack top
-SWB             equ     0dae0h          ; swap work block
+SWB             equ     0daf0h          ; swap work block
+                                        ; (after the 176-byte
+                                        ; RANGETAB save area)
                                         ; (see swstub.z80)
 
         org     OVLBASE
@@ -128,7 +130,7 @@ vt_src:
 rng_clear:
         ld      hl, RANGETAB
         ld      de, RANGETAB + 1
-        ld      bc, 159
+        ld      bc, 175
         ld      (hl), 0ffh
         ldir
         ret
@@ -180,7 +182,7 @@ rg_lp:
         jr      z, rg_done
         jr      c, rg_done
         ld      a, b
-        add     a, 16
+        add     a, 24                  ; global slot base
         call    rng_put
         inc     b
         jr      rg_lp
@@ -461,10 +463,14 @@ rpf_go:
         ld      (SWB + 23), a           ; now the mask index
 rpm_lp:
         ld      hl, (SWB + 21)
-        ld      a, h
+        ld      a, (SWB + 24)           ; mask byte 2 (FMAX 24;
+        or      h                       ; +23 is the status)
         or      l
         jp      z, rp_loop
-        srl     h
+        ld      a, (SWB + 24)
+        srl     a
+        ld      (SWB + 24), a
+        rr      h
         rr      l
         ld      (SWB + 21), hl
         jr      nc, rpm_sk
@@ -928,7 +934,6 @@ body_register:
         ld      a, 1
         ld      (have_src), a
         ld      hl, 0
-        ld      (w_val), hl
         ret
 
 ; op 1 body: run the FRAGBUF text as a fragment.
@@ -938,12 +943,10 @@ body_fragment:
         ld      a, (w_arg)
         ld      (frag_len), a
         call    frag_exec
-        ld      (w_val), hl
         ld      a, (frag_hasval)
         or      a
         ret     nz
         ld      hl, 0
-        ld      (w_val), hl
         ret
 
 ; op 4 body: recompile the function whose index is
@@ -963,7 +966,6 @@ body_recompile:
 brc_go:
         call    recompile_fn
         ld      hl, 0
-        ld      (w_val), hl
         ret
 
 ; op 6 body: run main; #f when there is none.
@@ -974,7 +976,6 @@ body_runall:
         scf
         ret     z
         call    runall_body
-        ld      (w_val), hl
         ret
 
 ; ---------------------------------------------------------------

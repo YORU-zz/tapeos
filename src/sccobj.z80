@@ -1,0 +1,706 @@
+; sccobj.z80 - the SCC TOSOBJ writer overlay (.SCCOBJ).
+;
+; Loaded by the SCC driver at 0b540h after the emit
+; pass when the OUT name ends in .OBJ (static/extern
+; work, 2026-12-22).  It composes TOSOBJ 1 text from
+; the emitted body at ORIGIN, the relocation bitmap,
+; and the symbol tables, and leaves (sv_addr)/(sv_len)
+; for the driver's save_file.
+;
+; DATA layout: entry + code + literal pool
+; (obj_globase bytes), then the globals tail
+; (gtotal zero bytes).  Public defined functions and
+; globals become SYM ... PUB; static symbols are not
+; emitted.  External references were emitted by the
+; compiler as marked fake words 0f000h + k, where
+; k = function index (extern function), 24 + global
+; index (extern global), or 44 + library id (clib,
+; externalised in OBJ mode).  A marked word whose
+; high byte is 0f0h is therefore an external
+; reference and becomes EXT + REL; every other marked
+; high byte is internal and stays in the RELB bitmap
+; (base page 0x80, the ORIGIN page).
+;
+; The seat is the struct overlay's (0b540h), dead
+; after the emit pass; scratch seats were rejected
+; because the writer image would overwrite fdef
+; (0da10h) or be overwritten by the loader's DIRBUF
+; tail sector (0d500h).  The text is built right
+; after the DATA image and must end below the
+; writer seat; the bitmap is first copied to
+; LINEBUF (0da40h, dead after the prompts).
+; Overflow is E_BIG.  Layout caps DATA at 0x0a00
+; bytes, which keeps the text (about 3.3x DATA)
+; inside the buffer for ordinary modules.
+
+        include "sccobjbase.inc"
+
+        org     0b540h
+        db      "SCOB"                  ; magic (driver checks)
+        jp      obj_write
+
+; obj_write: compose the object text.
+obj_write:
+        ; copy the bitmap aside
+        ld      hl, BITMAP
+        ld      de, 0da40h
+        ld      bc, (bitmap_size)
+        ld      a, b
+        or      c
+        jr      z, ow_nobm
+        ldir
+ow_nobm:
+        ; text buffer after the DATA image
+        ld      hl, (obj_globase)
+        ld      de, (gtotal)
+        add     hl, de
+        ld      (w_dsize), hl
+        ld      de, ORIGIN
+        add     hl, de
+        ld      (w_text), hl
+        ld      (w_ptr), hl
+        ; clear the used-extern table (85 entries)
+        ld      hl, w_used
+        ld      de, w_used + 1
+        ld      bc, 84
+        ld      (hl), 0
+        ldir
+        ; first scan: record used externs (the bitmap
+        ; copy still holds every mark; fake bits are
+        ; cleared after the REL records are written)
+        call    ow_scan
+        ; header
+        ld      hl, s_tosobj
+        call    out_str
+        ld      hl, s_module
+        call    out_str
+        ld      hl, name_out
+        ld      b, 10
+ow_mod:
+        ld      a, (hl)
+        cp      '.'
+        jr      z, ow_modend
+        cp      ' '
+        jr      z, ow_modend
+        call    out_ch
+        inc     hl
+        djnz    ow_mod
+ow_modend:
+        call    out_lf
+        ld      hl, s_base
+        call    out_str
+        ld      hl, s_size
+        call    out_str
+        ld      hl, (w_dsize)
+        call    out_hex16
+        call    out_lf
+        call    ow_data
+        call    ow_syms
+        call    ow_exts
+        call    ow_rels
+        call    ow_clearfake
+        call    ow_relb
+        ld      hl, s_end
+        call    out_str
+        ld      hl, (w_text)
+        ld      (sv_addr), hl
+        ex      de, hl
+        ld      hl, (w_ptr)
+        or      a
+        sbc     hl, de
+        ld      (sv_len), hl
+        ret
+
+; ow_scan: walk marked high bytes; for fake extern
+; words record the used k and clear the bitmap bit.
+ow_scan:
+        ld      hl, 1
+        ld      (w_off), hl
+ows_lp:
+        ld      hl, (w_off)
+        ld      de, (obj_globase)
+        or      a
+        sbc     hl, de
+        ret     nc                      ; off >= obj_globase
+        call    ow_marked
+        jr      nc, ows_next
+        ld      hl, (w_off)
+        ld      de, ORIGIN
+        add     hl, de
+        ld      a, (hl)
+        cp      0f0h
+        jr      nz, ows_next            ; internal: keep bit
+        dec     hl
+        ld      a, (hl)                 ; k
+        ld      e, a
+        ld      d, 0
+        ld      hl, w_used
+        add     hl, de
+        ld      (hl), 1
+ows_next:
+        ld      hl, (w_off)
+        inc     hl
+        ld      (w_off), hl
+        jr      ows_lp
+
+; ow_marked: carry set iff bitmap bit (w_off) is set
+; in the copy at 0da40h.  HL = &bitmap byte.
+ow_marked:
+        ld      hl, (w_off)
+        ld      a, l
+        and     7
+        ld      b, a
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        ld      de, 0da40h
+        add     hl, de
+        ld      a, 080h
+        inc     b
+owm_rot:
+        dec     b
+        jr      z, owm_test
+        rrca
+        jr      owm_rot
+owm_test:
+        and     (hl)
+        ret     z                       ; carry clear (and)
+        scf
+        ret
+
+; ow_clearbit: clear bitmap bit (w_off) in the copy.
+ow_clearbit:
+        call    ow_marked               ; HL = &byte, A = mask
+        cpl
+        and     (hl)
+        ld      (hl), a
+        ret
+
+; ow_data: DATA lines, 32 bytes per line; the globals
+; tail reads as zero.
+ow_data:
+        ld      hl, 0
+        ld      (w_off), hl
+owd_lp:
+        ld      hl, (w_off)
+        ld      de, (w_dsize)
+        or      a
+        sbc     hl, de
+        ret     nc
+        ld      hl, s_data
+        call    out_str
+        ld      b, 32
+owd_byte:
+        ld      hl, (w_off)
+        ld      de, (w_dsize)
+        or      a
+        sbc     hl, de
+        jr      nc, owd_eol
+        ld      hl, (w_off)
+        ld      de, (obj_globase)
+        or      a
+        sbc     hl, de
+        jr      nc, owd_zero
+        ld      hl, (w_off)
+        ld      de, ORIGIN
+        add     hl, de
+        ld      a, (hl)
+        jr      owd_out
+owd_zero:
+        xor     a
+owd_out:
+        push    bc
+        call    out_hex8
+        pop     bc
+        ld      hl, (w_off)
+        inc     hl
+        ld      (w_off), hl
+        djnz    owd_byte
+owd_eol:
+        call    out_lf
+        jr      owd_lp
+
+; ow_syms: SYM name value PUB for public defined
+; functions and globals (static symbols omitted).
+ow_syms:
+        xor     a
+        ld      (w_i), a
+owsy_f:
+        ld      a, (w_i)
+        ld      hl, fcount
+        cp      (hl)
+        jr      nc, owsy_g0
+        ld      l, a
+        ld      h, 0
+        ld      de, fdef
+        add     hl, de
+        ld      a, (hl)
+        and     3
+        cp      1
+        jr      nz, owsy_fnext           ; only public defined
+        ld      a, (w_i)
+        call    ftab_ptr_w
+        push    hl
+        ld      hl, s_sym
+        call    out_str
+        pop     hl
+        push    hl
+        call    out_name16
+        ld      a, ' '
+        call    out_ch
+        pop     hl
+        ld      de, 16
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ld      de, ORIGIN
+        or      a
+        sbc     hl, de
+        call    out_hex16
+        ld      hl, s_pub
+        call    out_str
+owsy_fnext:
+        ld      a, (w_i)
+        inc     a
+        ld      (w_i), a
+        jr      owsy_f
+owsy_g0:
+        xor     a
+        ld      (w_i), a
+owsy_g:
+        ld      a, (w_i)
+        ld      hl, gcount
+        cp      (hl)
+        ret     nc
+        call    gtab_ptr_w
+        push    hl
+        ld      de, 23
+        add     hl, de
+        ld      a, (hl)                 ; linkage flags
+        pop     hl
+        or      a
+        jr      nz, owsy_gnext           ; static/extern: no SYM
+        push    hl
+        ld      hl, s_sym
+        call    out_str
+        pop     hl
+        push    hl
+        call    out_name16
+        ld      a, ' '
+        call    out_ch
+        pop     hl
+        ld      de, 16
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; global offset
+        ld      hl, (obj_globase)
+        add     hl, de
+        call    out_hex16
+        ld      hl, s_pub
+        call    out_str
+owsy_gnext:
+        ld      a, (w_i)
+        inc     a
+        ld      (w_i), a
+        jr      owsy_g
+
+; ftab_ptr_w / gtab_ptr_w: A = index -> HL = entry.
+ftab_ptr_w:
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; *32
+        ld      de, ftab
+        add     hl, de
+        ret
+gtab_ptr_w:
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; *8
+        ld      e, l
+        ld      d, h
+        add     hl, hl                  ; *16
+        add     hl, de                  ; *24
+        ld      de, gtab
+        add     hl, de
+        ret
+
+; ow_exts: EXT name for each used extern k, in k order.
+ow_exts:
+        xor     a
+        ld      (w_i), a
+owe_lp:
+        ld      a, (w_i)
+        cp      85
+        ret     nc
+        ld      l, a
+        ld      h, 0
+        ld      de, w_used
+        add     hl, de
+        ld      a, (hl)
+        or      a
+        jr      z, owe_next
+        ld      hl, s_ext
+        call    out_str
+        ld      a, (w_i)
+        call    ow_name_k
+        ld      hl, w_name
+        call    out_str
+        call    out_lf
+owe_next:
+        ld      a, (w_i)
+        inc     a
+        ld      (w_i), a
+        jr      owe_lp
+
+; ow_rels: REL offset A16 name 0x0000 per external
+; reference site, in offset order.
+ow_rels:
+        ld      hl, 1
+        ld      (w_off), hl
+owr_lp:
+        ld      hl, (w_off)
+        ld      de, (obj_globase)
+        or      a
+        sbc     hl, de
+        ret     nc
+        call    ow_marked
+        jr      nc, owr_next            ; unmarked word
+        ld      hl, (w_off)
+        ld      de, ORIGIN
+        add     hl, de
+        ld      a, (hl)
+        cp      0f0h
+        jr      nz, owr_next            ; internal: RELB
+        dec     hl
+        ld      a, (hl)                 ; k
+        ld      (w_k), a
+        ld      hl, s_rel
+        call    out_str
+        ld      hl, (w_off)
+        dec     hl                      ; word offset
+        call    out_hex16
+        ld      hl, s_a16
+        call    out_str
+        ld      a, (w_k)
+        call    ow_name_k
+        ld      hl, w_name
+        call    out_str
+        ld      hl, s_add0
+        call    out_str
+owr_next:
+        ld      hl, (w_off)
+        inc     hl
+        ld      (w_off), hl
+        jr      owr_lp
+
+; ow_clearfake: clear the fake extern bits from the
+; bitmap copy, leaving the internal RELB marks.
+ow_clearfake:
+        ld      hl, 1
+        ld      (w_off), hl
+owc_lp:
+        ld      hl, (w_off)
+        ld      de, (obj_globase)
+        or      a
+        sbc     hl, de
+        ret     nc
+        call    ow_marked
+        jr      nc, owc_next
+        ld      hl, (w_off)
+        ld      de, ORIGIN
+        add     hl, de
+        ld      a, (hl)
+        cp      0f0h
+        call    z, ow_clearbit
+owc_next:
+        ld      hl, (w_off)
+        inc     hl
+        ld      (w_off), hl
+        jr      owc_lp
+
+; ow_relb: RELB 0x0080 offset hexbitmap in chunks of
+; at most 48 bitmap bytes; all-zero chunks skipped.
+ow_relb:
+        ld      hl, 0
+        ld      (w_off), hl             ; bitmap byte offset
+owb_lp:
+        ld      hl, (w_off)
+        ld      de, (bitmap_size)
+        or      a
+        sbc     hl, de
+        ret     nc
+        ; chunk length in B: min(48, remaining)
+        ld      hl, (bitmap_size)
+        ld      de, (w_off)
+        or      a
+        sbc     hl, de
+        ld      a, h
+        or      a
+        jr      nz, owb_48
+        ld      a, l
+        cp      49
+        jr      c, owb_len
+owb_48:
+        ld      a, 48
+owb_len:
+        ld      (w_chunk), a
+        ; skip an all-zero chunk
+        ld      hl, (w_off)
+        ld      de, 0da40h
+        add     hl, de
+        ld      a, (w_chunk)
+        ld      b, a
+        xor     a
+owb_z:
+        or      (hl)
+        inc     hl
+        djnz    owb_z
+        or      a
+        jr      z, owb_skip
+        ld      hl, s_relb
+        call    out_str
+        ld      hl, (w_off)
+        call    out_hex16
+        ld      a, ' '
+        call    out_ch
+        ld      hl, (w_off)
+        ld      de, 0da40h
+        add     hl, de
+        ld      a, (w_chunk)
+        ld      b, a
+owb_byte:
+        ld      a, (hl)
+        push    hl
+        push    bc
+        call    out_hex8
+        pop     bc
+        pop     hl
+        inc     hl
+        djnz    owb_byte
+        call    out_lf
+owb_skip:
+        ld      hl, (w_off)
+        ld      a, (w_chunk)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      (w_off), hl
+        jr      owb_lp
+
+; ow_name_k: A = k -> w_name = symbol name.
+; k < 24: function, k < 44: global, else clib id k-44.
+ow_name_k:
+        cp      24
+        jr      c, own_f
+        cp      44
+        jr      c, own_g
+        sub     44
+        ld      b, a
+        ld      hl, clib_names
+        ld      a, b
+        or      a
+        jr      z, own_copy
+own_skip:
+        ld      a, (hl)
+        inc     hl
+        or      a
+        jr      nz, own_skip
+        djnz    own_skip
+        jr      own_copy
+own_f:
+        call    ftab_ptr_w
+        jr      own_copy16
+own_g:
+        sub     24
+        call    gtab_ptr_w
+own_copy16:
+        ld      de, w_name
+        ld      b, 16
+own_c16:
+        ld      a, (hl)
+        ld      (de), a
+        or      a
+        jr      z, own_done
+        inc     hl
+        inc     de
+        djnz    own_c16
+        xor     a
+        ld      (de), a
+own_done:
+        ret
+own_copy:
+        ld      de, w_name
+own_cp:
+        ld      a, (hl)
+        ld      (de), a
+        or      a
+        ret     z
+        inc     hl
+        inc     de
+        jr      own_cp
+
+; ---- text output helpers ----
+; out_ch: append A; E_BIG past the buffer cap.
+out_ch:
+        push    hl
+        push    de
+        ld      hl, (w_ptr)
+        ld      de, 0b540h
+        or      a
+        sbc     hl, de
+        jr      nc, out_big
+        ld      hl, (w_ptr)
+        ld      (hl), a
+        inc     hl
+        ld      (w_ptr), hl
+        pop     de
+        pop     hl
+        ret
+out_big:
+        ld      a, E_BIG
+        jp      err
+out_lf:
+        ld      a, 10
+        jp      out_ch
+; out_str: HL = NUL-terminated string.
+out_str:
+        ld      a, (hl)
+        or      a
+        ret     z
+        push    hl
+        call    out_ch
+        pop     hl
+        inc     hl
+        jr      out_str
+; out_name16: HL = 16-byte NUL-padded name field.
+out_name16:
+        ld      b, 16
+on_lp:
+        ld      a, (hl)
+        or      a
+        ret     z
+        push    hl
+        push    bc
+        call    out_ch
+        pop     bc
+        pop     hl
+        inc     hl
+        djnz    on_lp
+        ret
+; out_hex16: HL as 0xXXXX.
+out_hex16:
+        push    hl
+        ld      a, '0'
+        call    out_ch
+        ld      a, 'x'
+        call    out_ch
+        pop     hl
+        ld      a, h
+        push    hl
+        call    out_hex8
+        pop     hl
+        ld      a, l
+        jr      out_hex8
+; out_hex8: A as two hex digits.
+out_hex8:
+        push    af
+        rrca
+        rrca
+        rrca
+        rrca
+        call    out_nib
+        pop     af
+out_nib:
+        and     0fh
+        cp      10
+        jr      c, on_digit
+        add     a, 'a' - 10
+        jp      out_ch
+on_digit:
+        add     a, '0'
+        jp      out_ch
+
+s_tosobj: db    "TOSOBJ 1", 10, 0
+s_module: db    "MODULE ", 0
+s_base:   db    "BASE REL", 10, 0
+s_size:   db    "SIZE ", 0
+s_data:   db    "DATA ", 0
+s_sym:    db    "SYM ", 0
+s_pub:    db    " PUB", 10, 0
+s_ext:    db    "EXT ", 0
+s_rel:    db    "REL ", 0
+s_a16:    db    " A16 ", 0
+s_add0:   db    " 0x0000", 10, 0
+s_relb:   db    "RELB 0x0080 ", 0
+s_end:    db    "END", 10, 0
+
+; clib symbol names by library id (tools/mksccclib
+; generates the archive with the same names; user
+; visible routines keep their C name, internal
+; routines take an underscore prefix).
+clib_names:
+        db      "_rt_mul", 0            ; 0
+        db      "_rt_div", 0            ; 1
+        db      "_rt_mod", 0            ; 2
+        db      "_rt_shl", 0            ; 3
+        db      "_rt_shr", 0            ; 4
+        db      "puts", 0               ; 5
+        db      "printf", 0             ; 6
+        db      "getchar", 0            ; 7
+        db      "input", 0              ; 8
+        db      "locate", 0             ; 9
+        db      "cls", 0                ; 10
+        db      "inkey", 0              ; 11
+        db      "stick", 0              ; 12
+        db      "vsync", 0              ; 13
+        db      "peek", 0               ; 14
+        db      "poke", 0               ; 15
+        db      "putchar", 0            ; 16
+        db      "_neg_hl", 0            ; 17
+        db      "_rtd_setup", 0         ; 18
+        db      "_udiv_core", 0         ; 19
+        db      "scmeval", 0            ; 20
+        db      "scmcall", 0            ; 21
+        db      "_x_scmload", 0         ; 22
+        db      "scmerr", 0             ; 23
+        db      "fopen", 0              ; 24
+        db      "fclose", 0             ; 25
+        db      "fgetc", 0              ; 26
+        db      "fputc", 0              ; 27
+        db      "_x_fload", 0           ; 28
+        db      "_x_poolload", 0        ; 29
+        db      "scmbind", 0            ; 30
+        db      "fflush", 0             ; 31
+        db      "gets", 0               ; 32
+        db      "fgets", 0              ; 33
+        db      "fputs", 0              ; 34
+        db      "signal", 0             ; 35
+        db      "raise", 0              ; 36
+        db      "fsave", 0              ; 37
+        db      "fread", 0              ; 38
+        db      "rd", 0                 ; 39
+        db      "wr", 0                 ; 40
+
+w_text:   dw    0
+w_ptr:    dw    0
+w_dsize:  dw    0
+w_off:    dw    0
+w_i:      db    0
+w_k:      db    0
+w_chunk:  db    0
+w_name:   defs  17
+w_used:   defs  85
+
+        end

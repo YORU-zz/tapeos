@@ -27,7 +27,7 @@
 
 E_FILE  equ     7
 
-SWB     equ     0dae0h                  ; swap block (sciovl.z80)
+SWB     equ     0daf0h                  ; swap block (sciovl.z80)
 RNGSAVE equ     LINEBUF                 ; stub's RANGETAB save area
 CMPBUF  equ     capstk + 256            ; editor line compose area
 ; The editor's op8 write-back is a swap nested inside
@@ -69,7 +69,7 @@ ovl3_ret:
 sync_ret:
         ld      hl, RANGETAB
         ld      de, RNGSAVE
-        ld      bc, 160
+        ld      bc, 176
         ldir
         ret
 
@@ -244,6 +244,8 @@ ovl3_exec:
         ld      (CTXSAVE + 170), hl     ; and the stub's SP
         ld      hl, 0
         ld      (SWB + 21), hl          ; the recompile mask
+        xor     a
+        ld      (SWB + 24), a           ; mask byte 2 (FMAX 24)
         ld      a, (FRAGBUF + 1)        ; latch the letter
         ld      hl, cmd_edit
         cp      'e'
@@ -254,9 +256,7 @@ ovl3_exec:
         ld      hl, cmd_files
         cp      'f'
         jr      z, ex_invoke
-        ld      a, '?'
-        call    C_CONOUT
-        call    C_CRLF
+        call    what3
         jr      ex_out
 ex_invoke:
         call    invoke2
@@ -386,7 +386,7 @@ cmd_print:
         call    find_global
         jr      c, what3
         ld      a, (find_i)             ; global index
-        add     a, 16                   ; the range slot
+        add     a, 24                   ; the range slot
         ld      (pr_slot2), a
         jp      print_slot2
 cp_fn:
@@ -669,21 +669,35 @@ ed_after:
         and     l
         cp      0ffh
         jr      z, ed_a_refr            ; no function
-        ld      b, l
-        ld      hl, 1
+        ld      c, l                    ; function index
+        ld      a, l
+        and     7
+        ld      b, a
+        ld      a, 1
         inc     b
 ed_a_sh:
         dec     b
-        jr      z, ed_a_or
-        add     hl, hl
+        jr      z, ed_a_ptr
+        add     a, a
         jr      ed_a_sh
-ed_a_or:
-        ld      a, (SWB + 21)
-        or      l
-        ld      (SWB + 21), a
-        ld      a, (SWB + 22)
-        or      h
-        ld      (SWB + 22), a
+ed_a_ptr:
+        ld      b, a                    ; bit within the byte
+        ld      a, c
+        rrca
+        rrca
+        rrca
+        and     3                       ; byte index 0..2
+        cp      2
+        jr      nz, ed_a_off
+        inc     a                       ; skip status byte +23
+ed_a_off:
+        ld      e, a
+        ld      d, 0
+        ld      hl, SWB + 21
+        add     hl, de
+        ld      a, b
+        or      (hl)
+        ld      (hl), a
 ed_a_refr:
         call    ed_fspan
         jr      nc, ed_a_clamp

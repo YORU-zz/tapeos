@@ -71,6 +71,8 @@ drv_exec:
         push    iy
         ld      hl, 0
         ld      (SWB + 21), hl          ; recompile mask
+        xor     a
+        ld      (SWB + 24), a           ; mask byte 2 (FMAX 24)
         inc     hl
         ld      (targv), hl             ; typed argv tag
                                         ; (vars window comes

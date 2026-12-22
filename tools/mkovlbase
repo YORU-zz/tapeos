@@ -179,13 +179,17 @@ WHITELIST_SCCOVL = [
     "bm_set",
     "libdum",
     "el_tgt",
+    "emit_call_lib", "C_ARGADR", "e_seq",
+    "ef_tr", "ef_ck", "ef_val", "BITMAP",
+    "obj_mode", "obj_nomain", "obj_globase", "gk_link",
+    "K_STATIC", "K_EXTERN", "fdef", "find_i",
 ]
 
 WHITELIST = [
     # IOCS entries
     "C_CONOUT", "C_PRTMSG", "C_CRLF", "C_GETLIN", "C_DREAD",
     # scratch / ABI equates
-    "gtab", "ftab", "ORIGIN", "SECBUF", "DIRBUF",
+    "gtab", "ftab", "fdef", "ORIGIN", "SECBUF", "DIRBUF",
     "FRAGCODE", "FRAGLIT", "VECTAB", "FRAGBUF", "RANGETAB",
     "OVLBASE",
     # base routines
@@ -305,6 +309,16 @@ WHITELIST_SCDRV = [
     "in_chunk",
 ]
 
+# Symbols the SCC TOSOBJ writer overlay (.SCCOBJ,
+# src/sccobj.z80, loaded at 0d600h) may reference in
+# the SCC base binary (mkovlbase --sccobj).
+WHITELIST_SCCOBJ = [
+    "gtab", "ftab", "fdef", "gcount", "fcount",
+    "gtotal", "obj_globase", "bitmap_size", "BITMAP",
+    "name_out", "sv_addr", "sv_len", "err", "E_BIG",
+    "ORIGIN",
+]
+
 SYM_RE = re.compile(r"^(\S+)\s+EQU 0([0-9A-Fa-f]+)H")
 
 
@@ -318,6 +332,11 @@ def main():
         sym_path, out_path = sys.argv[2], sys.argv[3]
         whitelist = WHITELIST_SCCOVL
         header = "sccovlbase.inc"
+        src_desc = "the SCC base binary's symbol table"
+    elif sys.argv[1] == "--sccobj":
+        sym_path, out_path = sys.argv[2], sys.argv[3]
+        whitelist = WHITELIST_SCCOBJ
+        header = "sccobjbase.inc"
         src_desc = "the SCC base binary's symbol table"
     elif sys.argv[1] == "--sciovl6":
         sym_path, out_path = sys.argv[2], sys.argv[3]

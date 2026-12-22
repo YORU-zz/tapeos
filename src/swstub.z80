@@ -24,13 +24,13 @@
 ; leaves behind (edited ranges, a freshly registered
 ; program's ranges).
 ;
-; The work block SWB lives at 0dae0h (the tail of the
+; The work block SWB lives at 0daf0h (the tail of the
 ; LINEBUF reservation; the range save area occupies
-; 0da40h..0dae0h, exactly the 160-byte table).  The
+; 0da40h..0daf0h, exactly the 176-byte table).  The
 ; stub also saves the resident overlay's mutable
 ; variable block (0ce60h..0cf00h, 160 bytes: every
 ; overlay keeps its variables there) at VARSAVE
-; (0db22h, right after the swap block) before the
+; (0db32h, right after the swap block) before the
 ; forward load and restores it after the reload:
 ; load_ovl installs the file image, whose variable
 ; bytes are the pristine ones, so live state -- the
@@ -73,10 +73,10 @@
 
         include "ovlbase.inc"
 
-SWB             equ     0dae0h
-RNGSAVE         equ     LINEBUF         ; 0da40h, 160 bytes
+SWB             equ     0daf0h
+RNGSAVE         equ     LINEBUF         ; 0da40h, 176 bytes
 OVL_VARS        equ     0ce60h          ; overlays' var block
-VARSAVE         equ     0db22h          ; SWB + 66, 160 bytes
+VARSAVE         equ     0db32h          ; SWB + 66, 160 bytes
 
         org     capstk
 
@@ -84,7 +84,7 @@ sw_go:
         ld      (sw_csp), sp
         ld      hl, RANGETAB
         ld      de, RNGSAVE
-        ld      bc, 160
+        ld      bc, 176
         ldir                            ; save the ranges
         ld      hl, OVL_VARS
         ld      de, VARSAVE
@@ -153,7 +153,7 @@ sw_back:
         jr      c, sw_dead
         ld      hl, RNGSAVE
         ld      de, RANGETAB
-        ld      bc, 160
+        ld      bc, 176
         ldir
         ld      hl, VARSAVE
         ld      de, OVL_VARS

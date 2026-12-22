@@ -152,9 +152,9 @@ SWB             equ     0db00h          ; swap work block
                                         ; auxiliary seat)
 VARSAVE         equ     0db42h          ; host vars save
 ELSE
-SWB             equ     0dae0h          ; swap work block
-RNGSAVE         equ     0da40h          ; RANGETAB save (160)
-VARSAVE         equ     0db22h          ; overlay vars save (160)
+SWB             equ     0daf0h          ; swap work block
+RNGSAVE         equ     0da40h          ; RANGETAB save (176)
+VARSAVE         equ     0db32h          ; overlay vars save (160)
 ENDIF
 OVL_VARS        equ     0ce60h          ; driver variable window
 DRV_DIRBUF      equ     0d500h          ; driver directory buffer

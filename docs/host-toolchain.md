@@ -99,12 +99,13 @@ tools/hostscc SRC.c [-o OUT] [-I dir]... [-v] [-V]
 
 | 道具 | 場所 | 入力 | 出力 | 備考 |
 |---|---|---|---|---|
-| hostscc | ホスト | SmallC ソース＋include | TOSR 実行ファイル | 実 SCC を回すため機上とバイト一致。TLINK 不要（完成形） |
+| hostscc | ホスト | SmallC ソース＋include | TOSR 実行ファイル／TOSOBJ（`-o 名前.obj`、語幹6文字まで） | 実 SCC を回すため機上とバイト一致。TOSR は TLINK 不要（完成形）、OBJ は TLINK＋SCCLIB.A でリンク |
 | SCC／SCI | 機上 | 同上 | TOSR／即実行 | SCI（対話 JIT）のホスト版は無い（下記空きセル） |
 | pasmo | ホスト | Z80 アセンブリ | 平坦バイナリ | ORG 固定の平坦像はこれで足りる。`PASMO=` で場所指定（build.sh 冒頭） |
 | NEWASM／EDAS | 機上 | Z80 アセンブリ | 平坦／TOSR（RELOC）／TOSOBJ（EXT／PUB） | TOSOBJ・EXT・PUB・RELOC は NEWASM 専用で pasmo には無い |
 | mkreloc | ホスト | アセンブリ（多重 ORG 差分法） | TOSR | 核／TMSH の再配置像生成。pasmo を内部で呼ぶ |
-| tlink.py（TLINK） | ホスト（機上版もあり） | TOSOBJ＋TOSAR アーカイブ | 平坦／TOSR（`--reloc`） | CC 系のリンク用。pasmo 平坦 bin を直接受ける口は無い |
+| tlink.py（TLINK） | ホスト（機上版もあり） | TOSOBJ＋TOSAR アーカイブ | 平坦／TOSR（`--reloc`） | CC 系と SCC OBJ 系のリンク用。RELB は16ビットデルタ意味論（2026-12-22、機上版と同一）。pasmo 平坦 bin を直接受ける口は無い |
+| mksccclib | ホスト | build/clibtab.inc | build/sccclib.a（TOSAR） | SCC clib のリンク可能アーカイブ生成。機上収録名は SCCLIB.A |
 | sar.py（SAR） | ホスト（機上版もあり） | TOSOBJ 群 | TOSAR アーカイブ | ライブラリ作成 |
 | tostools | ホスト | .d88 盤＋ホストファイル | 編集済み .d88／取り出しファイル | dir／info／get／put／del／mkdir／rmdir／create／convert、FS0／FS1／FS2 対応、`put --load`／`--replace` |
 
@@ -115,12 +116,17 @@ Z80 アセンブリの一巡は、平坦でよいものは pasmo で
 NEWASM の TOSOBJ 出力 → `tools/tlink.py --reloc` です。
 CC（フル K&R C）は `tools/ccbuild.py` がホスト側で
 第一世代クロスビルドを行います（[CC 言語仕様](lang-cc.md)）。
+SmallC の分割コンパイルは、hostscc で各モジュールを
+`.obj` 化し、`tools/mksccclib` の `sccclib.a` と一緒に
+`tlink.py --reloc` でリンクします（実証スクリプト
+`tools/check-scc-static-extern-obj-link-20261222.py`）。
 
 ## 対称性・網羅性・ユースケース
 
 | 観点 | 状態 | 備考・空きセルの理由 |
 |---|---|---|
-| SmallC: 機上 SCC ⇄ ホスト hostscc | ○ | 同一バイナリ実行でバイト一致を実証 |
+| SmallC: 機上 SCC ⇄ ホスト hostscc | ○ | 同一バイナリ実行でバイト一致を実証。TOSR／OBJ 両出力とも |
+| SmallC: 分割コンパイル（OBJ＋SCCLIB.A＋TLINK） | ○ | 機上・ホストとも同じ TOSOBJ／TOSAR 意味論。SCC 自体の OBJ 入力は ×（リンクは TLINK） |
 | SmallC: 機上 SCI（対話 JIT）⇄ ホスト版 | × | 対話 REPL は機上体験そのもの。ホストでは編集→hostscc→実行の一巡で代替。必要になれば同じトラップ方式で SCI 本体も回せるが未実施 |
 | アセンブリ: 機上 NEWASM 平坦 ⇄ ホスト pasmo 平坦 | ○ | 同じ平坦像の世界 |
 | アセンブリ: TOSR 生成 | △ | 機上は NEWASM `RELOC`、ホストは mkreloc（多重 ORG 差分法、核／TMSH 用）。任意の単体ソースをホストで TOSR 化する汎用口は無い。pasmo に RELOC 相当が無いため |
@@ -152,7 +158,7 @@ CC（フル K&R C）は `tools/ccbuild.py` がホスト側で
   `build/` が古いと生成物もその世代の SCC の出力に
   なります（機上盤の SCC と揃えたい場合は盤と build を
   同じ世代にしてください）。
-- 生成プログラムの上限（本体＋ヒープ 13,824 バイト等）は
+- 生成プログラムの上限（本体＋ヒープ 13,632 バイト等）は
   SCC 自体の制限どおりです（[SmallC 言語仕様](lang-smallc.md)）。
 
 関連文書：[SmallC 言語仕様](lang-smallc.md)、

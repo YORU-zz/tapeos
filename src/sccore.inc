@@ -125,7 +125,13 @@ MACTAB2         equ     0da28h          ; SCC macros 10..15 (6 x 48)
 labtab2         equ     0db48h          ; SCC labels 256..511 (512)
 DIRBUF          equ     0d500h
 SECBUF          equ     0d500h          ; = DIRBUF (shared cache)
-BITMAP          equ     0c800h
+IF DEFINED SCI_BUILD
+BITMAP          equ     0c800h          ; dead in SCI (bm_set
+                                        ; is a no-op there)
+ELSE
+BITMAP          equ     0c900h          ; after the SCC overlay
+                                        ; seat (see OVL2SIZE)
+ENDIF
 SIDXBUF         equ     BITMAP          ; FS1 index sector:
                                         ; borrows the bitmap page
                                         ; (dead once emit is done;
@@ -143,7 +149,7 @@ ELSE
 libaddr         equ     0dd50h          ; SCC: 41 words above labtab2
                                         ; (0d9c0h would cross fdef)
 ENDIF
-fdef            equ     0da10h          ; FMAX bytes (16 SCI / 24 SCC)
+fdef            equ     0da10h          ; FMAX bytes (24)
 capstk          equ     0d000h          ; for-capture save stack (256;
                                         ; SCIOVL5 also loads here in
                                         ; SCI, so only write-before-
@@ -155,21 +161,65 @@ pp_word         equ     0d16dh          ; 8: directive word
 istk            equ     0d175h          ; 24: include reader states
 loopstk         equ     0d18dh          ; 32: loop labels
 blkstk          equ     0d1adh          ; 8: block lcount saves
+; Transient compiler variables (static/extern work,
+; 2026-12-22): write-before-read within one compile /
+; layout / emit / save, so they live in the free tail
+; after blkstk (0d1b5h..0d1f4h) instead of the binary.
+; SCIOVL5 and the editor compose area may overwrite
+; this span between compiles; nothing here may hold
+; session state.  (Dead sv_need/sv_entry/sv_rec/
+; sv_cur/sv_ptr/sv_left and lsw_lo/lsw_hi were deleted
+; in the same pass.)
+pd_val          equ     0d1b5h
+pd_ptr          equ     0d1b7h
+pd_buf          equ     0d1b9h          ; 7
+sv_len          equ     0d1c0h
+sv_addr         equ     0d1c2h
+sv_load         equ     0d1c4h
+ef_tr           equ     0d1c6h
+ef_ck           equ     0d1c8h
+ef_val          equ     0d1cah
+el_tab          equ     0d1cch
+el_len          equ     0d1ceh
+el_cnt          equ     0d1d0h
+el_ptr          equ     0d1d1h
+el_wa           equ     0d1d3h
+el_tgt          equ     0d1d5h
+lay_cur         equ     0d1d6h
+lay_id          equ     0d1d8h
+lay_val         equ     0d1d9h
+cap_len         equ     0d1dbh
+cap_c           equ     0d1ddh
+cap_dep         equ     0d1deh
+cap_str         equ     0d1dfh
+cap_chr         equ     0d1e0h
+cap_esc         equ     0d1e1h
+fsv_sp          equ     0d1e2h
+fsv_len         equ     0d1e4h
+pp_ptr          equ     0d1e6h
+pp_len          equ     0d1e8h
+new_rec         equ     0d1eah
+new_size        equ     0d1ech
+mac_tmp         equ     0d1eeh
+mac_tmp2        equ     0d1f0h
+lbs_ret         equ     0d1f2h
 gtab            equ     07880h          ; GMAX * 24 (to 07a5fh)
 ftab            equ     07a60h          ; FMAX * 32
-IF DEFINED SCI_BUILD
-ltab            equ     07c60h          ; LMAX * 24 (to 07ddfh)
-labtab          equ     07de0h          ; LABMAX * 2 (to 07edfh)
-ELSE
-; SCC self-build (2026-12-21): the compiler build gets
-; a larger function table (FMAX 24, ftab to 07d5fh) and
-; label table (LABMAX 512, ids 256..511 in labtab2) so
-; that a compiler written in SmallC itself fits.
-; labtab moves to 0d600h, the page SCI uses for
-; VECTAB/FRAGBUF (dead in SCC; the forbuf scratch
-; starts at 0d800h).  SCI keeps the classic limits
-; and layout.
+; FMAX 24 in both builds (SCI raised 16 -> 24 in the
+; static/extern work, 2026-12-22): ftab 07a60h..07d5fh,
+; ltab 07d60h..07edfh, stpool 07ee0h..07fffh tile the
+; table area exactly, so labtab lives in scratch in
+; both builds.  SCC: LABMAX 512, labels 0..255 at
+; 0d600h (the page SCI uses for VECTAB/FRAGBUF, dead
+; in SCC) and 256..511 in labtab2.  SCI: LABMAX 128
+; at 0dc00h, above VARSAVE (0db32h..0dbd1h); the JIT
+; stubs follow at 0dd00h and fret_stid at 0dd80h, so
+; the stack below 0e000h keeps ~600 bytes, the same
+; margin SCC's scratch layout leaves.
 ltab            equ     07d60h          ; LMAX * 24 (to 07edfh)
+IF DEFINED SCI_BUILD
+labtab          equ     0dc00h          ; LABMAX * 2 (to 0dcffh)
+ELSE
 labtab          equ     0d600h          ; labels 0..255 (to 0d7ffh)
 ENDIF
 stpool          equ     07ee0h          ; struct registry pool
@@ -202,8 +252,10 @@ FRAGCODE        equ     0cf00h          ; fragment code (128)
 FRAGLIT         equ     0cf80h          ; fragment literals (128)
 VECTAB          equ     0d600h          ; Scheme vector table
 FRAGBUF         equ     0d640h          ; fragment text / file name
-RANGETAB        equ     0d740h          ; (FMAX+GMAX) x (start,len)
-STUBS_RAM       equ     0d7e0h          ; generated JIT stubs (80)
+RANGETAB        equ     0d740h          ; (FMAX+GMAX) x 4 = 176
+                                        ; (to 0d7efh)
+STUBS_RAM       equ     0dd00h          ; generated JIT stubs
+                                        ; (FMAX * 5 = 120)
 LINEBUF         equ     0da40h          ; /e line buffer (142)
 OVL_STKTOP      equ     0da40h          ; vector-op private stack
 ENDIF
@@ -253,6 +305,8 @@ K_RETURN        equ     08bh
 K_STRUCT        equ     08ch
 K_UNION         equ     08dh
 K_SIZEOF        equ     08eh
+K_STATIC        equ     08fh
+K_EXTERN        equ     090h
 
 ; ---- error codes (also in the status block) ----
 E_SYNTAX        equ     1
@@ -269,11 +323,10 @@ E_PP            equ     11              ; preprocessor
 
 ; ---- table limits ----
 GMAX            equ     20              ; globals
+FMAX            equ     24              ; functions
 IF DEFINED SCI_BUILD
-FMAX            equ     16              ; functions
 LABMAX          equ     128             ; labels
 ELSE
-FMAX            equ     24              ; functions (SCC only)
 LABMAX          equ     512             ; labels (SCC only)
 ENDIF
 LMAX            equ     16              ; locals + params
@@ -559,8 +612,21 @@ EXPMAX          equ     4
 
 ; ---- struct/preprocessor overlay (sccovl.z80) ----
 ; Loaded at OVL2BASE by the driver; see sccovl.z80.
-OVL2BASE        equ     0b600h
-OVL2SIZE        equ     01200h          ; to 0c800h
+; The seat moved 0b600h -> 0b540h in the static/extern
+; work: the linkage code outgrew both the base binary
+; and the overlay, so the overlay gains 192 bytes at
+; the cost of the module+heap cap (0x3600 -> 0x3540,
+; set by the drivers; SCCSELF still fits).  SCC's seat
+; also grows into the bitmap page (BITMAP at 0c900h,
+; whose largest bitmap, 0x6c0 bytes, still ends below
+; the capstk page at 0d000h); SCI's ends at 0c800h,
+; its interactive overlay seat.
+OVL2BASE        equ     0b540h
+IF DEFINED SCI_BUILD
+OVL2SIZE        equ     012c0h          ; to 0c800h
+ELSE
+OVL2SIZE        equ     013c0h          ; to 0c900h
+ENDIF
 st_reset        equ     OVL2BASE + 4
 parse_typespec  equ     OVL2BASE + 7
 st_find_member  equ     OVL2BASE + 10
@@ -585,6 +651,8 @@ layout          equ     OVL2BASE + 64
 emit_library    equ     OVL2BASE + 67
 p2_item         equ     OVL2BASE + 70
 parse_local_decl equ    OVL2BASE + 73
+emit_rtentry    equ     OVL2BASE + 76
+emit_finish     equ     OVL2BASE + 79   ; SCC only
 
 src_rewind:
         ld      hl, (main_rec)
@@ -875,6 +943,12 @@ xp_big:
 ; load clobbers DIRBUF/SECBUF).
 ; ---------------------------------------------------------------
 ovl2_ensure:
+        ld      hl, name_ovl2
+        ld      (find_name), hl
+        ld      hl, OVL2BASE
+        ld      (ov2_dest), hl
+        ld      hl, OVL2SIZE
+        ld      (ov2_cap), hl
         ld      hl, OVL2BASE
         ld      de, ov2_magic
         ld      b, 4
@@ -893,10 +967,12 @@ ELSE
         db      "SCCV"
 ENDIF
 ov2_load:
+        ; load the file named by (find_name) to
+        ; (ov2_dest), at most (ov2_cap) bytes.  The SCC
+        ; driver reuses this for the .SCCOBJ writer
+        ; overlay at 0d600h.
         call    dir_begin
         jr      c, ov2_err
-        ld      hl, name_ovl2
-        ld      (find_name), hl
         call    find_entry
         jr      c, ov2_err
         call    ent_start
@@ -906,10 +982,11 @@ ov2_load:
         inc     hl
         ld      d, (hl)
         ld      (ov2_size), de
-        ld      hl, OVL2BASE
+        ld      hl, (ov2_dest)
         ld      (ov2_ptr), hl
         ld      hl, (ov2_size)
-        ld      de, OVL2SIZE + 1
+        ld      de, (ov2_cap)
+        inc     de
         or      a
         sbc     hl, de
         jr      nc, ov2_err             ; image too big
@@ -1582,18 +1659,9 @@ lx_kw_lp:
         ld      (lx_kwcode), a
         inc     hl
         push    hl
-        ld      de, namebuf
-lx_kw_cmp:
-        ld      a, (de)
-        cp      (hl)
-        jr      nz, lx_kw_dif
-        or      a
-        jr      z, lx_kw_yes
-        inc     hl
-        inc     de
-        jr      lx_kw_cmp
-lx_kw_dif:
+        call    name_eq
         pop     hl
+        jr      z, lx_kw_yes
 lx_kw_nx:
         ld      a, (hl)
         inc     hl
@@ -1601,7 +1669,6 @@ lx_kw_nx:
         jr      nz, lx_kw_nx
         jr      lx_kw_lp
 lx_kw_yes:
-        pop     hl
         ld      a, (lx_kwcode)
         ld      (tok), a
         ret
@@ -1619,9 +1686,13 @@ lx_kw_no:
         pop     hl
         or      a
         jp      nz, mac_expand_fn       ; function-like
+        jr      lx_exp
+lx_predef:
+        call    pp_predef_find          ; HL = replacement
+        jr      c, lx_id_tok
+lx_exp:
         ld      (pp_ptr), hl
-        ; length = strlen(repl)
-        ld      de, 0
+        ld      de, 0                   ; length = strlen
 lx_ml:
         ld      a, (hl)
         or      a
@@ -1634,22 +1705,6 @@ lx_md:
         ld      a, d
         or      e
         jp      z, lex                  ; empty expansion
-        call    exp_push
-        jp      lex
-lx_predef:
-        call    pp_predef_find          ; HL = replacement
-        jr      c, lx_id_tok
-        ld      (pp_ptr), hl
-        ld      de, 0
-lx_pl:
-        ld      a, (hl)
-        or      a
-        jr      z, lx_pd
-        inc     hl
-        inc     de
-        jr      lx_pl
-lx_pd:
-        ld      (pp_len), de
         call    exp_push
         jp      lex
 lx_id_tok:
@@ -1944,8 +1999,7 @@ e_b:
         or      a
         sbc     hl, de
         jr      nc, e_big
-        ld      a, (pass)
-        cp      2
+        cp      2                       ; A still holds pass
         jr      nz, e_b_cnt             ; measure: count only
         ld      hl, (epc)
         ld      de, (outbase_v)
@@ -2139,18 +2193,8 @@ ENDIF
 ; +21 stid, +22 elems.
 ; ---------------------------------------------------------------
 gtab_ptr:                               ; A = index -> HL
-        ld      l, a
-        ld      h, 0
-        add     hl, hl
-        add     hl, hl
-        add     hl, hl                  ; *8
-        ld      e, l
-        ld      d, h
-        add     hl, hl                  ; *16
-        add     hl, de                  ; *24
         ld      de, gtab
-        add     hl, de
-        ret
+        jr      ptr24
 
 ftab_ptr:                               ; A = index -> HL
         ld      l, a
@@ -2165,16 +2209,17 @@ ftab_ptr:                               ; A = index -> HL
         ret
 
 ltab_ptr:                               ; A = index -> HL
+        ld      de, ltab
+ptr24:                                  ; DE = base, A = index
         ld      l, a
         ld      h, 0
         add     hl, hl
         add     hl, hl
         add     hl, hl                  ; *8
-        ld      e, l
-        ld      d, h
+        ld      c, l
+        ld      b, h
         add     hl, hl                  ; *16
-        add     hl, de                  ; *24
-        ld      de, ltab
+        add     hl, bc                  ; *24
         add     hl, de
         ret
 
@@ -2192,18 +2237,34 @@ ne_lp:
         inc     de
         jr      ne_lp
 
-; find_global: namebuf -> HL = entry, carry clear; or
-; carry set. (Adapted from TinyBASIC: its finders return
-; the entry in HL with A = index preserved on the stack
-; dance; here only HL matters.)
+; find_global / find_local / find_func: namebuf in the
+; table -> HL = entry, (find_i) = index, carry clear;
+; carry set when absent.  One walker for the three
+; tables (static/extern work golfed the copies).
 find_global:
-        ld      a, (gcount)
-        or      a
-        jr      z, fg_nf
-        ld      b, a
+        ld      hl, gcount
+        ld      de, gtab
+        ld      a, 24
+        jr      find_tab
+find_local:
+        ld      hl, lcount
+        ld      de, ltab
+        ld      a, 24
+        jr      find_tab
+find_func:
+        ld      hl, fcount
+        ld      de, ftab
+        ld      a, 32
+find_tab:                               ; HL = &count, DE = base,
+                                        ; A = entry size
+        ld      b, (hl)
+        ld      c, a
         xor     a
         ld      (find_i), a
-        ld      hl, gtab
+        ex      de, hl
+        ld      a, b
+        or      a
+        jr      z, fg_nf
 fg_lp:
         push    hl
         push    bc
@@ -2211,7 +2272,8 @@ fg_lp:
         jr      z, fg_yes
         pop     bc
         pop     hl
-        ld      de, 24
+        ld      e, c
+        ld      d, 0
         add     hl, de
         ld      a, (find_i)
         inc     a
@@ -2226,61 +2288,12 @@ fg_yes:
         or      a
         ret
 
-; find_local: namebuf -> HL = entry, or carry set.
-find_local:
-        ld      a, (lcount)
-        or      a
-        jr      z, fg_nf
-        ld      b, a
-        ld      hl, ltab
-fl_lp:
-        push    hl
-        push    bc
-        call    name_eq
-        jr      z, fg_yes
-        pop     bc
-        pop     hl
-        ld      de, 24
-        add     hl, de
-        djnz    fl_lp
-        scf
-        ret
-
-; find_func: namebuf -> HL = entry, A = index, or carry.
-find_func:
-        ld      a, (fcount)
-        or      a
-        jr      z, fg_nf
-        ld      b, a
-        xor     a
-        ld      (find_i), a
-        ld      hl, ftab
-ffu_lp:
-        push    hl
-        push    bc
-        call    name_eq
-        jr      z, fg_yes
-        pop     bc
-        pop     hl
-        ld      de, 32
-        add     hl, de
-        ld      a, (find_i)
-        inc     a
-        ld      (find_i), a
-        djnz    ffu_lp
-        scf
-        ret
-
 ; copy_name: copy namebuf (16 bytes) to HL.
 copy_name:
-        ld      de, namebuf
-        ld      b, 16
-cn_lp:
-        ld      a, (de)
-        ld      (hl), a
-        inc     hl
-        inc     de
-        djnz    cn_lp
+        ex      de, hl                  ; DE = dest
+        ld      hl, namebuf
+        ld      bc, 16
+        ldir
         ret
 
 ; ---------------------------------------------------------------
@@ -2464,6 +2477,25 @@ IF DEFINED SCI_BUILD
         or      a
         call    nz, OVL_RNG_ITEM
 ENDIF
+        ; optional storage class (static/extern): one
+        ; keyword, before the type or the implicit-int
+        ; name.  A second one falls into the type/name
+        ; parse and is a syntax error there.
+        xor     a
+        ld      (gk_link), a
+        ld      a, (tok)
+        cp      K_STATIC
+        jr      z, p1_static
+        cp      K_EXTERN
+        jr      nz, p1_nolink
+        ld      a, 2
+        jr      p1_setlink
+p1_static:
+        ld      a, 1
+p1_setlink:
+        ld      (gk_link), a
+        call    lex
+p1_nolink:
         ; optional base type
         ld      a, (tok)
         cp      T_IDENT
@@ -2509,7 +2541,7 @@ p1_star:
 p1_name:
         ld      a, (tok)
         cp      T_IDENT
-        jr      nz, p1_syn
+        jp      nz, p1_syn
 p1_after_name:
         call    lex                     ; token after the name
         ld      a, (tok)
@@ -2536,6 +2568,20 @@ p1_gitem2:
         jr      nz, p1_greg
         call    lex
         ld      a, (tok)
+        cp      ']'
+        jr      nz, p1_gsize
+        ; extern int a[]; -- unsized extern array: the
+        ; element count is the defining module's
+        ; business; register as an array of 1 (decay
+        ; only) and allocate nothing.
+        ld      a, (gk_link)
+        cp      2
+        jr      nz, p1_syn
+        ld      a, 1
+        ld      (gk_arr), a
+        call    lex                     ; past ']'
+        jr      p1_greg
+p1_gsize:
         cp      T_NUM
         jr      nz, p1_syn
         ld      hl, (tokval)
@@ -2579,10 +2625,19 @@ p1_type_err:
         jp      err
 
 ; reg_global: register namebuf as a global with type
-; (gk_type), array flag (gk_arr), count (gk_elems).
+; (gk_type), array flag (gk_arr), count (gk_elems) and
+; storage class (gk_link).  The linkage flags live at
+; entry +23 (bit0 static, bit1 extern-undefined; the
+; gk_link values 1/2 are the flag values).  Merge
+; rules: an extern declaration allocates nothing and
+; does not advance gtotal; a later definition fills
+; the same entry and allocates then; an extern
+; redeclaration is a no-op; static after extern and
+; any second definition are E_DUP; a global and a
+; function of the same name are E_DUP.
 reg_global:
         call    find_global
-        jr      nc, p1_dup
+        jr      nc, rg_have
         call    find_func
         jr      nc, p1_dup
         ld      a, (gcount)
@@ -2592,6 +2647,24 @@ reg_global:
         push    hl
         call    copy_name
         pop     hl
+        ld      a, (gcount)
+        inc     a
+        ld      (gcount), a
+        jr      rg_fill
+rg_have:
+        push    hl
+        ld      de, 23
+        add     hl, de
+        ld      a, (hl)                 ; linkage flags
+        pop     hl
+        bit     1, a
+        jr      z, p1_dup               ; already defined
+        ld      a, (gk_link)
+        cp      1
+        jr      z, p1_dup               ; static after extern
+        cp      2
+        ret     z                       ; extern redeclaration
+rg_fill:                                ; HL = entry
         ld      de, 16
         add     hl, de
         ld      de, (gtotal)
@@ -2612,6 +2685,11 @@ reg_global:
         inc     hl
         ld      a, (gk_stid)
         ld      (hl), a                 ; +22 stid
+        inc     hl
+        ld      a, (gk_link)
+        ld      (hl), a                 ; +23 linkage flags
+        cp      2
+        ret     z                       ; extern: no allocation
         ; byte size = elems * element size
         ld      a, (gk_stid)
         ld      (cur_stid), a
@@ -2623,9 +2701,6 @@ reg_global:
         ld      de, (gtotal)
         add     hl, de
         ld      (gtotal), hl
-        ld      a, (gcount)
-        inc     a
-        ld      (gcount), a
         ret
 p1_dup:
         ld      a, E_DUP
@@ -2661,6 +2736,8 @@ p1_func:
         ld      a, (gk_type)
         cp      6
         jp      z, p1_type_err          ; struct value return
+        call    find_global
+        jp      nc, p1_dup              ; global of same name
         ; find or create the function entry
         call    find_func
         jr      nc, p1f_have
@@ -2670,6 +2747,20 @@ p1_func:
         call    ftab_ptr
         ld      (gk_fptr), hl
         call    copy_name
+        ; the address field starts as the fake extern
+        ; address 0f000h + index: OBJ mode emits it as a
+        ; marked word and the object writer turns it
+        ; into an EXT/REL pair; a definition (parse_
+        ; function) or the SCI skeleton overwrites it.
+        ; TOSR/SCI references to an undefined function
+        ; are E2 before this can be emitted.
+        ld      hl, (gk_fptr)
+        ld      de, 16
+        add     hl, de
+        ld      a, (fcount)
+        ld      (hl), a
+        inc     hl
+        ld      (hl), 0f0h
         ld      a, (fcount)
         inc     a
         ld      (fcount), a
@@ -2802,7 +2893,7 @@ p1f_done:
         cp      ';'
         jr      z, p1f_proto
         cp      '{'
-        jr      z, p1f_body
+        jp      z, p1f_body
         ; K&R declarations: type [*] name (, [*] name)* ;
         ; repeated until '{'
 p1f_kr:
@@ -2847,6 +2938,32 @@ p1f_kend:
         jr      z, p1f_body
         jr      p1f_kr
 p1f_proto:
+        ; linkage merge for a declaration (fdef bits:
+        ; 1 defined, 2 static, 4 extern-undefined).
+        ; static after extern is E_DUP; extern after
+        ; static or after a definition keeps the
+        ; existing linkage; plain/extern declarations
+        ; of a defined function change nothing.
+        call    fdef_ptr
+        ld      a, (gk_link)
+        cp      1
+        jr      z, pfp_static
+        cp      2
+        jr      nz, pfp_done
+        ld      a, (hl)
+        and     3
+        jr      nz, pfp_done
+        ld      a, (hl)
+        or      4
+        ld      (hl), a
+        jr      pfp_done
+pfp_static:
+        ld      a, (hl)
+        bit     2, a
+        jp      nz, p1_dup
+        or      2
+        ld      (hl), a
+pfp_done:
 IF DEFINED SCI_BUILD
         ; roadmap 141: a prototype records its range
         ; too; the definition, when it comes later in
@@ -2857,16 +2974,29 @@ IF DEFINED SCI_BUILD
 ENDIF
         jp         lex
 p1f_body:
-        ; a second definition is an error
-        ld      a, (gk_fidx)
-        ld      l, a
-        ld      h, 0
-        ld      de, fdef
-        add     hl, de
-        ld      a, (hl)
-        or      a
+        ; a second definition is an error.  A static
+        ; definition after an extern declaration is
+        ; E_DUP; an extern definition is a public
+        ; definition (as in C); a plain definition
+        ; after a static declaration stays static.
+        call    fdef_ptr
+        bit     0, a
         jp      nz, p1_dup
-        ld      (hl), 1
+        ld      a, (gk_link)
+        cp      1
+        jr      nz, pfb_def
+        ld      a, (hl)
+        bit     2, a
+        jp      nz, p1_dup
+        or      3
+        ld      (hl), a
+        jr      pfb_skip
+pfb_def:
+        ld      a, (hl)
+        and     2
+        or      1
+        ld      (hl), a
+pfb_skip:
         ; skip the body by brace counting (the depth
         ; lives in memory: lex clobbers all registers)
         ld      a, 1
@@ -2899,6 +3029,16 @@ IF DEFINED SCI_BUILD
         call    nz, OVL_RNG_FREC
 ENDIF
         jp         lex                     ; past '}'
+
+; fdef_ptr: HL = &fdef[gk_fidx], A = its linkage bits.
+fdef_ptr:
+        ld      a, (gk_fidx)
+        ld      l, a
+        ld      h, 0
+        ld      de, fdef
+        add     hl, de
+        ld      a, (hl)
+        ret
 
 ; kr_assign: namebuf names a K&R parameter; set its
 ; ptypes entry to (gk_ptype). Unknown name is E_UNDEF.
@@ -2935,143 +3075,6 @@ ka_yes:
         ld      a, (gk_ptype)
         ld      (hl), a
         ret
-
-; ---------------------------------------------------------------
-; emit_rtentry: the runtime entry at body offset 0.
-;   LD HL, entry   (marked: after relocation HL = the
-;                   runtime address of this instruction)
-;   LD DE, -109    -> HL = module base
-;   LD DE, total_padded ; ADD HL, DE -> heap base
-;   PUSH HL / POP IX
-;   zero the heap (globals area)
-;   CALL main (marked)
-;   RET
-; Sizes never depend on values, so the measure pass emits
-; the same byte count with placeholder operands.
-; ---------------------------------------------------------------
-emit_rtentry:
-        ld      a, 021h
-        call    e_b
-        ld      hl, (rt_stub)
-        ld      de, ORIGIN
-        add     hl, de
-        call    e_wm                    ; LD HL, entry
-        ld      a, 011h
-        call    e_b
-        ld      hl, (rt_stub)
-        ld      a, l
-        cpl
-        ld      l, a
-        ld      a, h
-        cpl
-        ld      h, a
-        inc     hl
-        call    e_w                     ; LD DE, -stub_len
-        ld      a, 019h
-        call    e_b                     ; ADD HL, DE
-        ld      a, 011h
-        call    e_b
-        ld      hl, (total_padded)
-        call    e_w                     ; LD DE, total_padded
-        ld      a, 019h
-        call    e_b                     ; ADD HL, DE
-        ld      a, 0e5h
-        call    e_b                     ; PUSH HL
-        ld      a, 0ddh
-        call    e_b
-        ld      a, 0e1h
-        call    e_b                     ; POP IX
-        ; Scheme hook (roadmap 61): three bytes in every
-        ; entry -- NOPs, unless the closed used set says
-        ; the program carries the embedded Scheme core,
-        ; in which case they are a CALL to the loader
-        ; routine (libid 22, pulled in by the scm
-        ; routines' dependency masks).  The measure pass
-        ; cannot know yet and emits the NOPs; both forms
-        ; are 3 bytes, so the passes agree on the size.
-        ; (The hook sits before the heap-zero block: the
-        ; gtotal=0 shortcut must not skip it.)
-        ld      a, (pass)
-        cp      2
-        jr      nz, er_nop3
-        ld      a, 22
-        call    used_test
-        jr      nz, er_scm
-        ld      a, 28
-        call    used_test
-        jr      z, er_nop3              ; Z set: neither used
-        ld      a, 28
-        call    emit_call_lib           ; CALL x_fload
-        jr      er_zchk
-er_scm:
-        ld      a, 22
-        call    emit_call_lib           ; CALL x_scmload
-        jr      er_zchk
-er_nop3:
-        ld      b, 3
-er_nl:
-        xor     a
-        call    e_b
-        djnz    er_nl
-er_zchk:
-        ld      hl, (gtotal)
-        ld      a, h
-        or      l
-        jr      z, er_main
-        ld      a, 001h
-        call    e_b
-        ; (HL is still gtotal here: e_b preserves
-        ; registers, so the second load is gone.)
-        call    e_w                     ; LD BC, gtotal
-        ; zero loop: LD (HL),0 / INC HL / DEC BC /
-        ; LD A,B / OR C / JR NZ, -8
-        ld      hl, er_zloop
-        ld      b, 8
-        call    e_seq
-er_main:
-        ; ---- arguments (roadmap 123): push argc and
-        ; the argv table for main, in source order.
-        ; er_argseq fetches both from the shell's
-        ; ARGBUF through the ARGADR service (IOCS 32);
-        ; a bare launch leaves argc = 0. The sequence
-        ; holds no relocatable address (ARGADR is an
-        ; IOCS address), so it is emitted raw.
-        ld      hl, er_argseq
-        ld      b, 11
-        call    e_seq
-        ld      a, 0cdh
-        call    e_b
-        ld      hl, (main_addr)
-        call    e_wm                    ; CALL main
-        ; drop the two argument slots (POP DE, as in
-        ; pc_clean: HL keeps main's return value)
-        ld      b, 2
-er_pop:
-        ld      a, 0d1h
-        call    e_b                     ; POP DE
-        djnz    er_pop
-        ld      a, 0c9h
-        jp         e_b                     ; RET
-er_zloop:
-        db      036h, 0, 023h, 00bh, 078h, 0b1h, 020h, 0f8h
-; er_argseq: the argument fetch for the runtime entry
-; (roadmap 123). 11 bytes, no relocatable operand:
-;   CALL C_ARGADR       ; HL = ARGBUF
-;   PUSH HL             ; keep ARGBUF on the stack
-;   LD A,(HL) / LD L,A / LD H,0   ; HL = argc
-;   EX (SP),HL          ; stack top = argc, HL = ARGBUF
-;   INC HL              ; HL = argv table (ARGBUF + 1)
-;   PUSH HL             ; stack top = argv
-; The entry then CALLs main(argc, argv) and drops both
-; slots. (A second CALL ARGADR would read clearer but
-; costs 2 bytes more; the binary sits at its size cap.)
-er_argseq:
-        db      0cdh
-        dw      C_ARGADR                ; CALL ARGADR
-        db      0e5h                    ; PUSH HL (ARGBUF)
-        db      07eh, 06fh, 026h, 0     ; LD A,(HL) / LD L,A / LD H,0
-        db      0e3h                    ; EX (SP),HL
-        db      023h, 0e5h              ; INC HL / PUSH HL (argv)
 
 ; ---------------------------------------------------------------
 ; parse_program (measure and emit passes): the same
@@ -3138,6 +3141,18 @@ parse_function:
         inc     hl
         ld      a, (hl)
         ld      (cfun_nargs), a
+        ; a prototype records nothing: its address
+        ; field keeps the fake extern address (OBJ) or
+        ; the definition's address (prototype after
+        ; definition), never the current epc.
+        ld      a, (find_i)
+        ld      l, a
+        ld      h, 0
+        ld      de, fdef
+        add     hl, de
+        ld      a, (hl)
+        and     1
+        jr      z, pf_norec
         ; record the function address: ORIGIN + epc
         ld      hl, (cfun_ptr)
         ld      de, 16
@@ -3159,6 +3174,7 @@ parse_function:
         ld      (hl), e
         inc     hl
         ld      (hl), d
+pf_norec:
         ; locals: none yet; frame accumulator zero
         xor     a
         ld      (lcount), a
@@ -3452,38 +3468,34 @@ al_dep:
 ; (Same pattern as TinyBASIC.)
 ; ---------------------------------------------------------------
 lb_save:
-        pop     de                      ; return address
-        ld      hl, (lb1)
-        push    hl
-        ld      hl, (lb2)
-        push    hl
-        ld      hl, (lb3)
-        push    hl
-        ld      hl, (lb4)
-        push    hl
-        ld      hl, (lb5)
-        push    hl
-        ld      hl, (lb6)
-        push    hl
-        push    de                      ; return address on top
+        pop     hl                      ; return address (live
+        ld      (lbs_ret), hl           ; only inside lb_save)
+        ld      hl, lb1
+        ld      b, 6
+lbs_lp:
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        push    de
+        djnz    lbs_lp
+        ld      hl, (lbs_ret)
+        push    hl                      ; return address on top
         ret
 lb_restore:
         ; the stack holds lb6..lb1 (lb6 on top) with the
         ; statement routine's return address beneath them
         ; (lb_save left its own return address on top for
         ; its ret, and the routine's calls balanced out).
-        pop     hl
-        ld      (lb6), hl
-        pop     hl
-        ld      (lb5), hl
-        pop     hl
-        ld      (lb4), hl
-        pop     hl
-        ld      (lb3), hl
-        pop     hl
-        ld      (lb2), hl
-        pop     hl
-        ld      (lb1), hl
+        ld      hl, lb1 + 11
+        ld      b, 6
+lbr_lp:
+        pop     de
+        ld      (hl), d
+        dec     hl
+        ld      (hl), e
+        dec     hl
+        djnz    lbr_lp
         ret
 
 ; expect: A = token that must be current; then advance.
@@ -3634,11 +3646,24 @@ pb_lp:
         jr      z, pb_decl
         cp      K_UNION
         jr      z, pb_decl
+        cp      K_STATIC
+        jr      z, pb_link
+        cp      K_EXTERN
+        jr      z, pb_link
         call    parse_stmt
         jr      pb_lp
 pb_decl:
         call    parse_local_decl
         jr      pb_lp
+pb_link:
+        ; local static/extern are not supported: locals
+        ; are frame displacements with no persistent
+        ; storage or lifetime machinery (static), and
+        ; an extern local would need a second symbol
+        ; resolution path for no gain over a file-scope
+        ; extern declaration.  Explicit E_TYPE.
+        ld      a, E_TYPE
+        jp      err
 pb_done:
         call    lex                     ; past '}'
         ld      a, (cur_bdepth)
@@ -4273,6 +4298,17 @@ lvs_pos:
         ld      a, 019h                 ; ADD HL, DE
         jp      e_b
 
+; frag_q: carry set iff compiling an SCI interactive
+; fragment (outbase_v is FRAGCODE, not ORIGIN).  Static
+; symbols are invisible there; module compiles and SCC
+; always run at ORIGIN.
+frag_q:
+        ld      a, (outbase_v + 1)
+        cp      080h
+        ret     z
+        scf
+        ret
+
 ; find_var2: resolve namebuf as a variable (locals first,
 ; then globals). On success: (lv_kind) 0 = local /
 ; 1 = global, (lv_disp) = IY displacement or IX offset,
@@ -4304,7 +4340,41 @@ find_var2:
         inc     hl
         ld      a, (hl)                 ; stid
         ld      (lv_stid), a
+        inc     hl
+        ld      a, (hl)                 ; +23 linkage flags
+        bit     1, a
+        jr      nz, fv2_ext
+        bit     0, a
+        jr      z, fv2_def
+        call    frag_q                  ; static: invisible
+        jr      nc, fv2_def             ; to SCI fragments
+        scf
+        ret
+fv2_def:
         ld      a, 1
+        ld      (lv_kind), a
+        or      a
+        ret
+fv2_ext:
+        ; extern global reference: OBJ mode emits the
+        ; fake address 0f000h + 24 + index (EXT/REL in
+        ; the object); TOSR/SCI have no linker, so a
+        ; referenced extern is E2 (an unused extern
+        ; declaration is fine).  Pass 0 is the sizeof
+        ; scan: unevaluated, no reference is made.
+        ld      a, (obj_mode)
+        or      a
+        jr      nz, fv2_ext2
+        ld      a, (pass)
+        or      a
+        jp      nz, pp_undef
+fv2_ext2:
+        ld      a, (find_i)
+        add     a, 24
+        ld      l, a
+        ld      h, 0f0h
+        ld      (lv_disp), hl
+        ld      a, 2
         ld      (lv_kind), a
         or      a
         ret
@@ -4338,6 +4408,15 @@ fv2_loc:
 ; emit_addr: emit code computing the address of the
 ; variable described by (lv_kind)/(lv_disp) into HL.
 emit_addr:
+        ld      a, (lv_kind)
+        cp      2
+        jr      z, ea_abs               ; extern: fake address
+        or      a
+        jr      z, ea_disp              ; local
+        ld      a, (obj_mode)
+        or      a
+        jr      nz, ea_obj              ; OBJ defined global
+ea_disp:
         ld      a, 021h                 ; LD HL, disp/off
         call    e_b
         ld      hl, (lv_disp)
@@ -4352,6 +4431,23 @@ ea_g:
         ld      hl, sq_ixde             ; PUSH IX/POP DE/ADD
         ld      b, 4
         jp      e_seq
+ea_obj:
+        ; OBJ globals live in the DATA tail, addressed
+        ; absolutely (marked) so any module can reach
+        ; its own and, via EXT, another module's.
+        ld      a, 021h
+        call    e_b
+        ld      hl, (obj_globase)
+        ld      de, (lv_disp)
+        add     hl, de
+        ld      de, ORIGIN
+        add     hl, de
+        jp      e_wm
+ea_abs:
+        ld      a, 021h
+        call    e_b
+        ld      hl, (lv_disp)
+        jp      e_wm
 sq_iyde: db     0fdh, 0e5h, 0d1h, 019h
 sq_ixde: db     0ddh, 0e5h, 0d1h, 019h
 
@@ -5389,7 +5485,7 @@ pp_id:
         call    find_func
         jr      nc, pp_uf
         call    ext_lookup
-        jr      nc, pp_ef
+        jp      nc, pp_ef
         jp      pp_undef
 pp_var:
         call    emit_addr               ; address into HL
@@ -5398,6 +5494,32 @@ pp_var:
         jp         lex
 pp_uf:
         ld      (cf_fptr), hl
+        ; linkage: a referenced undefined function is
+        ; E2 in TOSR/SCI (OBJ mode emits its fake
+        ; address as EXT/REL; pass 0 is the sizeof
+        ; scan and makes no reference), and a static
+        ; function is invisible to SCI fragments.
+        ld      a, (find_i)
+        ld      l, a
+        ld      h, 0
+        ld      de, fdef
+        add     hl, de
+        ld      a, (hl)
+        bit     0, a
+        jr      nz, pp_uf_def
+        ld      a, (obj_mode)
+        or      a
+        jr      nz, pp_uf_ok
+        ld      a, (pass)
+        or      a
+        jp      nz, pp_undef
+        jr      pp_uf_ok
+pp_uf_def:
+        bit     1, a
+        jr      z, pp_uf_ok
+        call    frag_q
+        jp      c, pp_undef
+pp_uf_ok:
         ld      a, (find_i)
         ld      l, a
         ld      h, 0
@@ -5489,7 +5611,7 @@ ex_lp:
         ld      (cf_ret), a
         inc     hl
         push    hl
-        call    ex_cmp
+        call    name_eq
         jr      z, ex_yes
         pop     hl
 ex_skip:
@@ -5505,22 +5627,6 @@ ex_yes:
 ex_nf:
         scf
         ret
-
-; ex_cmp: compare namebuf with the NUL-terminated name
-; at HL (exttab names are not 16-byte fields, so this
-; stops at the shared NUL, unlike name_eq). Z iff equal.
-; Clobbers A, DE, HL.
-ex_cmp:
-        ld      de, namebuf
-ex_cmp_lp:
-        ld      a, (de)
-        cp      (hl)
-        ret     nz
-        or      a
-        ret     z
-        inc     hl
-        inc     de
-        jr      ex_cmp_lp
 
 ; parse_call: the current token is '('. The callee is in
 ; (cf_kind) 0 = user function (cf_fptr) / 1 = external
@@ -5770,6 +5876,8 @@ kwtab:
         db      K_STRUCT, "struct", 0
         db      K_UNION, "union", 0
         db      K_SIZEOF, "sizeof", 0
+        db      K_STATIC, "static", 0
+        db      K_EXTERN, "extern", 0
         db      0
 
 ; external function table: db libid, nargs, ret, "name", 0
@@ -5823,9 +5931,6 @@ ENDIF
 ; ---- variables ----
 saved_sp: dw    0
 err_code: db    0
-pd_val: dw      0
-pd_ptr: dw      0
-pd_buf: defs    7               ; 5 digits + NUL (was 8; +7 never used)
 find_name: dw   0
 dirblk: db      0
 fs_mode: db     0
@@ -5833,15 +5938,6 @@ fs_nblk: db     1
 find_i: db      0
 name_src: defs  11
 name_out: defs  11
-sv_len: dw      0
-sv_addr: dw     0
-sv_load: dw     0
-sv_need: dw     0
-sv_entry: dw    0
-sv_rec: dw      0
-sv_cur: dw      0
-sv_ptr: dw      0
-sv_left: dw     0
 main_rec: dw    0
 main_size: dw   0
 src_state:
@@ -5854,10 +5950,6 @@ src_pad: db     0
 curline: dw     0
 inc_depth: db   0
 cur_secbuf: dw  0
-new_rec: dw     0
-new_size: dw    0
-pp_ptr: dw      0
-pp_len: dw      0
 mcount: db      0
 exp_depth: db   0
 exp_sp: dw      0
@@ -5894,6 +5986,12 @@ gtotal: dw      0
 fcount: db      0
 lcount: db      0
 gk_base: db     0
+gk_link: db     0               ; storage class of the item
+                                ; being parsed: 0 none,
+                                ; 1 static, 2 extern
+obj_mode: db    0               ; SCC .OBJ output (SCI: 0)
+obj_nomain: db  0               ; OBJ module without main
+obj_globase: dw 0               ; OBJ globals tail offset
 gk_type: db     0
 gk_arr: db      0
 gk_elems: dw    0
@@ -5908,11 +6006,6 @@ used_mask: defs 6               ; 41 library ids
 litbase: dw     0
 litcur: dw      0
 libbase: dw     0
-lay_cur: dw     0
-lay_id: db      0
-lay_val: dw     0
-lsw_lo: dw      0
-lsw_hi: db      0
 bodysize: dw    0
 heap_limit: dw  0
 bitmap_size: dw 0
@@ -5920,15 +6013,6 @@ total_file: dw  0
 total_padded: dw 0
 heap_blocks: dw 0
 main_addr: dw   0
-el_tab: dw      0
-el_len: dw      0
-el_cnt: db      0
-el_ptr: dw      0
-el_wa: dw       0
-el_tgt: db      0
-ef_tr: dw       0
-ef_ck: dw       0
-ef_val: dw      0
 cfun_ret: db    0
 cfun_nargs: db  0
 cfun_ptr: dw    0
@@ -5945,14 +6029,6 @@ retlab: dw      0
 loopdep: db     0
 blkdep: db      0
 cur_bdepth: db  0
-cap_len: dw     0
-cap_c: db       0
-cap_dep: db     0
-cap_str: db     0
-cap_chr: db     0
-cap_esc: db     0
-fsv_sp: dw      0
-fsv_len: dw     0
 lb1: dw         0
 lb2: dw         0
 lb3: dw         0
@@ -6001,8 +6077,6 @@ pp_umask: db    0               ; predefined-undef mask
 mac_idx: db     0
 mac_narg: db    0
 mac_argp: defs  16              ; 8 arg pointers
-mac_tmp: dw     0
-mac_tmp2: dw    0
 ts_stid: db     0               ; type-spec stid
 ts_mode: db     0               ; 0 register, 1 skip-match,
                                 ; 2 local (no definition)
@@ -6034,7 +6108,9 @@ mem_stid: db    0
 mem_elems: dw   0
 mem_arr: db     0
 IF DEFINED SCI_BUILD
-fret_stid: defs 16              ; struct* return stids
+; SCI: fret_stid lives in scratch above the JIT stubs
+; (FMAX 24 entries; the binary has no room for them).
+fret_stid       equ     0dd80h
 ELSE
 ; SCC: FMAX 24 entries live in scratch above libaddr
 ; instead of the binary (the base image must end below
@@ -6058,5 +6134,7 @@ psz_pass: db    0
 mef_base: dw    0
 mef_base2: dw   0
 ov2_rec: dw     0
+ov2_dest: dw    0
+ov2_cap: dw     0
 ov2_size: dw    0
 ov2_ptr: dw     0

@@ -45,7 +45,7 @@ K_CHAR  equ     082h                    ; symbol kind: char
 E_BIG   equ     6
 E_FILE  equ     7
 
-SWB     equ     0dae0h                  ; swap block (sciovl.z80)
+SWB     equ     0daf0h                  ; swap block (sciovl.z80)
 RNGSAVE equ     LINEBUF                 ; stub's RANGETAB save area
 OUTBUF  equ     MACEXP                  ; 256-byte write staging
 CMPBUF  equ     capstk + 256            ; editor line compose area
@@ -92,7 +92,7 @@ sync_ret:
         push    hl
         ld      hl, RANGETAB
         ld      de, RNGSAVE
-        ld      bc, 160
+        ld      bc, 176
         ldir
         pop     hl
         pop     af
@@ -225,7 +225,7 @@ rg2_lp:
         cp      (hl)
         jr      nc, rg2_done
         ld      a, b
-        add     a, 16
+        add     a, 24                  ; global slot base
         call    rng_put2
         inc     b
         jr      rg2_lp
@@ -237,18 +237,18 @@ rg2_done:
 rng_clear2:
         ld      hl, RANGETAB
         ld      de, RANGETAB + 1
-        ld      bc, 159
+        ld      bc, 175
         ld      (hl), 0ffh
         ldir
         ret
 
-vec_slot2:                              ; HL = index (0..39)
+vec_slot2:                              ; HL = index (0..43)
         ld      a, h
         or      a
         scf
         ret     nz
         ld      a, l
-        cp      40
+        cp      44
         jr      c, vs2_ok
         scf
         ret
@@ -461,11 +461,15 @@ op7_body:
 ; 159).  The name is copied to the lexer's namebuf in
 ; its own case (the /p name shape: symbol lookup is
 ; case-sensitive, unlike file names), then the base
-; finders run: a function yields its index, a global
-; 100 + its index (find_i holds either index), and an
-; unknown name fails with carry.  With no source
-; registered the tables are empty and every name
-; fails the same way.
+; finders run: a defined public function yields its
+; index, a defined public global 100 + its index
+; (find_i holds either index).  Static, extern-
+; undefined and prototype-only names fail with carry,
+; exactly like an unknown name: the Scheme vector is
+; outside the module, so static linkage hides them
+; here just as it does from interactive fragments.
+; With no source registered the tables are empty and
+; every name fails the same way.
 op12_body:
         ld      hl, FRAGBUF
         ld      de, namebuf
@@ -486,9 +490,29 @@ o12_pad:
         djnz    o12_pad
 o12_find:
         call    find_func
-        jr      nc, o12_idx
+        jr      c, o12_glob
+        ld      a, (find_i)
+        ld      hl, fdef
+        add     a, l
+        ld      l, a
+        jr      nc, o12_fdef
+        inc     h
+o12_fdef:
+        ld      a, (hl)                 ; defined + not static
+        and     003h
+        cp      001h
+        jp      nz, op_fail
+        jr      o12_idx
+o12_glob:
         call    find_global
         jr      c, op_fail
+        ld      a, (find_i)
+        call    gtab_ptr                ; HL = entry
+        ld      de, 23
+        add     hl, de
+        ld      a, (hl)                 ; linkage flags
+        or      a
+        jp      nz, op_fail             ; static / extern
         ld      a, 100                  ; global: 100 + index
         db      001h                    ; skip next ld a,n
 o12_idx:
@@ -865,7 +889,7 @@ rs_before:
         ld      (rs_len), hl
 rs_mark:
         ld      a, (rs_i)
-        cp      16
+        cp      24
         jr      nc, rs_wr               ; globals: no report
         ld      (rw_fn), a
 rs_wr:
@@ -884,7 +908,7 @@ rs_nx:
         ld      a, (rs_i)
         inc     a
         ld      (rs_i), a
-        cp      40
+        cp      44
         jp      c, rs_lp
         ret
 
@@ -1032,6 +1056,8 @@ o8_none:
 ovl2_exec:
         ld      hl, 0
         ld      (SWB + 21), hl          ; the recompile mask
+        xor     a
+        ld      (SWB + 24), a           ; mask byte 2 (FMAX 24)
         ld      a, (FRAGBUF + 1)        ; latch the letter
         cp      'w'
         jr      z, ex_save

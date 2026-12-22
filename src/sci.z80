@@ -98,12 +98,8 @@ drv_arg_int:
         pop     hl
         ld      de, name_src
         call    name_copy
-        ld      a, 1
-        ld      (int_mode), a
-        jr      drv_int
+        jr      drv_intmode
 drv_prompt:
-        ld      a, 1
-        ld      (int_mode), a
         ld      hl, msg_srcp
         call    C_PRTMSG
         ld      hl, linebuf
@@ -114,6 +110,9 @@ drv_prompt:
         ld      hl, linebuf
         ld      de, name_src
         call    name_copy
+drv_intmode:
+        ld      a, 1
+        ld      (int_mode), a
         jr      drv_int
 drv_nosrc:
         ; a session with no registered source: the
@@ -199,7 +198,7 @@ drv_find_src:
         ld      (outbase_v), hl
         ld      hl, 0
         ld      (rt_stub), hl
-        ld      hl, 03600h
+        ld      hl, 03540h
         ld      (heap_limit), hl
         ret
 
@@ -242,22 +241,26 @@ sk_lp:
         ld      hl, fcount
         cp      (hl)
         jr      nc, sk_lib
+        ; undefined (extern/prototype-only) functions
+        ; get no skeleton stub: referencing one is E2
+        call    fdef_q
+        jr      z, sk_next
         call    faddr_off               ; HL = body offset
         ld      (epc), hl
         ld      a, 0c3h                 ; JP stub_i
         call    e_b
         ld      a, (jit_i)
+        add     a, a
+        add     a, a
+        ld      e, a
+        ld      a, (jit_i)
+        add     a, e                    ; *5 (stub size)
         ld      l, a
         ld      h, 0
-        add     hl, hl
-        add     hl, hl                  ; *4
-        ld      a, (jit_i)
-        ld      e, a
-        ld      d, 0
-        add     hl, de                  ; *5 (stub size)
         ld      de, STUBS_RAM
         add     hl, de
         call    e_w                     ; stub address (absolute)
+sk_next:
         ld      a, (jit_i)
         inc     a
         ld      (jit_i), a
@@ -284,8 +287,12 @@ sk_elp:
         ld      hl, fcount
         cp      (hl)
         jr      nc, sk_done
+        call    fdef_q
+        jr      z, sk_enext             ; undefined: skip
+        ld      a, (jit_i)
         ld      (jit_idx), a
         call    jit_compile
+sk_enext:
         ld      a, (jit_i)
         inc     a
         ld      (jit_i), a
@@ -293,20 +300,30 @@ sk_elp:
 sk_done:
         ; ---- status block: OK ----
         ld      hl, STBLK + 3
-        ld      (hl), 0
+        xor     a
+        ld      b, 3
+sk_stz:
+        ld      (hl), a
         inc     hl
-        ld      (hl), 0
-        inc     hl
-        ld      (hl), 0
-        inc     hl
+        djnz    sk_stz
         ld      de, (bodysize)
         ld      (hl), e
         inc     hl
         ld      (hl), d
         ret
 
+; fdef_q: A = function index -> Z set iff undefined.
+fdef_q:
+        ld      l, a
+        ld      h, 0
+        ld      de, fdef
+        add     hl, de
+        ld      a, (hl)
+        and     1
+        ret
+
 ; ---------------------------------------------------------------
-; gen_stubs: materialise the 16 JIT stubs at STUBS_RAM.
+; gen_stubs: materialise the FMAX JIT stubs at STUBS_RAM.
 ; Each stub is LD A,i / JP jit_go (5 bytes) -- the shape
 ; the skeleton's slot arithmetic (base + i*5) assumes.
 ; Generating them costs some 25 bytes of code against
@@ -329,7 +346,7 @@ gs_lp:
         ld      (hl), d
         inc     hl
         inc     a
-        cp      16
+        cp      FMAX
         jr      nz, gs_lp
         ret
 
@@ -528,19 +545,23 @@ js_lp:
         ld      a, 1
         ld      (js_att), a
 js_head:
-        ; head: optional type, stars, name
+        ; head: optional storage class, type, stars, name
         ld      a, (tok)
-        cp      K_STRUCT
-        jr      z, js_struct
-        cp      K_UNION
-        jr      z, js_struct
-        cp      K_INT
-        jr      z, js_ty
-        cp      K_CHAR
-        jr      z, js_ty
-        cp      K_VOID
-        jr      z, js_ty
+        cp      K_STATIC
+        jr      z, js_link
+        cp      K_EXTERN
+        jr      z, js_link
+        sub     K_STRUCT
+        cp      2
+        jr      c, js_struct            ; struct/union
+        ld      a, (tok)
+        sub     K_INT
+        cp      3
+        jr      c, js_ty                ; int/char/void
         jr      js_stars
+js_link:
+        call    lex
+        jr      js_head
 js_ty:
         call    lex
         jr      js_stars

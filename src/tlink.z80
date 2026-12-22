@@ -743,8 +743,7 @@ pe_loop:
         call    read_line
         jp      c, fail_badobj
         call    tok_init
-        call    tok_next
-        jp      c, fail_badobj
+        call    tok_req
         ld      (tok_cur), hl
         ld      de, kw_tosobj
         call    head_is
@@ -752,8 +751,7 @@ pe_loop:
         ld      de, kw_tosar
         call    head_is
         jp      nz, fail_badobj
-        call    tok_next
-        jp      c, fail_badobj
+        call    tok_req
         ld      de, kw_one
         call    vc_eq
         jp      nz, fail_badobj         ; not TOSAR 1
@@ -778,8 +776,7 @@ pe_enum:
         call    read_line
         jp      c, fail_badobj
         call    tok_init
-        call    tok_next
-        jp      c, fail_badobj
+        call    tok_req
         ld      (tok_cur), hl
         ld      de, kw_end
         call    head_is
@@ -787,16 +784,14 @@ pe_enum:
         ld      de, kw_member
         call    head_is
         jp      nz, fail_badobj
-        call    tok_next
-        jp      c, fail_badobj
+        call    tok_req
         call    parse_name              ; member name10
         jp      c, fail_badobj
         ld      hl, NAMEBUF
         ld      de, mem_disp
         ld      bc, 10
         ldir
-        call    tok_next
-        jp      c, fail_badobj
+        call    tok_req
         call    parse_num_tok
         jp      c, fail_badobj
         ld      (mem_len), hl
@@ -1020,17 +1015,13 @@ sm_b_lp:
         jp      z, sm_rel
         jp      sm_b_lp
 sm_ext:
-        call    tok_next
-        jp      c, fail_badobj
+        call    tok_req
         ld      (sym_name), hl
         jp      sm_ref
 sm_rel:
-        call    tok_next                ; offset
-        jp      c, fail_badobj
-        call    tok_next                ; type
-        jp      c, fail_badobj
-        call    tok_next                ; symbol
-        jp      c, fail_badobj
+        call    tok_req                ; offset
+        call    tok_req                ; type
+        call    tok_req                ; symbol
         ld      (sym_name), hl
 sm_ref:
         ld      hl, (sym_name)
@@ -1170,8 +1161,7 @@ pp_line:
         jp      z, pp_end
         jp      fail_badobj             ; unknown record
 pp_tosobj:
-        call    tok_next
-        jp      c, fail_badobj
+        call    tok_req
         ld      de, kw_one
         call    vc_eq                   ; hl = token
         jp      nz, fail_badobj         ; not version 1
@@ -1180,15 +1170,13 @@ pp_tosobj:
         ld      (seen_flags), a
         jp      pp_line
 pp_module:
-        call    tok_next
-        jp      c, fail_badobj
+        call    tok_req
         ld      a, (seen_flags)
         or      2
         ld      (seen_flags), a
         jp      pp_line
 pp_base:
-        call    tok_next
-        jp      c, fail_badobj
+        call    tok_req
         ld      (tok_cur), hl
         ld      de, kw_relmod
         call    vc_eq
@@ -1209,8 +1197,7 @@ pp_bdone:
         ld      (seen_flags), a
         jp      pp_line
 pp_size:
-        call    tok_next
-        jp      c, fail_badobj
+        call    tok_req
         call    parse_num_tok
         jp      c, fail_badobj
         ld      (m_size), hl
@@ -1617,16 +1604,13 @@ pg_end:
 ; Sets (sym_name) token ptr, (sym_off), (sym_kind)
 ; 0 = PUB, 1 = ABS, 2 = LOC.
 parse_sym_line:
-        call    tok_next
-        jp      c, fail_badobj
+        call    tok_req
         ld      (sym_name), hl
-        call    tok_next
-        jp      c, fail_badobj
+        call    tok_req
         call    parse_num_tok
         jp      c, fail_badobj
         ld      (sym_off), hl
-        call    tok_next
-        jp      c, fail_badobj
+        call    tok_req
         ld      (tok_cur), hl
         ld      de, kw_pub
         call    head_is
@@ -1872,8 +1856,7 @@ md_line:
         ld      de, kw_data
         call    head_is
         jp      nz, md_line
-        call    tok_next                ; hex string
-        jp      c, fail_badobj
+        call    tok_req                ; hex string
         ld      (data_ptr), hl
 md_pair:
         ld      hl, (data_ptr)
@@ -1944,25 +1927,20 @@ mr_line:
         jp      z, mr_relb
         jr      mr_line
 mr_ext:
-        call    tok_next
-        jp      c, fail_badobj
+        call    tok_req
         ld      (sym_name), hl
         call    resolve_sym             ; hl = value
         jr      mr_line                 ; (undef fails)
 mr_rel:
-        call    tok_next                ; offset
-        jp      c, fail_badobj
+        call    tok_req                ; offset
         call    parse_num_tok
         jp      c, fail_badobj
         ld      (rel_off), hl
-        call    tok_next                ; type
-        jp      c, fail_badobj
+        call    tok_req                ; type
         ld      (rel_type), hl
-        call    tok_next                ; symbol
-        jp      c, fail_badobj
+        call    tok_req                ; symbol
         ld      (sym_name), hl
-        call    tok_next                ; addend
-        jp      c, fail_badobj
+        call    tok_req                ; addend
         call    parse_num_tok
         jp      c, fail_badobj
         ld      (rel_add), hl
@@ -2016,28 +1994,33 @@ mr_h8:
         call    mark_rel
         jp      mr_line
 ; mr_relb: RELB base_page byte_offset hexbitmap.
-; Marked bytes are high bytes of image-relative
-; values assembled at base_page: add the page delta
-; (placed page - base_page) and mark them for TOSR.
+; Marked bytes are high bytes of 16-bit image-relative
+; values assembled at base_page<<8: add the full
+; 16-bit delta (placed - (base_page<<8)) to the word
+; ending at each marked byte and mark it for TOSR.
+; Page-aligned placement reduces to the old page
+; delta; non-aligned placement needs the low byte
+; too (a value 0x80f0 placed at 0x8123 must become
+; 0x8213, not 0x81f0).
 mr_relb:
-        call    tok_next                ; base page
-        jp      c, fail_badobj
+        call    tok_req                ; base page
         call    parse_num_tok
         jp      c, fail_badobj
         ld      a, l
         ld      (relb_base), a
-        call    tok_next                ; byte offset
-        jp      c, fail_badobj
+        call    tok_req                ; byte offset
         call    parse_num_tok
         jp      c, fail_badobj
         ld      (relb_off), hl
-        call    tok_next                ; hex bitmap
-        jp      c, fail_badobj
+        call    tok_req                ; hex bitmap
         ld      (data_ptr), hl
-        ld      a, (cur_placed + 1)
-        ld      hl, relb_base
-        sub     (hl)
-        ld      (relb_delta), a
+        ld      hl, (cur_placed)
+        ld      a, (relb_base)
+        ld      d, a
+        ld      e, 0
+        or      a
+        sbc     hl, de                  ; delta16
+        ld      (relb_delta), hl
 mr_bpair:
         ld      hl, (data_ptr)
         ld      a, (hl)
@@ -2073,15 +2056,26 @@ mr_bbit:
         ; marked: bounds, delta, TOSR mark
         push    bc
         ld      hl, (relb_off)
+        ld      a, h
+        or      l
+        jp      z, fail_badobj          ; mark at 0: no word
         ld      de, (cur_size)
         or      a
         sbc     hl, de
         jp      nc, fail_badobj         ; mark past end
         ld      de, (relb_off)
-        call    img_ptr_of
-        ld      a, (relb_delta)
-        add     a, (hl)
-        ld      (hl), a
+        dec     de
+        call    img_ptr_of              ; HL = word ptr
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl                  ; HL = value, DE = hi ptr
+        ld      bc, (relb_delta)
+        add     hl, bc
+        ex      de, hl                  ; HL = hi ptr, DE = new
+        ld      (hl), d
+        dec     hl
+        ld      (hl), e
         ld      a, 1
         ld      (rel_flag), a
         ld      de, (relb_off)
@@ -2365,6 +2359,13 @@ tok_init:
         ld      hl, linebuf
         ld      (tok_ptr), hl
         ret
+
+; tok_req: tok_next, but a missing token is a bad
+; object (the common required-field shape).
+tok_req:
+        call    tok_next
+        ret     nc
+        jp      fail_badobj
 
 ; tok_next: -> HL = token (NUL terminated in place),
 ; carry = no more tokens.
@@ -3498,7 +3499,6 @@ lk_reloc:       db      0
 lk_absmod:      db      0
 rel_flag:       db      0
 relb_base:      db      0
-relb_delta:     db      0
 in_count:       db      0
 cur_i:          db      0
 ov_i:           db      0
@@ -3528,6 +3528,7 @@ lk_outlen:      dw      0
 lk_bmpsize:     dw      0
 bmp_base:       dw      0
 relb_off:       dw      0
+relb_delta:     dw      0
 m_baseaddr:     dw      0
 m_size:         dw      0
 cur_placed:     dw      0

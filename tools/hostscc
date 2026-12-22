@@ -3,7 +3,7 @@
 #
 # The guest SCC binary (build/scc.bin, load/entry 0x4000) and its
 # struct/preprocessor overlay (build/sccovl.bin, pre-placed at
-# 0xB600) execute on a small Python Z80 core derived from
+# 0xB540) execute on a small Python Z80 core derived from
 # cc-optimizer-work/z80bench.py.  The nine IOCS / shell-service
 # seats SCC actually calls are trapped:
 #
@@ -35,6 +35,11 @@
 #
 # Usage: hostscc SRC.c [-o OUT] [-I dir]... [-v] [-V]
 #        [--scc build/scc.bin] [--ovl build/sccovl.bin]
+#        [--objovl build/sccobj.bin]
+# An OUT name ending in .OBJ (stem at most 6 characters)
+# makes the guest SCC emit TOSOBJ 1 text instead of a
+# TOSR image; the .SCCOBJ writer overlay is staged on
+# the virtual disk for that run.
 # Argument form is silent: stdout carries data only (the TOSR
 # image when -o - is given), diagnostics go to stderr, -v adds
 # the guest console transcript and staging details on stderr,
@@ -48,7 +53,8 @@ import time
 VERSION = "hostscc 1.0"
 
 SCC_LOAD = 0x4000
-OVL_LOAD = 0xB600
+OVL_LOAD = 0xB540
+OBJOVL_LOAD = 0xB540
 STACK_TOP = 0xE000
 SENTINEL = 0xFF00
 
@@ -61,6 +67,7 @@ T_DREAD = 0xE42D
 T_RREAD = 0xE448
 T_MINFO = 0xE45D
 T_SHLSVC = 0xE463
+T_ARGADR = 0xE460
 K_NAMEBUF = 0xE358
 K_CURDRV = 0xE904
 K_FWADDR = 0xE907
@@ -89,10 +96,11 @@ class CPU:
 
     Only the instruction subset SCC/sccovl execute is modelled
     faithfully; flags carry S/Z/C/N (and H for AND/BIT), which is
-    all the compiler tests.  DD and FD prefixes both address IX:
-    SCC itself never uses IY (only the code it generates does,
-    and that code is not run here).  An unimplemented opcode is a
-    hard error naming the PC, never a silent skip.
+    all the compiler tests.  DD/FD prefixes address IX/IY
+    respectively (SCC itself uses neither; the code it
+    generates uses both, and the static/extern proof script
+    runs a linked program on this core).  An unimplemented
+    opcode is a hard error naming the PC, never a silent skip.
     """
 
     def __init__(self, host):
@@ -105,6 +113,7 @@ class CPU:
         self.b2 = self.c2 = self.d2 = self.e2 = 0
         self.h2 = self.l2 = 0
         self.ix = 0
+        self.iy = 0
         self.sp = STACK_TOP
         self.pc = SCC_LOAD
         self.insns = 0
@@ -121,6 +130,7 @@ class CPU:
             T_RREAD: host.t_dread,
             T_MINFO: host.t_minfo,
             T_SHLSVC: host.t_shlsvc,
+            T_ARGADR: host.t_argadr,
         }
         for i in range(SVC_COUNT):
             self.traps[SVC_BASE + 16 * i] = (
@@ -461,50 +471,51 @@ class CPU:
                 self.a = ((a >> 1) | (c << 7)) & 255
             return
         if op == 0xDD or op == 0xFD:
+            reg = 'ix' if op == 0xDD else 'iy'
             op2 = self.mem[self.pc]
             self.pc = (self.pc + 1) & 0xFFFF
             if op2 == 0xE5:
-                self.push(self.ix)
+                self.push(getattr(self, reg))
                 return
             if op2 == 0xE1:
-                self.ix = self.pop()
+                setattr(self, reg, self.pop())
                 return
             if op2 == 0xF9:
-                self.sp = self.ix
+                self.sp = getattr(self, reg)
                 return
             if op2 == 0xE9:
-                self.pc = self.ix
+                self.pc = getattr(self, reg)
                 return
             if op2 == 0x21:
-                self.ix = self.rd16(self.pc)
+                setattr(self, reg, self.rd16(self.pc))
                 self.pc = (self.pc + 2) & 0xFFFF
                 return
             if op2 == 0x22:
                 addr = self.rd16(self.pc)
                 self.pc = (self.pc + 2) & 0xFFFF
-                self.wr16(addr, self.ix)
+                self.wr16(addr, getattr(self, reg))
                 return
             if op2 == 0x2A:
                 addr = self.rd16(self.pc)
                 self.pc = (self.pc + 2) & 0xFFFF
-                self.ix = self.rd16(addr)
+                setattr(self, reg, self.rd16(addr))
                 return
             if op2 & 0xCF == 0x09:
-                v = [self.bc(), self.de(), self.ix, self.sp][(op2 >> 4) & 3]
-                r = self.ix + v
+                v = [self.bc(), self.de(), getattr(self, reg), self.sp][(op2 >> 4) & 3]
+                r = getattr(self, reg) + v
                 self.f = (self.f & 0xC4) | (1 if r > 0xFFFF else 0)
-                self.ix = r & 0xFFFF
+                setattr(self, reg, r & 0xFFFF)
                 return
             if op2 == 0x23:
-                self.ix = (self.ix + 1) & 0xFFFF
+                setattr(self, reg, (getattr(self, reg) + 1) & 0xFFFF)
                 return
             if op2 == 0x2B:
-                self.ix = (self.ix - 1) & 0xFFFF
+                setattr(self, reg, (getattr(self, reg) - 1) & 0xFFFF)
                 return
-            # (IX+d) forms
+            # (IX/IY+d) forms
             d = s8(self.mem[self.pc])
             self.pc = (self.pc + 1) & 0xFFFF
-            addr = (self.ix + d) & 0xFFFF
+            addr = (getattr(self, reg) + d) & 0xFFFF
             if 0x40 <= op2 <= 0x7F and op2 != 0x76:
                 dst, src = (op2 >> 3) & 7, op2 & 7
                 if src == 6:
@@ -754,6 +765,12 @@ class Host:
         cpu.f &= ~1
         # BC/DE/HL preserved
 
+    def t_argadr(self, cpu):
+        # ARGBUF with argc = 0 (bare launch), for running
+        # a compiled program's runtime entry.
+        cpu.mem[0xD000] = 0
+        cpu.set_hl(0xD000)
+
     def t_shlsvc(self, cpu):
         hl = cpu.hl()
         cpu.mem[hl:hl + 2] = b'SS'
@@ -871,12 +888,16 @@ def find_binary(explicit, filename):
 
 
 USAGE = """usage: hostscc SRC.c [-o OUT] [-I dir]... [-v] [-V]
-              [--scc PATH] [--ovl PATH] [--limit N]
+              [--scc PATH] [--ovl PATH] [--objovl PATH]
+              [--limit N]
   SRC.c       SmallC source on the host (includes resolved from
               the source directory, then -I dirs, then cwd;
               case-insensitive fallback per directory)
-  -o OUT      TOSR output file (default: source stem upper-cased
-              in cwd; '-' writes the image to stdout)
+  -o OUT      output file (default: source stem upper-cased
+              in cwd; '-' writes the image to stdout).
+              An OUT name ending in .OBJ (stem at most 6
+              characters) produces TOSOBJ 1 object text
+              instead of a TOSR image
   -v          guest console transcript + staging details (stderr)
   -V          print banner and exit
 The guest SCC binary and overlay are taken from ../build/
@@ -891,6 +912,7 @@ def main(argv):
     verbose = False
     scc_path = None
     ovl_path = None
+    objovl_path = None
     limit = 500_000_000
     i = 0
     while i < len(argv):
@@ -925,6 +947,9 @@ def main(argv):
         elif arg == '--ovl':
             i += 1
             ovl_path = argv[i] if i < len(argv) else None
+        elif arg == '--objovl':
+            i += 1
+            objovl_path = argv[i] if i < len(argv) else None
         elif arg == '--limit':
             i += 1
             try:
@@ -987,10 +1012,31 @@ def main(argv):
         sys.stderr.write('hostscc: %s\n' % exc)
         return 1
     entries.append(('.SCCOVL', ovl, OVL_LOAD, ovl_path))
+    if out != '-' and out.lower().endswith('.obj'):
+        if not out_tos.endswith('.OBJ'):
+            sys.stderr.write(
+                'hostscc: .OBJ output stem must be at most '
+                '6 characters (TOSD name %s)\n' % out_tos)
+            return 1
+        objovl_path = find_binary(objovl_path, 'sccobj.bin')
+        if not objovl_path or not os.path.isfile(objovl_path):
+            sys.stderr.write('hostscc: sccobj.bin not found; '
+                             'run ./build.sh first or pass '
+                             '--objovl\n')
+            return 1
+        with open(objovl_path, 'rb') as fh:
+            objovl = fh.read()
+        if objovl[:4] != b'SCOB':
+            sys.stderr.write('hostscc: %s is not the SCC '
+                             'object writer overlay (magic '
+                             'SCOB expected)\n' % objovl_path)
+            return 1
+        entries.append(('.SCCOBJ', objovl, OBJOVL_LOAD,
+                        objovl_path))
     if len(entries) > MAX_ENTRIES:
         sys.stderr.write(
             'hostscc: %d files to stage, virtual disk holds %d '
-            '(source + includes + .SCCOVL)\n'
+            '(source + includes + overlays)\n'
             % (len(entries), MAX_ENTRIES))
         return 1
     if any(name == out_tos for name, _, _, _ in entries) \

@@ -1390,22 +1390,34 @@ PYEOF
 # Packed on fd.d88 (moved off uni3 for TOUCH et al.).
 "$PASMO" src/cfiotst.z80 build/cfiotst.bin build/cfiotst.lst
 python3 tools/mkclibtab src/clib.z80 "$PASMO" build
+# SCC clib as a linkable TOSAR archive (2026-12-22):
+# OBJ-mode modules reference clib routines as EXT and
+# link against SCCLIB.A instead of embedding them.
+python3 tools/mksccclib build/clibtab.inc build/sccclib.a
 "$PASMO" -I src -I build src/scc.z80 build/scc.bin build/scc.lst
 "$PASMO" -I src -I build src/sci.z80 build/sci.bin build/sci.lst
 python3 tools/mkovlbase build/sci.lst build/ovlbase.inc
 # struct/preprocessor overlay (2026-12-21): one source,
 # two images against the SCC / SCI bases, loaded at
-# 0b600h by ovl2_ensure in sccore.inc
+# 0b540h by ovl2_ensure in sccore.inc (seat lowered
+# 2026-12-22 for static/extern growth; SCC cap 0x13c0
+# to the bitmap at 0xc900, SCI cap 0x12c0 to the
+# interactive overlay seat at 0xc800).  The TOSOBJ
+# writer overlay (.SCCOBJ) reuses the same seat after
+# the emit pass, cap 0x0a00.
 python3 tools/mkovlbase --sccovl build/scc.lst build/sccovlbase.inc
 python3 tools/mkovlbase --sciovl6 build/sci.lst build/sciovl6base.inc
+python3 tools/mkovlbase --sccobj build/scc.lst build/sccobjbase.inc
 "$PASMO" -I src -I build src/sccovl.z80 build/sccovl.bin build/sccovl.lst
 "$PASMO" -I src -I build src/sciovl6.z80 build/sciovl6.bin build/sciovl6.lst
+"$PASMO" -I src -I build src/sccobj.z80 build/sccobj.bin build/sccobj.lst
 python3 - <<'PYEOF2'
 import os
-for name in ("sccovl", "sciovl6"):
+for name, cap in (("sccovl", 0x13c0), ("sciovl6", 0x12c0),
+                  ("sccobj", 0x0a00)):
     n = os.path.getsize(f"build/{name}.bin")
-    assert n <= 4608, f"{name}.bin too big: {n}"
-    print(f"{name}.bin: {n} bytes (cap 4608) PASS")
+    assert n <= cap, f"{name}.bin too big: {n} (cap {cap})"
+    print(f"{name}.bin: {n} bytes (cap {cap}) PASS")
 for name in ("scc", "sci"):
     n = os.path.getsize(f"build/{name}.bin")
     assert 0x4000 + n <= 0x7880, f"{name}.bin overlaps gtab: {n}"
@@ -2098,8 +2110,10 @@ python3 tools/putfiles build/smallc.d88 --fs0 \
     build/sciovl3.bin .SCIOVL3 0xC800 \
     build/sciovl4.bin .SCIOVL4 0xC800 \
     build/sciovl5.bin .SCIOVL5 0xD000 \
-    build/sccovl.bin .SCCOVL 0xB600 \
-    build/sciovl6.bin .SCIOVL6 0xB600 \
+    build/sccovl.bin .SCCOVL 0xB540 \
+    build/sciovl6.bin .SCIOVL6 0xB540 \
+    build/sccobj.bin .SCCOBJ 0xB540 \
+    build/sccclib.a SCCLIB.A 0 \
     build/epool.bin .EPOOL 0xd000 \
     build/histmod.bin .HISTMOD 0x9000 \
     build/scmcore.bin .SCMCORE 0x9000 \
@@ -2998,8 +3012,9 @@ build/cfio.bin /SHARE/.CFIO 0x9000
 build/sciovl.bin /SHARE/.SCIOVL 0xC800
 build/sciovl2.bin /SHARE/.SCIOVL2 0xC800
 build/sciovl3.bin /SHARE/.SCIOVL3 0xC800
-build/sccovl.bin /SHARE/.SCCOVL 0xB600
-build/sciovl6.bin /SHARE/.SCIOVL6 0xB600
+build/sccovl.bin /SHARE/.SCCOVL 0xB540
+build/sciovl6.bin /SHARE/.SCIOVL6 0xB540
+build/sccobj.bin /SHARE/.SCCOBJ 0xB540
 build/tbiovl.bin /SHARE/.TBIOVL 0xC800
 build/tbiovl2.bin /SHARE/.TBIOVL2 0x7000
 build/excalc.bin /SHARE/.EXCALC 0

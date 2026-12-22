@@ -108,10 +108,16 @@ class Module:
                 # RELB base_page byte_offset hexbitmap:
                 # MSB-first bitmap of the high bytes of
                 # image-relative values assembled at
-                # base_page (the ccrt runtime form; one
-                # record replaces hundreds of REL H8 @SEG
-                # lines).  Linking adds the page delta
-                # placed_page - base_page to marked bytes.
+                # base_page << 8 (the ccrt runtime form;
+                # one record replaces hundreds of REL
+                # A16 @SEG lines).  Linking adds the
+                # 16-bit delta placed - (base_page << 8)
+                # to each marked word, so a module placed
+                # at a non-page-aligned address still
+                # relocates exactly (2026-12-22; the old
+                # page-delta-only form was exact only at
+                # page-aligned placements, where the two
+                # agree).
                 self.relb.append((parse_num(parts[1]),
                                   parse_num(parts[2]),
                                   bytes.fromhex(parts[3])))
@@ -209,17 +215,20 @@ def link(modules, placements):
             else:
                 raise LinkError("unknown relocation type %s" % typ)
         for base_page, off, bitmap in mod.relb:
-            delta = ((mod.placed >> 8) - base_page) & 0xFF
+            delta = mod.placed - (base_page << 8)
             for i, byte in enumerate(bitmap):
                 for bit in range(8):
                     if byte & (0x80 >> bit):
                         o = off + i * 8 + bit
-                        if o >= len(mod.data):
+                        if o < 1 or o >= len(mod.data):
                             raise LinkError(
                                 "module %s: RELB mark past "
                                 "end" % mod.name)
                         a = mod.placed + o
-                        image[a] = (image[a] + delta) & 0xFF
+                        v = (image[a - 1] | (image[a] << 8))
+                        v = (v + delta) & 0xFFFF
+                        image[a - 1] = v & 0xFF
+                        image[a] = (v >> 8) & 0xFF
                         marks.add(a)
     return image, globals_, marks
 
