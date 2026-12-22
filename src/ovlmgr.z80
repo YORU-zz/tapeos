@@ -2,6 +2,20 @@
 ; (dd-mmap overlay structure, spec 3.7.8).  External
 ; command, load 0x4000, 82 argument form only.
 ;
+; OVLA overlay-attached single files (2026-12-22) are
+; accepted everywhere an OVLS container is: a 16B body
+; descriptor sits between the 32B file header and the
+; overlay table (table offset 48), the program body
+; (padded to a block) follows the header, and the
+; module slots follow the body.  info prints the body
+; line, swap streams modules from behind the body.
+; Executing the body is the system loader's job
+; (PATHRUN -x reads only the body); this command
+; reopens the same file by name for the modules --
+; no file handle crosses exec (no such ABI), the
+; TSCM/CC module loaders reopen by name the same way.
+; Plain OVLS containers keep working unchanged.
+;
 ; An OVLS container is a file header (32B) plus an
 ; overlay header table (16B per module), padded to a
 ; 256B block, followed by same-size module slots
@@ -48,9 +62,13 @@ C_DREAD         equ     IOCS_BASE + 3 * 15
 C_RREAD         equ     IOCS_BASE + 3 * 25
 C_MINFO         equ     IOCS_BASE + 3 * 31
 CUR_DRV         equ     0e904h
-DIRBUF          equ     04f00h
-BUF             equ     05000h          ; container header buffer
-BUF_CAP         equ     04000h          ; to 0x8FFF
+DIRBUF          equ     05100h          ; pathlib scratch (was
+                                        ; 04f00h; moved for OVLA)
+BUF             equ     05200h          ; container header buffer
+                                        ; (moved up from 05000h
+                                        ; for OVLA, 2026-12-22:
+                                        ; code cap was 18B spare)
+BUF_CAP         equ     03e00h          ; to 0x8FFF
 BOUNCE          equ     BUF + BUF_CAP - 256 ; sector bounce
 META            equ     01a00h          ; MM0: meta (2 blocks)
 DIR_OFF         equ     96              ; MM directory offset
@@ -186,10 +204,12 @@ ov_lc_sizeok:
         ld      hl, BUF
         call    ov_read_sec
         jp      c, ov_lc_io
-        ; magic OVLS, version 1, shift 8
+        ; magic OVLS or OVLA, version 1, shift 8
+        xor     a
+        ld      (ov_is_ovla), a
         ld      hl, BUF
-        ld      de, sig_ovls
-        ld      b, 4
+        ld      de, sig_ovl
+        ld      b, 3
 ov_lc_sig:
         ld      a, (de)
         cp      (hl)
@@ -197,6 +217,14 @@ ov_lc_sig:
         inc     hl
         inc     de
         djnz    ov_lc_sig
+        ld      a, (hl)
+        cp      'S'
+        jr      z, ov_lc_magic_ok
+        cp      'A'
+        jp      nz, ov_lc_bad
+        ld      a, 1
+        ld      (ov_is_ovla), a
+ov_lc_magic_ok:
         ld      a, (BUF + 4)
         cp      1
         jp      nz, ov_lc_bad
@@ -211,7 +239,7 @@ ov_lc_sig:
         ld      a, h
         or      a
         jp      z, ov_lc_bad             ; header at least 1 block
-        cp      64
+        cp      62
         jp      nc, ov_lc_big            ; header + bounce must fit
         dec     a
         jr      z, ov_lc_hdrdone
@@ -238,11 +266,56 @@ ov_lc_hdrdone:
         ld      a, (BUF + 11)
         ld      (ov_count), a
         or      a
-        jr      z, ov_lc_bad
+        jp      z, ov_lc_bad
         ld      a, (BUF + 16)
         ld      (ov_sclass), a
         ld      a, (BUF + 17)
         ld      (ov_loadpage), a
+        ld      hl, (BUF + 12)
+        ld      (ov_toff), hl
+        ld      de, 32
+        or      a
+        sbc     hl, de
+        jp      c, ov_lc_bad            ; table inside header
+        ; module base blocks = header blocks (+ body
+        ; padded blocks for OVLA)
+        ld      a, (ov_hbytes + 1)
+        ld      l, a
+        ld      h, 0
+        ld      (ov_modbase), hl
+        ld      hl, 0
+        ld      (ov_bodysize), hl
+        ld      (ov_bodyblocks), hl
+        ld      a, (ov_is_ovla)
+        or      a
+        jr      z, ov_lc_cksum
+        ld      hl, (ov_toff)
+        ld      de, 48
+        or      a
+        sbc     hl, de
+        jp      c, ov_lc_bad            ; no body descriptor
+        ld      hl, (BUF + 32)
+        ld      (ov_bodysize), hl
+        ld      a, h
+        or      l
+        jp      z, ov_lc_bad            ; empty body
+        ld      hl, (BUF + 34)
+        ld      (ov_bodyload), hl
+        ld      hl, (BUF + 36)
+        ld      (ov_bodyentry), hl
+        ld      a, (BUF + 38)
+        ld      (ov_bodykind), a
+        cp      3
+        jp      nc, ov_lc_bad
+        ld      hl, (BUF + 40)
+        ld      (ov_bodyblocks), hl
+        ld      a, h
+        or      l
+        jp      z, ov_lc_bad
+        ld      de, (ov_modbase)
+        add     hl, de
+        ld      (ov_modbase), hl
+ov_lc_cksum:
         ; header checksum (field zeroed)
         ld      hl, (BUF + 30)
         ld      (ov_stored), hl
@@ -259,12 +332,23 @@ ov_lc_hdrdone:
         or      a
         sbc     hl, de
         jp      nz, ov_lc_bad
-        ; file must hold header + count modules
-        ; (32-bit total: CCOVLS alone is 80KB)
+        ; file must hold header + body (OVLA) + count
+        ; modules (32-bit total: CCOVLS alone is 80KB)
         ld      a, (ov_count)
         ld      b, a
         ld      hl, (ov_hbytes)
         ld      de, 0
+        ld      a, (ov_bodyblocks)
+        add     a, h
+        ld      h, a
+        jr      nc, ov_lc_len_body
+        inc     de
+ov_lc_len_body:
+        ld      a, (ov_bodyblocks + 1)
+        add     a, e
+        ld      e, a
+        jr      nc, ov_lc_len
+        inc     d
 ov_lc_len:
         push    bc
         ld      bc, (ov_msize)
@@ -353,7 +437,9 @@ ov_mod_entry:
         add     hl, hl
         add     hl, hl
         add     hl, hl                  ; *16
-        ld      de, BUF + 32
+        ld      de, (ov_toff)
+        add     hl, de
+        ld      de, BUF
         add     hl, de
         ret
 ; ov_find_module: argv[2] index or name -> ov_idx,
@@ -473,7 +559,12 @@ ov_do_info:
         ld      hl, BUF + 20
         ld      b, 10
         call    ov_print_name
+        ld      a, (ov_is_ovla)
+        or      a
         ld      hl, msg_info1
+        jr      z, ov_info_fmt
+        ld      hl, msg_info1a
+ov_info_fmt:
         call    C_PRTMSG
         ld      a, (ov_count)
         call    ov_print_dec_a
@@ -486,6 +577,27 @@ ov_do_info:
         ld      a, (ov_sclass)
         call    ov_print_dec_a
         call    C_CRLF
+        ld      a, (ov_is_ovla)
+        or      a
+        jr      z, ov_info_mods
+        ld      hl, msg_body1
+        call    C_PRTMSG
+        ld      hl, (ov_bodysize)
+        call    ov_print_dec
+        ld      hl, msg_body2
+        call    C_PRTMSG
+        ld      hl, (ov_bodyload)
+        call    ov_print_hex16
+        ld      hl, msg_body3
+        call    C_PRTMSG
+        ld      hl, (ov_bodyentry)
+        call    ov_print_dec
+        ld      hl, msg_kind
+        call    C_PRTMSG
+        ld      a, (ov_bodykind)
+        call    ov_print_dec_a
+        call    C_CRLF
+ov_info_mods:
         xor     a
         ld      (ov_idx), a
 ov_info_lp:
@@ -588,6 +700,29 @@ ov_dd_show:
         pop     de
         pop     hl
         ret
+; ov_print_hex16: hl as 4 hex digits
+ov_print_hex16:
+        ld      a, h
+        call    ov_print_hex8
+        ld      a, l
+ov_print_hex8:
+        push    af
+        rrca
+        rrca
+        rrca
+        rrca
+        call    ov_print_nib
+        pop     af
+ov_print_nib:
+        and     0fh
+        cp      10
+        jr      c, ov_pn_num
+        add     a, 'A' - 10
+        jr      ov_pn_out
+ov_pn_num:
+        add     a, '0'
+ov_pn_out:
+        jp      C_CONOUT
 ; ---- swap ----
 ov_do_swap:
         call    ov_load_container
@@ -614,12 +749,11 @@ ov_sw_have:
         inc     hl
         ld      a, (hl)
         ld      (ov_modck), a
-        ; module body record: start + header blocks
-        ; + index * module blocks (all sector aligned)
+        ; module body record: start + header/body
+        ; blocks + index * module blocks (sector
+        ; aligned; OVLA modules sit behind the body)
         ld      hl, (pl_f_start)
-        ld      a, (ov_hbytes + 1)
-        ld      e, a
-        ld      d, 0
+        ld      de, (ov_modbase)
         add     hl, de
         ld      (ov_modrec), hl
         ld      a, (ov_idx)
@@ -1190,18 +1324,18 @@ ov_ca_done:
         ld      a, (ov_code)
         jp      ov_exit
 ; ---- data ----
-sig_ovls:       db      "OVLS"
+sig_ovl:        db      "OVL"
 sig_ddmm:       db      "DDMM"
 cmd_info:       db      "INFO", 0
 cmd_swap:       db      "SWAP", 0
 cmd_call:       db      "CALL", 0
-msg_banner:     db      "OVLMGR 1.0 OVLS overlay manager", 0
+msg_banner:     db      "OVLMGR 1.1 OVLS/OVLA overlay manager", 0
 msg_usage:      db      "OVLMGR info SRC|swap SRC INDEX|NAME SEAT|call SEAT", 13, 10, 0
 msg_prefix:     db      "OVLMGR: ", 0
 msg_nosrc:      db      "SOURCE NOT FOUND", 0
 msg_big:        db      "CONTAINER TOO BIG", 0
 msg_io:         db      "CONTAINER READ ERROR", 0
-msg_bad:        db      "BAD OVLS CONTAINER", 0
+msg_bad:        db      "BAD OVLS/OVLA CONTAINER", 0
 msg_nomod:      db      "NO SUCH MODULE", 0
 msg_cksum:      db      "MODULE CHECKSUM MISMATCH", 0
 msg_noinit:     db      "DDMAP NOT INITIALISED", 0
@@ -1213,6 +1347,10 @@ msg_loadpage:   db      "FLAT MODULE LOAD PAGE MISMATCH", 0
 msg_fsmodseat:  db      "FSMOD SEAT: KERNEL DISPATCH ONLY", 0
 msg_progseat:   db      "PROGRAM SEAT: INTERNAL DISPATCH ONLY", 0
 msg_info1:      db      " OVLS: ", 0
+msg_info1a:     db      " OVLA: ", 0
+msg_body1:      db      "BODY SIZE ", 0
+msg_body2:      db      " LOAD ", 0
+msg_body3:      db      " ENTRY +", 0
 msg_info2:      db      " MODULES X ", 0
 msg_info3:      db      "B SEAT CLASS ", 0
 msg_kind:       db      " KIND ", 0
@@ -1253,9 +1391,17 @@ ov_bmplen:      dw      0
 ov_ptr:         dw      0
 ov_bptr:      dw      0
 ov_left:        dw      0
+ov_is_ovla:     db      0
+ov_bodykind:    db      0
+ov_toff:        dw      32
+ov_modbase:     dw      0
+ov_bodysize:    dw      0
+ov_bodyload:    dw      0
+ov_bodyentry:   dw      0
+ov_bodyblocks:  dw      0
 ov_name10:      ds      10
 ov_end:
-        IF      ov_end > 04f00h
+        IF      ov_end > 05100h          ; DIRBUF seat
         .error  "ovlmgr exceeds container buffer"
         ENDIF
         end

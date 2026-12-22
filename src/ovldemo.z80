@@ -1,0 +1,47 @@
+; ovldemo.z80 - OVLDEMO: overlay-attached single
+; file (OVLA, spec 3.7.8) proof body.  Flat image at
+; 0x4000; tools/mkovl attach wraps this body and the
+; DDHELLO/OVLHELLO TOSR modules into one file
+; (OVLDEMO on ddmap.d88).  The system loader
+; (PATHRUN -x) reads only the body from the OVLA
+; header and executes it here; OVLMGR swap/call then
+; takes the modules from the same file, so no
+; separate DDOVL container is needed for this
+; program.  Prints its load page like DDHELLO so a
+; body-only load is visible on screen.  Returns with
+; RET; exit code 0 in ARGBUF+63 is the loader's
+; business, this program only prints.
+IOCS_BASE       equ     0e400h
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+
+        org     04000h
+ovd_start:
+        ld      hl, ovd_msg
+        call    C_PRTMSG
+        ld      hl, ovd_msg             ; load page
+        ld      a, h
+        call    ovd_hex
+        call    C_CRLF
+        ret
+ovd_hex:
+        push    af
+        rrca
+        rrca
+        rrca
+        rrca
+        call    ovd_nib
+        pop     af
+ovd_nib:
+        and     0fh
+        cp      10
+        jr      c, ovd_num
+        add     a, 'A' - 10
+        jr      ovd_out
+ovd_num:
+        add     a, '0'
+ovd_out:
+        jp      C_CONOUT
+ovd_msg:        db      "OVLDEMO BODY @", 0
+        end

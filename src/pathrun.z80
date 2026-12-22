@@ -42,6 +42,15 @@
 ;     over this loader's 0x9000 seat still returns
 ;     (the trampoline reloads this body first when
 ;     a TISH seat restore is pending).
+; An OVLA overlay-attached single file (spec 3.7.8,
+; 2026-12-22) is recognised by its header sector:
+; only the body (header descriptor size/load/entry)
+; is loaded and executed, the overlay modules behind
+; it stay on disk for OVLMGR swap/call from the same
+; file (reopen by name; no file handle crosses exec).
+; Load mode likewise loads the body only.  LASTPROG
+; is cleared for OVLA (the front R load cannot rerun
+; it: R would load the header as code).
 ; A successful load/exec whose entry is 04000h also
 ; records the name token in LASTPROG (0E4C9h, spec
 ; 2.2), so TMSH G 4000 can reload and rerun it - on
@@ -189,6 +198,8 @@ pr_kill_mod:
         xor     a
         ld      (0d000h), a             ; force reload
 pr_search_go:
+        xor     a
+        ld      (pr_ovla), a
         ld      hl, (pr_name_ptr)
         xor     a                       ; PATH first
         ld      a, (CUR_DRV)
@@ -228,10 +239,13 @@ pr_search_go:
 pr_found:
         ld      a, (pr_verb)
         or      a
-        jr      z, pr_load
+        jr      z, pr_peek
         ld      hl, pl_f_path
         call    C_PRTMSG
         call    C_CRLF
+pr_peek:
+        call    pr_ovla_peek            ; OVLA: body only
+        jp      c, pr_error
 pr_load:
         ; pre-check: load range must not overlap the
         ; 0x9000-0x9FFF seat this loader runs from
@@ -292,9 +306,23 @@ pr_loaded:
         jp      z, pr_shebang           ; z = #! script
         call    pr_rrel                 ; RREL check
         jp      c, pr_error
-        jr      z, pr_exec_go           ; RREL: no rewrite
+        jr      z, pr_exec_entry        ; RREL: no rewrite
         call    pr_tosr                 ; dd-mmap loader
         jp      c, pr_error
+pr_exec_entry:
+        ; OVLA flat body: entry from the body
+        ; descriptor (TOSR entry came from its
+        ; trailer, RREL runs from the head)
+        ld      a, (pr_ovla)
+        or      a
+        jr      z, pr_exec_go
+        ld      a, (pr_ovla_kind)
+        or      a
+        jr      nz, pr_exec_go
+        ld      hl, (pr_home)
+        ld      de, (pr_ovla_entry)
+        add     hl, de
+        ld      (pr_entry), hl
 pr_exec_go:
         call    pr_lp_record
         ; exec: child argv = argv[idx..] (name dropped).
@@ -566,6 +594,9 @@ LASTPROG        equ     0e4c9h
 pr_lp_record:
         xor     a
         ld      (LASTPROG), a           ; clear first
+        ld      a, (pr_ovla)            ; OVLA: front R
+        or      a                       ; cannot rerun it
+        ret     nz
         ld      a, (pr_sh_pend)         ; shebang dispatch
         or      a
         ret     nz
@@ -987,6 +1018,145 @@ pr_tosr_bad:
         scf
         ret
 
+; pr_ovla_peek: OVLA overlay-attached single file
+; recognition (spec 3.7.8).  Reads the first sector
+; into DIRBUF; on OVLA v1 magic, validates the body
+; descriptor geometry against the file size and
+; rewrites pl_f_start/pl_f_size/pl_f_load to the body
+; alone, so the existing load/exec flow (overlap
+; checks, TOSR/RREL classification, argv shift) runs
+; on the body and the overlay modules behind it are
+; never loaded.  Not OVLA: carry clear, nothing
+; changed.  OVLA magic but unusable descriptor, or a
+; header-sector read error: carry set.  The full
+; header/module checksums are OVLMGR info/swap and
+; host mkovl verify business, as with a flat binary
+; carrying no checksum at all.
+pr_ovla_peek:
+        ld      hl, (pl_f_start + 2)
+        ld      a, h
+        or      l
+        ret     nz                      ; pl_load refuses
+        ld      hl, (pl_f_size + 2)
+        ld      a, h
+        or      l
+        jr      nz, pr_ov_read          ; big file: peek
+        ld      hl, (pl_f_size)
+        ld      de, 48
+        or      a
+        sbc     hl, de
+        ret     c                       ; too small: legacy
+pr_ov_read:
+        ld      de, (pl_f_start)
+        ld      hl, DIRBUF
+        ld      a, (pl_f_drv)
+        or      a
+        jr      nz, pr_ov_rd
+        call    C_DREAD
+        jr      pr_ov_chk
+pr_ov_rd:
+        call    C_RREAD
+pr_ov_chk:
+        ret     c                       ; read error
+        ld      hl, DIRBUF
+        ld      a, (hl)
+        cp      'O'
+        jp      nz, pr_ov_no
+        inc     hl
+        ld      a, (hl)
+        cp      'V'
+        jp      nz, pr_ov_no
+        inc     hl
+        ld      a, (hl)
+        cp      'L'
+        jp      nz, pr_ov_no
+        inc     hl
+        ld      a, (hl)
+        cp      'A'
+        jp      nz, pr_ov_no
+        ld      a, (DIRBUF + 4)         ; version
+        cp      1
+        jp      nz, pr_ov_bad
+        ld      a, (DIRBUF + 5)         ; block shift
+        cp      8
+        jp      nz, pr_ov_bad
+        ld      hl, (DIRBUF + 6)        ; header bytes
+        ld      a, l
+        or      a
+        jp      nz, pr_ov_bad           ; block padded
+        ld      a, h
+        or      a
+        jp      z, pr_ov_bad
+        ld      (pr_ov_hblk), a         ; header blocks
+        ld      hl, (DIRBUF + 32)       ; body size
+        ld      a, h
+        or      l
+        jp      z, pr_ov_bad            ; empty body
+        ld      (pr_ov_bsize), hl
+        ld      hl, (DIRBUF + 36)       ; body entry
+        ld      de, (pr_ov_bsize)
+        or      a
+        sbc     hl, de
+        jp      nc, pr_ov_bad           ; entry >= size
+        ld      hl, (DIRBUF + 36)
+        ld      (pr_ovla_entry), hl
+        ld      a, (DIRBUF + 38)        ; body kind
+        cp      3
+        jp      nc, pr_ov_bad
+        ld      (pr_ovla_kind), a
+        ld      hl, (DIRBUF + 40)       ; body blocks
+        ld      a, h
+        or      l
+        jp      z, pr_ov_bad
+        ; header blocks + body blocks, in bytes,
+        ; must not exceed the file size (32-bit)
+        ld      a, (pr_ov_hblk)
+        add     a, l
+        ld      (pr_ov_tot_blk), a      ; total blocks
+        ld      a, h                    ; body blocks >> 8
+        adc     a, 0
+        ld      (pr_ov_tot_hi), a
+        ; total bytes = blocks << 8: compare with
+        ; pl_f_size (LE32) byte by byte from the top
+        ld      a, (pl_f_size + 3)
+        or      a
+        jp      nz, pr_ov_fits          ; file >= 16MB
+        ld      a, (pr_ov_tot_hi)
+        ld      b, a
+        ld      a, (pl_f_size + 2)
+        cp      b
+        jp      c, pr_ov_bad             ; file shorter
+        jp      nz, pr_ov_fits
+        ld      a, (pr_ov_tot_blk)
+        ld      b, a
+        ld      a, (pl_f_size + 1)
+        cp      b
+        jp      c, pr_ov_bad
+        ; low byte of total is zero: fits
+pr_ov_fits:
+        ld      hl, (DIRBUF + 34)       ; body load
+        ld      (pl_f_load), hl
+        ld      hl, (pl_f_start)
+        ld      a, (pr_ov_hblk)
+        add     a, l
+        ld      l, a
+        jr      nc, pr_ov_start
+        inc     h
+pr_ov_start:
+        ld      (pl_f_start), hl
+        ld      hl, (pr_ov_bsize)
+        ld      (pl_f_size), hl
+        ld      hl, 0
+        ld      (pl_f_size + 2), hl
+        ld      a, 1
+        ld      (pr_ovla), a
+pr_ov_no:
+        or      a
+        ret
+pr_ov_bad:
+        scf
+        ret
+
 ; pr_classify: inspect the loaded file head (spec
 ; 3.7.5).  Carry = refuse (unknown header version);
 ; zero = #! script; non-zero = binary (header form
@@ -1257,6 +1427,13 @@ pr_interp:      ds      32
 pr_fixed:       ds      32
 pr_script:      ds      64
 pr_argptrs:     ds      16
+pr_ovla:        db      0
+pr_ovla_kind:   db      0
+pr_ovla_entry:  dw      0
+pr_ov_hblk:     db      0
+pr_ov_bsize:    dw      0
+pr_ov_tot_blk:  db      0
+pr_ov_tot_hi:   db      0
 pr_end:
         IF      pr_end > 0a000h
         .error  "pathrun body exceeds seat"

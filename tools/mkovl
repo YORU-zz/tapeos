@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""mkovl: pack/list/extract/verify OVLS overlay containers.
+"""mkovl: pack/list/extract/verify OVLS overlay containers
+and attach/detach OVLA overlay-attached single files.
 
 OVLS v1 (spec 3.7.8 overlay structure): a file header
 (32B) + overlay header table (16B per module), padded
@@ -11,38 +12,69 @@ into the seat never moves the seat, so placement-time
 relocation is done once per swap and the entry address
 is stable across swaps.
 
-File header (32B, little endian):
-  +0  "OVLS"          +4  version (1)
+OVLA v1 (spec 3.7.8, overlay-attached single file,
+2026-12-22): the same header geometry with a 16B body
+descriptor between the 32B file header and the overlay
+table (table offset 48), then the program body padded
+to a 256B block, then the same-size module slots.
+One file carries body + overlays: the system loader
+(PATHRUN -x) reads only the body and executes it,
+OVLMGR info/swap reads the modules from the same file
+(reopen by name; there is no file-handle ABI across
+exec, see docs/programs/ovlmgr.md).  A plain OVLS
+container and the separate module files keep working
+unchanged (both-direction compatibility: old files are
+untouched, an OVLA file needs the new loader/OVLMGR).
+
+File header (32B, little endian, both formats):
+  +0  "OVLS"/"OVLA"   +4  version (1)
   +5  block shift (8 = 256B; recorded, not assumed)
-  +6  header bytes u16 (file+overlay headers, padded)
+  +6  header bytes u16 (headers+table, padded)
   +8  module size u16 (bytes, block multiple)
   +10 module blocks u8
   +11 module count u8
-  +12 table offset u16 (=32)
-  +14 flags u16 (bit0: TOSR modules, bit1: flat)
+  +12 table offset u16 (32 OVLS, 48 OVLA)
+  +14 flags u16 (bit0: TOSR modules, bit1: flat
+      modules, bit2: TOSR body, bit3: RREL body)
   +16 seat class blocks u8
-  +17 load page u8 (0 = relocatable / any)
+  +17 load page u8 (modules; 0 = relocatable / any)
   +18 reserved u16
   +20 container name 10B (space padded)
   +30 header checksum u16 (byte sum, field zeroed)
+Body descriptor (OVLA only, 16B at +32):
+  +32 body size u16   +34 body load address u16
+  +36 body entry offset u16
+  +38 body kind u8 (0 flat, 1 TOSR, 2 RREL)
+  +39 body checksum low byte
+  +40 body padded blocks u16
+  +42 reserved 6B (zero)
 Overlay header entry (16B):
   +0  name 10B        +10 actual size u16
   +12 entry offset u16
   +14 kind u8 (0 flat, 1 TOSR, 2 RREL)
   +15 module checksum low byte
+Layout: header (padded) [body (padded, OVLA only)]
+module slots.  Module i sits at
+header_bytes + body_padded + i * module_size.
 
 Usage:
   mkovl pack OUT.ovl NAME=FILE... [--module-size N]
         [--load PAGE] [--kind flat|tosr|rrel] [--entry N]
-  mkovl list FILE.ovl
-  mkovl extract FILE.ovl INDEX|NAME OUT
-  mkovl verify FILE.ovl
+  mkovl attach OUT BODY NAME=FILE... [--module-size N]
+        [--load PAGE] [--kind flat|tosr|rrel] [--entry N]
+        [--body-load ADDR] [--body-entry N]
+        [--body-kind flat|tosr|rrel]
+  mkovl detach FILE.ovla BODYOUT [CONTAINEROUT.ovl]
+  mkovl list FILE
+  mkovl extract FILE INDEX|NAME|BODY OUT
+  mkovl verify FILE
 """
 import sys
 import os
 
 BLOCK = 256
 CLASSES = (4, 8, 16, 32, 64)
+KINDS = {"flat": 0, "tosr": 1, "rrel": 2}
 
 
 def seat_class(blocks):
@@ -57,13 +89,28 @@ def name10(s):
     return b + b" " * (10 - len(b))
 
 
+def detect_kind(body):
+    # TOSR trailer check mirrors DDMAP dd_tosr_check
+    if len(body) >= 16 and body[-16:-14] == b"TR":
+        if sum(body[:-2]) & 0xFFFF == \
+                int.from_bytes(body[-2:], "little"):
+            return 2 if body[-13] & 0x10 else 1
+    # RREL header (spec 5.9): JR +20 / "RREL" / ver 1
+    if len(body) >= 22 and body[0] == 0x18 and \
+            body[1] == 0x14 and body[2:6] == b"RREL" and \
+            body[6] == 1:
+        return 2
+    return 0
+
+
 def parse(path):
     data = open(path, "rb").read()
-    if len(data) < BLOCK or data[:4] != b"OVLS":
-        raise SystemExit(f"{path}: not an OVLS container")
+    if len(data) < BLOCK or data[:4] not in (b"OVLS", b"OVLA"):
+        raise SystemExit(f"{path}: not an OVLS/OVLA container")
+    fmt = data[:4].decode("ascii")
     ver, shift = data[4], data[5]
     if ver != 1:
-        raise SystemExit(f"{path}: OVLS version {ver} unsupported")
+        raise SystemExit(f"{path}: {fmt} version {ver} unsupported")
     if shift != 8:
         raise SystemExit(f"{path}: block shift {shift} unsupported")
     hbytes = int.from_bytes(data[6:8], "little")
@@ -74,13 +121,38 @@ def parse(path):
     sclass, load = data[16], data[17]
     cname = data[20:30].decode("ascii", "replace").strip()
     stored = int.from_bytes(data[30:32], "little")
+    if hbytes % BLOCK or hbytes < BLOCK or len(data) < hbytes:
+        raise SystemExit(f"{path}: bad geometry")
     hdr = bytearray(data[:hbytes])
     hdr[30:32] = b"\0\0"
     if sum(hdr) & 0xFFFF != stored:
         raise SystemExit(f"{path}: header checksum mismatch")
-    if msize != mblocks * BLOCK or hbytes % BLOCK:
+    if msize != mblocks * BLOCK:
         raise SystemExit(f"{path}: bad geometry")
-    if len(data) < hbytes + count * msize:
+    body = None
+    body_padded = 0
+    if fmt == "OVLA":
+        if toff < 48:
+            raise SystemExit(f"{path}: OVLA table offset {toff} < 48")
+        bsize = int.from_bytes(data[32:34], "little")
+        bload = int.from_bytes(data[34:36], "little")
+        bentry = int.from_bytes(data[36:38], "little")
+        bkind, bck = data[38], data[39]
+        bblocks = int.from_bytes(data[40:42], "little")
+        if bsize == 0 or bblocks * BLOCK < bsize or \
+                (bblocks - 1) * BLOCK >= bsize:
+            raise SystemExit(f"{path}: bad body geometry")
+        if bentry >= bsize:
+            raise SystemExit(f"{path}: body entry outside body")
+        body_padded = bblocks * BLOCK
+        body = {"size": bsize, "load": bload, "entry": bentry,
+                "kind": bkind, "cksum": bck, "blocks": bblocks,
+                "off": hbytes}
+    elif toff < 32:
+        raise SystemExit(f"{path}: OVLS table offset {toff} < 32")
+    if toff + 16 * count > hbytes:
+        raise SystemExit(f"{path}: table overruns header")
+    if len(data) < hbytes + body_padded + count * msize:
         raise SystemExit(f"{path}: truncated")
     mods = []
     for i in range(count):
@@ -92,60 +164,21 @@ def parse(path):
             "entry": int.from_bytes(e[12:14], "little"),
             "kind": e[14],
             "cksum": e[15],
-            "off": hbytes + i * msize,
+            "off": hbytes + body_padded + i * msize,
         })
     return {
-        "data": data, "hbytes": hbytes, "msize": msize,
-        "mblocks": mblocks, "count": count, "flags": flags,
-        "sclass": sclass, "load": load, "cname": cname,
-        "mods": mods,
+        "data": data, "fmt": fmt, "hbytes": hbytes,
+        "msize": msize, "mblocks": mblocks, "count": count,
+        "flags": flags, "sclass": sclass, "load": load,
+        "cname": cname, "mods": mods, "body": body,
+        "body_padded": body_padded, "toff": toff,
     }
 
 
-def cmd_pack(argv):
-    out, specs, msize, load, kind, entry = None, [], None, 0, None, 0
-    i = 0
-    while i < len(argv):
-        a = argv[i]
-        if a == "--module-size":
-            i += 1
-            msize = int(argv[i], 0)
-        elif a == "--load":
-            i += 1
-            load = int(argv[i], 0)
-            if load > 0xFF:
-                load >>= 8
-        elif a == "--entry":
-            i += 1
-            entry = int(argv[i], 0)
-        elif a == "--kind":
-            i += 1
-            kind = {"flat": 0, "tosr": 1, "rrel": 2}[argv[i]]
-        elif out is None:
-            out = a
-        else:
-            specs.append(a)
-        i += 1
-    if not out or not specs:
-        raise SystemExit(__doc__)
-    mods = []
-    for spec in specs:
-        if "=" in spec:
-            name, path = spec.split("=", 1)
-        else:
-            path = spec
-            name = os.path.basename(path).split(".")[0]
-        body = open(path, "rb").read()
-        k = kind
-        if k is None:
-            # TOSR trailer check mirrors DDMAP dd_tosr_check
-            k = 0
-            if len(body) >= 16 and body[-16:-14] == b"TR":
-                if sum(body[:-2]) & 0xFFFF == \
-                        int.from_bytes(body[-2:], "little"):
-                    k = 2 if body[-13] & 0x10 else 1
-        mods.append((name.upper(), body, k))
-    need = max(len(b) for _, b, _ in mods)
+def build(out, mods, msize, load, cname, body=None):
+    """mods: [(name, bytes, kind, entry)]; body: dict or
+    None.  Returns the file bytes."""
+    need = max(len(b) for _, b, _, _ in mods)
     if msize is None:
         msize = (need + BLOCK - 1) // BLOCK * BLOCK
     if msize % BLOCK or msize < need:
@@ -156,48 +189,206 @@ def cmd_pack(argv):
     count = len(mods)
     if count > 255:
         raise SystemExit("too many modules")
-    hbytes = (32 + 16 * count + BLOCK - 1) // BLOCK * BLOCK
+    toff = 48 if body is not None else 32
+    hbytes = (toff + 16 * count + BLOCK - 1) // BLOCK * BLOCK
     flags = 0
-    if any(k == 1 for _, _, k in mods):
+    if any(k == 1 for _, _, k, _ in mods):
         flags |= 1
-    if any(k == 0 for _, _, k in mods):
+    if any(k == 0 for _, _, k, _ in mods):
         flags |= 2
+    if body is not None:
+        if body["kind"] == 1:
+            flags |= 4
+        if body["kind"] == 2:
+            flags |= 8
     hdr = bytearray(hbytes)
-    hdr[0:4] = b"OVLS"
+    hdr[0:4] = b"OVLA" if body is not None else b"OVLS"
     hdr[4] = 1
     hdr[5] = 8
     hdr[6:8] = hbytes.to_bytes(2, "little")
     hdr[8:10] = msize.to_bytes(2, "little")
     hdr[10] = mblocks
     hdr[11] = count
-    hdr[12:14] = (32).to_bytes(2, "little")
+    hdr[12:14] = toff.to_bytes(2, "little")
     hdr[14:16] = flags.to_bytes(2, "little")
     hdr[16] = sclass
     hdr[17] = load
-    cname = os.path.basename(out).split(".")[0].upper()
     hdr[20:30] = name10(cname)
-    for i, (name, body, k) in enumerate(mods):
-        e = 32 + i * 16
+    if body is not None:
+        bbody = body["data"]
+        bblocks = (len(bbody) + BLOCK - 1) // BLOCK
+        hdr[32:34] = len(bbody).to_bytes(2, "little")
+        hdr[34:36] = body["load"].to_bytes(2, "little")
+        hdr[36:38] = body["entry"].to_bytes(2, "little")
+        hdr[38] = body["kind"]
+        hdr[39] = sum(bbody) & 0xFF
+        hdr[40:42] = bblocks.to_bytes(2, "little")
+    for i, (name, mbody, k, entry) in enumerate(mods):
+        e = toff + i * 16
         hdr[e:e + 10] = name10(name)
-        hdr[e + 10:e + 12] = len(body).to_bytes(2, "little")
+        hdr[e + 10:e + 12] = len(mbody).to_bytes(2, "little")
         hdr[e + 12:e + 14] = entry.to_bytes(2, "little")
         hdr[e + 14] = k
-        hdr[e + 15] = sum(body) & 0xFF
+        hdr[e + 15] = sum(mbody) & 0xFF
     hdr[30:32] = (sum(hdr) & 0xFFFF).to_bytes(2, "little")
-    with open(out, "wb") as f:
-        f.write(hdr)
-        for _, body, _ in mods:
-            f.write(body)
-            f.write(b"\0" * (msize - len(body)))
-    print(f"{out}: {count} modules x {msize}B "
+    out_bytes = bytearray(hdr)
+    if body is not None:
+        out_bytes += body["data"]
+        out_bytes += b"\0" * (bblocks * BLOCK - len(body["data"]))
+    for _, mbody, _, _ in mods:
+        out_bytes += mbody
+        out_bytes += b"\0" * (msize - len(mbody))
+    return bytes(out_bytes), msize, sclass
+
+
+def read_specs(specs, kind, entry):
+    mods = []
+    for spec in specs:
+        if "=" in spec:
+            name, path = spec.split("=", 1)
+        else:
+            path = spec
+            name = os.path.basename(path).split(".")[0]
+        mbody = open(path, "rb").read()
+        k = kind if kind is not None else detect_kind(mbody)
+        mods.append((name.upper(), mbody, k, entry))
+    return mods
+
+
+def parse_opts(argv, allowed):
+    """Split argv into (positionals, opts dict)."""
+    pos, opts = [], {}
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in allowed:
+            i += 1
+            if i >= len(argv):
+                raise SystemExit(f"{a}: missing value")
+            opts[a] = argv[i]
+        elif a.startswith("--"):
+            raise SystemExit(f"unknown option {a}")
+        else:
+            pos.append(a)
+        i += 1
+    return pos, opts
+
+
+def opt_int(opts, key, default=None):
+    return int(opts[key], 0) if key in opts else default
+
+
+def opt_kind(opts, key):
+    return KINDS[opts[key]] if key in opts else None
+
+
+def opt_load_page(opts):
+    load = opt_int(opts, "--load", 0)
+    if load > 0xFF:
+        load >>= 8
+    return load
+
+
+def cmd_pack(argv):
+    pos, opts = parse_opts(argv, ("--module-size", "--load",
+                                  "--kind", "--entry"))
+    if len(pos) < 2:
+        raise SystemExit(__doc__)
+    out, specs = pos[0], pos[1:]
+    mods = read_specs(specs, opt_kind(opts, "--kind"),
+                      opt_int(opts, "--entry", 0))
+    cname = os.path.basename(out).split(".")[0].upper()
+    data, msize, sclass = build(
+        out, mods, opt_int(opts, "--module-size"),
+        opt_load_page(opts), cname)
+    open(out, "wb").write(data)
+    print(f"{out}: {len(mods)} modules x {msize}B "
           f"(seat class {sclass} blocks) PASS")
+
+
+def cmd_attach(argv):
+    pos, opts = parse_opts(argv, ("--module-size", "--load",
+                                  "--kind", "--entry",
+                                  "--body-load", "--body-entry",
+                                  "--body-kind"))
+    if len(pos) < 3:
+        raise SystemExit(__doc__)
+    out, bodypath, specs = pos[0], pos[1], pos[2:]
+    bdata = open(bodypath, "rb").read()
+    if not bdata or len(bdata) > 0xFFFF:
+        raise SystemExit(f"{bodypath}: body size {len(bdata)} "
+                         "outside 1..65535")
+    bkind = opt_kind(opts, "--body-kind")
+    if bkind is None:
+        bkind = detect_kind(bdata)
+    bload = opt_int(opts, "--body-load")
+    if bload is None:
+        # TOSR body: recorded origin page; flat/RREL: the
+        # standard 0x4000 program seat.
+        if bkind == 1 and len(bdata) >= 16:
+            bload = bdata[-12] << 8
+        else:
+            bload = 0x4000
+    bentry = opt_int(opts, "--body-entry")
+    if bentry is None:
+        # TOSR trailer entry offset (+5); flat/RREL run
+        # from the head unless told otherwise.
+        if bkind == 1 and len(bdata) >= 16:
+            bentry = int.from_bytes(bdata[-11:-9], "little")
+        else:
+            bentry = 0
+    if bentry >= len(bdata):
+        raise SystemExit("body entry outside body")
+    body = {"data": bdata, "load": bload, "entry": bentry,
+            "kind": bkind}
+    mods = read_specs(specs, opt_kind(opts, "--kind"),
+                      opt_int(opts, "--entry", 0))
+    cname = os.path.basename(out).split(".")[0].upper()
+    data, msize, sclass = build(
+        out, mods, opt_int(opts, "--module-size"),
+        opt_load_page(opts), cname, body=body)
+    open(out, "wb").write(data)
+    print(f"{out}: body {len(bdata)}B load {bload:04X} "
+          f"kind {bkind} + {len(mods)} modules x {msize}B "
+          f"(seat class {sclass} blocks) PASS")
+
+
+def cmd_detach(argv):
+    if len(argv) not in (2, 3):
+        raise SystemExit(__doc__)
+    c = parse(argv[0])
+    if c["fmt"] != "OVLA":
+        raise SystemExit(f"{argv[0]}: not an OVLA file "
+                         "(nothing attached)")
+    body = c["data"][c["body"]["off"]:
+                     c["body"]["off"] + c["body"]["size"]]
+    if sum(body) & 0xFF != c["body"]["cksum"]:
+        raise SystemExit("body checksum mismatch")
+    open(argv[1], "wb").write(body)
+    print(f"{argv[1]}: BODY {len(body)}B PASS")
+    if len(argv) == 3:
+        mods = []
+        for m in c["mods"]:
+            mbody = c["data"][m["off"]:m["off"] + m["size"]]
+            if sum(mbody) & 0xFF != m["cksum"]:
+                raise SystemExit(f"{m['name']}: checksum mismatch")
+            mods.append((m["name"], mbody, m["kind"], m["entry"]))
+        data, msize, sclass = build(
+            argv[2], mods, c["msize"], c["load"], c["cname"])
+        open(argv[2], "wb").write(data)
+        print(f"{argv[2]}: {len(mods)} modules x {msize}B "
+              f"(seat class {sclass} blocks) PASS")
 
 
 def cmd_list(path):
     c = parse(path)
-    print(f"{c['cname']} OVLS v1: {c['count']} modules x "
+    print(f"{c['cname']} {c['fmt']} v1: {c['count']} modules x "
           f"{c['msize']}B, seat class {c['sclass']} blocks, "
           f"load page {c['load']:02X}")
+    if c["body"] is not None:
+        b = c["body"]
+        print(f"  BODY size {b['size']} load {b['load']:04X} "
+              f"entry +{b['entry']} kind {b['kind']}")
     for m in c["mods"]:
         print(f"  {m['index']} {m['name']:<10} size {m['size']} "
               f"kind {m['kind']} entry +{m['entry']}")
@@ -216,26 +407,51 @@ def find_mod(c, sel):
 
 def cmd_extract(path, sel, out):
     c = parse(path)
+    if sel.upper() == "BODY":
+        if c["body"] is None:
+            raise SystemExit(f"{path}: OVLS container has no body")
+        body = c["data"][c["body"]["off"]:
+                         c["body"]["off"] + c["body"]["size"]]
+        if sum(body) & 0xFF != c["body"]["cksum"]:
+            raise SystemExit("body checksum mismatch")
+        open(out, "wb").write(body)
+        print(f"{out}: BODY {len(body)}B PASS")
+        return
     m = find_mod(c, sel)
-    body = c["data"][m["off"]:m["off"] + m["size"]]
-    if sum(body) & 0xFF != m["cksum"]:
+    mbody = c["data"][m["off"]:m["off"] + m["size"]]
+    if sum(mbody) & 0xFF != m["cksum"]:
         raise SystemExit("module checksum mismatch")
-    open(out, "wb").write(body)
+    open(out, "wb").write(mbody)
     print(f"{out}: {m['name']} {m['size']}B PASS")
 
 
 def cmd_verify(path):
     c = parse(path)
+    if c["body"] is not None:
+        b = c["body"]
+        body = c["data"][b["off"]:b["off"] + b["size"]]
+        if sum(body) & 0xFF != b["cksum"]:
+            raise SystemExit("body checksum mismatch")
+        pad = c["data"][b["off"] + b["size"]:
+                        b["off"] + c["body_padded"]]
+        if any(pad):
+            raise SystemExit("body padding not zero")
     for m in c["mods"]:
-        body = c["data"][m["off"]:m["off"] + m["size"]]
-        if sum(body) & 0xFF != m["cksum"]:
+        mbody = c["data"][m["off"]:m["off"] + m["size"]]
+        if sum(mbody) & 0xFF != m["cksum"]:
             raise SystemExit(f"{m['name']}: checksum mismatch")
         pad = c["data"][m["off"] + m["size"]:
                         m["off"] + c["msize"]]
         if any(pad):
             raise SystemExit(f"{m['name']}: padding not zero")
-    print(f"{path}: OVLS verify PASS "
-          f"({c['count']} modules x {c['msize']}B)")
+    extra = len(c["data"]) - (c["hbytes"] + c["body_padded"] +
+                              c["count"] * c["msize"])
+    if extra:
+        raise SystemExit(f"{path}: {extra} trailing bytes")
+    print(f"{path}: {c['fmt']} verify PASS "
+          f"({c['count']} modules x {c['msize']}B"
+          + (f", body {c['body']['size']}B" if c["body"] else "")
+          + ")")
 
 
 def main(argv):
@@ -244,6 +460,10 @@ def main(argv):
     cmd, rest = argv[1], argv[2:]
     if cmd == "pack":
         cmd_pack(rest)
+    elif cmd == "attach":
+        cmd_attach(rest)
+    elif cmd == "detach":
+        cmd_detach(rest)
     elif cmd == "list":
         cmd_list(rest[0])
     elif cmd == "extract":

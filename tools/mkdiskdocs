@@ -162,6 +162,7 @@ ELEMENTS = {
     ".EDIS": "EDAS 内蔵逆アセンブラ・モジュール",
     "PATHRUN": "PATH／LIBPATH 検索ローダー",
     "DDOVL": "dd-mmap 用オーバーレイ",
+    "OVLDEMO": "OVLA オーバーレイ付き単一ファイルの実証（本体＋DDHELLO／OVLHELLO）",
     "MANINDEX": "man 全トピック索引",
     "MDV.CFG": "MDV チェーン先エディタ設定",
     "LINK.LST": "TLINK 用リンクリスト（サンプル）",

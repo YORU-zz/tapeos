@@ -38,6 +38,25 @@ verify の対を提供し、build.sh で容器を生成・検証します。
 pack したものが list で見え、extract で戻り、verify で
 壊れを検出できる、という対称性が要です。
 
+## OVLA オーバーレイ付き単一ファイル
+
+2026-12-22 に、本体へオーバーレイをくっつける
+単一ファイル形式 OVLA が加わりました。ヘッダーに
+本体サイズ等の本体記述子とオーバーレイ表を持ち、
+本体（ブロックパディング）の後ろにモジュール群が
+並びます。システムローダー PATHRUN `-x` は本体
+だけを読んで実行し、OVLMGR は同一ファイルを
+名前で開き直してモジュールを差し替えます。
+exec を跨ぐファイルハンドル接口が無いため
+ハンドル渡しは採らず、開き直しが既存規約
+（TSCM／CC 実ローダーと同じ）です。核・前面は
+太らせず外部ローダー＋外部コマンドで閉じ、
+旧 OVLS 容器・別ファイル経路は両方向互換のため
+残します。実例は ddmap.d88 の OVLDEMO。
+対称性マトリクスと空きセル（前面 `r` 直接読込、
+自己差し替え、テープ直接実行）は
+programs/ovlmgr.md が正本です。
+
 OVLMGR（82 引数規約、成功時無言）は info／swap／call
 を提供します。席は DDMAP overlay 確保で、MM0: 高位
 ゾーン、種別2、サイズクラス 4／8／16／32／64 ブロック、
@@ -142,8 +161,9 @@ swapin 後の再開は PC／SP／IX／IY のみ再配置し、
 - 原作再現：第31話の再配置と実行形式の構想が土台です。
   オーバーレイとプロセスの具体形は作中に無く、
   再現側の味付けです。
-- 味付け：OVLS 形式と mkovl、OVLMGR の swap／call、
-  PROC ヘッダーと PROCMGR、peek／poke デバッガ形。
+- 味付け：OVLS／OVLA 形式と mkovl、OVLMGR の
+  swap／call、PROC ヘッダーと PROCMGR、
+  peek／poke デバッガ形。
 - 未検証：実機（全て xmil 実走まで）、割り込み強制
   停止、CC 手動 swap の採用判定（ヘッダ無し）。
 
@@ -154,6 +174,7 @@ swapin 後の再開は PC／SP／IX／IY のみ再配置し、
 - PROC ヘッダー 256B、スタック 256B 固定、本体上限
   約 9.8KB。
 - 容器：FS2OVL／FATOVL／SOSOVL／MNXOVL／CPOVL／
-  TSCOVL（13 本）／CCOVLS（13 本）／DDOVL。
-  ddmap.d88 に OVLMGR＋DDOVL＋FATOVL＋PROCSAMP を
-  収録（他容器は生成・検証のみ）。
+  TSCOVL（13 本）／CCOVLS（13 本）／DDOVL／
+  OVLDEMO（OVLA 単一ファイル）。
+  ddmap.d88 に OVLMGR＋DDOVL＋OVLDEMO＋FATOVL＋
+  PROCSAMP を収録（他容器は生成・検証のみ）。

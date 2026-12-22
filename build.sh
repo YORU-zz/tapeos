@@ -633,6 +633,11 @@ PYEOF4
 python3 tools/mkpage demo build/pagedemo.pgb
 python3 tools/mkpage verify build/pagedemo.pgb
 "$PASMO" src/ovlhello.z80 build/ovlhello.bin build/ovlhello.lst
+# OVLDEMO body (OVLA overlay-attached single file,
+# spec 3.7.8): flat 0x4000 proof body; mkovl attach
+# below wraps it with the DDHELLO/OVLHELLO modules
+# into one file for ddmap.d88.
+"$PASMO" src/ovldemo.z80 build/ovldemo.bin build/ovldemo.lst
 # RRELDEMO: RREL (RST 18H relative jump/call) sample,
 # assembled at org 0 via src/rrel.inc (spec 5.9); runs
 # unmodified at any load address.
@@ -1609,6 +1614,13 @@ PASMO="$PASMO" python3 tools/ccbuild.py
 # (both-direction compatibility: old files unchanged).
 python3 tools/mkovl pack build/ddovl.ovl \
     DDHELLO=build/ddhello.tosr OVLHELLO=build/ovlhello.tosr
+# OVLA proof: body + the same two modules in one
+# file (PATHRUN -x loads the body only, OVLMGR
+# swap/call takes the modules from the same file).
+python3 tools/mkovl attach build/ovldemo.ovla \
+    build/ovldemo.bin \
+    DDHELLO=build/ddhello.tosr OVLHELLO=build/ovlhello.tosr
+python3 tools/mkovl verify build/ovldemo.ovla
 python3 tools/mkovl pack build/fs2ovl.ovl --load 0xd000 --entry 8 \
     FS2MOD=build/fs2mod.bin FS2UTL=build/fs2utl.bin
 python3 tools/mkovl pack build/fatovl.ovl --load 0xd000 --entry 8 \
@@ -1941,6 +1953,7 @@ python3 tools/putfiles build/ddmap.d88 --fs0 \
     build/ddhello.tosr DDHELLO 0xbc00 \
     build/ovlmgr.bin OVLMGR 0x4000 \
     build/ddovl.ovl DDOVL 0 \
+    build/ovldemo.ovla OVLDEMO 0x4000 \
     build/fatovl.ovl FATOVL 0 \
     build/rreldemo.bin RRELDEMO 0x4000 \
     build/procmgr.bin PROCMGR 0x4000 \
@@ -2969,6 +2982,10 @@ EOF
 # (enum/rename/rebuild/format) does not fit with the
 # write overlay and came off disk 2 (still on
 # tos/fd/uni3; defined failure from disk 2 alone).
+# OVLA single-file support (2026-12-22) grew PATHRUN
+# by 2 records and overflowed disk 2 (0 free), so
+# CPMGST (CPMWRAP proof guest, still on shell.d88)
+# came off disk 2.
 python3 tools/mkd88 build/bootstub.bin build/uni2.d88 0x2000 0x2000 full tp=1c
 SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/uni2.d88 --label=UNI2 --force
 for d in BIN SHARE; do
@@ -3003,7 +3020,6 @@ build/calc.bin /BIN/CALC 0x4000
 build/mced.bin /BIN/MCED 0x4000
 build/ksced.bin /BIN/KSCED 0x4000
 build/cpmwrap.bin /BIN/CPMWRAP 0x4000
-build/cpmgst.bin /BIN/CPMGST 0x0100
 build/mt.bin /BIN/MT 0x4000
 build/wavtape.bin /BIN/WAVTAPE 0x4000
 build/tscmovl.bin /SHARE/.TSCMOVL 0
@@ -3197,7 +3213,11 @@ EOF
 # and stays resident at 0100h as the bootstrap
 # reader, spec 3.7.2/3.7.6): /BIN commands, /SHARE
 # overlays, /ETC/INITRC, /DOC, /SAMPLE, root keeps
-# only the bootstrap exceptions.  AWK came off
+# only the bootstrap exceptions.  MORE came off
+# root.d88 on 2026-12-22 (OVLA single-file support
+# grew PATHRUN +2 records and OVLMGR +2 on a disk
+# with 0 free; LESS remains on root, MORE remains
+# on shell/tools/uni).  AWK came off
 # root.d88 on 2026-12-21 (TMSH TOS specification:
 # front +9 records, RMM/BLINK +3 each, RESCTL +5
 # overflowed the disk; AWK remains on shell.d88,
@@ -3265,7 +3285,6 @@ build/head.bin /BIN/HEAD 0x4000
 build/tail.bin /BIN/TAIL 0x4000
 build/sort.bin /BIN/SORT 0x4000
 build/sed.bin /BIN/SED 0x4000
-build/more.bin /BIN/MORE 0x4000
 build/less.bin /BIN/LESS 0x4000
 build/echo.bin /BIN/ECHO 0x4000
 build/true.bin /BIN/TRUE 0x4000

@@ -235,7 +235,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | EP56TEST | IOCS 診断テスト（X1専用） | ep56.d88 | [programs/ep56test.md](programs/ep56test.md) |
 | EMMDIAG | EMM 診断（IPLロード型。標準シェルからは起動できません） | emmdiag.d88（ブートイメージ） | [programs/emmdiag.md](programs/emmdiag.md) |
 | DDMAP | デバイス直結 mmap 常駐形（MM0:/EM0:/EM1:/GR0:/SG0:/SYS: 台帳＋実行時再配置＋CFIO 結線） | ddmap.d88 | [programs/ddmap.md](programs/ddmap.md) |
-| OVLMGR | OVLS オーバーレイ容器の差し替え・呼び出し（席は MM0: 高位ピン確保） | ddmap.d88 | [programs/ovlmgr.md](programs/ovlmgr.md) |
+| OVLMGR | OVLS オーバーレイ容器／OVLA 単一ファイルの差し替え・呼び出し（席は MM0: 高位ピン確保。本体実行は PATHRUN `-x` が本体のみ読込） | ddmap.d88 | [programs/ovlmgr.md](programs/ovlmgr.md) |
 | PAGEBIN | ページングバイナリ実行（PGB1、2KBページ＋8KB窓＋協調ゲート、64KB超単一像） | pagebin.d88 | [programs/pagebin.md](programs/pagebin.md) |
 | PROCMGR | プロセスイメージのファイル化（run/resume/list/info/kill/peek/poke、協調 yield） | ddmap.d88 | [programs/procmgr.md](programs/procmgr.md) |
 | FDDIAG | FDD 診断（IPLロード型。標準シェルからは起動できません） | 実行方法は未確認 | [programs/fddiag.md](programs/fddiag.md) |
@@ -479,7 +479,7 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 
 ### DDMAP：デバイス直結 mmap（dd-mmap 常駐形）
 
-- 全 RAM を台帳化します。`MM0:` はメインメモリ全部 0x0000–0xFFFF（256 ブロック、ブロック＝ページ。確保できない領域は `.BOOT`〜`.OVLSEAT`＋`.CCSEAT` の予約 10 件として台帳に載り、空きは低位 0x0700–0x19FF と席解放時の席ゾーン）、`EM0:` は 512KB（resize 可、`EM1:` も作成可）、`GR0:` は GRAM ストアモード既定、`SG0:` は統合ビュー（cap は RD 占有込み）、`SYS:` は初期ゼロの実行時確保です（interface-spec §3.7.8）。再配置は通常実行が実行時遅延、常駐／オーバーレイが配置時一度です。RREL 形式（RST 18H 相対ジャンプ/コール、§5.9）は書換え無しで実行します（PATHRUN `-x -r` は非整列アドレス可）。CFIO 版 6 から `MM0:NAME` 等のストリーム読み書きと `/DEV/MM0` 等の生読みが使えます（`.CFDDOVL` が要ります）。
+- 全 RAM を台帳化します。`MM0:` はメインメモリ全部 0x0000–0xFFFF（256 ブロック、ブロック＝ページ。確保できない領域は `.BOOT`〜`.OVLSEAT`＋`.CCSEAT` の予約 10 件として台帳に載り、空きは低位 0x0700–0x19FF と席解放時の席ゾーン）、`EM0:` は 512KB（resize 可、`EM1:` も作成可）、`GR0:` は GRAM ストアモード既定、`SG0:` は統合ビュー（cap は RD 占有込み）、`SYS:` は初期ゼロの実行時確保です（interface-spec §3.7.8）。再配置は通常実行が実行時遅延、常駐／オーバーレイが配置時一度です。RREL 形式（RST 18H 相対ジャンプ/コール、§5.9）は書換え無しで実行します（PATHRUN `-x -r` は非整列アドレス可）。CFIO 版 6 から `MM0:NAME` 等のストリーム読み書きと `/DEV/MM0` 等の生読みが使えます（`.CFDDOVL` が要ります）。OVLA オーバーレイ付き単一ファイル（本体＋オーバーレイ、2026-12-22）は PATHRUN `-x` が本体だけを読んで実行し、OVLMGR info／swap／call が同一ファイルからモジュールを差し替えます（実例 OVLDEMO は ddmap.d88。詳細は [programs/ovlmgr.md](programs/ovlmgr.md)）。
 - `r ddmap` → `g 4000 [-v] init [em1]|dir [DEV:]|pool|put|replace SRC DEV:NAME|install SRC MM0:NAME [SEATBLK]|wrap SRC DEV:NAME|get DEV:NAME FD0:NAME|cat|exec DEV:NAME [ARGS]|del|force|pin|unpin|acquire|release DEV:NAME|rename DEV:OLD NEW|move DEV:OLD DEV:NEW|swapout|swapin NAME|cap SG0: N|alloc SYS:NAME BLOCKS|overlay NAME BLOCKS|free SYS:NAME|seat claim|release|cleanup DEV:NAME|grmode store|display|resize EM0: PAGES|compact|rd`。引数形式は成功時無言（dir／pool／cat／子の出力と `-v` のみ表示）、終了コードは ARGBUF+63 です。`pin` はスワップ禁止＋高位上詰め、`unpin` はその場解除です。TMSH 内蔵 `PIN [NAME]`／`UNPIN NAME`（MM0: 専用、引数なし PIN は状態一覧）もあります。
 - 詳細：[programs/ddmap.md](programs/ddmap.md)
 
