@@ -12,7 +12,7 @@ images/font.d88	6a08f184186912ef6195412159efd8829604b6a5b7978cb17855dac5879006bb
 images/mdv.d88	163cfc900159666181bf5b09199c9e907d689ff6a80ac1bc7af0fa873d82fa15	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット。KJDICT として dict/kjdict-s.bin（GPL-2.0-or-later の別ライセンスデータ）を含みます	MIT（KJDICT 部分は GPL-2.0-or-later）	自家生成（辞書は skk-dev/dict 由来）
 images/mced.d88	9f15c195344bf96590df151a8c6ffa95a37a57fb35bbb465e22f90a7e274b9a5	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 images/prt.d88	efa6964aa9608ff036597e4eb0cc42189f974015900d9d9c564847d5714be0eb	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
-images/root.d88	5650bb0153adae4ee4eb4131826f4691af4cde6ad520d6c64cebdd083f0f7f1a	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Minix root disk 的ユーザー用カスタムイメージ）	MIT	自家生成
+images/root.d88	7439459f7c87acc4446a0ad2a65b51be0541483e9af7b79176d75245070cce9b	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Minix root disk 的ユーザー用カスタムイメージ）	MIT	自家生成
 images/rdbg.d88	49b4c28766020bca9604b9c78cac138f739f798760ae8454a6e1fa81ac760fff	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 images/shell.d88	cbe33a3185b184c8e9c4f2a51e9af6217600d8c085b13a789049e228bcc3a86b	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 images/smallc.d88	520add5e5ead84fe20c2708efc8d08e547e9c2c0f14bd3e9d6f41e54fc1c87a5	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成

@@ -1088,7 +1088,7 @@ Minix root disk 的な1枚完結起動盤です。dd-mmap 環境、TISH 初期�
 | `.SYSOVL` | 1620 | 0xEFA0 | 核サービス用オーバーレイ（PCG ライタ等） |
 | `.TOSBODY` | 10316 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `DDOVL` | 1280 | 0x0000 | dd-mmap 用オーバーレイ |
-| `ETC/INITRC` | 360 | 0x0000 | 起動スクリプト（常駐読み込み・初期シェル指定） |
+| `ETC/INITRC` | 280 | 0x0000 | 起動スクリプト（常駐読み込み・初期シェル指定） |
 | `PATHRUN` | 3574 | 0x4000 | PATH／LIBPATH 検索ローダー |
 
 ### コマンド・プログラム
