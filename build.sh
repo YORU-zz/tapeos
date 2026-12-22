@@ -2111,6 +2111,9 @@ python3 tools/putfiles build/smallc.d88 --fs0 \
     src/sccself3.c SCCSELF3.C 0 \
     src/sccself4.c SCCSELF4.C 0 \
     src/sccself5.c SCCSELF5.C 0 \
+    src/scat.c SCAT.C 0 \
+    src/sgrep.c SGREP.C 0 \
+    src/swc.c SWC.C 0 \
     src/struct.c STRUCT.C 0x8000 \
     src/calc.c CALC.C 0x8000 \
     src/game.c GAME.C 0x8000 \
