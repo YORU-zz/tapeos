@@ -1704,15 +1704,23 @@ fs2_alloc:
         jr      nz, fa_max              ; reserve-max
         call    size_to_sec             ; reservation sectors
         ret     c
-        ld      (t_want), hl
-        jr      fa_find
+        ld      (st_rsec), hl           ; keep the reservation in
+        jr      fa_find                 ; the PB state from the
+                                        ; start: free_slot chain
+                                        ; extension allocates its
+                                        ; block via alloc1, which
+                                        ; clobbers (t_want) to 1,
+                                        ; and a new file over 256
+                                        ; bytes in a full directory
+                                        ; then reserved 1 sector
+                                        ; and failed at COMMIT
 fa_max:
         call    alloc_max
         ret     c
         ld      a, h
         or      l
         jp      z, fa_bad               ; disk full
-        ld      (t_want), hl
+        ld      (st_rsec), hl           ; as above (reserve-max)
 fa_find:
         call    find_in_dir
         jr      c, fa_new
@@ -1744,7 +1752,7 @@ fa_reuse_dec:
         or      l
         jr      z, fa_fresh             ; empty file: fresh
         ld      hl, (st_oldsec)
-        ld      de, (t_want)
+        ld      de, (st_rsec)
         or      a
         sbc     hl, de
         jr      c, fa_fresh             ; does not fit
@@ -1781,8 +1789,7 @@ fa_new:
         ret     c
         call    st_e_save
 fa_alloc:
-        ld      hl, (t_want)
-        ld      (st_rsec), hl
+        ld      hl, (st_rsec)           ; reservation (see above)
         ld      a, h
         or      l
         jr      z, fa_zero
