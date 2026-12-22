@@ -12,6 +12,9 @@
 ;       then +13 = validity flags (bit0 month 1..12,
 ;       bit1 day 1..31, bit2 hour < 24, bit3 min < 60,
 ;       bit4 sec < 60, bit5 second call also ok)
+;   +20 carry flags: bit0 SPOLL carry, bit1 SOUT carry,
+;       bit2 BEEP carry (all 0 when .SEROVL is resident;
+;       set = overlay absent, the defined failure)
 ;   +14 BREAK: first call result (0 expected - cleared),
 ;       then the program prints dots via CONOUT for a
 ;       while (the harness presses ESC during this), and
@@ -37,16 +40,33 @@ PSG_DATA        equ     01b00h
         ld      de, RESB
         ld      bc, 3
         ldir
+        xor     a
+        ld      (RESB + 20), a          ; carry flags
         ; --- SPOLL with no host: expect 0 ---
         call    SERPOLL
+        jr      nc, sp_ok
+        ld      a, 1
+        ld      (RESB + 20), a
+        xor     a
+sp_ok:
         ld      (RESB + 3), a
         ; --- SOUT drain: expect return ---
         ld      a, 'U'
         call    SEROUT
+        jr      nc, so_ok
+        ld      a, (RESB + 20)
+        or      2
+        ld      (RESB + 20), a
+so_ok:
         ld      a, 1
         ld      (RESB + 4), a
         ; --- BEEP, then read back regs 0 and 8 ---
         call    BEEP
+        jr      nc, bp_ok
+        ld      a, (RESB + 20)
+        or      4
+        ld      (RESB + 20), a
+bp_ok:
         xor     a                       ; reg 0
         ld      bc, PSG_LATCH
         out     (c), a

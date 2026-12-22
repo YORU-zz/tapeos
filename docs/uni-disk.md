@@ -28,7 +28,7 @@ interface-spec §3.7.2・§3.7.6）。コマンド実行は TISH
 
 | 分類 | ファイル |
 |---|---|
-| 起動系 | .TOSBODY（標準シェル核）、.INIT＋INITRC（外部init・起動スクリプト）、.SHELL（CLI前面）、.EPOOL（EMMプール）、.GTLEDIT（行編集）、.HISTMOD（コマンドライン履歴）、.DBGOVL（デバッグスタブ対話部）。2枚目・3枚目には .INIT は入っておらず、標準シェルが直接起動します |
+| 起動系 | .TOSBODY（標準シェル核）、.INIT＋INITRC（外部init・起動スクリプト）、.SHELL（CLI前面）、.EPOOL（EMMプール）、.GTLEDIT（行編集）、.HISTMOD（コマンドライン履歴）、.DBGOVL（デバッグスタブ対話部）、.SEROVL（シリアル／BEEP 本体、2026-12-22 核ダイエットで需要時ロード化）。2枚目・3枚目には .INIT は入っておらず、標準シェルが直接起動します |
 | Scheme | TSCMSH＋.SHBODY（拡張シェル）、TSCM（単体版 Tiny Scheme）、.TSCMOVL（TSCM／TSCMSH必須オーバーレイ）、.SCMCORE（組み込みコア）、.CFIO |
 | エディタ／文書 | SCED、MDV＋.MDVOVL＋.MISAKI8（漢字表示）。INDEX.MD は TLINK の TOSR `-r` 化（2026-12-18）で3枚目から外しました（shell.d88 と tools.d88 の /DOC にあります）。GUIDE.MD / REF.MD は TMSH PIN/UNPIN 内蔵化の前面成長（2026-12-18）で、KANJI.MD は PATHRUN 復帰トランポリンの生再ロード化（2026-12-18）で、それぞれ3枚目から外しました（tools.d88 の /DOC にあります） |
 | フィルター系 | AWK / SED / GREP / WC / HEAD / TAIL / SORT / MORE / LESS（HEAD／TAIL／SORT は2026-12-19追加、容量確保で RDBG は rdbg.d88 のみになりました。CAT は .SYSOVL 追加で外しました。shell.d88 と tools.d88 にあります。サンプル KANJI.TXT / PAGE.TXT は前面 PIN/UNPIN 成長で3枚目から外しました。SUM.AWK は tools.d88 の /SAMPLE にあります。RE.AWK / DATA.CSV / FRUIT.TXT / FIX.SED / VEG.TXT / KANJI.TXT は容量確保で外し、ソースは src/ に残存します） |
@@ -46,7 +46,7 @@ MDV のチェーン先エディタ設定 `MDV.CFG` は1枚目には
 
 | 分類 | ファイル |
 |---|---|
-| 起動系 | .TOSBODY、.SHELL、.EPOOL、.HISTMOD、.GTLEDIT、.DBGOVL |
+| 起動系 | .TOSBODY、.SHELL、.EPOOL、.HISTMOD、.GTLEDIT、.DBGOVL、.SEROVL |
 | Scheme | TSCM＋.TSCMOVL（必須オーバーレイ）、.SCMCORE、.CFIO、FILER.SCM、OBASE.SCM（COBASE（C版）は2026-12-19階層化の容量再配分で3枚目へ移しました。SCALC.SCM は容量の都合で2枚目から外しました。shell.d88 にはあります） |
 | 言語 | SCC / SCI＋.SCIOVL / .SCIOVL2 / .SCIOVL3（FIB.C は前面成長の容量確保で外しました。smallc.d88 にあります。Scheme 駆動フロントエンド用 .SCIOVL4／.SCIOVL5／FE0.SCM 等は容量の都合で未収録のため `/s` は使えません。`images/smallc.d88` を使ってください）、TBC / TBI＋.TBIOVL / .TBIOVL2（FIB.TB / CALC.TB は同理由で外しました。tinybasic.d88 にあります）、YAHBI（FIB サンプルは同理由で外しました。GUESS は容量の都合で `images/yahbi.d88` のみ） |
 | 表計算 | CALC＋CALCCFG＋.EXCALC / .EXCSFX / .EXCLAY（SAMPLE / SAMPLE.CSV は容量都合で calc.d88 のみ） |
@@ -64,7 +64,7 @@ fd.d88 にあります）も外しました。
 
 | 分類 | ファイル |
 |---|---|
-| 起動系 | .TOSBODY、.SHELL、.EPOOL、.HISTMOD、.GTLEDIT、.DBGOVL |
+| 起動系 | .TOSBODY、.SHELL、.EPOOL、.HISTMOD、.GTLEDIT、.DBGOVL、.SEROVL |
 | FS2 | .FSMVEN、.FS2MOD、.FS2UTL、FSUTIL、REBUILD（cd／pwd／path／libpath／which 含む）、PATHRUN、DIR |
 | シェル | TISH、TVI（TSCMSH＋.SHBODY＋.TSCMOVL の重複は2026-12-19階層化の容量再配分で外しました。1枚目にあります） |
 | 開発系（再配分） | EDAS＋.EDIS（1枚目から）、COBASE（2枚目から） |

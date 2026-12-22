@@ -1170,6 +1170,22 @@ if n > 0x660:
     sys.exit(f"sysovl.bin {n} bytes exceeds the 0xEFA0 seat (1632)")
 print(f"sysovl.bin: {n} bytes (seat 1632)")
 PYEOF
+# SEROVL (2026-12-22 kernel-core diet): serial IOCS
+# (SIN/SOUT/SPOLL) + BEEP bodies for the 0xEFA0 seat,
+# mutually evicting with DBGOVL/FSMVEN/SYSOVL. The
+# nucleus keeps only the IOCS stubs; overlay absent
+# from both drives is the defined failure (carry).
+# Packed beside .SYSOVL (shell/fd/pagebin/UNI# set;
+# root.d88 has 0 free records and does not carry it)
+# plus the serial consumer disks ep56/tos/yahbi.
+"$PASMO" -I src src/serovl.z80 build/serovl.bin build/serovl.lst
+python3 - <<'PYEOF2'
+import os, sys
+n = os.path.getsize("build/serovl.bin")
+if n > 0x660:
+    sys.exit(f"serovl.bin {n} bytes exceeds the 0xEFA0 seat (1632)")
+print(f"serovl.bin: {n} bytes (seat 1632)")
+PYEOF2
 "$PASMO" src/newasm.z80 build/newasm.bin build/newasm.lst
 python3 - <<'PY'
 import os, sys
@@ -1704,6 +1720,7 @@ build/histmod.bin /.HISTMOD 0x9000
 build/gtledit-x1.bin /.GTLEDIT 0xe180
 build/dbgovl.bin /.DBGOVL 0xefa0
 build/sysovl.bin /.SYSOVL 0xefa0
+build/serovl.bin /.SEROVL 0xefa0
 src/shbody.scm /.SHBODY 0
 build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
@@ -1833,6 +1850,7 @@ build/fs1utl.bin /.FS1UTL 0xd000
 build/gtledit-x1.bin /.GTLEDIT 0xe180
 build/dbgovl.bin /.DBGOVL 0xefa0
 build/sysovl.bin /.SYSOVL 0xefa0
+build/serovl.bin /.SEROVL 0xefa0
 build/pathrun.bin /PATHRUN 0x4000
 build/vsdata.bin /VSDATA 0
 build/cpmtst.bin /BIN/CPMTST 0x4000
@@ -1953,6 +1971,7 @@ build/cfddovl.bin /.CFDDOVL 0xc600
 build/cfio.bin /SHARE/.CFIO 0x9000
 build/cfddovl.bin /SHARE/.CFDDOVL 0xc600
 build/sysovl.bin /.SYSOVL 0xefa0
+build/serovl.bin /.SEROVL 0xefa0
 build/dbgovl.bin /.DBGOVL 0xefa0
 build/histmod.bin /.HISTMOD 0x9000
 EOF
@@ -2762,6 +2781,7 @@ python3 tools/putfiles build/yahbi.d88 --fs0 \
     build/yahbi-front.bin .SHELL 0x4000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
+    build/serovl.bin .SEROVL 0xefa0 \
     build/yahbi_sa.bin YAHBI 0x4000 \
     build/scmcore.bin .SCMCORE 0x9000 \
     build/scmcore2.bin .SCMCORE2 0xc800 \
@@ -2795,6 +2815,7 @@ python3 tools/putfiles build/ep56.d88 --fs0 \
     build/shell-front.bin .SHELL 0x4000 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
+    build/serovl.bin .SEROVL 0xefa0 \
     build/rstub.bin RSTUB 0x4000 \
     build/tbi.bin TBI 0x4000 \
     build/scmcore.bin .SCMCORE 0x9000 \
@@ -2884,6 +2905,7 @@ build/histmod.bin /.HISTMOD 0x9000
 build/gtledit-x1.bin /.GTLEDIT 0xe180
 build/dbgovl.bin /.DBGOVL 0xefa0
 build/sysovl.bin /.SYSOVL 0xefa0
+build/serovl.bin /.SEROVL 0xefa0
 src/shbody.scm /.SHBODY 0
 build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
@@ -2947,6 +2969,7 @@ build/histmod.bin /.HISTMOD 0x9000
 build/gtledit-x1.bin /.GTLEDIT 0xe180
 build/dbgovl.bin /.DBGOVL 0xefa0
 build/sysovl.bin /.SYSOVL 0xefa0
+build/serovl.bin /.SEROVL 0xefa0
 src/filer.scm /FILER.SCM 0
 build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
@@ -3062,6 +3085,7 @@ build/histmod.bin /.HISTMOD 0x9000
 build/gtledit-x1.bin /.GTLEDIT 0xe180
 build/dbgovl.bin /.DBGOVL 0xefa0
 build/sysovl.bin /.SYSOVL 0xefa0
+build/serovl.bin /.SEROVL 0xefa0
 build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
 build/cpmod.bin /.CPMMOD 0xd000
@@ -3401,6 +3425,7 @@ python3 tools/putfiles build/tos.d88 --fs1 \
     build/fs1mod.bin .FS1MOD 0xd000 \
     build/fs1wrt.bin .FS1WRT 0xd000 \
     build/fs1utl.bin .FS1UTL 0xd000 \
+    build/serovl.bin .SEROVL 0xefa0 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
     build/rmm.bin RMM 0x4000 \
     build/blink.bin BLINK 0x4000 \

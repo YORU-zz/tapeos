@@ -19,7 +19,55 @@
 ; 9600 bps x16 nominal. The register-level driver mirrors
 ; rs232c/src/usart.inc; the chip is initialised lazily on
 ; first use (ser_ready), with the same mode/command words.
+;
+; Kernel-core diet (2026-12-22): in the separated nucleus
+; build the SIN/SOUT/SPOLL and BEEP bodies live in the
+; .SEROVL demand-loaded overlay (src/serovl.z80, seat
+; 0xEFA0, the .SYSOVL pattern); this file keeps only the
+; IOCS stubs below. Overlay absent from both drives =
+; defined failure (SIN/SPOLL A = 0 + carry, SOUT/BEEP
+; A preserved + carry, silent). RTGET stays resident
+; (FS-module timestamp callers run with the FSMVEN
+; veneer on the stack; a demand load would overwrite
+; it), BREAK stays (CONOUT polling path) and
+; cursor_hook stays (HOOKSV ledger seat). The legacy
+; single-image build (tapeos_4800.z80, no NUCLEUS)
+; keeps the inline bodies unchanged.
 
+        IF      DEFINED NUCLEUS
+; IOCS 28 SIN stub: .SEROVL entry 0. Success A = byte
+; (mirrored into HL = byte here, the Tiny Scheme (call)
+; contract); overlay absent A = 0 + carry. BC/DE
+; preserved (the trampoline restores them).
+i_sin:
+        push    bc
+        push    hl
+        ld      c, 0c0h                 ; entry 0 + A0/HL flags
+        ld      hl, serovl_name
+        jp      ovl_tramp
+
+; IOCS 29 SOUT stub: .SEROVL entry 1. A = byte in/out;
+; overlay absent A preserved + carry. BC/DE/HL preserved.
+i_sout:
+        push    bc
+        push    hl
+        ld      c, 1
+        ld      hl, serovl_name
+        jp      ovl_tramp
+
+; IOCS 30 SPOLL stub: .SEROVL entry 2. A = 1/0, carry
+; clear; overlay absent A = 0 + carry. BC/DE/HL preserved.
+i_spoll:
+        push    bc
+        push    hl
+        ld      c, 082h                 ; entry 2 + A0 flag
+        ld      hl, serovl_name
+        jp      ovl_tramp
+serovl_name:
+        db      ".SEROVL   "
+PSG_LATCH       equ     01c00h          ; PSG register latch
+PSG_DATA        equ     01b00h          ; PSG data write/read
+        ELSE
 SER_DATA        equ     00c00h          ; i8251 data
 SER_CTL         equ     00c01h          ; i8251 control/status
 PSG_LATCH       equ     01c00h          ; PSG register latch
@@ -116,6 +164,8 @@ ispo_dn:
         pop     bc
         or      a                       ; carry clear
         ret
+
+        ENDIF
 
 ; ---------------------------------------------------------------
 ; IOCS 22 RTGET: read the sub-CPU calendar into the 6-byte
@@ -226,6 +276,22 @@ bcd2bin:
         ret
 
 ; ---------------------------------------------------------------
+; IOCS 21 BEEP: .SEROVL entry 3 in the nucleus build
+; (body in src/serovl.z80); overlay absent = silent,
+; A preserved + carry. All registers preserved except
+; af. The single-image build keeps the inline body.
+; ---------------------------------------------------------------
+        IF      DEFINED NUCLEUS
+i_beep:
+        push    bc
+        push    hl
+        ld      c, 3
+        ld      hl, serovl_name
+        jp      ovl_tramp
+cursor_ret:                             ; shared bare RET: the
+        ret                             ; cursor_hook JP bottom
+        ELSE
+; ---------------------------------------------------------------
 ; IOCS 21 BEEP v1: one fixed note on PSG channel A
 ; (about 880 Hz, about 0.15 s), then mute. The full sound
 ; driver is wish 17's later work; this body only proves the
@@ -262,8 +328,12 @@ beep_w:
 cursor_ret:                             ; shared bare RET: the
         ret                             ; cursor_hook JP bottom
 
+        ENDIF
+
+        IF      NOT DEFINED NUCLEUS
 beep_seq:
         db      0, 08eh, 1, 0, 7, 03eh, 8, 00fh
+        ENDIF
 
 ; psg_w: a = register, e = value. Returns A = E
 ; (register number is NOT preserved); BC preserved.
@@ -349,8 +419,8 @@ cursor_hook:
 ; Work area (inside the shell body, like the other X1 vars)
 ; ---------------------------------------------------------------
         IF      DEFINED NUCLEUS
-ser_ready       equ     0e2e7h         ; 232 shrink hole cells
-brk_flag        equ     0e2e8h         ; (GTLEDIT seat tail,
+brk_flag        equ     0e2e8h         ; 232 shrink hole cells
+                                        ; (GTLEDIT seat tail,
 rt_ptr          equ     0e2f2h         ; boot-cleared) and the
 rt_buf          equ     0e362h         ; NAMEBUF tail hole (6B)
         ELSE

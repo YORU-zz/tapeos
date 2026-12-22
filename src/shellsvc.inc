@@ -678,6 +678,7 @@ disp_mode:
         jr      nz, dg_bad              ; scf / ret, A kept
 dm_go:
         push    bc                      ; caller BC
+        push    hl                      ; caller HL
         ld      c, 1                    ; .SYSOVL entry 1
         jr      ge_jp
         ELSE
@@ -719,8 +720,10 @@ ge_go:
         call    C_EPADR                 ; EPOOL resident
         pop     hl
         push    bc                      ; caller BC
+        push    hl                      ; caller HL
         ld      c, 2                    ; .SYSOVL entry 2
-ge_jp:  jp      sysovl_tramp
+ge_jp:  ld      hl, sysovl_name
+        jp      ovl_tramp
         ELSE
         xor     a                       ; no GRAM store here
         ret
@@ -1271,53 +1274,87 @@ pcg_info:
 pcg_def:
         IF      DEFINED TARGET_X1
         push    bc                      ; caller BC (contract)
+        push    hl                      ; caller HL (contract)
         ld      c, 0                    ; .SYSOVL entry 0
-        jr      sysovl_tramp
+        ld      hl, sysovl_name
+        jr      ovl_tramp
         ELSE
         scf
         ret
         ENDIF
 
-; sysovl_tramp: demand-load .SYSOVL (display-layer
-; overlay: PCG_DEF + DISP_MODE + GRAM_EVICT bodies)
-; into the
-; 0xEFA0 seat through fsm_ensure_seat (current
-; drive, then FD; the DBGOVL pattern) and jump to
-; its entry with C = entry index and the caller's
-; registers intact. Carry set (A kept) when the
-; overlay is absent from both drives.
+; ovl_tramp: demand-load a 0xEFA0-seat overlay
+; (.SYSOVL display layer, .SEROVL serial/beep) through
+; fsm_ensure_seat (current drive, then FD; the DBGOVL
+; pattern) and call its entry with C = entry index
+; and the caller's registers intact. Carry set (A
+; kept) when the overlay is absent from both drives.
         IF      DEFINED TARGET_X1
-; Entry: C = entry index, caller BC pushed by the
-; stub (the index rides in C, so the caller's BC
-; cannot). The overlay is called, not jumped to, so
-; the caller's BC is restored on the way back
-; whatever the overlay body does to BC.
-sysovl_tramp:
+; Entry: C = entry index (bits 0-5) plus flags:
+; bit 7 = A = 0 on overlay-absent failure (SIN/SPOLL;
+; otherwise A is kept, the .SYSOVL contract), bit 6 =
+; HL = A on success (SIN's byte mirror; otherwise the
+; caller's HL is restored). HL = overlay name (10B,
+; its first 4 bytes are the seat magic), caller BC
+; then caller HL pushed by the stub (the index rides
+; in C and the name in HL, so neither caller register
+; can). The overlay is called, not jumped to, so the
+; caller's BC/DE/HL are restored on the way back
+; whatever the overlay body does to them; A and the
+; carry are the body's result.
+ovl_tramp:
         push    de
-        push    hl
         push    af
         push    ix
         push    bc                      ; entry index in C
-        ld      hl, sysovl_name
+        ld      a, c
+        ld      (ovl_flags), a          ; flags survive the
+                                        ; caller-BC restore
         ld      b, h
-        ld      c, l                    ; magic ".SYS"
+        ld      c, l                    ; magic = name[0..3]
         call    fsm_ensure_seat
-        pop     bc                      ; entry index
+        pop     bc                      ; entry index + flags
         pop     ix
-        jr      c, sysovl_fail
+        jr      c, ovl_fail
+        ld      a, c
+        and     03fh                    ; seat entry index
+        ld      c, a
         pop     af
-        pop     hl
-        pop     de
         call    FSMVEN_SEAT + 8
-        pop     bc                      ; caller BC
-        ret
-sysovl_fail:
-        pop     af
-        pop     hl
         pop     de
+        pop     hl
         pop     bc                      ; caller BC
+        push    af
+        ld      a, (ovl_flags)
+        bit     6, a
+        pop     af
+        ret     z
+        ld      l, a                    ; SIN: HL = byte
+        ld      h, 0
+        or      a                       ; carry clear
+        ret
+ovl_fail:
+        pop     af
+        pop     de
+        pop     hl
+        pop     bc                      ; caller BC
+        push    af
+        ld      a, (ovl_flags)
+        bit     7, a
+        pop     af
+        jr      z, ovl_keepa
+        xor     a                       ; SIN/SPOLL: A = 0
+ovl_keepa:
         scf
         ret
+        IF      DEFINED NUCLEUS
+ovl_flags       equ     0e2e7h         ; GTLEDIT seat tail hole
+                                        ; (was ser_ready, freed
+                                        ; by the .SEROVL move)
+        ELSE
+ovl_flags:
+        db      0
+        ENDIF
 sysovl_name:
         db      ".SYSOVL   "
         ENDIF

@@ -4,7 +4,7 @@
 ; nucleus seat (0x1C00-0x4000, 9216 bytes; the writer
 ; alone overflowed it by 414) live here, demand-loaded
 ; by the nucleus
-; trampoline (shellsvc.inc sysovl_tramp) into the
+; trampoline (shellsvc.inc ovl_tramp) into the
 ; overlay seat 0xEFA0 (1632 bytes, mutually evicting
 ; with .DBGOVL / .FSMVEN, both reload on demand)
 ; through the shared fsm_ensure_seat loader, current

@@ -815,11 +815,11 @@ hook_pool_live:
         ; cursor_hook ledger seat: probe the assembled
         ; address first, then the relocated one, exactly
         ; as the HOOKSV installer does (spec 2.15)
-        ld      hl, 03720h
+        ld      hl, 036c2h
         ld      a, (hl)
         cp      0c3h
         jr      z, hpl_cur
-        ld      hl, 0332ch
+        ld      hl, 032c2h
         ld      a, (hl)
         cp      0c3h
         jr      nz, hpl_none

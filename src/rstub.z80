@@ -46,6 +46,24 @@ SYNC_TX         equ     05ah            ; target -> host
 start:
         ld      (saved_sp), sp
         ld      sp, rs_stack_top
+        ; Serial probe (2026-12-22): SIN/SOUT/SPOLL are
+        ; the .SEROVL demand-loaded overlay; SPOLL once
+        ; here loads it (or fails defined, A = 0 + carry)
+        ; before the page-0 vectors are planted, so a
+        ; disk without .SEROVL returns to the shell at
+        ; once (MIRBLK status 0FEh) instead of hunting
+        ; SYNC_RX forever through repeated load attempts.
+        call    C_SPOLL
+        jr      nc, start_go
+        ld      hl, MIRBLK
+        ld      (hl), 'R'
+        inc     hl
+        ld      (hl), 'D'
+        inc     hl
+        ld      (hl), 0feh              ; status: no serial
+        ld      sp, (saved_sp)
+        ret
+start_go:
         ld      hl, MIRBLK
         ld      (hl), 'R'
         inc     hl

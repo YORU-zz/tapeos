@@ -63,9 +63,12 @@ TVI／RESCTL を追加した際、容量再配分で MDV 用サンプル
 INDEX.MD／GUIDE.MD（本盤に MDV は無い）、デモ DDHELLO、
 標準シェル全文 HELP を外しました（サンプル・デモは
 src/ と ddmap／shell 盤、HELP は ep56／uni3 盤に残ります）。
-空きは4ブロック（1,024バイト、実測。2026-12-20 の
-INITRC への `DDMAP init` 追加で1ブロック使用）で、
-作業ファイルは
+空きは0レコード（2026-12-22 実測）で、シリアル／
+BEEP 本体の .SEROVL は収録できていません。本盤から
+起動した場合は SIN／SOUT／SPOLL／BEEP が定義済み
+失敗（carry、無音）になります。.SEROVL のある盤
+（shell／fd／UNI#／ep56／tos／yahbi）へ交換すれば
+需要ロードで使えます。作業ファイルは
 RAMDISK／作業盤側に置く運用が前提です。
 
 ## 配置について（標準配置との関係）

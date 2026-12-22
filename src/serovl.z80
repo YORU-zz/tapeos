@@ -1,0 +1,203 @@
+; ===============================================================
+; serovl.z80 - serial / beep system overlay (.SEROVL).
+; The RS-232C IOCS bodies (SIN/SOUT/SPOLL, roadmap 26)
+; and the PSG BEEP v1 body used to live in the nucleus
+; (src/serial_x1.inc, 101 + 58 bytes); the nucleus seat
+; (0x1C00-0x4000, 9216 bytes) had 2 bytes free, so the
+; bodies moved here (2026-12-22 kernel-core diet),
+; demand-loaded by the nucleus trampoline
+; (shellsvc.inc ovl_tramp) into the overlay seat 0xEFA0
+; (1632 bytes, mutually evicting with .DBGOVL / .FSMVEN
+; / .SYSOVL, all reload on demand) through the shared
+; fsm_ensure_seat loader, current drive then FD:
+;   entry 0  IOCS 28 SIN    blocking serial receive
+;   entry 1  IOCS 29 SOUT   serial transmit
+;   entry 2  IOCS 30 SPOLL  serial receive poll
+;   entry 3  IOCS 21 BEEP   PSG fixed note v1
+; Entry (seat + 8): C = entry index, other registers
+; as the IOCS contract; the trampoline preserves
+; BC/DE/HL/IX across the load and restores BC/DE/HL
+; after the call, so the bodies only owe A (and, for
+; SIN, the nucleus stub mirrors A into HL). If
+; .SEROVL is absent from both drives the trampoline
+; returns carry set and the IOCS entries take their
+; defined-failure form (SIN/SPOLL: A = 0 + carry;
+; SOUT/BEEP: A preserved + carry, silent). Do not call
+; these entries from code resident in the 0xEFA0 seat
+; or with the FSMVEN veneer on the stack (an FS module
+; mid-dispatch): the demand load would overwrite the
+; executing overlay. RTGET / BREAK / cursor_hook stay
+; in the nucleus (FS-module timestamp callers, CONOUT
+; polling and the HOOKSV ledger seat respectively).
+; The i8251 sits at I/O 0x0C00 (data) / 0x0C01
+; (control/status), 9600 bps x16 nominal; the chip is
+; initialised lazily on first use (ser_ready, in this
+; image: an eviction reload re-initialises it, which
+; is harmless). X1 classic only.
+; ===============================================================
+
+        org     0efa0h
+        db      ".SER", 1, 0, 0, 0      ; magic + ABI 1
+        jp      serovl_entry            ; +8 entry
+serovl_entry:
+        inc     c                       ; test C without
+        dec     c                       ; touching A (the
+        jr      z, i_sin                ; SOUT argument)
+        dec     c
+        jr      z, i_sout
+        dec     c
+        jr      z, i_spoll
+        dec     c
+        jr      z, i_beep
+        scf                             ; bad entry index
+        ret
+
+SER_DATA        equ     00c00h          ; i8251 data
+SER_CTL         equ     00c01h          ; i8251 control/status
+PSG_LATCH       equ     01c00h          ; PSG register latch
+PSG_DATA        equ     01b00h          ; PSG data write/read
+
+; ---------------------------------------------------------------
+; ser_init: one-time i8251 initialisation (mode reset, then
+; mode 4eh = x16, 8 data bits, no parity, 1 stop; command
+; 37h = TxEN + DTR + RxE + RTS). No registers clobbered
+; except af / bc.
+; ---------------------------------------------------------------
+ser_seq:
+        db      0, 0, 0                 ; dummy writes x3
+        db      040h                    ; internal reset
+        db      04eh                    ; mode: x16, 8N1
+        db      037h                    ; TxEN|DTR|RxE|RTS
+ser_init:
+        ld      a, (ser_ready)
+        or      a
+        ret     nz
+        push    bc
+        push    hl
+        ld      bc, SER_CTL
+        ld      hl, ser_seq
+        ld      b, 6
+ser_lp:
+        ld      a, (hl)
+        out     (c), a
+        inc     hl
+        djnz    ser_lp
+        pop     hl
+        pop     bc
+        ld      a, 1
+        ld      (ser_ready), a
+        ret
+
+; ---------------------------------------------------------------
+; IOCS 28 SIN: block until one byte arrives.
+;   -> a = byte, carry clear. (The nucleus stub mirrors
+;   a into HL = byte for the Tiny Scheme (call)
+;   primitive.) bc / de preserved by the trampoline.
+; ---------------------------------------------------------------
+i_sin:
+        push    bc
+        call    ser_init
+        ld      bc, SER_CTL
+isin_w:
+        in      a, (c)
+        and     002h                    ; RxRDY
+        jr      z, isin_w
+        ld      bc, SER_DATA
+        in      a, (c)
+        pop     bc
+        or      a                       ; carry clear
+        ret
+
+; ---------------------------------------------------------------
+; IOCS 29 SOUT: transmit one byte.
+;   a = byte in, a = byte out.
+; ---------------------------------------------------------------
+i_sout:
+        push    bc
+        push    hl
+        ld      l, a
+        call    ser_init
+        ld      bc, SER_CTL
+isout_w:
+        in      a, (c)
+        and     001h                    ; TxRDY
+        jr      z, isout_w
+        ld      bc, SER_DATA
+        ld      a, l
+        out     (c), a
+        pop     hl
+        pop     bc
+        ret
+
+; ---------------------------------------------------------------
+; IOCS 30 SPOLL: is a received byte waiting?
+;   -> a = 1 if a byte is ready, 0 if not; carry clear.
+; ---------------------------------------------------------------
+i_spoll:
+        push    bc
+        call    ser_init
+        ld      bc, SER_CTL
+        in      a, (c)
+        and     002h                    ; RxRDY
+        jr      z, ispo_dn              ; a = 0, not ready
+        ld      a, 1
+ispo_dn:
+        pop     bc
+        or      a                       ; carry clear
+        ret
+
+; ---------------------------------------------------------------
+; IOCS 21 BEEP v1: one fixed note on PSG channel A
+; (about 880 Hz, about 0.15 s), then mute. The full sound
+; driver is wish 17's later work; this body only proves the
+; seat. PSG: latch = 0x1C00, data = 0x1B00. Register values
+; stay readable after the call (period in regs 0/1, volume
+; reg 8 back to 0), which is how the test program verifies
+; the body ran. All registers preserved except af (the
+; trampoline restores bc / de / hl / ix).
+; ---------------------------------------------------------------
+i_beep:
+        push    bc
+        push    de
+        push    hl
+        ld      hl, beep_seq            ; reg/value pairs:
+        ld      b, 4                    ; period 142 (~880 Hz),
+beep_lp:                                ; tone A only, vol 15
+        ld      a, (hl)
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        call    psg_w
+        djnz    beep_lp
+        ld      hl, 9000                ; ~0.15 s at 4 MHz
+beep_w:
+        dec     hl
+        ld      a, h
+        or      l
+        jr      nz, beep_w
+        ld      a, 8                    ; mute
+        ld      e, 0
+        call    psg_w
+        pop     hl
+        pop     de
+        pop     bc
+        or      a                       ; carry clear
+        ret
+
+beep_seq:
+        db      0, 08eh, 1, 0, 7, 03eh, 8, 00fh
+
+; psg_w: a = register, e = value. Returns A = E
+; (register number is NOT preserved); BC preserved.
+psg_w:
+        push    bc
+        ld      bc, PSG_LATCH
+        out     (c), a
+        ld      bc, PSG_DATA
+        ld      a, e
+        out     (c), a
+        pop     bc
+        ret
+
+ser_ready:
+        db      0
