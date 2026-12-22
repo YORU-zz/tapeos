@@ -293,7 +293,6 @@ st_emm_ok:
         xor     a
         ld      (mode), a
         ld      (skk_on), a
-        ld      (cur_drv), a
         ld      (pendop), a
         ld      (ukind), a
         ld      (pfx_on), a
@@ -302,8 +301,18 @@ st_emm_ok:
         ld      hl, 0
         ld      (kill_len), hl
         ld      (pfx_cnt), hl
-        ld      (msgptr), a
-        ld      (msgptr + 1), a
+        ld      (msgptr), hl
+        ; inherit the shell's current drive (kernel
+        ; cur_drv cell): a bare spec is current-drive
+        ; relative (file-specification D8), so resetting
+        ; to FD made RD0 files NOT FOUND after `u 1`.
+        ; KSCED keeps the FD default (image at its cap).
+        if      KJ_ED_F
+        ld      (cur_drv), a
+        else
+        ld      a, (0e904h)             ; kernel cur_drv
+        ld      (cur_drv), a
+        endif
         if      KJ_ED_F
         ld      hl, kj_state            ; zero state/ovl/
         ld      b, 5                    ; dirty/started/kana
@@ -3785,13 +3794,16 @@ dw_noname:
         jr      z, dw_badname
         call    slot_ptr
         ld      (spec_ptr), hl
+        ; fall through to dw_go (SCED's order; the
+        ; badname block used to sit here, so C-x C-s
+        ; always reported NO FILE NAME)
+dw_go:
+        jp      write_file
 dw_badname:
         ld      hl, msg_noname
         call    msg4
         scf
         ret
-dw_go:
-        jp      write_file
 
 ; ---------------------------------------------------------------
 ; Command-line argument (roadmap 170, consuming the
@@ -4299,12 +4311,17 @@ rf_done:
         or      a
         ret
 ; rf_capchk: carry if (fs_size) over the cap.
+; sbc leaves carry set when size <= cap, so ccf
+; inverts it to the documented sense (without it
+; every in-cap file was refused FILE TOO BIG and
+; only an over-cap file would have been staged).
 rf_capchk:
         ld      hl, (fs_size)
         ld      de, (stage_cap)         ; AREASZ, or 6 KB in
         inc     de                      ; the RAM fallback
         or      a
         sbc     hl, de
+        ccf
         ret
 rf_notfound:
         ld      hl, msg_notfound

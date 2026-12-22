@@ -338,11 +338,22 @@ st_emm_ok:
         xor     a
         ld      (mode), a
         ld      (skk_on), a
-        ld      (cur_drv), a
         ld      (pendop), a
         ld      (ukind), a
         ld      (msgptr), a
         ld      (msgptr + 1), a
+        ; inherit the shell's current drive (kernel
+        ; cur_drv cell): a bare spec is current-drive
+        ; relative (file-specification D8), so resetting
+        ; to FD made RD0 files NOT FOUND after `u 1`.
+        ; KSCED keeps the FD default (image at its cap;
+        ; its KJOVL callback drive sync is unchanged).
+        if      KJ_ED_F
+        ld      (cur_drv), a
+        else
+        ld      a, (0e904h)             ; kernel cur_drv
+        ld      (cur_drv), a
+        endif
         if      KJ_ED_F
         ld      hl, kj_state            ; zero state/ovl/
         ld      b, 5                    ; dirty/started/kana

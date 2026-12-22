@@ -242,7 +242,9 @@ OT_R            equ     13              ; R register
 edas_start:
         ld      (ed_sp), sp             ; for error recovery
         xor     a
-        ld      (ed_drv), a             ; default drive: FD
+        IF      !ED_TOSW_F
+        ld      (ed_drv), a             ; legacy: FD default
+        ENDIF
         ; zero the scratch variables that live in
         ; the gap below ETEXT (06f91h.., see the
         ; variable block): they keep their old
@@ -254,6 +256,14 @@ eds_z:
         inc     hl
         djnz    eds_z
         ld      (arg_state), a          ; interactive unless args
+        IF      ED_TOSW_F
+        ; inherit the shell's current drive (kernel
+        ; cur_drv cell): a bare spec is current-drive
+        ; relative (file-specification D8), as in
+        ; MCED/SCED; `u [d]` still overrides it.
+        ld      a, (K_CURDRV)
+        ld      (ed_drv), a
+        ENDIF
         call    txt_clear
         ld      hl, msg_banner
         call    C_PRTMSG
