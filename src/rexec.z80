@@ -1,0 +1,691 @@
+; rexec.z80 - returning-exec assembly helpers for
+; the CC library (src/rexec.c, src/rexec.h).
+;
+; This module is linked from CLIB2.A into arbitrary
+; C programs at arbitrary addresses.  The TOSOBJ
+; RELB relocation only adds a page delta to marked
+; high bytes, so an asm TU with internal absolute
+; references works solely at a page-boundary
+; placement (the tashexec.z80 overlay-seat rule);
+; a library member cannot promise that placement.
+; (src/ccfs2.z80 carried exactly that defect until
+; 2026-12-22: linked at 0x4FF8, its internal calls
+; landed 0xF8 bytes short.)  So this module is
+; position-independent by construction: the C
+; caller passes the address of __rexec_base (the
+; module data block) as an extra argument, IY
+; holds it while the helpers run, data is reached
+; through IY, and internal transfers are computed
+; as base + assembly-time offset.  No internal
+; absolute reference exists anywhere below.
+;
+; __rexec_alloc2(key, pages, base) -> head / -1:
+; reserve an EMM pool extent under the 4-byte owner
+; key (EPADR + user start + allocate; no reap, so
+; a nested returning exec under the same key
+; allocates a second extent instead of freeing the
+; caller's snapshot).  __rexec_free2(base) frees
+; the extent and ends the user.  The head/slot
+; cells live in the module data, inside the
+; caller's snapshot span, so they survive the
+; child and the restore.  EPOOL is (re)loaded by
+; EPADR at alloc time, before the snapshot, so
+; the restore brings the driver back into its
+; 0xD000 seat even when the child evicted it
+; (FSMOD/TSHELL), and free then works - the TSCM
+; exec-program shape.
+;
+; __rexec_snapshot2(base_lo, base_hi, pr_size,
+; base) snapshots 0x4000-0xDFFF plus the
+; 0xE000-0xE0FF work-buffer tail into the extent
+; (layout: +0x0000 snapshot, +0xA000 staged
+; PATHRUN image <= 4KB, +0xB000 tail), plants the
+; trampoline at 0xE640 (the free gap between
+; ARGBUF and the STATUS evidence block at 0xE680,
+; the TSCM/TASH precedent), runs the staged image
+; at 0x4000 and returns after the snapshot is
+; restored.  A child writing 0xE640-0xE6CF or the
+; kernel work area above it breaks its own return
+; path, as with TSCM/TASH.  The restore copy
+; loops are inline, never calls: the copy
+; overwrites the stack slots just below STACKTOP,
+; so a return address pushed there would be
+; replaced by snapshot bytes.
+;
+; The __rx_* helpers are the small common services
+; a C program in this line needs beside rexec:
+; RST 08H service dispatch, MINFO, LOCATE, CLRSCR
+; and the DISP_INFO column count.  IX/IY (the C
+; frame) are preserved around every service call.
+        org     04000h
+
+C_CLRSCR        equ     0e412h
+C_LOCATE        equ     0e415h
+C_MINFO         equ     0e45dh
+C_EPADR         equ     0e466h
+TRAMP           equ     0e640h
+TD_BASE         equ     130     ; trampoline data
+TD_BASE2        equ     132     ; offsets, past the
+TD_SIZE         equ     133     ; STATUS gap; the
+TD_SAVEDSP      equ     135     ; template is 139
+TD_CONT         equ     137     ; bytes (0xE640-0xE6CA)
+
+; module data (IY while helpers run):
+;   +0 tbl(2) +2 fn(2) +4 arg(2) +6 own +7 slot
+;   +8 head(2)
+__rexec_base:   ds      10
+
+; Internal-call idiom (A/C preserved, DE/HL
+; clobbered, IY = __rexec_base):
+;   ld hl, <ret> - __rexec_base
+;   push iy / pop de / add hl, de / push hl
+;   ld hl, <target> - __rexec_base
+;   add hl, de / jp (hl)
+; <ret>:
+; The target returns with a plain RET.
+
+; rx_setfn: A = EPOOL service index -> fn cell.
+; Clobbers A/HL/DE.
+rx_setfn:
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      l, (iy + 0)
+        ld      h, (iy + 1)
+        inc     hl
+        inc     hl
+        add     hl, de
+        ld      a, (hl)
+        ld      (iy + 2), a
+        inc     hl
+        ld      a, (hl)
+        ld      (iy + 3), a
+        ret
+
+; rx_call: call the EPOOL service in the fn cell
+; with HL from the arg cell and A/C as loaded,
+; preserving IX/IY and the carry result.
+rx_call:
+        push    ix
+        push    iy
+        ld      hl, rx_done - __rexec_base
+        push    iy
+        pop     de
+        add     hl, de
+        push    hl              ; return address
+        ld      l, (iy + 4)
+        ld      h, (iy + 5)
+        push    hl              ; service argument
+        ld      l, (iy + 2)
+        ld      h, (iy + 3)
+        ex      (sp), hl        ; fn on stack top
+        ret                     ; enter the service
+rx_done:
+        pop     iy
+        pop     ix
+        ret
+
+; rx_epadr: EPADR -> tbl cell, carry = no pool /
+; table too old.  Clobbers A/HL/DE.
+rx_epadr:
+        push    ix
+        push    iy
+        call    C_EPADR
+        pop     iy
+        pop     ix
+        ret     c
+        ld      (iy + 0), l
+        ld      (iy + 1), h
+        ld      a, (hl)
+        cp      1
+        jr      nz, rx_epadr_bad
+        inc     hl
+        ld      a, (hl)
+        cp      13
+        ret     nc
+rx_epadr_bad:
+        scf
+        ret
+
+; __rexec_probe() -> 0 / -1: EMM pool present?
+; (No data access, so no base argument.)
+__rexec_probe:
+        push    ix
+        push    iy
+        call    C_EPADR
+        pop     iy
+        pop     ix
+        jr      c, rx_fail
+        ld      a, (hl)
+        cp      1
+        jr      nz, rx_fail
+        inc     hl
+        ld      a, (hl)
+        cp      13
+        jr      c, rx_fail
+        ld      hl, 0
+        ret
+rx_fail:
+        ld      hl, 0ffffh
+        ret
+
+; __rexec_alloc2(key, pages, base) -> head / -1.
+__rexec_alloc2:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        push    iy
+        ld      l, (ix + 8)
+        ld      h, (ix + 9)
+        push    hl
+        pop     iy              ; iy = base
+        ld      hl, rx_a1 - __rexec_base
+        push    iy
+        pop     de
+        add     hl, de
+        push    hl
+        ld      hl, rx_epadr - __rexec_base
+        add     hl, de
+        jp      (hl)
+rx_a1:
+        jr      nc, rx_a1ok
+        ld      hl, rx_alloc_fail - __rexec_base
+        push    iy
+        pop     de
+        add     hl, de
+        jp      (hl)
+rx_a1ok:
+        ld      a, 4            ; user start
+        ld      hl, rx_a2 - __rexec_base
+        push    iy
+        pop     de
+        add     hl, de
+        push    hl
+        ld      hl, rx_setfn - __rexec_base
+        add     hl, de
+        jp      (hl)
+rx_a2:
+        ld      l, (ix + 4)
+        ld      h, (ix + 5)     ; hl = key
+        ld      (iy + 4), l
+        ld      (iy + 5), h
+        ld      hl, rx_a3 - __rexec_base
+        push    iy
+        pop     de
+        add     hl, de
+        push    hl
+        ld      hl, rx_call - __rexec_base
+        add     hl, de
+        jp      (hl)
+rx_a3:
+        jr      nc, rx_a3ok
+        ld      hl, rx_alloc_fail - __rexec_base
+        push    iy
+        pop     de
+        add     hl, de
+        jp      (hl)
+rx_a3ok:
+        ld      (iy + 7), a     ; slot
+        inc     a
+        ld      (iy + 6), a     ; own = slot + 1
+        ld      a, 6            ; allocate
+        ld      hl, rx_a4 - __rexec_base
+        push    iy
+        pop     de
+        add     hl, de
+        push    hl
+        ld      hl, rx_setfn - __rexec_base
+        add     hl, de
+        jp      (hl)
+rx_a4:
+        ld      l, (ix + 6)
+        ld      h, (ix + 7)     ; hl = pages
+        ld      (iy + 4), l
+        ld      (iy + 5), h
+        ld      a, (iy + 6)
+        ld      c, 0
+        ld      hl, rx_a5 - __rexec_base
+        push    iy
+        pop     de
+        add     hl, de
+        push    hl
+        ld      hl, rx_call - __rexec_base
+        add     hl, de
+        jp      (hl)
+rx_a5:
+        jr      nc, rx_a5ok
+        ld      hl, rx_alloc_uend - __rexec_base
+        push    iy
+        pop     de
+        add     hl, de
+        jp      (hl)
+rx_a5ok:
+        ld      (iy + 8), l
+        ld      (iy + 9), h     ; head
+        pop     iy
+        ld      sp, ix
+        pop     ix
+        ret                     ; hl = head
+rx_alloc_uend:
+        ld      a, 5            ; user end
+        ld      hl, rx_a6 - __rexec_base
+        push    iy
+        pop     de
+        add     hl, de
+        push    hl
+        ld      hl, rx_setfn - __rexec_base
+        add     hl, de
+        jp      (hl)
+rx_a6:
+        ld      a, (iy + 7)
+        ld      hl, 0
+        ld      (iy + 4), l
+        ld      (iy + 5), h
+        ld      hl, rx_alloc_fail - __rexec_base
+        push    iy
+        pop     de
+        add     hl, de
+        push    hl
+        ld      hl, rx_call - __rexec_base
+        add     hl, de
+        jp      (hl)
+rx_alloc_fail:
+        pop     iy
+        ld      hl, 0ffffh
+        ld      sp, ix
+        pop     ix
+        ret
+
+; __rexec_free2(base) -> 0 / -1: free the extent
+; the last __rexec_alloc2 reserved.  No EPADR
+; here (unlike alloc): the snapshot restore
+; already brought EPOOL back into its seat.
+; No user end either: with it, CFILER's q after
+; a child stopped in the debug stub at the shell
+; return address instead of reaching the monitor
+; (xmil 2026-12-22, FS2 media; free alone exits
+; cleanly).  The user slot stays claimed under
+; the owner key and the next user start with the
+; same key reuses it (claim sequence increments),
+; so nothing leaks but the 8-byte user entry.
+__rexec_free2:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        push    iy
+        ld      l, (ix + 4)
+        ld      h, (ix + 5)
+        push    hl
+        pop     iy              ; iy = base
+        ld      a, 7            ; free
+        ld      hl, rx_f2 - __rexec_base
+        push    iy
+        pop     de
+        add     hl, de
+        push    hl
+        ld      hl, rx_setfn - __rexec_base
+        add     hl, de
+        jp      (hl)
+rx_f2:
+        ld      l, (iy + 8)
+        ld      h, (iy + 9)     ; hl = head
+        ld      (iy + 4), l
+        ld      (iy + 5), h
+        xor     a
+        ld      hl, rx_f3 - __rexec_base
+        push    iy
+        pop     de
+        add     hl, de
+        push    hl
+        ld      hl, rx_call - __rexec_base
+        add     hl, de
+        jp      (hl)
+rx_f3:
+        jr      rx_f5           ; no user end (above)
+        ld      a, 5            ; user end
+        ld      hl, rx_f4 - __rexec_base
+        push    iy
+        pop     de
+        add     hl, de
+        push    hl
+        ld      hl, rx_setfn - __rexec_base
+        add     hl, de
+        jp      (hl)
+rx_f4:
+        ld      a, (iy + 7)     ; slot
+        ld      hl, 0
+        ld      (iy + 4), l
+        ld      (iy + 5), h
+        ld      hl, rx_f5 - __rexec_base
+        push    iy
+        pop     de
+        add     hl, de
+        push    hl
+        ld      hl, rx_call - __rexec_base
+        add     hl, de
+        jp      (hl)
+rx_f5:
+        pop     iy
+        ld      hl, 0
+        ld      sp, ix
+        pop     ix
+        ret
+rx_free_fail:
+        pop     iy
+        ld      hl, 0ffffh
+        ld      sp, ix
+        pop     ix
+        ret
+
+; __rexec_put(lo, hi, v): one byte to the EMM
+; byte stream at 24-bit address (hi << 16) | lo,
+; direct port access (the __ovl_big_put shape).
+__rexec_put:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        ld      a, (ix + 4)
+        ld      bc, 00d00h
+        out     (c), a
+        ld      a, (ix + 5)
+        inc     bc
+        out     (c), a
+        ld      a, (ix + 6)
+        inc     bc
+        out     (c), a
+        inc     bc
+        ld      a, (ix + 8)
+        out     (c), a
+        ld      l, a
+        ld      h, 0
+        ld      sp, ix
+        pop     ix
+        ret
+
+; __rexec_get(lo, hi) -> byte from the EMM byte
+; stream at 24-bit address (hi << 16) | lo.
+__rexec_get:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        ld      a, (ix + 4)
+        ld      bc, 00d00h
+        out     (c), a
+        ld      a, (ix + 5)
+        inc     bc
+        out     (c), a
+        ld      a, (ix + 6)
+        inc     bc
+        out     (c), a
+        inc     bc
+        in      a, (c)
+        ld      l, a
+        ld      h, 0
+        ld      sp, ix
+        pop     ix
+        ret
+
+; __rx_svc2(num, base) -> A, or 256 + A when the
+; RST 08H service returns carry (so FS2_PATH
+; absent, carry with A = 0, reads 256 and its
+; error, carry with A = 1, reads 257; success
+; reads A itself).
+__rx_svc2:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        ld      l, (ix + 6)
+        ld      h, (ix + 7)     ; base
+        ld      de, rx_svcbyte - __rexec_base
+        add     hl, de
+        ld      a, (ix + 4)
+        ld      (hl), a
+        push    ix
+        push    iy
+        rst     008h
+rx_svcbyte:
+        db      0
+        pop     iy
+        pop     ix
+        ld      l, a
+        ld      h, 0
+        jr      nc, rx_svc_done
+        inc     h               ; 256 + A
+rx_svc_done:
+        ld      sp, ix
+        pop     ix
+        ret
+
+; __rx_minfo(drv, buf) -> 0 / -1: MINFO descriptor
+; sector into buf (256 bytes).
+__rx_minfo:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        ld      l, (ix + 6)
+        ld      h, (ix + 7)
+        ld      a, (ix + 4)
+        push    ix
+        push    iy
+        call    C_MINFO
+        pop     iy
+        pop     ix
+        jr      c, rx_minfo_fail
+        ld      hl, 0
+        jr      rx_minfo_done
+rx_minfo_fail:
+        ld      hl, 0ffffh
+rx_minfo_done:
+        ld      sp, ix
+        pop     ix
+        ret
+
+; __rx_locate(x, y): IOCS LOCATE (H = x, L = y).
+__rx_locate:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        ld      h, (ix + 4)
+        ld      l, (ix + 6)
+        push    ix
+        push    iy
+        call    C_LOCATE
+        pop     iy
+        pop     ix
+        ld      hl, 0
+        ld      sp, ix
+        pop     ix
+        ret
+
+; __rx_clrscr(): IOCS CLRSCR.
+__rx_clrscr:
+        push    ix
+        push    iy
+        call    C_CLRSCR
+        pop     iy
+        pop     ix
+        ld      hl, 0
+        ret
+
+; __rx_cols() -> text columns (40 / 80) from the
+; DISP_INFO service (RST 08H 61h, B = cols);
+; 40 when the service is absent.
+__rx_cols:
+        push    ix
+        push    iy
+        rst     008h
+        db      061h
+        pop     iy
+        pop     ix
+        jr      c, rx_cols_40
+        ld      l, b
+        ld      h, 0
+        ret
+rx_cols_40:
+        ld      hl, 40
+        ret
+
+; __rexec_snapshot2(base_lo, base_hi, pr_size,
+; base) -> 0.  base24 = (base_hi << 16) | base_lo
+; is the extent payload base (head * 4096 + 16).
+; See the header.
+__rexec_snapshot2:
+        push    ix
+        push    iy
+        ld      ix, 0
+        add     ix, sp          ; args at +6/+8/+10/+12
+        ld      l, (ix + 12)
+        ld      h, (ix + 13)    ; base
+        push    hl              ; keep for TD_CONT
+        ld      de, rx_tramp - __rexec_base
+        add     hl, de
+        ld      de, TRAMP
+        ld      bc, rx_tramp_end - rx_tramp
+        ldir                    ; plant the trampoline
+        ld      l, (ix + 6)
+        ld      h, (ix + 7)
+        ld      (TRAMP + TD_BASE), hl
+        ld      a, (ix + 8)
+        ld      (TRAMP + TD_BASE2), a
+        ld      l, (ix + 10)
+        ld      h, (ix + 11)
+        ld      (TRAMP + TD_SIZE), hl
+        ld      hl, 2
+        add     hl, sp          ; SP before the push
+        ld      (TRAMP + TD_SAVEDSP), hl
+        pop     hl              ; base
+        ld      de, rx_back - __rexec_base
+        add     hl, de
+        ld      (TRAMP + TD_CONT), hl
+        ; snapshot 0x4000-0xDFFF -> extent+0
+        ld      l, (ix + 6)
+        ld      h, (ix + 7)
+        ld      a, (ix + 8)
+        ld      bc, 00d00h
+        out     (c), l
+        inc     c
+        out     (c), h
+        inc     c
+        out     (c), a
+        inc     c
+        ld      hl, 04000h
+        ld      de, 0a000h
+rx_snap:
+        ld      a, (hl)
+        out     (c), a
+        inc     hl
+        dec     de
+        ld      a, d
+        or      e
+        jr      nz, rx_snap
+        ; work-buffer tail -> extent+0xB000
+        ld      l, (ix + 6)
+        ld      h, (ix + 7)
+        ld      de, 0b000h
+        add     hl, de
+        ld      a, (ix + 8)
+        adc     a, 0
+        ld      bc, 00d00h
+        out     (c), l
+        inc     c
+        out     (c), h
+        inc     c
+        out     (c), a
+        inc     c
+        ld      hl, 0e000h
+        ld      de, 0100h
+rx_tail:
+        ld      a, (hl)
+        out     (c), a
+        inc     hl
+        dec     de
+        ld      a, d
+        or      e
+        jr      nz, rx_tail
+        jp      TRAMP
+rx_back:
+        pop     iy
+        pop     ix
+        ld      hl, 0
+        ret
+
+; Trampoline template, copied to TRAMP before
+; launch.  All internal references are
+; TRAMP-relative; data at fixed offsets TD_*.
+; Launch/seek/copy sit below the STATUS evidence
+; block at 0xE680 and the restore path above it,
+; so a child writing its STATUS signature cannot
+; corrupt the return path.
+rx_tramp:
+        ld      sp, 0e000h      ; STACKTOP
+        ld      de, 0a000h
+        call    TRAMP + (rx_tseek - rx_tramp)
+        ld      hl, 04000h
+        ld      de, (TRAMP + TD_SIZE)
+        call    TRAMP + (rx_tcopy - rx_tramp)
+        ld      hl, TRAMP + (rx_trestore - rx_tramp)
+        push    hl              ; PATHRUN RET lands here
+        jp      04000h
+rx_tseek:
+        ld      hl, (TRAMP + TD_BASE)
+        add     hl, de
+        ld      a, (TRAMP + TD_BASE2)
+        adc     a, 0
+        ld      bc, 00d00h
+        out     (c), l
+        inc     c
+        out     (c), h
+        inc     c
+        out     (c), a
+        inc     c
+        ret
+rx_tcopy:
+        in      a, (c)
+        ld      (hl), a
+        inc     hl
+        dec     de
+        ld      a, d
+        or      e
+        jr      nz, rx_tcopy
+        ret
+        ds      5               ; pad to 0xE680
+        ds      13              ; STATUS gap
+rx_trestore:
+        ld      sp, 0e000h
+        ld      de, 0
+        call    TRAMP + (rx_tseek - rx_tramp)
+        ld      hl, 04000h
+        ld      de, 0a000h
+        ; inline copy, not a call (see header)
+rx_trcopy:
+        in      a, (c)
+        ld      (hl), a
+        inc     hl
+        dec     de
+        ld      a, d
+        or      e
+        jr      nz, rx_trcopy
+        ld      de, 0b000h
+        call    TRAMP + (rx_tseek - rx_tramp)
+        ld      hl, 0e000h
+        ld      de, 0100h
+rx_ttcopy:
+        in      a, (c)
+        ld      (hl), a
+        inc     hl
+        dec     de
+        ld      a, d
+        or      e
+        jr      nz, rx_ttcopy
+        ei                      ; child may leave DI
+        ld      sp, (TRAMP + TD_SAVEDSP)
+        ld      hl, (TRAMP + TD_CONT)
+        jp      (hl)
+        ds      9               ; TD_* data area
+rx_tramp_end:
+        IF      rx_tramp_end - rx_tramp != 139
+        .error  "rexec trampoline size changed; fix TD_*"
+        ENDIF
+        IF      rx_trestore - rx_tramp != 76
+        .error  "rexec restore offset changed"
+        ENDIF

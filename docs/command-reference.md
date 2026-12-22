@@ -201,6 +201,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | DEL | ファイルの削除 | fd.d88 | [programs/del.md](programs/del.md) |
 | REBUILD | 空き目次の再構築 | fd.d88 | [programs/rebuild.md](programs/rebuild.md) |
 | DIR | TOSD ディスクと dd-mmap セグメント（MM0:/EM0:/GR0:/EM1:/SG0:/SYS:）の一覧（ドライブ・パターン指定可、裸のディレクトリ名は中身一覧、`-r` 再帰） | shell.d88、fd.d88、root.d88、tools.d88、cc2.d88、cc3.d88、tos.d88 | [programs/dir.md](programs/dir.md) |
+| CFILER | C 実装の簡易ファイルマネージャー（hjkl 移動、Enter 実行して戻る、v／e／c／r／d／u、階層対応。`-l` 一覧のみ） | cdev.d88 | [programs/cfiler.md](programs/cfiler.md) |
 | PWD／CWD／CD／MKDIR／DELDIR | TOS 標準名のカレントディレクトリ表示・変更、ディレクトリ作成・空目次削除（FSUTIL 本体の標準名版） | tos.d88、tos.cmt | [programs/pwd.md](programs/pwd.md)、[programs/cwd.md](programs/cwd.md)、[programs/mkdir.md](programs/mkdir.md)、[programs/deldir.md](programs/deldir.md) |
 | DATE／TIME／CAL | 日時・時刻・カレンダー表示（RTC、X1専用） | DATE／TIME は shell.d88、fd.d88、uni.d88。CAL は fd.d88、uni.d88、tools.d88（TSCM モジュール系で .TSCMOVL が増え shell.d88 から移動） | [programs/datetime.md](programs/datetime.md) |
 | DIFF／PATCH | unified diff の作成と適用（GNU diff/patch と相互運用） | shell.d88、fd.d88 | [programs/diffpatch.md](programs/diffpatch.md) |

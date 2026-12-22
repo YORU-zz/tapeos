@@ -164,7 +164,10 @@
 #   cc/CLIB.A         CC library archive (STDIO/PRINTF/
 #                     STRING members)
 #   cc/CLIB2.A        CC library archive 2 (STDLIB/
-#                     MALLOC/CTYPE/STR2 members)
+#                     MALLOC/CTYPE/STR2/REXEC/REXASM
+#                     members; REXEC is the returning
+#                     exec library, 2026-12-22,
+#                     docs/programs/cfiler.md)
 #   cc/CLIB3.A        CC library archive 3 (UTIL/SCANF)
 #   cc/CLIB4.A        CC library archive 4 (LOWIO/TIME;
 #                     the 2026-12-18 full-set second
@@ -243,7 +246,12 @@
 #                     development aids LINT / FMT / PROF /
 #                     SDBG and their samples
 #                     (2026-12-19, docs/programs/
-#                     lint.md, prof.md, sdbg.md)
+#                     lint.md, prof.md, sdbg.md), plus
+#                     CFILER (the C FILER, 2026-12-22,
+#                     docs/programs/cfiler.md) with
+#                     PATHRUN for its returning child
+#                     execution, and MON / CFIOTST
+#                     moved off cc2.d88 the same day
 #   tpjs.d88          bootable shell disk with TPJS
 #                     (Tiny PocketJS) and the HELLO.JS
 #                     sample
@@ -2204,6 +2212,17 @@ EOF
 # CCTST.C came off cc2.d88 on 2026-12-21 (DIR grew
 # by the -r recursive listing on a full disk; the
 # sample source remains in src/).
+# MON and CFIOTST came off cc2.d88 on 2026-12-22
+# (CLIB2.A grew by the REXEC/REXASM returning-exec
+# members and REXEC.H joined /LIB; both moved to
+# cdev.d88, and remain on tos.d88 / ddmap.d88).
+# TMAKE followed the same day (CLIB2.A kept
+# growing with the FS2 PATHRUN scan; TMAKE moved
+# to cdev.d88 and remains on uni3.d88), and so
+# did CAPSUM / CAPDET / MACRO.M4 (moved to
+# cdev.d88; their only disk), and finally M4
+# itself (CLIB2.A front-cell/topslot saves;
+# M4 moved to cdev.d88 beside MACRO.M4).
 python3 tools/mkd88 build/bootstub.bin build/cc2.d88 0x2000 0x2000 full tp=1c
 SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/cc2.d88 --label=CC2 --force
 for d in BIN LIB SHARE SAMPLE; do
@@ -2225,14 +2244,8 @@ build/pathrun.bin /PATHRUN 0x4000
 build/histmod.bin /.HISTMOD 0x9000
 build/tlink.bin /BIN/TLINK 0x4000
 build/sar.bin /BIN/SAR 0x4000
-build/tmake.bin /BIN/TMAKE 0x4000
 build/copy.bin /BIN/COPY 0x4000
 build/dir.bin /BIN/DIR 0x4000
-build/capsum.bin /BIN/CAPSUM 0x4000
-build/capdet.bin /BIN/CAPDET 0x4000
-build/cc/M4 /BIN/M4 0x4000
-build/mon.bin /BIN/MON 0x4000
-build/cfiotst.bin /BIN/CFIOTST 0x4000
 build/cfio.bin /SHARE/.CFIO 0x9000
 build/cc/CLIB2.A /LIB/CLIB2.A 0
 build/cc/MATHLIB2.A /LIB/MATHLIB2.A 0
@@ -2241,11 +2254,11 @@ src/math.h /LIB/MATH.H 0
 src/stdio.h /LIB/STDIO.H 0
 src/scheme.h /LIB/SCHEME.H 0
 src/scmlib.h /LIB/SCMLIB.H 0
+src/rexec.h /LIB/REXEC.H 0
 build/scmcore.bin /SHARE/.SCMCORE 0x9000
 src/mathsample.c /SAMPLE/MATHSAMP.C 0
 src/mathsample2.c /SAMPLE/MATHSMP2.C 0
 src/scmsamp.c /SAMPLE/SCMSAMP.C 0
-src/MACRO.M4 /SAMPLE/MACRO.M4 0
 src/SAMPLEPAD /SAMPLE/SAMPLEPAD 0
 EOF
 # CC third disk (2026-12-18 clib full-set): the
@@ -2475,6 +2488,16 @@ python3 tools/putfiles build/thsp.d88 --fs0 \
 # CFIO entries directly like M4, so .CFIO is on
 # the disk; TRUE doubles as the SDBG sample target
 # (load at C000, SDBG.MAP names its entry).
+# CFILER (2026-12-22) joined with PATHRUN: its
+# returning child execution stages PATHRUN from
+# the root and needs .EPOOL (already here).  It
+# does not fit tools.d88 / shell.d88 / root.d88 /
+# uni2.d88 beside FILER.SCM (22/3/0/10 records
+# free against its 110), so the TSCM script keeps
+# those disks and CFILER lives here.  MON and
+# CFIOTST moved here from cc2.d88 the same day
+# (CLIB2.A grew by the REXEC members; MON remains
+# on tos.d88, CFIOTST on ddmap.d88).
 python3 tools/mkd88 build/bootstub.bin build/cdev.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles build/cdev.d88 --fs0 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
@@ -2487,6 +2510,17 @@ python3 tools/putfiles build/cdev.d88 --fs0 \
     build/epool.bin .EPOOL 0xd000 \
     build/histmod.bin .HISTMOD 0x9000 \
     build/cfio.bin .CFIO 0x9000 \
+    build/pathrun.bin PATHRUN 0x4000 \
+    build/cc/CFILER CFILER 0x4000 \
+    build/cat.bin CAT 0x4000 \
+    build/sced.bin SCED 0x4000 \
+    build/tmake.bin TMAKE 0x4000 \
+    build/capsum.bin CAPSUM 0x4000 \
+    build/capdet.bin CAPDET 0x4000 \
+    build/cc/M4 M4 0x4000 \
+    src/MACRO.M4 MACRO.M4 0 \
+    build/mon.bin MON 0x4000 \
+    build/cfiotst.bin CFIOTST 0x4000 \
     build/cc/LINT LINT 0x4000 \
     build/cc/FMT FMT 0x4000 \
     build/cc/PROF PROF 0x4000 \
@@ -3006,7 +3040,6 @@ build/rmm.bin /BIN/RMM 0x4000
 build/diff.bin /BIN/DIFF 0x4000
 build/patch.bin /BIN/PATCH 0x4000
 build/rcs.bin /BIN/RCS 0x4000
-build/tmake.bin /BIN/TMAKE 0x4000
 build/touch.bin /BIN/TOUCH 0x4000
 build/echo.bin /BIN/ECHO 0x4000
 build/raydemo.bin /BIN/RAYDEMO 0x4000
@@ -3250,7 +3283,6 @@ build/rebuild.bin /BIN/REBUILD 0x4000
 build/newfile.bin /BIN/NEWFILE 0x4000
 build/tlink.bin /BIN/TLINK 0x4000
 build/sar.bin /BIN/SAR 0x4000
-build/tmake.bin /BIN/TMAKE 0x4000
 build/touch.bin /BIN/TOUCH 0x4000
 build/tshell.bin /BIN/TISH 0x4000
 build/cc/CLIB.A /LIB/CLIB.A 0

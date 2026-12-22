@@ -25,9 +25,10 @@ int __cc_fs_begin(void);
 int __cc_fs_find(void);
 int __cc_fs_alloc(int flags, int *out);
 int __cc_fs_commit(void);
-int __cc_fs2_path(void);
-int __cc_fs2_alloc(void);
-int __cc_fs2_commit(void);
+extern char __cc_fs2_base[];
+int __cc_fs2_path(int base);
+int __cc_fs2_alloc(int base);
+int __cc_fs2_commit(int base);
 int __cc_env_cwd(int drv, char *out);
 int __cc_minfo(int drv, char *buf);
 
@@ -229,7 +230,7 @@ static int pb_path(char *name, int drv)
     for (i = 0; i < 4; i++)
         __cc_poke(K_PB + 18 + i, cwd[i] & 255);
     __cc_poke16(K_PB + 36, (int)name);
-    return __cc_fs2_path();
+    return __cc_fs2_path((int)__cc_fs2_base);
 }
 
 int pf_read_open(char *name)
@@ -321,7 +322,7 @@ int pf_write_open(char *name)
             __cc_poke(K_PB + 2 + i, wr_name16[i] & 255);
         __cc_poke16(K_PB + 18, parent[0]);
         __cc_poke16(K_PB + 20, parent[1]);
-        if (__cc_fs2_alloc() != 0)
+        if (__cc_fs2_alloc((int)__cc_fs2_base) != 0)
             return -1;
         wr_drv = drv;
         wr_rec = __cc_peek16(K_PB + 22);
@@ -391,7 +392,7 @@ int pf_write_close(void)
         __cc_poke16(K_PB + 26, commit_len);
         __cc_poke16(K_PB + 28, 0);
         __cc_poke16(K_PB + 30, 0);
-        if (__cc_fs2_commit() != 0)
+        if (__cc_fs2_commit((int)__cc_fs2_base) != 0)
             bad = 1;
         wr_open = 0;
         return bad ? -1 : 0;

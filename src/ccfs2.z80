@@ -13,47 +13,69 @@
 ; every service call (the C frame lives in IX).
 ; All helpers take C stack arguments (arg1 at IX+4
 ; after the frame push) and return HL.
-
+;
+; Position independence (2026-12-22 fix): this
+; module is linked mid-image (0x4FF8 in both CC
+; resident and CPP), and the TOSOBJ RELB
+; relocation only adds a page delta to marked
+; high bytes, so the original internal absolute
+; calls landed 0xF8 bytes short and the FS2 path
+; of CC/CPP never actually ran.  The FS2 helpers
+; now take the module base (__cc_fs2_base) as an
+; explicit argument, like src/rexec.z80, and
+; compute the self-patched service byte from it;
+; no internal absolute reference remains.
         org     04000h
 
 C_MINFO equ     0e45dh
 
-; __cc_fs2_path: FS2_PATH -> 0 exists, 1 absent
-; (PB still filled for creation), -1 error.
+__cc_fs2_base:
+; __cc_fs2_path(base): FS2_PATH -> 0 exists,
+; 1 absent (PB still filled for creation),
+; -1 error.
 __cc_fs2_path:
         ld      a, 059h                 ; FS2_PATH
-        call    cfs_svc
-        jr      nc, cfs_zero
-        or      a
-        jr      nz, cfs_fail            ; A=1: error
-        ld      hl, 1                   ; absent
-        ret
-; __cc_fs2_alloc / __cc_fs2_commit: 0 / -1.
+        jr      cfs_go
+; __cc_fs2_alloc(base) / __cc_fs2_commit(base):
+; 0 / -1.
 __cc_fs2_alloc:
         ld      a, 054h                 ; FS2_ALLOC
-        jr      cfs_common
+        jr      cfs_go
 __cc_fs2_commit:
         ld      a, 055h                 ; FS2_COMMIT
-cfs_common:
-        call    cfs_svc
-        jr      c, cfs_fail
-cfs_zero:
-        ld      hl, 0
-        ret
-cfs_fail:
-        ld      hl, 0ffffh
-        ret
-; cfs_svc: a = RST 08H service number (patched into
-; the byte after the RST; this code always runs
-; from RAM).  Carry/A from the service survive.
-cfs_svc:
-        ld      (cfs_byte), a
+cfs_go:
+        push    af                      ; service num
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        ld      l, (ix + 6)
+        ld      h, (ix + 7)             ; base
+        ld      de, cfs_byte - __cc_fs2_base
+        add     hl, de
+        ld      (hl), a
         push    ix
         push    iy
         rst     008h
 cfs_byte:
         db      0
         pop     iy
+        pop     ix
+        pop     bc                      ; b = service
+        jr      nc, cfs_zero
+        or      a
+        jr      nz, cfs_fail            ; A=1: error
+        ld      a, b
+        cp      059h
+        jr      nz, cfs_fail
+        ld      hl, 1                   ; absent
+        jr      cfs_done
+cfs_zero:
+        ld      hl, 0
+        jr      cfs_done
+cfs_fail:
+        ld      hl, 0ffffh
+cfs_done:
+        ld      sp, ix
         pop     ix
         ret
 ; __cc_env_cwd(drv, out4): copy the ENV per-drive

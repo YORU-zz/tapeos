@@ -157,8 +157,11 @@ CPP が扱う範囲は次のとおりです。
   STDIOF。`fopen` を参照しないプログラムは
   STDIOF の CFIO 作業領域を引き込みません）。
   cc.d88 収録。
-- `CLIB2.A`（STDLIB／MALLOC／CTYPE／STR2）：
-  stdlib と ctype／string の第2半分。フルセット化で
+- `CLIB2.A`（STDLIB／MALLOC／CTYPE／STR2／
+  REXEC／REXASM）：stdlib と ctype／string の
+  第2半分と、戻る exec ライブラリ（下記
+  `system2`／`exec2`／`rexec_run`、`REXEC.H`
+  同梱、2026-12-22）。フルセット化で
   `STDLIB.OBJ` は `CLIB.A` からこちらへ移りました
   （`CLIB.A` の64KB上限までの残りが約4.8KBしかなく、
   stdio 核の成長分が入らなかったため）。cc2.d88 収録。
@@ -473,7 +476,7 @@ K&R 第1版付録＋当時の標準ライブラリ（ANSI C の
 | stdio 例外 | remove/rename、tmpfile | ×（ENOSYS） |
 | stdlib 変換 | atoi/atol/atof、strtol/strtoul/strtod、itoa/ltoa/utoa | ○（itoa 系は非標準だが対称性のため） |
 | stdlib 記憶 | malloc/calloc/realloc/free | ○ |
-| stdlib 制御 | exit/atexit/abort、system/exec、getenv/putenv/setenv/unsetenv | △（system/exec は戻らない、環境は自前表） |
+| stdlib 制御 | exit/atexit/abort、system/exec、system2/exec2/rexec_run（戻る形、非標準）、getenv/putenv/setenv/unsetenv | △（system/exec は戻らない。戻る形は EMM＋.EPOOL＋PATHRUN 前提。環境は自前表） |
 | stdlib 検索/整列 | qsort/bsearch | ○ |
 | stdlib 整数 | abs/labs、div/ldiv、rand/srand | ○ |
 | string | strcpy/strncpy/strcat/strncat/strcmp/strncmp/strchr/strrchr/strstr/strspn/strcspn/strpbrk/strtok/strlen/strerror/strcoll/strxfrm/strdup/strcasecmp 系、memcpy/memmove/memset/memcmp/memchr | ○ |
@@ -550,13 +553,33 @@ K&R 第1版付録＋当時の標準ライブラリ（ANSI C の
   プログラムを読み込んで起動します。**成功すると
   戻りません。** TapeOS のプログラムは 0x4000 に
   読み込まれて呼び出し側を上書きし、子の終了コードは
-  標準シェルへ直接渡ります。戻る `system()` には呼び出し側の
-  保存・復元設計が要るため未実装です。起動前に拒否した
+  標準シェルへ直接渡ります。戻る形は下記の
+  `system2`／`exec2` です。起動前に拒否した
   場合だけ `-1` を返します（不正な名前、見つからない、
   ロード範囲が 0x4000〜0xE000 の外か 0x9000 席と重なる、
   引数テキストが40文字超または8トークン超）。開いている
   ファイルは先に閉じ、0x9000 席は起動スタブが取るため
   .CFIO／.SCMCORE は追い出されます。
+- `system2(cmd)`／`exec2(name, args)`／
+  `rexec_run(key, name, args)`（2026-12-22、
+  `REXEC.H`、CLIB2.A REXEC.OBJ／REXASM.OBJ）：
+  **子を実行して戻ります。** 呼び出し側像
+  （0x4000〜0xDFFF と 0xE000〜0xE0FF）を EMM
+  プールの extent（12ページ、呼び出しごとに
+  確保・解放）へ退避し、PATHRUN `-x` で子を
+  実行して復元します。名前解決は PATHRUN 任せ
+  （PATH／LIBPATH、`#!`、flat／TOSR／RREL）で、
+  子の終了コードを返します。前提は EMM＋
+  `.EPOOL`＋ルート直下の PATHRUN で、無ければ
+  起動前に `-1` で拒否します（呼び出し側は
+  無傷）。引数は ARGBUF 上限（8トークン、
+  文字列合計46バイト）まで。PATHRUN が見つけ
+  られない場合の 127 は子自身の 127 と区別
+  できません。リダイレクト・捕捉はありません。
+  所有者キーはプログラムごとに変えてください
+  （`system2`／`exec2` は `REXE` 固定）。
+  最初の利用者は [CFILER](programs/cfiler.md)
+  です。
 - `signal(sig, handler)`：**SIGINT のみ**です。HOOKSV の
   KEYIN チェーン段として登録され、キー入力時に ESC／
   Ctrl-C を見たらハンドラを呼びます。ハンドラから戻ると
@@ -584,7 +607,8 @@ K&R 第1版付録＋当時の標準ライブラリ（ANSI C の
   32ビットを超える整数リテラルからの float 初期化は
   `long` と同様に wrap します。
 - ファイルは同時に `FOPEN_MAX`（4）本まで（.CFIO 版3以降。旧版では1本）。
-- `system`／`exec` は成功時に戻らない。
+- `system`／`exec` は成功時に戻らない（戻る形は
+  `system2`／`exec2`／`rexec_run`、EMM 前提）。
 - `signal` は SIGINT のみ、キー入力時のみ、HOOKSV 必須。
 - 構造体引数は不可。
 - コンパイラ側の表の上限（シンボル320、型256、構造体40、

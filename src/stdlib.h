@@ -17,8 +17,10 @@
  * refused before anything was overwritten (bad name,
  * not found, load range overlapping the 0x9000 stub
  * seat or the work page, argument text over 40 chars
- * or over 8 tokens).  A returning system() would need
- * a caller save/restore design; see ccplat.md.
+ * or over 8 tokens).  The returning counterparts
+ * are exec2()/system2() below (rexec.h): the caller
+ * is snapshotted to an EMM pool extent, PATHRUN -x
+ * runs the child, and the caller is restored.
  * exec(name, args): args is the argument text (may be
  * "" or NULL).  system(cmd): "NAME args..." in one
  * string.  The open file, if any, is closed first;
@@ -118,6 +120,13 @@ void abort(void);
 void exit(int code);
 int system(char *cmd);
 int exec(char *name, char *args);
+/* returning forms (rexec.h): run the child and
+ * come back with its exit code, -1 when refused
+ * (no EMM pool / no PATHRUN / command line over
+ * the ARGBUF cap).  Default EMM owner key "REXE";
+ * rexec_run() in rexec.h takes a per-program key. */
+int system2(char *cmd);
+int exec2(char *name, char *args);
 
 #ifndef SIGINT
 #define SIGINT 2

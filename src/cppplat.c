@@ -54,9 +54,10 @@ int __cc_fs_begin(void);
 int __cc_fs_find(void);
 int __cc_fs_alloc(int flags, int *out);
 int __cc_fs_commit(void);
-int __cc_fs2_path(void);
-int __cc_fs2_alloc(void);
-int __cc_fs2_commit(void);
+extern char __cc_fs2_base[];
+int __cc_fs2_path(int base);
+int __cc_fs2_alloc(int base);
+int __cc_fs2_commit(int base);
 int __cc_env_cwd(int drv, char *out);
 int __cc_minfo(int drv, char *buf);
 int __cc_blk_read(int drv, int rec, char *buf);
@@ -275,7 +276,7 @@ static int pb_path(char *name, int drv)
     for (i = 0; i < 4; i++)
         __cc_poke(K_PB + 18 + i, cwd[i] & 255);
     __cc_poke16(K_PB + 36, (int)name);
-    return __cc_fs2_path();
+    return __cc_fs2_path((int)__cc_fs2_base);
 }
 
 static int parse_name(char *name, char *name10,
@@ -504,7 +505,7 @@ int pf_write_close(void)
             __cc_poke16(K_PB + 26,
                         wr_total > 49152 ? 49152
                                          : (int)wr_total);
-            if (__cc_fs2_alloc() != 0) {
+            if (__cc_fs2_alloc((int)__cc_fs2_base) != 0) {
                 bad = 1;
             } else {
                 rec = __cc_peek16(K_PB + 22);
@@ -539,7 +540,7 @@ int pf_write_close(void)
                                 : (int)wr_total);
                 __cc_poke16(K_PB + 28, 0);
                 __cc_poke16(K_PB + 30, 0);
-                if (__cc_fs2_commit() != 0)
+                if (__cc_fs2_commit((int)__cc_fs2_base) != 0)
                     bad = 1;
             }
         }

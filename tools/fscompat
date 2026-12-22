@@ -60,6 +60,7 @@ CLASS = {
     "diffpatch": ("A", "DIFF/PATCH"),
     "dir": ("A", ""),
     "edas": ("A", ""),
+    "cfiler": ("A", "FS2 サービス直接＋旧形式ルート"),
     "filer": ("A", "TSCM 原始手続き経由"),
     "grep": ("A", "記述子対応"),
     "head": ("A", "記述子対応"),

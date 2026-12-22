@@ -368,7 +368,8 @@ def main():
                "tclas3", "tclas4", "tclas5", "tclas6",
                "tcobol", "tfort", "tpascal",
                "lint", "lint2", "fmt", "prof", "prof2", "toolio",
-               "sdbg", "sdbg2"]:
+               "sdbg", "sdbg2", "rexec", "cfiler",
+               "cfiler2", "cfiler3"]:
         # THSP stays at -O1: its buffers are sized
         # to fit the seat plus stack margin at -O1
         # (assert below).  The -Os crash seen here
@@ -440,6 +441,17 @@ def main():
     mkobj(f"{OUT}/ccfs2.bin", f"{OUT}/ccfs2.lst",
           f"{OBJ}/ccfs2.obj", "ccfs2",
           srcpath=f"{SRC}/ccfs2.z80")
+    # rexasm: returning-exec assembly helpers
+    # (src/rexec.z80, CLIB2.A member REXASM.OBJ).
+    # Position-independent by construction (the C
+    # caller passes the module base), so the
+    # RELB scan must find no internal absolute
+    # reference to mark.
+    run([PASMO, f"{SRC}/rexec.z80",
+         f"{OUT}/rexasm.bin", f"{OUT}/rexasm.lst"])
+    mkobj(f"{OUT}/rexasm.bin", f"{OUT}/rexasm.lst",
+          f"{OBJ}/rexasm.obj", "rexasm",
+          srcpath=f"{SRC}/rexec.z80")
 
     objs = {tu: parse_obj(f"{OBJ}/{tu}.obj")
             for tu in tus + ["ccrt_cc", "ccrt",
@@ -610,7 +622,7 @@ def main():
     # Archives by domain, each under the 64 KB file
     # limit: CLIB.A (stdio console core + stdio
     # file half + printf/string),
-    # CLIB2.A (stdlib/malloc/ctype/string2),
+    # CLIB2.A (stdlib/malloc/ctype/string2/rexec),
     # CLIB3.A (util/scanf) and CLIB4.A (lowio/time)
     # -- the 2026-12-18 full-set second halves would
     # not fit one 64 KB archive (about 97 KB of
@@ -658,7 +670,9 @@ def main():
                   [("stdlib", "STDLIB.OBJ"),
                    ("malloc", "MALLOC.OBJ"),
                    ("ctype", "CTYPE.OBJ"),
-                   ("string2", "STR2.OBJ")])
+                   ("string2", "STR2.OBJ"),
+                   ("rexec", "REXEC.OBJ"),
+                   ("rexasm", "REXASM.OBJ")])
     write_archive("CLIB3.A",
                   [("util", "UTIL.OBJ"),
                    ("util2", "UTIL2.OBJ"),
@@ -714,6 +728,7 @@ def main():
                      ("tpjs", "TPJS"),
                      ("lint", "LINT"),
                      ("fmt", "FMT"),
+                     ("cfiler", "CFILER"),
                      ("prof", "PROF"),
                      ("sdbg", "SDBG"),
                      ("tcobol", "TCOBOL"),
@@ -754,6 +769,9 @@ def main():
             if tu == "tupl" else \
             [f"{OBJ}/toolio.obj"] \
             if tu == "fmt" else \
+            [f"{OBJ}/cfiler2.obj",
+             f"{OBJ}/cfiler3.obj"] \
+            if tu == "cfiler" else \
             [f"{OBJ}/{tu}2.obj",
              f"{OBJ}/toolio.obj"] \
             if tu in ("lint", "prof", "sdbg") \
@@ -762,7 +780,8 @@ def main():
             "ccrt_cc" if tu in ("tpython", "tforth", "thsp", "tpjs",
                                 "tiad", "tupl",
                                 "tcobol", "tfort",
-                                "tpascal") else "ccrt"
+                                "tpascal", "cfiler") \
+            else "ccrt"
         run([sys.executable, TLINK, "--out",
              f"{OUT}/{name}", "--map",
              f"{OUT}/{tu}.map", "--base", "0x4000",
@@ -787,6 +806,14 @@ def main():
             # loaded at 0x4000 must end below it
             assert tool_sizes[name] < 0x5000, \
                 name + " over the CFIO pool seat"
+        if tu == "cfiler":
+            # No CFIO seat to respect (direct FSMOD
+            # services), but the image must end
+            # below the 0xD000 EPOOL/FS2MOD driver
+            # seat with stack room under 0xE000:
+            # rexec_alloc reloads EPOOL there.
+            assert tool_sizes[name] < 0x8000, \
+                name + " over the driver seat budget"
         if tu in ("tpython", "tforth", "thsp", "tpjs", "tiad",
                   "tupl",
                   "tcobol", "tfort",
