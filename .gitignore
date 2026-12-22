@@ -1,7 +1,4 @@
 build/
 *.TMP
-<<<<<<< HEAD
 __pycache__/
-=======
 workspace/
->>>>>>> aa91cd3 (.gitignore add workplace directory.)
