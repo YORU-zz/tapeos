@@ -405,7 +405,7 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 
 ### TUPL：Tiny Update Propagation Language
 
-- `TUPL FILE` で全パッド一覧、`TUPL FILE get NAME` で1件、`TUPL FILE set NAME VALUE ...` で値パッドを変更してスロット伝播させ、変わったパッドとアクションを印字します（`-V` でバナーのみ）。旧 TIAD の改名で、テキスト部品をスロット参照で接続し更新が伝播するデータフロー言語です。収録は CC 第3盤 `images/cc3.d88` と専用盤 `images/tiad.d88`（SAMPLEPAD 入り）です。
+- `TUPL FILE` で全パッド一覧、`TUPL FILE get NAME` で1件、`TUPL FILE set NAME VALUE ...` で値パッドを変更してスロット伝播させ、変わったパッドとアクションを印字します（`-V` でバナーのみ）。旧 TIAD の改名で、テキスト部品をスロット参照で接続し更新が伝播するデータフロー言語です。収録は専用盤 `images/tiad.d88`（SAMPLEPAD 入り）です（2026-12-24、FEM の CLIB4.A 追加で cc3.d88 から外しました）。
 - 詳細：[programs/tupl.md](programs/tupl.md)
 
 ### MKTOSD：起動可能FDの作成

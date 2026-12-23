@@ -398,6 +398,12 @@ PATHRUN `-x -r 配置先` で任意ページ配置実行できます。
   （子プログラムが呼び出し側を上書きし、終了コードは
   標準シェルへ直接渡ります）。`signal` は SIGINT のみで、
   HOOKSV が常駐している場合だけ使えます。
+- FEM（`CLIB4.A` FEM.OBJ／FEMASM.OBJ、`FEM.H` は
+  cc3.d88、2026-12-24）：主メモリ外の大容量
+  バイト領域 `fem_alloc`／`fem_read`／
+  `fem_write`／`fem_free`＋対称接口。裏付けは
+  EMM プール extent、不在時は `malloc` へ縮小。
+  詳細は [../lang-cc.md](../lang-cc.md)。
 - 浮動小数点：`float`／`double` はどちらも
   IEEE 754 単精度で、演算・変換は `MATHLIB.A` の
   ライブラリ呼び出しに下ろします。`math.h` の

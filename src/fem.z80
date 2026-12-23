@@ -1,0 +1,202 @@
+; fem.z80 - FEM assembly helpers for the CC
+; library (src/fem.c, src/fem.h).
+;
+; Linked from CLIB4.A into arbitrary C programs
+; at arbitrary addresses, so position-independent
+; by construction like src/rexec.z80: the C
+; caller passes the address of __fem_base (the
+; module data block) as an extra argument, IY
+; holds it while the helpers run, data is
+; reached through IY, and internal transfers
+; are computed as base + assembly-time offset.
+; No internal absolute reference exists below.
+;
+; Module data (IY while helpers run):
+;   +0 tbl(2) +2 fn(2) +4 arg(2) +6 aval
+;   +7 err +8 de(2) +10 b +11 c
+;
+; __fem_probe2(base) -> 0 / -1: EPADR answers
+; with a version-1 table of >= 13 services;
+; the table address is cached in the block and
+; err holds 1 (no EMM) on failure.
+; __fem_svc2(idx, aval, hlval, base) -> HL:
+; call pool service idx with A = aval, C = 0,
+; HL = hlval.  On carry returns -1 and err
+; holds the pool error code; on success err
+; is 0 and the service DE/B/C returns are in
+; the block (+8/+10/+11) for the C caller.
+        org     04000h
+
+C_EPADR         equ     0e466h
+
+__fem_base:     ds      16
+
+; Internal-call idiom (A/C preserved, DE/HL
+; clobbered, IY = __fem_base):
+;   ld hl, <ret> - __fem_base
+;   push iy / pop de / add hl, de / push hl
+;   ld hl, <target> - __fem_base
+;   add hl, de / jp (hl)
+; <ret>:
+; The target returns with a plain RET.
+
+; fem_setfn: A = pool service index -> fn cell.
+; Clobbers A/HL/DE.
+fem_setfn:
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      l, (iy + 0)
+        ld      h, (iy + 1)
+        inc     hl
+        inc     hl
+        add     hl, de
+        ld      a, (hl)
+        ld      (iy + 2), a
+        inc     hl
+        ld      a, (hl)
+        ld      (iy + 3), a
+        ret
+
+; fem_call: call the pool service in the fn
+; cell with HL from the arg cell and A/C as
+; loaded, preserving IX/IY and the carry
+; result.
+fem_call:
+        push    ix
+        push    iy
+        ld      hl, fem_done - __fem_base
+        push    iy
+        pop     de
+        add     hl, de
+        push    hl              ; return address
+        ld      l, (iy + 4)
+        ld      h, (iy + 5)
+        push    hl              ; service argument
+        ld      l, (iy + 2)
+        ld      h, (iy + 3)
+        ex      (sp), hl        ; fn on stack top
+        ret                     ; enter the service
+fem_done:
+        pop     iy
+        pop     ix
+        ret
+
+; fem_epadr: EPADR -> tbl cell, carry = no
+; pool / table too old.  Clobbers A/HL/DE.
+fem_epadr:
+        push    ix
+        push    iy
+        call    C_EPADR
+        pop     iy
+        pop     ix
+        ret     c
+        ld      (iy + 0), l
+        ld      (iy + 1), h
+        ld      a, (hl)
+        cp      1
+        jr      nz, fem_epadr_bad
+        inc     hl
+        ld      a, (hl)
+        cp      13
+        ret     nc
+fem_epadr_bad:
+        scf
+        ret
+
+; __fem_probe2(base) -> 0 / -1.
+__fem_probe2:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        push    iy
+        ld      l, (ix + 4)
+        ld      h, (ix + 5)
+        push    hl
+        pop     iy              ; iy = base
+        ld      hl, fem_p1 - __fem_base
+        push    iy
+        pop     de
+        add     hl, de
+        push    hl
+        ld      hl, fem_epadr - __fem_base
+        add     hl, de
+        jp      (hl)
+fem_p1:
+        jr      c, fem_pfail
+        ld      (iy + 7), 0
+        ld      hl, 0
+        jr      fem_pdone
+fem_pfail:
+        ld      (iy + 7), 1
+        ld      hl, 0ffffh
+fem_pdone:
+        pop     iy
+        ld      sp, ix
+        pop     ix
+        ret
+
+; __fem_svc2(idx, aval, hlval, base) -> HL/-1.
+__fem_svc2:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        push    iy
+        ld      l, (ix + 10)
+        ld      h, (ix + 11)
+        push    hl
+        pop     iy              ; iy = base
+        ld      hl, fem_s1 - __fem_base
+        push    iy
+        pop     de
+        add     hl, de
+        push    hl
+        ld      hl, fem_epadr - __fem_base
+        add     hl, de
+        jp      (hl)
+fem_s1:
+        jr      nc, fem_s1ok
+        ld      (iy + 7), 1
+        jr      fem_sfail
+fem_s1ok:
+        ld      a, (ix + 4)     ; idx
+        ld      hl, fem_s2 - __fem_base
+        push    iy
+        pop     de
+        add     hl, de
+        push    hl
+        ld      hl, fem_setfn - __fem_base
+        add     hl, de
+        jp      (hl)
+fem_s2:
+        ld      l, (ix + 8)
+        ld      h, (ix + 9)     ; hlval
+        ld      (iy + 4), l
+        ld      (iy + 5), h
+        ld      a, (ix + 6)     ; aval
+        ld      c, 0
+        ld      hl, fem_s3 - __fem_base
+        push    iy
+        pop     de
+        add     hl, de
+        push    hl
+        ld      hl, fem_call - __fem_base
+        add     hl, de
+        jp      (hl)
+fem_s3:
+        jr      c, fem_serr
+        ld      (iy + 7), 0
+        ld      (iy + 8), e
+        ld      (iy + 9), d
+        ld      (iy + 10), b
+        ld      (iy + 11), c
+        jr      fem_sdone
+fem_serr:
+        ld      (iy + 7), a
+fem_sfail:
+        ld      hl, 0ffffh
+fem_sdone:
+        pop     iy
+        ld      sp, ix
+        pop     ix
+        ret

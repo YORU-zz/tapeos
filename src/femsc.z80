@@ -1,0 +1,663 @@
+; femsc.z80 - FEM (File Extended Memory) for
+; SCC programs (2026-12-24).
+;
+; The SCC/SCI clib templates are embedded in
+; the compiler binaries, and both are full
+; (scc.bin has 0 bytes below gtab, sci.bin 29),
+; so FEM cannot join the embedded set.  This
+; module is the external form instead: it is
+; assembled at ORG 0, turned into a TOSOBJ
+; member (FEM.OBJ) by tools/mkfemsclib, and
+; appended to SCCLIB.A.  An SCC program
+; declares the fem_* functions extern, compiles
+; to .OBJ, and links with TLINK against
+; SCCLIB.A (docs/lang-smallc.md).  SCI cannot
+; use it (extern references are E2 there);
+; that is an empty cell until SCI grows a
+; module loader or the compiler binaries gain
+; room (OVLA migration).
+;
+; Calling convention is the clib external one:
+; arguments pushed in source order, result in
+; HL, IX (heap base) preserved, IY frame.
+; Sizes/offsets are unsigned 16-bit (SmallC int
+; is the only type), so a region is at most
+; 65535 bytes here against the CC form's
+; 65536.  fem_capacity() returns free pool
+; PAGES (x 4096 bytes), not bytes, for the
+; same width reason; -1 without the pool.
+; Backing order and error codes match the CC
+; form (src/fem.h): EMM pool extent (owner
+; key "FEM1") first, then the shrink fallback.
+; The fallback here is a 2048-byte static arena
+; inside this module (SCC has no malloc in
+; clib): bump-allocated, reclaimed only when
+; the last MEM handle is freed, so interleaved
+; alloc/free of MEM handles can exhaust it
+; while bytes are nominally free.  Handles
+; 1..4.  Exit does not free regions.
+        org     0
+
+C_EPADR         equ     0e466h
+FEM_MAXH        equ     4
+ARENA_SIZE      equ     2048
+
+; -------------------------------------------------
+; fem_epadr: EPADR -> fem_tbl, carry = no pool.
+; Preserves IX/IY; clobbers AF/HL.
+; -------------------------------------------------
+fem_epadr:
+        push    ix
+        push    iy
+        call    C_EPADR
+        pop     iy
+        pop     ix
+        ret     c
+        ld      (fem_tbl), hl
+        ld      a, (hl)
+        cp      1
+        jp      nz, fem_ep_bad
+        inc     hl
+        ld      a, (hl)
+        cp      13
+        ret     nc
+fem_ep_bad:
+        scf
+        ret
+
+; -------------------------------------------------
+; fem_svc: A = service index, (fem_aval) = A
+; argument, (fem_hlval) = HL argument, C = 0.
+; -> HL/DE service returns, carry + A = pool
+; error.  Preserves IX/IY.
+; -------------------------------------------------
+fem_svc:
+        ld      (fem_idx), a
+        call    fem_epadr
+        jp      c, fem_svc_no
+        ld      a, (fem_idx)
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, (fem_tbl)
+        inc     hl
+        inc     hl
+        add     hl, de
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a
+        ld      (fem_fn), hl
+        ld      hl, (fem_hlval)
+        ld      a, (fem_aval)
+        ld      c, 0
+        push    ix
+        push    iy
+        ld      de, fem_svc_ret
+        push    de
+        ld      de, (fem_fn)
+        push    de
+        ret                     ; enter service
+fem_svc_ret:
+        pop     iy
+        pop     ix
+        ld      (fem_de), de
+        ret
+fem_svc_no:
+        ld      a, 1
+        scf
+        ret
+
+; fem_entry: A = handle -> HL = entry, carry =
+; invalid.  Entry (8 B): +0 kind, +1 pad,
+; +2 size, +4 head page, +6 mem pointer.
+fem_entry:
+        or      a
+        jp      z, fem_e_bad
+        cp      FEM_MAXH + 1
+        jp      nc, fem_e_bad
+        dec     a
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        ld      de, fem_tab
+        add     hl, de
+        ld      a, (hl)
+        or      a
+        jp      z, fem_e_bad
+        or      a
+        ret
+fem_e_bad:
+        scf
+        ret
+
+; -------------------------------------------------
+; fem_available() -> 1 / 0
+; -------------------------------------------------
+fem_available:
+        call    fem_epadr
+        jp      c, fem_av_no
+        xor     a
+        ld      (fem_lasterr), a
+        ld      hl, 1
+        ret
+fem_av_no:
+        ld      a, 1
+        ld      (fem_lasterr), a
+        ld      hl, 0
+        ret
+
+; -------------------------------------------------
+; fem_capacity() -> free pool pages / -1
+; -------------------------------------------------
+fem_capacity:
+        xor     a
+        ld      (fem_aval), a
+        ld      hl, 0
+        ld      (fem_hlval), hl
+        ld      a, 2            ; report
+        call    fem_svc
+        jp      c, fem_cap_err
+        xor     a
+        ld      (fem_lasterr), a
+        ret                     ; HL = free pages
+fem_cap_err:
+        ld      (fem_lasterr), a
+        ld      hl, -1
+        ret
+
+; -------------------------------------------------
+; fem_error() -> last error code
+; -------------------------------------------------
+fem_error:
+        ld      a, (fem_lasterr)
+        ld      l, a
+        ld      h, 0
+        ret
+
+; -------------------------------------------------
+; fem_alloc(size) -> handle / 0
+; -------------------------------------------------
+fem_alloc:
+        push    iy
+        ld      iy, 0
+        add     iy, sp
+        ld      l, (iy + 4)
+        ld      h, (iy + 5)     ; size
+        ld      (fem_req), hl
+        ld      a, h
+        or      l
+        jp      z, fem_al_inval
+        ; find a free entry
+        ld      hl, fem_tab
+        ld      b, FEM_MAXH
+        ld      c, 1            ; handle
+fem_al_scan:
+        ld      a, (hl)
+        or      a
+        jp      z, fem_al_found
+        ld      de, 8
+        add     hl, de
+        inc     c
+        djnz    fem_al_scan
+        ld      a, 4            ; table full
+        ld      (fem_lasterr), a
+        jp      fem_al_fail
+fem_al_found:
+        ld      (fem_ent), hl
+        ld      a, c
+        ld      (fem_hnd), a
+        ; pages = (size >> 12) + 1 + ((size &
+        ; 0fffh) > 4080)
+        ld      hl, (fem_req)
+        ld      a, h
+        srl     a
+        srl     a
+        srl     a
+        srl     a
+        inc     a
+        ld      b, a
+        ld      a, h
+        and     0fh
+        cp      0fh
+        jp      nz, fem_al_pg
+        ld      a, l
+        cp      241              ; 4080 = 0ff0h
+        jp      c, fem_al_pg
+        inc     b
+fem_al_pg:
+        ld      a, b
+        ld      (fem_pages), a
+        ; EMM first
+        call    fem_epadr
+        jp      c, fem_al_mem
+        ld      a, (fem_userslot)
+        or      a
+        jp      nz, fem_al_have
+        xor     a
+        ld      (fem_aval), a
+        ld      hl, fem_key
+        ld      (fem_hlval), hl
+        ld      a, 4            ; user start
+        call    fem_svc
+        jp      c, fem_al_memerr
+        ld      a, (fem_de)     ; DE = slot
+        inc     a
+        ld      (fem_userslot), a
+fem_al_have:
+        ld      a, (fem_userslot)
+        ld      (fem_aval), a
+        ld      a, (fem_pages)
+        ld      l, a
+        ld      h, 0
+        ld      (fem_hlval), hl
+        ld      a, 6            ; allocate
+        call    fem_svc
+        jp      c, fem_al_memerr
+        ld      (fem_head), hl
+        ld      hl, (fem_ent)
+        ld      (hl), 1         ; kind EMM
+        inc     hl
+        inc     hl
+        ld      de, (fem_req)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (fem_head)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        xor     a
+        ld      (fem_lasterr), a
+        ld      a, (fem_hnd)
+        ld      l, a
+        ld      h, 0
+        pop     iy
+        ret
+fem_al_memerr:
+        ld      (fem_lasterr), a
+        jp      fem_al_mem
+fem_al_inval:
+        ld      a, 2
+        ld      (fem_lasterr), a
+        jp      fem_al_fail
+fem_al_mem:
+        ; shrink: static arena bump allocation
+        ld      hl, (fem_arena_used)
+        ld      de, (fem_req)
+        add     hl, de
+        jp      c, fem_al_memfail
+        ld      de, ARENA_SIZE
+        or      a
+        sbc     hl, de
+        jp      nc, fem_al_memchk
+        jp      fem_al_memok
+fem_al_memchk:
+        jp      nz, fem_al_memfail
+fem_al_memok:
+        ld      hl, fem_arena
+        ld      de, (fem_arena_used)
+        add     hl, de
+        ld      (fem_memptr), hl
+        ld      de, (fem_req)
+        add     hl, de
+        ld      de, fem_arena
+        or      a
+        sbc     hl, de
+        ld      (fem_arena_used), hl
+        ld      hl, (fem_ent)
+        ld      (hl), 2         ; kind MEM
+        inc     hl
+        inc     hl
+        ld      de, (fem_req)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        inc     hl
+        inc     hl
+        ld      de, (fem_memptr)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        xor     a
+        ld      (fem_lasterr), a
+        ld      a, (fem_hnd)
+        ld      l, a
+        ld      h, 0
+        pop     iy
+        ret
+fem_al_memfail:
+        ld      a, 13           ; FEM_EMEM
+        ld      (fem_lasterr), a
+fem_al_fail:
+        ld      hl, 0
+        pop     iy
+        ret
+
+; -------------------------------------------------
+; fem_free(h) -> 0 / -1
+; -------------------------------------------------
+fem_free:
+        push    iy
+        ld      iy, 0
+        add     iy, sp
+        ld      a, (iy + 4)
+        call    fem_entry
+        jp      c, fem_fr_bad
+        ld      (fem_ent), hl
+        ld      a, (hl)
+        cp      1
+        jp      nz, fem_fr_mem
+        ld      de, 4
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (fem_hlval), de
+        xor     a
+        ld      (fem_aval), a
+        ld      a, 7            ; free
+        call    fem_svc
+        jp      c, fem_fr_err
+        jp      fem_fr_clear
+fem_fr_mem:
+        ; arena reclaimed when no MEM handle left
+        ; (checked after clearing this entry)
+fem_fr_clear:
+        ld      hl, (fem_ent)
+        ld      (hl), 0
+        ; any EMM left? any MEM left?
+        ld      hl, fem_tab
+        ld      b, FEM_MAXH
+        ld      c, 0            ; bit0 EMM, bit1 MEM
+fem_fr_scan:
+        ld      a, (hl)
+        cp      1
+        jp      nz, fem_fr_s1
+        set     0, c
+fem_fr_s1:
+        cp      2
+        jp      nz, fem_fr_s2
+        set     1, c
+fem_fr_s2:
+        ld      de, 8
+        add     hl, de
+        djnz    fem_fr_scan
+        bit     1, c
+        jp      nz, fem_fr_m1
+        ld      hl, 0
+        ld      (fem_arena_used), hl
+fem_fr_m1:
+        bit     0, c
+        jp      nz, fem_fr_done
+        ld      a, (fem_userslot)
+        or      a
+        jp      z, fem_fr_done
+        dec     a
+        ld      (fem_aval), a
+        ld      hl, 0
+        ld      (fem_hlval), hl
+        ld      a, 5            ; user end
+        call    fem_svc
+        jp      c, fem_fr_done  ; keep slot
+        xor     a
+        ld      (fem_userslot), a
+fem_fr_done:
+        xor     a
+        ld      (fem_lasterr), a
+        ld      hl, 0
+        pop     iy
+        ret
+fem_fr_err:
+        ld      (fem_lasterr), a
+        jp      fem_fr_fail
+fem_fr_bad:
+        ld      a, 12
+        ld      (fem_lasterr), a
+fem_fr_fail:
+        ld      hl, -1
+        pop     iy
+        ret
+
+; -------------------------------------------------
+; fem_free_all() -> count released
+; -------------------------------------------------
+fem_free_all:
+        ld      hl, 0
+        ld      (fem_cnt), hl
+        ld      a, 1
+fem_fa_lp:
+        ld      (fem_hnd), a
+        push    af
+        ; fem_free takes its argument on the
+        ; stack in source order: push h, call,
+        ; clean up (the clib convention).
+        ld      l, a
+        ld      h, 0
+        push    hl
+        call    fem_free
+        pop     de
+        ld      a, h
+        or      l
+        jp      nz, fem_fa_next
+        ld      hl, (fem_cnt)
+        inc     hl
+        ld      (fem_cnt), hl
+fem_fa_next:
+        pop     af
+        inc     a
+        cp      FEM_MAXH + 1
+        jp      nz, fem_fa_lp
+        ld      hl, (fem_cnt)
+        ret
+
+; -------------------------------------------------
+; fem_size(h) -> size / -1 ; fem_backend(h)
+; -> kind / 0
+; -------------------------------------------------
+fem_size:
+        push    iy
+        ld      iy, 0
+        add     iy, sp
+        ld      a, (iy + 4)
+        call    fem_entry
+        jp      c, fem_sz_bad
+        inc     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        xor     a
+        ld      (fem_lasterr), a
+        pop     iy
+        ret
+fem_sz_bad:
+        ld      a, 12
+        ld      (fem_lasterr), a
+        ld      hl, -1
+        pop     iy
+        ret
+
+fem_backend:
+        push    iy
+        ld      iy, 0
+        add     iy, sp
+        ld      a, (iy + 4)
+        call    fem_entry
+        jp      c, fem_be_bad
+        ld      a, (hl)
+        ld      l, a
+        ld      h, 0
+        xor     a
+        ld      (fem_lasterr), a
+        pop     iy
+        ret
+fem_be_bad:
+        ld      a, 12
+        ld      (fem_lasterr), a
+        ld      hl, 0
+        pop     iy
+        ret
+
+; -------------------------------------------------
+; fem_read(h, off, buf, len) / fem_write(...)
+; -> count / -1.  Args: h iy+10, off iy+8,
+; buf iy+6, len iy+4.
+; -------------------------------------------------
+fem_read:
+        xor     a
+        ld      (fem_wr), a
+        jp      fem_xfer
+fem_write:
+        ld      a, 1
+        ld      (fem_wr), a
+fem_xfer:
+        push    iy
+        ld      iy, 0
+        add     iy, sp
+        ld      a, (iy + 10)
+        call    fem_entry
+        jp      c, fem_x_bad
+        ld      (fem_ent), hl
+        ld      l, (iy + 8)
+        ld      h, (iy + 9)
+        ld      (fem_off), hl
+        ld      l, (iy + 6)
+        ld      h, (iy + 7)
+        ld      (fem_buf), hl
+        ld      l, (iy + 4)
+        ld      h, (iy + 5)
+        ld      (fem_len), hl
+        ld      a, h
+        or      l
+        jp      z, fem_x_inval
+        ; off < size (unsigned)?
+        ld      hl, (fem_ent)
+        inc     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)         ; de = size
+        ld      hl, (fem_off)
+        or      a
+        sbc     hl, de          ; off - size
+        jp      nc, fem_x_inval
+        ; avail = size - off; n = min(len, avail)
+        ex      de, hl
+        ld      de, (fem_off)
+        or      a
+        sbc     hl, de          ; hl = avail
+        ld      de, (fem_len)
+        or      a
+        sbc     hl, de          ; avail - len
+        jp      nc, fem_x_nlen
+        add     hl, de          ; n = avail
+        ld      (fem_len), hl
+fem_x_nlen:
+        ld      hl, (fem_ent)
+        ld      a, (hl)
+        cp      2
+        jp      z, fem_x_mem
+        ; EMM transfer descriptor
+        ld      de, 4
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (fem_desc), de  ; head
+        ld      hl, (fem_len)
+        ld      (fem_desc + 2), hl
+        ld      hl, (fem_buf)
+        ld      (fem_desc + 4), hl
+        ld      hl, (fem_off)
+        ld      (fem_desc + 6), hl
+        ld      hl, 0
+        ld      (fem_desc + 8), hl
+        ld      (fem_desc + 10), hl
+        ld      (fem_desc + 12), hl
+        ld      (fem_desc + 14), hl
+        xor     a
+        ld      (fem_aval), a
+        ld      hl, fem_desc
+        ld      (fem_hlval), hl
+        ld      a, (fem_wr)
+        or      a
+        ld      a, 8            ; read
+        jp      z, fem_x_svc
+        ld      a, 9            ; write
+fem_x_svc:
+        call    fem_svc
+        jp      c, fem_x_err
+        xor     a
+        ld      (fem_lasterr), a
+        pop     iy
+        ret                     ; HL = moved
+fem_x_mem:
+        ld      hl, (fem_ent)
+        ld      de, 6
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)         ; de = mem
+        ld      hl, (fem_off)
+        add     hl, de          ; hl = mem + off
+        ld      de, (fem_buf)
+        ld      a, (fem_wr)
+        or      a
+        jp      z, fem_x_rd
+        ex      de, hl          ; write: buf -> mem
+fem_x_rd:
+        ld      bc, (fem_len)
+        ldir
+        ld      hl, (fem_len)
+        xor     a
+        ld      (fem_lasterr), a
+        pop     iy
+        ret
+fem_x_err:
+        ld      (fem_lasterr), a
+        jp      fem_x_fail
+fem_x_bad:
+        ld      a, 12
+        ld      (fem_lasterr), a
+        jp      fem_x_fail
+fem_x_inval:
+        ld      a, 2
+        ld      (fem_lasterr), a
+fem_x_fail:
+        ld      hl, -1
+        pop     iy
+        ret
+
+; -------------------------------------------------
+; data
+; -------------------------------------------------
+fem_tbl:        dw      0
+fem_fn:         dw      0
+fem_hlval:      dw      0
+fem_de:         dw      0
+fem_aval:       db      0
+fem_idx:        db      0
+fem_lasterr:    db      0
+fem_userslot:   db      0       ; slot + 1
+fem_hnd:        db      0
+fem_pages:      db      0
+fem_wr:         db      0
+fem_key:        db      "FEM1"
+fem_ent:        dw      0
+fem_req:        dw      0
+fem_head:       dw      0
+fem_memptr:     dw      0
+fem_off:        dw      0
+fem_buf:        dw      0
+fem_len:        dw      0
+fem_cnt:        dw      0
+fem_arena_used: dw      0
+fem_desc:       ds      16
+fem_tab:        ds      FEM_MAXH * 8
+fem_arena:      ds      ARENA_SIZE

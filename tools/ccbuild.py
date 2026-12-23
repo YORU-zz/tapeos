@@ -276,6 +276,7 @@ def main():
         ["tosplat", "toscold", "ccovl", "stdio", "stdiof",
          "printf",
          "string", "stdlib", "malloc", "ctype", "string2",
+         "fem",
          "util", "util2", "scanf", "strtod",
          "lowio", "stdiox", "fprintf", "stdioy",
          "time",
@@ -291,7 +292,7 @@ def main():
                  if tu.startswith("cc") or
                  tu in ("tosplat", "toscold", "ccovl",
                         "stdio", "stdiof", "printf",
-                        "string"))
+                        "string", "fem"))
     for tu in tus:
         compile_tu(f"{SRC}/{tu}.c", f"{OBJ}/{tu}.obj",
                    "-Os" if tu in os_tus else None)
@@ -330,6 +331,10 @@ def main():
     # it returned to the saved IX value).
     compile_tu(f"{SRC}/cctst.c",
                f"{OBJ}/cctst.obj", "-Os")
+    # FEM self-test (2026-12-24): EMM extent and
+    # malloc fallback round-trips (src/femtst.c)
+    compile_tu(f"{SRC}/femtst.c",
+               f"{OBJ}/femtst.obj")
     # C versions of the small filter tools, beside
     # the Z80 and WICS versions (docs/programs/
     # c-tools.md); linked below once CLIB.A exists.
@@ -517,6 +522,14 @@ def main():
     mkobj(f"{OUT}/rexasm.bin", f"{OUT}/rexasm.lst",
           f"{OBJ}/rexasm.obj", "rexasm",
           srcpath=f"{SRC}/rexec.z80")
+    # femasm: FEM pool-service helpers (src/fem.z80,
+    # CLIB2.A member FEMASM.OBJ), position-independent
+    # by the same construction as rexasm.
+    run([PASMO, f"{SRC}/fem.z80",
+         f"{OUT}/femasm.bin", f"{OUT}/femasm.lst"])
+    mkobj(f"{OUT}/femasm.bin", f"{OUT}/femasm.lst",
+          f"{OBJ}/femasm.obj", "femasm",
+          srcpath=f"{SRC}/fem.z80")
 
     objs = {tu: parse_obj(f"{OBJ}/{tu}.obj")
             for tu in tus + ["ccrt_cc", "ccrt",
@@ -743,8 +756,16 @@ def main():
                    ("util2", "UTIL2.OBJ"),
                    ("scanf", "SCANF.OBJ"),
                    ("strtod", "STRTOD.OBJ")])
+    # FEM rides CLIB4.A (2026-12-24): CLIB2.A has
+    # only about 5 KB of headroom and the FEM
+    # members are about 14.8 KB of object text;
+    # CLIB4.A is linked first, so FEM's malloc
+    # reference resolves from CLIB2.A later in
+    # the order.
     write_archive("CLIB4.A",
-                  [("lowio", "LOWIO.OBJ"),
+                  [("fem", "FEM.OBJ"),
+                   ("femasm", "FEMASM.OBJ"),
+                   ("lowio", "LOWIO.OBJ"),
                    ("stdiox", "STDIOX.OBJ"),
                    ("fprintf", "FPRINTF.OBJ"),
                    ("stdioy", "STDIOY.OBJ"),
@@ -961,6 +982,8 @@ def main():
                            ("CLIBTST4", "clibtst4",
                             0x5000),
                            ("CCTST", "cctst",
+                            0xA000),
+                           ("FEMTST", "femtst",
                             0xA000)]:
         run([sys.executable, TLINK, "--out",
              f"{OUT}/{name}", "--map",

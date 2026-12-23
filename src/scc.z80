@@ -175,7 +175,12 @@ drv_mlp:
         inc     hl
         inc     de
         djnz    drv_mlp
-        call    0b544h                  ; writer entry
+        call    0b2c4h                  ; writer entry
+                                        ; (seat + 4; the
+                                        ; typedef seat move
+                                        ; to 0b2c0h missed
+                                        ; this call, fixed
+                                        ; 2026-12-24)
         ld      hl, (sv_len)
         ld      (total_file), hl        ; for the OK line
         ld      hl, 0

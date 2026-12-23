@@ -11,8 +11,9 @@
 バグ（局所配列へのポインタ加算等）も同日に修正しています。
 
 ソースは `src/tupl.c`＋`src/tupl2.c`（CC で書かれた C プログラム）、収録は
-CC 第3盤 `images/cc3.d88` と専用盤 `images/tiad.d88`
-（TUPL＋SAMPLEPAD）です。
+専用盤 `images/tiad.d88`（TUPL＋SAMPLEPAD）です
+（2026-12-24、FEM の CLIB4.A 追加で cc3.d88 から
+外しました）。
 
 ## パッドファイル形式
 

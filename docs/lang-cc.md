@@ -166,8 +166,12 @@ CPP が扱う範囲は次のとおりです。
   （`CLIB.A` の64KB上限までの残りが約4.8KBしかなく、
   stdio 核の成長分が入らなかったため）。cc2.d88 収録。
 - `CLIB3.A`（UTIL／UTIL2／SCANF／STRTOD）と
-  `CLIB4.A`（LOWIO／STDIOX／FPRINTF／STDIOY／
-  TIME）：標準関数の残りの第2半分。オブジェクト
+  `CLIB4.A`（FEM／FEMASM／LOWIO／STDIOX／FPRINTF／
+  STDIOY／TIME）：標準関数の残りの第2半分と FEM
+  （下記。CLIB2.A の空きが約5KBしかなく、FEM
+  メンバー約14.8KBが入らないため CLIB4.A 側。
+  リンク順序で先に来るので `malloc` 参照は
+  CLIB2.A で解決します）。オブジェクト
   テキストで約97KBあり、1アーカイブ（64KB上限）に
   収まらないため2本に分かれ、新規ヘッダと自己検査
   サンプルとともに cc3.d88 に収録します。
@@ -580,6 +584,36 @@ K&R 第1版付録＋当時の標準ライブラリ（ANSI C の
   （`system2`／`exec2` は `REXE` 固定）。
   最初の利用者は [CFILER](programs/cfiler.md)
   です。
+- `fem_alloc(size)`／`fem_read(h, off, buf, len)`／
+  `fem_write(h, off, buf, len)`／`fem_free(h)`
+  （2026-12-24、`FEM.H`、CLIB4.A FEM.OBJ／
+  FEMASM.OBJ、cc3.d88 の `/LIB/FEM.H`）：**FEM
+  （File Extended Memory）**、主メモリ外の大容量
+  バイト領域です。確保した領域へは主メモリの
+  窓（`buf`）経由で読み書きするので、32KB の
+  テキストでも主メモリには窓だけ置けます。
+  裏付けは EMM プール extent（所有者キー
+  `FEM1`、interface-spec §2.4）が第一で、プール
+  不在・容量不足時は `malloc` へ縮小します
+  （同じプログラムがヒープ容量の範囲で動きます。
+  どちらになったかは `fem_backend(h)` で
+  分かります）。対称接口として `fem_size(h)`／
+  `fem_error()`／`fem_available()`（プール有無）／
+  `fem_capacity()`（プール空き概算バイト）／
+  `fem_free_all()` があります。ハンドルは
+  1〜8、サイズ・オフセットは `long`、上限は
+  65,536バイト（プール転送記述子の16ビット
+  オフセットのため）。領域末尾を跨ぐ転送は
+  末尾で切り詰めて短い個数を返し、末尾以降の
+  オフセットはエラーです。エラーコードは
+  プール番号に準じ（1 EMMなし／2 引数不正／
+  3 容量不足／4 表不足／6 該当なし／9 未対応）、
+  ハンドル不正が12、縮小確保失敗が13です。
+  **終了時に自動解放しません**。`fem_free` か
+  `fem_free_all` で返してください（残すと
+  extent と使用者スロットが再起動／回収まで
+  残ります）。HD0: 裏付け・65,536バイト超・
+  名前付き永続領域は空きセルです。
 - `signal(sig, handler)`：**SIGINT のみ**です。HOOKSV の
   KEYIN チェーン段として登録され、キー入力時に ESC／
   Ctrl-C を見たらハンドラを呼びます。ハンドラから戻ると

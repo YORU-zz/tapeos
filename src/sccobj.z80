@@ -471,7 +471,18 @@ owb_z:
         jr      z, owb_skip
         ld      hl, s_relb
         call    out_str
+        ; RELB offset is a BODY byte offset (the
+        ; bitmap chunk covers body bytes w_off*8..),
+        ; as ccbuild emits and TLINK reads; emitting
+        ; the bitmap byte offset itself corrupted
+        ; every SCC .OBJ whose body passed 384 bytes
+        ; (false marks inside the first chunk range,
+        ; missing marks past it).  Fixed 2026-12-24
+        ; while verifying SCC FEM on xmil.
         ld      hl, (w_off)
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
         call    out_hex16
         ld      a, ' '
         call    out_ch

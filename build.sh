@@ -1449,6 +1449,10 @@ python3 tools/mkclibtab src/clib.z80 "$PASMO" build
 # OBJ-mode modules reference clib routines as EXT and
 # link against SCCLIB.A instead of embedding them.
 python3 tools/mksccclib build/clibtab.inc build/sccclib.a
+# FEM for SCC programs (2026-12-24): external
+# FEM.OBJ member of SCCLIB.A (the embedded clib
+# templates have no room; src/femsc.z80).
+python3 tools/mkfemsclib "$PASMO" src/femsc.z80 build/sccclib.a
 "$PASMO" -I src -I build src/scc.z80 build/scc.bin build/scc.lst
 "$PASMO" -I src -I build src/sci.z80 build/sci.bin build/sci.lst
 python3 tools/mkovlbase build/sci.lst build/ovlbase.inc
@@ -2431,6 +2435,9 @@ EOF
 # CLIBTST2.C came off cc3.d88 on 2026-12-21 (DIR
 # grew by the -r recursive listing; the sample
 # source remains in src/).
+# TUPL came off cc3.d88 on 2026-12-24 (FEM joined
+# CLIB4.A and FEM.H joined /LIB; TUPL remains on
+# tiad.d88).
 python3 tools/mkd88 build/bootstub.bin build/cc3.d88 0x2000 0x2000 full tp=1c
 SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/cc3.d88 --label=CC3 --force
 for d in BIN LIB SHARE SAMPLE; do
@@ -2454,7 +2461,6 @@ build/histmod.bin /.HISTMOD 0x9000
 build/cc/CCAT /BIN/CCAT 0x4000
 build/cc/CWC /BIN/CWC 0x4000
 build/cc/CGREP /BIN/CGREP 0x4000
-build/cc/TUPL /BIN/TUPL 0x4000
 build/tlink.bin /BIN/TLINK 0x4000
 build/sar.bin /BIN/SAR 0x4000
 build/copy.bin /BIN/COPY 0x4000
@@ -2478,6 +2484,7 @@ src/signal.h /LIB/SIGNAL.H 0
 src/setjmp.h /LIB/SETJMP.H 0
 src/time.h /LIB/TIME.H 0
 src/locale.h /LIB/LOCALE.H 0
+src/fem.h /LIB/FEM.H 0
 EOF
 # CLIBTST.C came off cc3.d88 on 2026-12-23 (CFIO
 # grew by the embedded SASI body on a full disk;
@@ -2831,7 +2838,7 @@ python3 tools/putfiles build/tclas.d88 --fs0 \
     build/false.bin FALSE 0x4000
 # TIAD disk: shell + TIAD (Tiny Intelligent
 # Action Pad, text mode; the former TIAD
-# dataflow language is TUPL on cc3.d88) and
+# dataflow language is TUPL, below) and
 # the TIADAPP sample app.  Legacy FS carries
 # app file load/save.
 python3 tools/mkd88 build/bootstub.bin build/tiad.d88 0x2000 0x2000 full tp=1c
