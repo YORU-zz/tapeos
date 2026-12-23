@@ -611,6 +611,28 @@ assert len(stub) == 34, f"pathrun stub: {len(stub)}"
 open("build/pathrun.bin", "wb").write(stub + body)
 print(f"pathrun.bin: {34 + len(body)} bytes (body {len(body)}/4096) PASS")
 PYEOF4
+# USE (driver install / detach, 2026-12-23):
+# relocator stub at 0x4000 + body assembled at the
+# 0x7D00 staging seat; installation delegates to
+# PATHRUN -x, so drivers stay plain installers.
+# Packed on tos.d88 (with RMM/BLINK),
+# ddmap.d88 (USELOOP sibling) and tools.d88.
+"$PASMO" src/use.z80 build/use-body.bin build/use.lst
+python3 - <<'PYEOF4U'
+import subprocess, os
+body = open("build/use-body.bin", "rb").read()
+assert len(body) <= 0x1300, f"use body too big: {len(body)}"
+open("build/useboot-gen.z80", "w").write(
+    "USE_SIZE equ %d\n" % len(body) +
+    open("src/useboot.z80").read())
+subprocess.run([os.environ.get("PASMO", "pasmo"),
+                "build/useboot-gen.z80",
+                "build/useboot.bin"], check=True)
+stub = open("build/useboot.bin", "rb").read()
+assert len(stub) == 34, f"use stub: {len(stub)}"
+open("build/use.bin", "wb").write(stub + body)
+print(f"use.bin: {34 + len(body)} bytes (body {len(body)}/4864) PASS")
+PYEOF4U
 # DDMAP / DDHELLO / DDTST (dd-mmap resident form,
 # spec 3.7.8): whole-memory MM0: ledger (256 blocks,
 # reservation entries tile the 64KB, meta v3 at
@@ -1976,6 +1998,7 @@ python3 tools/putfiles build/ddmap.d88 --fs0 \
     build/cfhdovl.bin .CFHDOVL 0xc600 \
     build/cfloovl.bin .CFLOOVL 0xc600 \
     build/useloop.bin USELOOP 0x4000 \
+    build/use.bin USE 0x4000 \
     build/dd.bin DD 0x4000 \
     build/lotst.bin LOTST 0x4000 \
     build/cfiotst.bin CFIOTST 0x4000 \
@@ -3398,6 +3421,7 @@ build/cfhdovl.bin /SHARE/.CFHDOVL 0xc600
 build/cfloovl.bin /SHARE/.CFLOOVL 0xc600
 build/cfauovl.bin /SHARE/.CFAUOVL 0xc600
 build/epool.bin /.EPOOL 0xd000
+build/use.bin /BIN/USE 0x4000
 build/tscm.bin /BIN/TSCM 0x4000
 build/tscmovl.bin /SHARE/.TSCMOVL 0
 src/INITRC /ETC/INITRC 0
@@ -3490,6 +3514,7 @@ python3 tools/putfiles build/tos.d88 --fs1 \
     build/histmod.bin .HISTMOD 0x9000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
     build/tvi.bin TVI 0x4000 \
+    build/use.bin USE 0x4000 \
     build/rmm.bin RMM 0x4000 \
     build/blink.bin BLINK 0x4000 \
     build/mon.bin MON 0x4000 \

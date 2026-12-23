@@ -1,0 +1,21 @@
+; useboot.z80 - USE relocator stub.  The file loads
+; at 0x4000; the body is assembled for the 0x7D00
+; staging seat so it can load PATHRUN and the
+; driver installer over 0x4000 without destroying
+; itself.  Body size is patched by build.sh
+; through the USE_SIZE equate (the pathrunboot
+; pattern).  Head is the spec 3.7.5 exec header
+; (18 bytes): jr +16 lands on the relocator, so a
+; loader that knows nothing of the header still
+; runs the file.
+        org     04000h
+        jr      ub_go
+        db      'A', 1, "TOSX", 0, 0
+        ds      8, 0
+ub_go:
+        ld      hl, 04022h
+        ld      de, 07d00h
+        ld      bc, USE_SIZE
+        ldir
+        jp      07d00h
+        ds      04022h - $

@@ -109,6 +109,7 @@
 | [mt.md](mt.md) | MT：テープ操作（mt 相当） |
 | [wavtape.md](wavtape.md) | WAVTAPE：テープ音声と WAV の往復（/DEV/AUX） |
 | [useloop.md](useloop.md) | USELOOP：ループデバイス LO0: の束縛 |
+| [use.md](use.md) | USE：ドライバの組み込み／切り離し |
 | [dd.md](dd.md) | DD：ブロックコピー |
 | [tar.md](tar.md) | TAR：ustar アーカイバ（LZRC 圧縮対応） |
 | [copy.md](copy.md) | COPY：ファイルコピー／ディスク丸ごとコピー |
