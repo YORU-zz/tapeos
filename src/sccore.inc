@@ -203,6 +203,13 @@ new_size        equ     0d1ech
 mac_tmp         equ     0d1eeh
 mac_tmp2        equ     0d1f0h
 lbs_ret         equ     0d1f2h
+; typespec result block (contiguous for td_load's copy):
+ts_base         equ     0d1f5h
+ts_stid         equ     0d1f6h
+ts_elems        equ     0d1f7h          ; typedef array elems
+ts_arr          equ     0d1f9h          ; typedef array flag
+ts_flag         equ     0d1fah          ; typespec qualifier state
+td_cand         equ     0d1fbh          ; typedef candidate (5)
 gtab            equ     07880h          ; GMAX * 24 (to 07a5fh)
 ftab            equ     07a60h          ; FMAX * 32
 ; FMAX 24 in both builds (SCI raised 16 -> 24 in the
@@ -309,6 +316,16 @@ K_UNION         equ     08dh
 K_SIZEOF        equ     08eh
 K_STATIC        equ     08fh
 K_EXTERN        equ     090h
+K_TYPEDEF       equ     091h
+K_UNSIGNED      equ     092h
+K_SIGNED        equ     093h
+K_SHORT         equ     094h
+K_LONG          equ     095h
+K_CONST         equ     096h
+K_VOLATILE      equ     097h
+K_REGISTER      equ     098h
+K_AUTO          equ     099h
+K_RESTRICT      equ     09ah
 
 ; ---- error codes (also in the status block) ----
 E_SYNTAX        equ     1
@@ -615,19 +632,21 @@ EXPMAX          equ     4
 ; ---- struct/preprocessor overlay (sccovl.z80) ----
 ; Loaded at OVL2BASE by the driver; see sccovl.z80.
 ; The seat moved 0b600h -> 0b540h in the static/extern
-; work: the linkage code outgrew both the base binary
-; and the overlay, so the overlay gains 192 bytes at
-; the cost of the module+heap cap (0x3600 -> 0x3540,
-; set by the drivers; SCCSELF still fits).  SCC's seat
+; work and -> 0b2c0h in the typedef work: the linkage
+; and typedef code outgrew both the base binary and
+; the overlay, so the overlay gains 832 bytes at the
+; cost of the module+heap cap (0x3600 -> 0x32c0,
+; set by the drivers; SCCSELF still fits, largest
+; stage 12921 bytes measured 2026-12-23).  SCC's seat
 ; also grows into the bitmap page (BITMAP at 0c900h,
 ; whose largest bitmap, 0x6c0 bytes, still ends below
 ; the capstk page at 0d000h); SCI's ends at 0c800h,
 ; its interactive overlay seat.
-OVL2BASE        equ     0b540h
+OVL2BASE        equ     0b2c0h
 IF DEFINED SCI_BUILD
-OVL2SIZE        equ     012c0h          ; to 0c800h
+OVL2SIZE        equ     01540h          ; to 0c800h
 ELSE
-OVL2SIZE        equ     013c0h          ; to 0c900h
+OVL2SIZE        equ     01640h          ; to 0c900h
 ENDIF
 st_reset        equ     OVL2BASE + 4
 parse_typespec  equ     OVL2BASE + 7
@@ -655,6 +674,15 @@ p2_item         equ     OVL2BASE + 70
 parse_local_decl equ    OVL2BASE + 73
 emit_rtentry    equ     OVL2BASE + 76
 emit_finish     equ     OVL2BASE + 79   ; SCC only
+kw_entry        equ     OVL2BASE + 82   ; jp kwtab (data)
+; +85/+88/+94 entries jump back to td_is_type /
+; td_is_cast / td_is_name in the base (moved there in
+; the typedef work to balance the overlay seat).
+td_decl         equ     OVL2BASE + 91
+st_skip_entry   equ     OVL2BASE + 97
+st_skip_name    equ     OVL2BASE + 100
+st_find_tag     equ     OVL2BASE + 103
+st_tag_fixed    equ     OVL2BASE + 106
 
 src_rewind:
         ld      hl, (main_rec)
@@ -1147,6 +1175,8 @@ do_include:
         ld      (inc_depth), a
         xor     a
         ld      (pb_valid), a
+        ld      (paren_pend), a
+        ld      (lv_valid), a
         ret
 di_pp:
         ld      a, E_PP
@@ -1652,26 +1682,11 @@ lx_id_end:
         call    rd_unget
         xor     a
         ld      (hl), a                 ; NUL-terminate namebuf
-        ; keyword lookup
-        ld      hl, kwtab
-lx_kw_lp:
-        ld      a, (hl)
+        ; keyword lookup (table in the overlay: the
+        ; typedef/qualifier keywords outgrew the base)
+        call    kw_find                 ; A = code or 0
         or      a
         jr      z, lx_kw_no
-        ld      (lx_kwcode), a
-        inc     hl
-        push    hl
-        call    name_eq
-        pop     hl
-        jr      z, lx_kw_yes
-lx_kw_nx:
-        ld      a, (hl)
-        inc     hl
-        or      a
-        jr      nz, lx_kw_nx
-        jr      lx_kw_lp
-lx_kw_yes:
-        ld      a, (lx_kwcode)
         ld      (tok), a
         ret
 lx_kw_no:
@@ -2239,6 +2254,193 @@ ne_lp:
         inc     de
         jr      ne_lp
 
+kw_find:                                ; namebuf -> A code/0
+        ld      hl, (kw_entry + 1)      ; overlay jp operand
+        ld      b, K_INT                ; candidate code
+kwf_lp:
+        ld      de, namebuf
+        push    hl
+kwf_cmp:
+        ld      a, (hl)
+        and     07fh
+        ld      c, a
+        ld      a, (de)
+        cp      c
+        jr      nz, kwf_no
+        ld      a, (hl)
+        inc     hl
+        inc     de
+        and     080h
+        jr      z, kwf_cmp
+        ld      a, (de)
+        or      a
+        jr      nz, kwf_no              ; name is longer
+        pop     hl
+        ld      a, b
+        ret
+kwf_no:
+        pop     hl
+kwf_skip:
+        ld      a, (hl)
+        inc     hl
+        and     080h
+        jr      z, kwf_skip
+        inc     b
+        ld      a, b
+        cp      K_RESTRICT + 1
+        jr      nz, kwf_lp
+kwf_nf:
+        xor     a
+        ret
+
+; mul48: A -> HL = A * 48.
+mul48:
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; *16
+        ld      e, l
+        ld      d, h
+        add     hl, hl                  ; *32
+        add     hl, de                  ; *48
+        ret
+
+; pp_sp: A = level -> HL = &pp_stack[level].
+pp_sp:
+        ld      l, a
+        ld      h, 0
+        ld      de, pp_stack
+        add     hl, de
+        ret
+
+; pp_bit: A = index -> A = 1 << index.
+pp_bit:
+        ld      b, a
+        ld      a, 1
+ppb_lp:
+        dec     b
+        ret     m
+        add     a, a
+        jr      ppb_lp
+
+; mef_argp: A = index -> HL = &mac_argp[index].
+mef_argp:
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, mac_argp
+        add     hl, de
+        ret
+
+; copy16: HL -> DE, 16 bytes.
+copy16:
+        ld      bc, 16
+        ldir
+        ret
+; st_tag_fixed2: A = stid of the entry at (st_cur).
+st_tag_fixed2:
+        ld      hl, (st_cur)
+        jp      st_tag_fixed
+; pp_defined: namebuf defined (macro or predefined)?
+; Carry clear = defined.
+pp_defined:
+        call    mac_find
+        ret     nc
+        jp      pp_predef_find
+
+
+; td_find: namebuf in the typedef entries -> HL = entry,
+; carry clear; carry set when absent.
+td_find:
+        ld      hl, stpool
+tdf_lp:
+        ld      a, (hl)
+        or      a
+        scf
+        ret     z
+        cp      'D'
+        jr      nz, tdf_nx
+        push    hl
+        inc     hl
+        call    name_eq
+        pop     hl
+        ret     z                       ; carry clear (NUL cmp)
+tdf_nx:
+        call    st_skip_entry
+        jr      nc, tdf_lp
+        ret
+
+; td_is_name: Z iff namebuf is a typedef name.
+td_is_name:
+        call    td_find
+        ld      a, 0
+        sbc     a, a                    ; Z iff found
+        ret
+td_no:
+        ld      a, 1
+        or      a
+        ret
+td_yes:
+        xor     a
+        ret
+
+; td_is_type / td_is_cast: Z iff (tok) can start a type
+; specifier (cast excludes the typedef keyword itself).
+td_is_type:
+        ld      b, 1
+        jr      td_is_common
+td_is_cast:
+        ld      b, 0
+td_is_common:
+        ld      a, (tok)
+        sub     K_INT
+        cp      K_RESTRICT - K_INT + 1
+        jr      nc, tdic_ident
+        cp      3
+        jr      c, td_yes               ; int/char/void
+        cp      11
+        jr      c, td_no                ; if..return
+        cp      13
+        jr      c, td_yes               ; struct/union
+        cp      17
+        jr      nc, td_yes              ; qualifiers
+        cp      16
+        jr      c, td_no                ; sizeof/static/extern
+        ld      a, b                    ; typedef itself
+        or      a
+        jr      z, td_no
+        jr      td_yes
+tdic_ident:
+        ld      a, (tok)
+        cp      T_IDENT
+        jp      z, td_is_name
+        jr      td_no
+
+
+td_load:
+        inc     hl                      ; past 'D'
+        call    st_skip_name
+        ld      de, ts_base             ; type/stid/elems/arr
+        ld      bc, 5
+        ldir
+        ld      de, incname             ; tag name follows
+        ld      bc, 16
+        ldir
+        ld      a, 1
+        ld      (ts_complete), a
+        ld      a, (incname)
+        or      a
+        ret     z                       ; no tag to resolve
+        ld      hl, incname
+        ld      (st_namep), hl
+        call    st_find_tag             ; sets stid/complete
+        jp      c, type_err
+        ld      (ts_stid), a
+        ret
+
+
 ; find_global / find_local / find_func: namebuf in the
 ; table -> HL = entry, (find_i) = index, carry clear;
 ; carry set when absent.  One walker for the three
@@ -2498,10 +2700,23 @@ p1_setlink:
         ld      (gk_link), a
         call    lex
 p1_nolink:
+        ld      a, (tok)
+        cp      K_TYPEDEF
+        jr      nz, p1_notd
+        ld      a, (gk_link)
+        or      a
+        jp      nz, p1_syn              ; static/extern typedef
+        xor     a
+        ld      (ts_mode), a
+        jp      td_decl
+p1_notd:
         ; optional base type
         ld      a, (tok)
         cp      T_IDENT
-        jr      z, p1_impl              ; implicit int func
+        jr      nz, p1_tspec
+        call    td_is_name              ; typedef name?
+        jr      nz, p1_impl             ; implicit int func
+p1_tspec:
         xor     a
         ld      (ts_mode), a            ; register mode
         call    parse_typespec
@@ -2520,6 +2735,7 @@ p1_nolink:
                                         ; declaration only
 p1_impl:
         xor     a
+        ld      (ts_arr), a
         ld      (gk_base), a            ; int
         ld      a, 0ffh
         ld      (gk_stid), a
@@ -2535,6 +2751,9 @@ p1_star:
         ld      a, (tok)
         cp      '*'
         jr      nz, p1_name
+        ld      a, (ts_arr)
+        or      a
+        jp      nz, p1_type_err
         ld      a, (gk_type)
         call    star_type               ; ptr-to-ptr: E_TYPE
         ld      (gk_type), a
@@ -2554,16 +2773,16 @@ p1_after_name:
 p1_gitem:
         ld      a, (gk_type)
         cp      2
-        jr      z, p1_type_err          ; void variable
+        jp      z, p1_type_err          ; void variable
         cp      6
         jr      nz, p1_gitem2
         ld      a, (gk_comp)
         or      a
-        jr      z, p1_type_err          ; incomplete struct
+        jp      z, p1_type_err          ; incomplete struct
 p1_gitem2:
-        xor     a
+        ld      a, (ts_arr)
         ld      (gk_arr), a
-        ld      hl, 1
+        ld      hl, (ts_elems)
         ld      (gk_elems), hl
         ld      a, (tok)
         cp      '['
@@ -2590,6 +2809,8 @@ p1_gsize:
         ld      a, h
         or      l
         jr      z, p1_syn               ; size must be >= 1
+        ld      de, (ts_elems)
+        call    mul_hl_de               ; typedef array x [n]
         ld      (gk_elems), hl
         ld      a, 1
         ld      (gk_arr), a
@@ -2638,6 +2859,8 @@ p1_type_err:
 ; any second definition are E_DUP; a global and a
 ; function of the same name are E_DUP.
 reg_global:
+        call    td_is_name
+        jp      z, p1_dup               ; typedef name reuse
         call    find_global
         jr      nc, rg_have
         call    find_func
@@ -2735,6 +2958,11 @@ mhd_no:
 ; then handles ';' (prototype), K&R declarations, and
 ; the body skip.
 p1_func:
+        ld      a, (ts_arr)
+        or      a
+        jp      nz, p1_type_err         ; array return
+        call    td_is_name
+        jp      z, p1_dup
         ld      a, (gk_type)
         cp      6
         jp      z, p1_type_err          ; struct value return
@@ -2797,15 +3025,26 @@ p1f_sig2:
         jp      nz, p1_syn
         ld      a, 2                    ; void* parameter
         ld      (gk_ptype), a
+        xor     a
+        ld      (ts_arr), a
         jr      p1f_pstar
 p1f_plp:
         ; one parameter: [type] [*] [name]
         ld      a, (tok)
         cp      T_IDENT
-        jr      z, p1f_pkr              ; K&R: name only
+        jr      nz, p1f_ptype
+        call    td_is_name
+        jr      nz, p1f_pkr             ; K&R: name only
+p1f_ptype:
         ld      a, 2
         ld      (ts_mode), a
         call    parse_typespec
+        ld      (gk_ptype), a
+        ld      a, (ts_arr)
+        or      a
+        jr      z, p1f_pstar
+        ld      a, (gk_ptype)           ; array param decays
+        call    star_type
         ld      (gk_ptype), a
         jr      p1f_pstar
 p1f_pkr:
@@ -2816,6 +3055,9 @@ p1f_pstar:
         ld      a, (tok)
         cp      '*'
         jr      nz, p1f_pchk
+        ld      a, (ts_arr)
+        or      a
+        jp      nz, p1_type_err
         ld      a, (gk_ptype)
         call    star_type
         ld      (gk_ptype), a
@@ -2903,11 +3145,22 @@ p1f_kr:
         ld      (ts_mode), a
         call    parse_typespec
         ld      (gk_ptype), a
+        ld      a, (ts_arr)
+        or      a
+        jr      z, p1f_kr2
+        ld      a, (gk_ptype)
+        call    star_type
+        ld      (gk_ptype), a
+p1f_kr2:
+        ld      a, (gk_ptype)
         ld      (gk_kbase), a
 p1f_klp:
         ld      a, (tok)
         cp      '*'
         jr      nz, p1f_kchk
+        ld      a, (ts_arr)
+        or      a
+        jp      nz, p1_type_err
         ld      a, (gk_ptype)
         call    star_type
         ld      (gk_ptype), a
@@ -3200,6 +3453,8 @@ pf_norec:
         jp      nz, syn_err
         ld      a, 0ffh                 ; void* parameter
         ld      (al_stid), a
+        xor     a
+        ld      (ts_arr), a
         jr      pf_pstar
 pf_plp:
         ; one parameter: [type] [*] name, or a K&R name.
@@ -3209,7 +3464,10 @@ pf_plp:
         ld      (al_stid), a
         ld      a, (tok)
         cp      T_IDENT
-        jr      z, pf_pname             ; K&R name
+        jr      nz, pf_ptype
+        call    td_is_name
+        jr      nz, pf_pname            ; K&R name
+pf_ptype:
         ld      a, 2
         ld      (ts_mode), a
         call    parse_typespec
@@ -3219,6 +3477,9 @@ pf_pstar:
         ld      a, (tok)
         cp      '*'
         jr      nz, pf_pname
+        ld      a, (ts_arr)
+        or      a
+        jp      nz, type_err
         call    lex
         jr      pf_pstar
 pf_pname:
@@ -3297,6 +3558,9 @@ pf_krlp:
         ld      a, (tok)
         cp      '*'
         jr      nz, pf_krn
+        ld      a, (ts_arr)
+        or      a
+        jp      nz, type_err
         call    lex
         jr      pf_krlp
 pf_krn:
@@ -3389,6 +3653,8 @@ pf_epi:
 ; parameters (al_disp) is preset, for locals the
 ; displacement is allocated from (pf_cum).
 add_local:
+        call    td_is_name
+        jp      z, p1_dup               ; typedef name reuse
         call    find_local
         jp      nc, p1_dup              ; no shadowing at all
         ld      a, (lcount)
@@ -3638,20 +3904,11 @@ pb_lp:
         jr      z, pb_done
         or      a
         jp      z, syn_err              ; EOF inside block
-        cp      K_INT
+        sub     K_STATIC
+        cp      2
+        jr      c, pb_link              ; static/extern local
+        call    td_is_type              ; type/typedef start?
         jr      z, pb_decl
-        cp      K_CHAR
-        jr      z, pb_decl
-        cp      K_VOID
-        jr      z, pb_decl
-        cp      K_STRUCT
-        jr      z, pb_decl
-        cp      K_UNION
-        jr      z, pb_decl
-        cp      K_STATIC
-        jr      z, pb_link
-        cp      K_EXTERN
-        jr      z, pb_link
         call    parse_stmt
         jr      pb_lp
 pb_decl:
@@ -3690,9 +3947,9 @@ parse_stmt:
         cp      '{'
         jp      z, parse_block
         cp      K_IF
-        jr      z, st_if
+        jp      z, st_if
         cp      K_WHILE
-        jr      z, st_while
+        jp      z, st_while
         cp      K_DO
         jp      z, st_do
         cp      K_FOR
@@ -3705,6 +3962,8 @@ parse_stmt:
         jp      z, st_return
         cp      ';'
         jr      z, st_empty
+        call    td_is_type              ; declaration statement
+        jp      z, parse_local_decl
         jp      st_expr
 st_empty:
         jp         lex
@@ -5249,16 +5508,7 @@ pu_pre:
         ret
 pu_paren:
         call    lex                     ; token after '('
-        ld      a, (tok)
-        cp      K_INT
-        jr      z, pu_cast
-        cp      K_CHAR
-        jr      z, pu_cast
-        cp      K_VOID
-        jr      z, pu_cast
-        cp      K_STRUCT
-        jr      z, pu_cast
-        cp      K_UNION
+        call    td_is_cast              ; type start?
         jr      z, pu_cast
         ; a parenthesised expression: parse_primary will
         ; find (paren_pend) set
@@ -5270,6 +5520,9 @@ pu_cast:
         ld      (ts_mode), a
         call    parse_typespec
         ld      (cast_type), a
+        ld      a, (ts_arr)
+        or      a
+        jp      nz, type_err            ; cast to array
         ld      a, (ts_stid)
         ld      (cast_stid), a
 puc_star:
@@ -5861,26 +6114,7 @@ msg_ok: db      "OK ", 0
 msg_err: db     "ERR LINE ", 0
 str_main: db    "main", 0
 
-; keyword table: db code, "name", 0 ... 0 (lowercase:
-; C is case-sensitive)
-kwtab:
-        db      K_INT, "int", 0
-        db      K_CHAR, "char", 0
-        db      K_VOID, "void", 0
-        db      K_IF, "if", 0
-        db      K_ELSE, "else", 0
-        db      K_WHILE, "while", 0
-        db      K_DO, "do", 0
-        db      K_FOR, "for", 0
-        db      K_BREAK, "break", 0
-        db      K_CONTINUE, "continue", 0
-        db      K_RETURN, "return", 0
-        db      K_STRUCT, "struct", 0
-        db      K_UNION, "union", 0
-        db      K_SIZEOF, "sizeof", 0
-        db      K_STATIC, "static", 0
-        db      K_EXTERN, "extern", 0
-        db      0
+; (keyword table lives in sccovl.z80: kw_find)
 
 ; external function table: db libid, nargs, ret, "name", 0
 ; ret is a C type code (0 int, 2 void). libid 6 (printf)
@@ -5930,6 +6164,221 @@ ELSE
         include "clibtab.inc"
 ENDIF
 
+
+; Variables moved out of the binary (typedef work,
+; 2026-12-23): write-before-read within a compile or
+; set by the driver/layout before any read, so they
+; live in scratch gaps instead of the image (the base
+; must end below gtab).  Common gap: 0d4e0h..0d4ffh
+; (above MACTAB, below DIRBUF).  Per-build gaps: SCC
+; 0d9c0h.. (libaddr lives elsewhere there), SCI
+; 0da28h..0da3fh (above fdef, below LINEBUF) plus the
+; layout words at 0dbf2h..0dbffh (above the SCI
+; interactive overlay's variables, below labtab) and
+; total_file/heap_blocks at 0daceh (below SWB; neither
+; is session state in SCI).
+name_src        equ     0d4e0h          ; 11
+name_out        equ     0d4ebh          ; 11
+main_rec        equ     0d4f6h
+main_size       equ     0d4f8h
+used_mask       equ     0d4fah          ; 6
+IF DEFINED SCI_BUILD
+pp_stack        equ     0da28h          ; 8
+mac_argp        equ     0da30h          ; 16
+litbase         equ     0dbf2h
+libbase         equ     0dbf4h
+bodysize        equ     0dbf6h
+heap_limit      equ     0dbf8h
+bitmap_size     equ     0dbfah
+total_padded    equ     0dbfch
+main_addr       equ     0dbfeh
+total_file      equ     0daceh
+heap_blocks     equ     0dad0h
+ELSE
+pp_stack        equ     0d9c0h          ; 8
+mac_argp        equ     0d9c8h          ; 16
+litbase         equ     0d9d8h
+libbase         equ     0d9dah
+bodysize        equ     0d9dch
+heap_limit      equ     0d9deh
+bitmap_size     equ     0d9e0h
+total_padded    equ     0d9e2h
+main_addr       equ     0d9e4h
+total_file      equ     0d9e6h
+heap_blocks     equ     0d9e8h
+ENDIF
+
+
+; Parser temporaries in scratch (typedef work): al_*/gk_*/
+; cfun_*/pf_* are set before every read in a declaration
+; or function parse.  SCC gap 0d9eah..0da0fh (below
+; fdef), SCI gap 0daceh..0daefh (below SWB; not live
+; across an overlay swap).
+IF DEFINED SCI_BUILD
+al_type         equ     0daceh
+ELSE
+al_type         equ     0d9eah
+ENDIF
+al_param        equ     al_type + 1
+al_arr          equ     al_type + 2
+al_elems        equ     al_type + 3
+al_disp         equ     al_type + 5
+al_ep           equ     al_type + 7
+al_stid         equ     al_type + 9
+gk_base         equ     al_type + 10
+gk_link         equ     al_type + 11
+gk_type         equ     al_type + 12
+gk_arr          equ     al_type + 13
+gk_elems        equ     al_type + 14
+gk_fptr         equ     al_type + 16
+gk_fidx         equ     al_type + 18
+gk_nargs        equ     al_type + 19
+gk_ptype        equ     al_type + 20
+gk_kbase        equ     al_type + 21
+gk_stid         equ     al_type + 22
+gk_comp         equ     al_type + 23
+cfun_ret        equ     al_type + 24
+cfun_nargs      equ     al_type + 25
+cfun_ptr        equ     al_type + 26
+pf_cum          equ     al_type + 28
+pf_frame        equ     al_type + 30
+pf_idx          equ     al_type + 32
+
+
+; Parser/struct/preprocessor temporaries in the stack
+; margin scratch (typedef work): set before every read
+; in a compile (paren_pend/lv_valid are cleared in
+; src_rewind; litcur is preset by parse_program and the
+; SCI fragment setup).  0ddc0h.. is above fret_stid in
+; both builds, below the 0e000h stack top.
+retlab          equ     0ddc0h + 0
+loopdep         equ     0ddc0h + 2
+blkdep          equ     0ddc0h + 3
+cur_bdepth      equ     0ddc0h + 4
+lb1             equ     0ddc0h + 5
+lb2             equ     0ddc0h + 7
+lb3             equ     0ddc0h + 9
+lb4             equ     0ddc0h + 11
+lb5             equ     0ddc0h + 13
+lb6             equ     0ddc0h + 15
+lv_valid        equ     0ddc0h + 17
+lv_isarray      equ     0ddc0h + 18
+lv_kind         equ     0ddc0h + 19
+lv_type         equ     0ddc0h + 20
+lv_disp         equ     0ddc0h + 21
+asv_type        equ     0ddc0h + 23
+asv_op          equ     0ddc0h + 24
+emit_op_tok     equ     0ddc0h + 25
+op_lt           equ     0ddc0h + 26
+binop_rt        equ     0ddc0h + 27
+ptrdiff         equ     0ddc0h + 28
+pb_prec         equ     0ddc0h + 29
+cond_mt         equ     0ddc0h + 30
+sub_elem        equ     0ddc0h + 31
+pre_dec         equ     0ddc0h + 32
+cast_type       equ     0ddc0h + 33
+paren_pend      equ     0ddc0h + 34
+exprt           equ     0ddc0h + 35
+cf_kind         equ     0ddc0h + 36
+cf_fptr         equ     0ddc0h + 37
+cf_libid        equ     0ddc0h + 39
+cf_nargs        equ     0ddc0h + 40
+cf_ret          equ     0ddc0h + 41
+cf_expr         equ     0ddc0h + 42
+pc_fptr         equ     0ddc0h + 43
+pc_kind         equ     0ddc0h + 45
+pc_libid        equ     0ddc0h + 46
+pc_nargs        equ     0ddc0h + 47
+pc_ret          equ     0ddc0h + 48
+pc_expr         equ     0ddc0h + 49
+pc_n            equ     0ddc0h + 50
+pc_n2           equ     0ddc0h + 51
+mac_flag        equ     0ddc0h + 53
+mac_idx         equ     0ddc0h + 54
+mac_narg        equ     0ddc0h + 55
+ts_mode         equ     0ddc0h + 56
+ts_union        equ     0ddc0h + 57
+lv_stid         equ     0ddc0h + 58
+lv_elems        equ     0ddc0h + 59
+expr_stid       equ     0ddc0h + 61
+asv_stid        equ     0ddc0h + 62
+sub_stid        equ     0ddc0h + 63
+sub_size        equ     0ddc0h + 64
+binop_stid      equ     0ddc0h + 66
+cond_stid       equ     0ddc0h + 67
+cast_stid       equ     0ddc0h + 68
+cf_stid         equ     0ddc0h + 69
+pc_stid         equ     0ddc0h + 70
+cur_stid        equ     0ddc0h + 71
+sz_len          equ     0ddc0h + 72
+st_poolp        equ     0ddc0h + 74
+st_cur          equ     0ddc0h + 76
+st_size         equ     0ddc0h + 78
+st_flags        equ     0ddc0h + 80
+st_anon         equ     0ddc0h + 81
+mem_off         equ     0ddc0h + 82
+mem_type        equ     0ddc0h + 84
+mem_stid        equ     0ddc0h + 85
+mem_elems       equ     0ddc0h + 86
+mem_arr         equ     0ddc0h + 88
+st_count        equ     0ddc0h + 89
+ts_complete     equ     0ddc0h + 90
+st_defsize      equ     0ddc0h + 91
+st_defunion     equ     0ddc0h + 93
+st_defstid      equ     0ddc0h + 94
+st_defcur       equ     0ddc0h + 95
+st_namep        equ     0ddc0h + 97
+ts_comp2        equ     0ddc0h + 99
+st_anon_want    equ     0ddc0h + 100
+op_stid         equ     0ddc0h + 101
+sz_str          equ     0ddc0h + 102
+psz_pass        equ     0ddc0h + 103
+mef_base        equ     0ddc0h + 104
+mef_base2       equ     0ddc0h + 106
+pn_ptr          equ     0ddc0h + 108
+p1_depth        equ     0ddc0h + 110
+litcur          equ     0ddc0h + 111
+td_namebuf      equ     0ddc0h + 113   ; 16: typedef name
+lx_kwcode       equ     0ddc0h + 143
+lx_one          equ     0ddc0h + 142
+lx_two          equ     0ddc0h + 141
+lx_want         equ     0ddc0h + 140
+find_i          equ     0ddc0h + 139
+ov2_ptr         equ     0ddc0h + 137
+ov2_size        equ     0ddc0h + 135
+ov2_cap         equ     0ddc0h + 133
+ov2_dest        equ     0ddc0h + 131
+ov2_rec         equ     0ddc0h + 129
+
+; Token state block (98 bytes, contiguous for
+; toksave/tokrestore).  SCC keeps it in the binary:
+; SCCSELF4's expression nesting drives the compiler
+; stack past the stack-margin scratch (measured
+; 2026-12-23, namebuf overwritten).  SCI, whose base
+; has no room, keeps it in the scratch; its JIT
+; compiles one function at a time from the same
+; parser, so very deep nesting there is a known
+; limit of the same kind.
+IF DEFINED SCI_BUILD
+pb_valid        equ     0ddc0h + 161
+pb_ch           equ     0ddc0h + 162
+lx_bol          equ     0ddc0h + 174
+tok             equ     0ddc0h + 175
+tokval          equ     0ddc0h + 176
+tokslen         equ     0ddc0h + 178
+namebuf         equ     0ddc0h + 179
+strbuf          equ     0ddc0h + 195
+ELSE
+pb_valid:       db      0
+pb_ch:          defs    12
+lx_bol:         db      0
+tok:            db      0
+tokval:         dw      0
+tokslen:        db      0
+namebuf:        defs    16
+strbuf:         defs    64
+ENDIF
+
 ; ---- variables ----
 saved_sp: dw    0
 err_code: db    0
@@ -5937,11 +6386,6 @@ find_name: dw   0
 dirblk: db      0
 fs_mode: db     0
 fs_nblk: db     1
-find_i: db      0
-name_src: defs  11
-name_out: defs  11
-main_rec: dw    0
-main_size: dw   0
 src_state:
 src_rec: dw     0
 src_size: dw    0
@@ -5958,18 +6402,6 @@ exp_sp: dw      0
 exp_byte: db    0
 exp_newptr: dw  0
 seg_tmp: dw     0
-pb_valid: db    0               ; pushback stack count
-pb_ch: defs     12              ; 6 x (byte, exp_depth)
-lx_bol: db      0
-tok: db         0
-tokval: dw      0
-tokslen: db     0
-namebuf: defs   16
-strbuf: defs    64
-lx_want: db     0
-lx_two: db      0
-lx_one: db      0
-lx_kwcode: db   0
 IF DEFINED SCI_BUILD
 ; roadmap 141 state. These live outside the toksave
 ; block above (pb_valid .. strbuf, 98 bytes): they are
@@ -5987,128 +6419,15 @@ gcount: db      0
 gtotal: dw      0
 fcount: db      0
 lcount: db      0
-gk_base: db     0
-gk_link: db     0               ; storage class of the item
-                                ; being parsed: 0 none,
-                                ; 1 static, 2 extern
 obj_mode: db    0               ; SCC .OBJ output (SCI: 0)
 obj_nomain: db  0               ; OBJ module without main
 obj_globase: dw 0               ; OBJ globals tail offset
-gk_type: db     0
-gk_arr: db      0
-gk_elems: dw    0
-gk_fptr: dw     0
-gk_fidx: db     0
-gk_nargs: db    0
-gk_ptype: db    0
-gk_kbase: db    0
-pn_ptr: dw      0
-p1_depth: db    0
-used_mask: defs 6               ; 41 library ids
-litbase: dw     0
-litcur: dw      0
-libbase: dw     0
-bodysize: dw    0
-heap_limit: dw  0
-bitmap_size: dw 0
-total_file: dw  0
-total_padded: dw 0
-heap_blocks: dw 0
-main_addr: dw   0
-cfun_ret: db    0
-cfun_nargs: db  0
-cfun_ptr: dw    0
-pf_cum: dw      0
-pf_frame: dw    0
-pf_idx: db      0
-al_type: db     0
-al_param: db    0
-al_arr: db      0
-al_elems: dw    0
-al_disp: dw     0
-al_ep: dw       0
-retlab: dw      0
-loopdep: db     0
-blkdep: db      0
-cur_bdepth: db  0
-lb1: dw         0
-lb2: dw         0
-lb3: dw         0
-lb4: dw         0
-lb5: dw         0
-lb6: dw         0
-lv_valid: db    0
-lv_isarray: db  0
-lv_kind: db     0
-lv_type: db     0
-lv_disp: dw     0
-asv_type: db    0
-asv_op: db      0
-emit_op_tok: db 0
-op_lt: db       0
-binop_rt: db    0
-ptrdiff: db     0
-pb_prec: db     0
-cond_mt: db     0
-sub_elem: db    0
-pre_dec: db     0
-cast_type: db   0
-paren_pend: db  0
-exprt: db       0
-cf_kind: db     0
-cf_fptr: dw     0
-cf_libid: db    0
-cf_nargs: db    0
-cf_ret: db      0
-cf_expr: db     0
-pc_fptr: dw     0
-pc_kind: db     0
-pc_libid: db    0
-pc_nargs: db    0
-pc_ret: db      0
-pc_expr: db     0
-pc_n: db        0
-pc_n2: dw       0
 ; ---- struct/union + preprocessor state ----
 pp_depth: db    0               ; conditional nesting
 pp_act: db      1               ; current group active
-pp_stack: defs  8               ; per-level flags
-mac_flag: db     0               ; macro kind: 0 object,
                                 ; else nparams + 1
 pp_umask: db    0               ; predefined-undef mask
-mac_idx: db     0
-mac_narg: db    0
-mac_argp: defs  16              ; 8 arg pointers
-ts_stid: db     0               ; type-spec stid
-ts_mode: db     0               ; 0 register, 1 skip-match,
                                 ; 2 local (no definition)
-ts_union: db    0
-gk_stid: db     0
-gk_comp: db     0
-al_stid: db     0
-lv_stid: db     0
-lv_elems: dw    0
-expr_stid: db   0
-asv_stid: db    0
-sub_stid: db    0
-sub_size: dw    0
-binop_stid: db  0
-cond_stid: db   0
-cast_stid: db   0
-cf_stid: db     0
-pc_stid: db     0
-cur_stid: db    0               ; type_size2 input
-sz_len: dw      0               ; string-literal sizeof
-st_poolp: dw    0               ; registry pool append ptr
-st_cur: dw      0               ; current tag entry
-st_size: dw     0
-st_flags: db    0
-st_anon: db     0               ; anonymous ordinal (pass)
-mem_off: dw     0
-mem_type: db    0
-mem_stid: db    0
-mem_elems: dw   0
-mem_arr: db     0
 IF DEFINED SCI_BUILD
 ; SCI: fret_stid lives in scratch above the JIT stubs
 ; (FMAX 24 entries; the binary has no room for them).
@@ -6120,23 +6439,3 @@ ELSE
 ; any read, so no initialisation is needed).
 fret_stid       equ     0dda8h
 ENDIF
-st_count: db    0
-ts_complete: db 0
-st_defsize: dw  0
-st_defunion: db 0
-st_defstid: db  0
-st_defcur: dw   0
-st_namep: dw    0
-ts_base: db     0
-ts_comp2: db    0
-st_anon_want: db 0
-op_stid: db     0
-sz_str: db      0
-psz_pass: db    0
-mef_base: dw    0
-mef_base2: dw   0
-ov2_rec: dw     0
-ov2_dest: dw    0
-ov2_cap: dw     0
-ov2_size: dw    0
-ov2_ptr: dw     0

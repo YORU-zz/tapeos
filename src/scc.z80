@@ -125,7 +125,7 @@ drv_go:
         ld      hl, 0                   ; OBJ: no TOSR stub
 drv_stub:
         ld      (rt_stub), hl
-        ld      hl, 03540h
+        ld      hl, 032c0h
         ld      (heap_limit), hl
         ; ---- the three passes ----
         call    pass1
@@ -159,12 +159,12 @@ drv_objwrite:
         ; TOSOBJ 1 text and sets (sv_addr)/(sv_len).
         ld      hl, name_sccobj
         ld      (find_name), hl
-        ld      hl, 0b540h
+        ld      hl, 0b2c0h
         ld      (ov2_dest), hl
         ld      hl, 00a00h
         ld      (ov2_cap), hl
         call    ov2_load
-        ld      hl, 0b540h
+        ld      hl, 0b2c0h
         ld      de, obj_magic
         ld      b, 4
 drv_mlp:

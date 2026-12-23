@@ -298,7 +298,7 @@ g 8000
 
 （数値は作例の実測です。）SCC/SCI とも
 コンパイラオーバーレイ（SCC は `.SCCOVL`、
-SCI は `.SCIOVL6`、0xB540 配置。SCC の `.OBJ` 出力には `.SCCOBJ` も必要です）がカレント
+SCI は `.SCIOVL6`、0xB2C0 配置。SCC の `.OBJ` 出力には `.SCCOBJ` も必要です）がカレント
 ドライブに必要です。無い場合はエラー7です。
 ソース・オーバーレイ・出力はカレントドライブに
 追随するため、RD0 へ複写してカレントを RD0 へ
@@ -309,11 +309,15 @@ SCI は `.SCIOVL6`、0xB540 配置。SCC の `.OBJ` 出力には `.SCCOBJ` も�
 言語の要点（詳細は [lang-smallc.md](lang-smallc.md)）:
 
 - 型は `int`（16ビット符号付き）、`char`
-  （8ビット符号なし）、`void`、`struct`/`union`。
+  （8ビット符号なし）、`void`、`struct`/`union` と
+  `typedef` の別名。`unsigned`/`signed`/`short`/
+  `long`/`const` 等の修飾子は一括受理します
+  （符号性は区別せず、`short`/`long` は16ビット
+  `int`、`const` 等は強制しません）。
   ポインタは1段だけ、配列は1次元・サイズ定数。
 - 初期化子は書けません。代入文で入れてください。
-- `switch`/`goto`/`enum`/`typedef`/
-  `float`/`double`/`long` はありません
+- `switch`/`goto`/`enum`/
+  `float`/`double` はありません
   （意図的空きセル。`enum` は `#define` で代替）。
 - プリプロセッサは `#include`（入れ子2段）、
   オブジェクト形式・関数形式マクロ、
@@ -334,7 +338,7 @@ SCI は `.SCIOVL6`、0xB540 配置。SCC の `.OBJ` 出力には `.SCCOBJ` も�
 - `printf` の書式中の `\n` は LF のみで、行頭へ
   戻りません。改行は `puts("")` 等で CR+LF を
   出してください。作例でもそうしています。
-- 上限: 本体＋ヒープ13,632バイト、グローバル
+- 上限: 生成ファイル12,992バイト、グローバル
   20個、関数 SCC/SCI とも24個、識別子15文字。
   トップレベル関数・グローバルには
   `static`/`extern` が付けられます。分割

@@ -183,6 +183,12 @@ WHITELIST_SCCOVL = [
     "ef_tr", "ef_ck", "ef_val", "BITMAP",
     "obj_mode", "obj_nomain", "obj_globase", "gk_link",
     "K_STATIC", "K_EXTERN", "fdef", "find_i",
+    "K_TYPEDEF", "K_UNSIGNED", "K_SIGNED", "K_SHORT",
+    "K_LONG", "K_CONST", "K_VOLATILE", "K_REGISTER",
+    "K_AUTO", "K_RESTRICT", "ts_arr", "ts_elems",
+    "ts_flag", "td_cand", "td_is_type", "td_is_cast",
+    "td_is_name", "td_find", "td_load", "mul48", "pp_sp", "pp_bit", "mef_argp", "td_namebuf", "copy16", "st_tag_fixed2", "pp_defined", "name_eq", "find_global", "find_func",
+    "find_local", "E_TYPE", "al_arr", "al_elems",
 ]
 
 WHITELIST = [
@@ -194,7 +200,7 @@ WHITELIST = [
     "OVLBASE",
     # base routines
     "sci_register", "jit_preset", "toksave", "tokrestore",
-    "parse_stmt", "parse_function", "new_label", "def_label",
+    "parse_stmt", "parse_function", "td_is_type", "new_label", "def_label",
     "ftab_ptr", "gtab_ptr", "find_func", "find_global", "find_i",
     "name_copy", "exp_push", "e_b", "err", "drv_find_src",
     "jit_idx",

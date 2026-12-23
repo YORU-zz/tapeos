@@ -1409,9 +1409,10 @@ python3 tools/mksccclib build/clibtab.inc build/sccclib.a
 python3 tools/mkovlbase build/sci.lst build/ovlbase.inc
 # struct/preprocessor overlay (2026-12-21): one source,
 # two images against the SCC / SCI bases, loaded at
-# 0b540h by ovl2_ensure in sccore.inc (seat lowered
-# 2026-12-22 for static/extern growth; SCC cap 0x13c0
-# to the bitmap at 0xc900, SCI cap 0x12c0 to the
+# 0b2c0h by ovl2_ensure in sccore.inc (seat lowered
+# 2026-12-22 for static/extern growth and 2026-12-23
+# for typedef growth; SCC cap 0x1640 to the bitmap at
+# 0xc900, SCI cap 0x1540 to the
 # interactive overlay seat at 0xc800).  The TOSOBJ
 # writer overlay (.SCCOBJ) reuses the same seat after
 # the emit pass, cap 0x0a00.
@@ -1423,7 +1424,7 @@ python3 tools/mkovlbase --sccobj build/scc.lst build/sccobjbase.inc
 "$PASMO" -I src -I build src/sccobj.z80 build/sccobj.bin build/sccobj.lst
 python3 - <<'PYEOF2'
 import os
-for name, cap in (("sccovl", 0x13c0), ("sciovl6", 0x12c0),
+for name, cap in (("sccovl", 0x1640), ("sciovl6", 0x1540),
                   ("sccobj", 0x0a00)):
     n = os.path.getsize(f"build/{name}.bin")
     assert n <= cap, f"{name}.bin too big: {n} (cap {cap})"
@@ -2135,9 +2136,9 @@ python3 tools/putfiles build/smallc.d88 --fs0 \
     build/sciovl3.bin .SCIOVL3 0xC800 \
     build/sciovl4.bin .SCIOVL4 0xC800 \
     build/sciovl5.bin .SCIOVL5 0xD000 \
-    build/sccovl.bin .SCCOVL 0xB540 \
-    build/sciovl6.bin .SCIOVL6 0xB540 \
-    build/sccobj.bin .SCCOBJ 0xB540 \
+    build/sccovl.bin .SCCOVL 0xB2C0 \
+    build/sciovl6.bin .SCIOVL6 0xB2C0 \
+    build/sccobj.bin .SCCOBJ 0xB2C0 \
     build/sccclib.a SCCLIB.A 0 \
     build/epool.bin .EPOOL 0xd000 \
     build/histmod.bin .HISTMOD 0x9000 \
@@ -3005,6 +3006,11 @@ EOF
 # by 2 records and overflowed disk 2 (0 free), so
 # CPMGST (CPMWRAP proof guest, still on shell.d88)
 # came off disk 2.
+# SCC/SCI typedef + qualifier growth (2026-12-23:
+# .SCCOVL/.SCIOVL6 +6 records) overflowed disk 2, so
+# EXCLAY (CALC layout module, still on shell.d88 /
+# smallc.d88) came off disk 2; SCC/SCI on disk 2 need
+# their overlays.
 python3 tools/mkd88 build/bootstub.bin build/uni2.d88 0x2000 0x2000 full tp=1c
 SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/uni2.d88 --label=UNI2 --force
 for d in BIN SHARE; do
@@ -3047,14 +3053,13 @@ build/cfio.bin /SHARE/.CFIO 0x9000
 build/sciovl.bin /SHARE/.SCIOVL 0xC800
 build/sciovl2.bin /SHARE/.SCIOVL2 0xC800
 build/sciovl3.bin /SHARE/.SCIOVL3 0xC800
-build/sccovl.bin /SHARE/.SCCOVL 0xB540
-build/sciovl6.bin /SHARE/.SCIOVL6 0xB540
-build/sccobj.bin /SHARE/.SCCOBJ 0xB540
+build/sccovl.bin /SHARE/.SCCOVL 0xB2C0
+build/sciovl6.bin /SHARE/.SCIOVL6 0xB2C0
+build/sccobj.bin /SHARE/.SCCOBJ 0xB2C0
 build/tbiovl.bin /SHARE/.TBIOVL 0xC800
 build/tbiovl2.bin /SHARE/.TBIOVL2 0x7000
 build/excalc.bin /SHARE/.EXCALC 0
 build/exsfx.bin /SHARE/.EXCSFX 0
-build/exclay.bin /SHARE/.EXCLAY 0
 build/kjovl.bin /SHARE/.KJOVL 0x8000
 dict/kjdict-s.bin /SHARE/.KJDICT 0
 build/cfauovl.bin /SHARE/.CFAUOVL 0xc600

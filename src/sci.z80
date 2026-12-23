@@ -209,7 +209,7 @@ drv_find_src:
         ld      (outbase_v), hl
         ld      hl, 0
         ld      (rt_stub), hl
-        ld      hl, 03540h
+        ld      hl, 032c0h
         ld      (heap_limit), hl
         ret
 
@@ -563,12 +563,21 @@ js_lp:
         ld      a, 1
         ld      (js_att), a
 js_head:
-        ; head: optional storage class, type, stars, name
+        ; head: optional storage class, then a type
+        ; specifier in any order (qualifiers, struct/
+        ; union with an optional body, a typedef name),
+        ; then stars and the declarator name.  A typedef
+        ; item is skipped whole (brace-counted: a struct
+        ; definition inside it contains ';').
         ld      a, (tok)
         cp      K_STATIC
         jr      z, js_link
         cp      K_EXTERN
         jr      z, js_link
+        cp      K_TYPEDEF
+        jr      z, js_typedef
+js_ty_lp:
+        ld      a, (tok)
         sub     K_STRUCT
         cp      2
         jr      c, js_struct            ; struct/union
@@ -576,13 +585,21 @@ js_head:
         sub     K_INT
         cp      3
         jr      c, js_ty                ; int/char/void
-        jr      js_stars
+        ld      a, (tok)
+        sub     K_UNSIGNED
+        cp      K_RESTRICT - K_UNSIGNED + 1
+        jr      c, js_ty                ; qualifiers
+        ld      a, (tok)
+        cp      T_IDENT
+        jr      nz, js_stars
+        call    td_is_name              ; typedef return type?
+        jr      nz, js_stars            ; declarator name
+js_ty:
+        call    lex
+        jr      js_ty_lp
 js_link:
         call    lex
         jr      js_head
-js_ty:
-        call    lex
-        jr      js_stars
 js_struct:
         call    lex                     ; tag or '{'
         ld      a, (tok)
@@ -592,7 +609,7 @@ js_struct:
 js_stbody:
         ld      a, (tok)
         cp      '{'
-        jr      nz, js_stars            ; reference: stars/name
+        jr      nz, js_ty_lp            ; reference
         ld      a, '{'
         ld      (js_open), a
         ld      a, '}'
@@ -600,9 +617,38 @@ js_stbody:
         call    js_skip                 ; definition body
         ld      a, (tok)
         cp      ';'
-        jr      nz, js_stars            ; declarators follow
+        jr      nz, js_ty_lp            ; declarators follow
         call    lex                     ; definition only
         jp      js_next
+js_typedef:
+        xor     a
+        ld      (js_depth), a
+js_td_lp:
+        call    lex
+        ld      a, (tok)
+        or      a
+        jp      z, syn_err
+        cp      '{'
+        jr      z, js_td_i
+        cp      '}'
+        jr      z, js_td_d
+        cp      ';'
+        jr      nz, js_td_lp
+        ld      a, (js_depth)
+        or      a
+        jr      nz, js_td_lp
+        call    lex
+        jp      js_next
+js_td_i:
+        ld      a, (js_depth)
+        inc     a
+        ld      (js_depth), a
+        jr      js_td_lp
+js_td_d:
+        ld      a, (js_depth)
+        dec     a
+        ld      (js_depth), a
+        jr      js_td_lp
 js_stars:
         ld      a, (tok)
         cp      '*'
@@ -727,20 +773,21 @@ js_skd:
         jr      nz, js_sklp
         jp         lex
 
-; ---- SCI driver variables ----
-jit_idx: db     0
-jit_i: db       0
-jit_ret: dw     0
-js_stop: db     0
-js_item: db     0
-js_target: db   0
-js_match: db    0
-js_depth: db    0
-js_att: db      0
-js_open: db     0
-js_close: db    0
-ovl_rec: dw     0
-ovl_size: dw    0
-ovl_ptr: dw     0
+; ---- SCI driver variables (stack-margin scratch;
+; set before every read in a register/JIT walk) ----
+jit_idx         equ     0ddc0h + 144
+jit_i           equ     0ddc0h + 145
+jit_ret         equ     0ddc0h + 146
+js_stop         equ     0ddc0h + 148
+js_item         equ     0ddc0h + 149
+js_target       equ     0ddc0h + 150
+js_match        equ     0ddc0h + 151
+js_depth        equ     0ddc0h + 152
+js_att          equ     0ddc0h + 153
+js_open         equ     0ddc0h + 154
+js_close        equ     0ddc0h + 155
+ovl_rec         equ     0ddc0h + 156
+ovl_size        equ     0ddc0h + 158
+ovl_ptr         equ     0ddc0h + 160
 
         end

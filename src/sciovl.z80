@@ -705,6 +705,9 @@ fe_parse:
         jr      z, fp_go
         cp      ';'
         jr      z, fp_go
+        call    td_is_type              ; declaration fragment
+        jr      z, fp_go                ; (typedef/qualifiers/
+                                        ; struct/typedef name)
         ; keyword tokens K_INT..K_CONTINUE (081h..08ah)
         ; start a statement, except K_ELSE (085h);
         ; K_RETURN and everything else is a value

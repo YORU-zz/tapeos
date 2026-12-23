@@ -1,6 +1,6 @@
 ; sccobj.z80 - the SCC TOSOBJ writer overlay (.SCCOBJ).
 ;
-; Loaded by the SCC driver at 0b540h after the emit
+; Loaded by the SCC driver at 0b2c0h after the emit
 ; pass when the OUT name ends in .OBJ (static/extern
 ; work, 2026-12-22).  It composes TOSOBJ 1 text from
 ; the emitted body at ORIGIN, the relocation bitmap,
@@ -21,7 +21,7 @@
 ; high byte is internal and stays in the RELB bitmap
 ; (base page 0x80, the ORIGIN page).
 ;
-; The seat is the struct overlay's (0b540h), dead
+; The seat is the struct overlay's (0b2c0h), dead
 ; after the emit pass; scratch seats were rejected
 ; because the writer image would overwrite fdef
 ; (0da10h) or be overwritten by the loader's DIRBUF
@@ -35,7 +35,7 @@
 
         include "sccobjbase.inc"
 
-        org     0b540h
+        org     0b2c0h
         db      "SCOB"                  ; magic (driver checks)
         jp      obj_write
 
@@ -557,7 +557,7 @@ out_ch:
         push    hl
         push    de
         ld      hl, (w_ptr)
-        ld      de, 0b540h
+        ld      de, 0b2c0h
         or      a
         sbc     hl, de
         jr      nc, out_big

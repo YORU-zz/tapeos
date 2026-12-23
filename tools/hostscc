@@ -3,7 +3,7 @@
 #
 # The guest SCC binary (build/scc.bin, load/entry 0x4000) and its
 # struct/preprocessor overlay (build/sccovl.bin, pre-placed at
-# 0xB540) execute on a small Python Z80 core derived from
+# 0xB2C0) execute on a small Python Z80 core derived from
 # cc-optimizer-work/z80bench.py.  The nine IOCS / shell-service
 # seats SCC actually calls are trapped:
 #
@@ -53,8 +53,8 @@ import time
 VERSION = "hostscc 1.0"
 
 SCC_LOAD = 0x4000
-OVL_LOAD = 0xB540
-OBJOVL_LOAD = 0xB540
+OVL_LOAD = 0xB2C0
+OBJOVL_LOAD = 0xB2C0
 STACK_TOP = 0xE000
 SENTINEL = 0xFF00
 
