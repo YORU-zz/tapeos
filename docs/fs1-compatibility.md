@@ -13,15 +13,15 @@
 
 | 分類 | 件数 | 意味 |
 |---|---:|---|
-| A 両対応・階層 | 41 | FS2 階層パス/16文字と ver.0 ルートの両方 |
+| A 両対応・階層 | 42 | FS2 階層パス/16文字と ver.0 ルートの両方 |
 | B 両対応・ルート互換 | 34 | 両形式で動くがルート10文字まで |
 | C FS2のみ | 4 | ver.0 に対応物なし。非v1 は明示拒否 |
 | D ver.0のみ・安全 | 10 | FS2 では拒否/空/意図的整形。無言破壊なし |
 | M 混在 | 6 | 副機能ごとに A/B/D が割れる |
 | E FS操作なし | 53 | 表示・ドライバ・診断・テープ・メモリのみ |
-| 合計 | 148 | docs/programs の文書単位（1文書に複数コマンドを含む場合がある） |
+| 合計 | 149 | docs/programs の文書単位（1文書に複数コマンドを含む場合がある） |
 
-## A 両対応・階層（41）
+## A 両対応・階層（42）
 
 FS2 階層パス/16文字と ver.0 ルートの両方。
 
@@ -65,6 +65,7 @@ FS2 階層パス/16文字と ver.0 ルートの両方。
 | [tlink](programs/tlink.md) |  |
 | [touch](programs/touch.md) | 記述子対応 |
 | [tvi](programs/tvi.md) |  |
+| [use](programs/use.md) | pl_search 解決（PATH/LIBPATH/ルート） |
 | [useloop](programs/useloop.md) |  |
 | [vshoot](programs/vshoot.md) | fs2cons 結線済み |
 | [wc](programs/wc.md) | 記述子対応 |

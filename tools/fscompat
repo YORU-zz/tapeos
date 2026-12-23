@@ -86,6 +86,7 @@ CLASS = {
     "tlink": ("A", ""),
     "touch": ("A", "記述子対応"),
     "tvi": ("A", ""),
+    "use": ("A", "pl_search 解決（PATH/LIBPATH/ルート）"),
     "useloop": ("A", ""),
     "vshoot": ("A", "fs2cons 結線済み"),
     "wc": ("A", "記述子対応"),
