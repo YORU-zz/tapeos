@@ -3470,7 +3470,9 @@ python3 tools/putfiles build/tos.d88 --fs1 \
     build/fs1wrt.bin .FS1WRT 0xd000 \
     build/fs1utl.bin .FS1UTL 0xd000 \
     build/serovl.bin .SEROVL 0xefa0 \
+    build/histmod.bin .HISTMOD 0x9000 \
     build/gtledit-x1.bin GTLEDIT 0xe180 \
+    build/tvi.bin TVI 0x4000 \
     build/rmm.bin RMM 0x4000 \
     build/blink.bin BLINK 0x4000 \
     build/mon.bin MON 0x4000 \
@@ -3520,7 +3522,8 @@ python3 tools/mkcmt build/tape1c/tapeos-1c.bin build/tos.cmt 0x1C00 0x1C00 \
     --file COPY:Bin:4000:build/copy.bin \
     --file DEL:Bin:4000:build/del.bin \
     --file REN:Bin:4000:build/ren.bin \
-    --file NEWFILE:Bin:4000:build/newfile.bin
+    --file NEWFILE:Bin:4000:build/newfile.bin \
+    --file TVI:Bin:4000:build/tvi.bin
 python3 tools/mktape --loader build/tsload.bin \
     --script src/stage2.scm --out build/tsboot.cmt \
     --file "TAPEOS:Bin:2000:build/tapeos-shell.bin" \

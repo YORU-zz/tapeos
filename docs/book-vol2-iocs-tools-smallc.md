@@ -478,7 +478,7 @@ int main()
 ```
 >r scc
 >g 4000
-SCC - Small-C COMPILER
+SCC
 SRC: book2.c
 OUT: book2
 OK 1714

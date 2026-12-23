@@ -440,7 +440,7 @@ dv_done:
         ld      l, c                    ; hl = quotient
         ret
 
-; prt_dec: print hl as unsigned decimal (no leading zeros)
+; prt_dec: print hl as unsigned decimal, zero-padded to 4
 prt_dec:
         push    bc
         push    de
@@ -456,6 +456,9 @@ pd_1:                                   ; div10 destroys bc, so a
         ld      a, h                    ; in M6: it jumped into the
         or      l                       ; freshly assembled program)
         jr      nz, pd_1
+        ld      a, (pd_cnt)             ; zero-pad to 4 digits
+        cp      4                       ; (guinea-pig 2026-12-23:
+        jr      c, pd_1                 ; line numbers align)
 pd_2:
         pop     af
         call    cout
@@ -472,6 +475,18 @@ prt_dec_sp:
         call    prt_dec
         ld      a, ' '
         jr      cout
+
+; prt_colon: print ": " (line-number separator)
+prt_colon:
+        ld      a, ':'
+        call    cout
+        ld      a, ' '
+        jr      cout
+
+; prt_ed: print message at hl, back to editor loop
+prt_ed:
+        call    prt
+        jp      ed_loop
 
 ; skip_sp_a: advance (ed_argp) past spaces/tabs; a = next char
 skip_sp_a:
@@ -1005,8 +1020,7 @@ ep_go:
         or      l
         jr      nz, ep_lp
         ld      hl, msg_empty
-        call    prt
-        jp      ed_loop
+        jp      prt_ed
 ep_lp:
         ld      de, (ep_from)
         ld      hl, (ep_to)
@@ -1016,10 +1030,7 @@ ep_lp:
         ld      h, d
         ld      l, e
         call    prt_dec
-        ld      a, ':'
-        call    cout
-        ld      a, ' '
-        call    cout
+        call    prt_colon
         ld      de, (ep_from)
         call    txt_get_line
         ld      hl, ed_scratch
@@ -1075,8 +1086,7 @@ ea_lp:
         call    txt_insert
         jr      nc, ea_lp
         ld      hl, msg_full
-        call    prt
-        jp      ed_loop
+        jp      prt_ed
 
 ; I n - insert lines before line n ("." alone ends input)
 ec_insert:
@@ -1106,8 +1116,7 @@ ei_lp:
         jr      ei_lp
 ei_full:
         ld      hl, msg_full
-        call    prt
-        jp      ed_loop
+        jp      prt_ed
 
 ; D n [m] - delete lines n..m (default m = n)
 ec_delete:
@@ -1151,9 +1160,14 @@ ec_edit:
         jp      c, err_exit             ; n > lines
         ld      (ee_pos), de
         call    txt_get_line
-        ld      hl, ed_scratch
-        call    prt
-        call    crlf
+        ld      hl, (ee_pos)            ; show the line number
+        call    prt_dec                 ; with the old text and
+        call    prt_colon               ; again as the input
+        ld      hl, ed_scratch          ; prompt, so the pair
+        call    prt                     ; stays identifiable
+        call    crlf                    ; after scrolling
+        ld      hl, (ee_pos)
+        call    prt_dec_sp
         ld      hl, ed_linebuf
         ld      b, MAXLINE
         call    C_GETLIN
@@ -1167,8 +1181,7 @@ ec_edit:
         call    txt_insert
         jp      nc, ed_loop
         ld      hl, msg_full
-        call    prt
-        jp      ed_loop
+        jp      prt_ed
 
         IF      ED_TOSW_F
 ; ---------------------------------------------------------------
@@ -2939,8 +2952,7 @@ er_report:
         ld      hl, (txt_lines)
         call    prt_dec
         ld      hl, msg_lines
-        call    prt
-        jp      ed_loop
+        jp      prt_ed
 
 ; W name - write the text buffer as a CRLF text file.
 ec_write:
@@ -2951,8 +2963,7 @@ ec_write:
         or      l
         jr      nz, ew_build
         ld      hl, msg_empty
-        call    prt
-        jp      ed_loop
+        jp      prt_ed
 ew_build:
         ld      hl, ERAW
         ld      (ew_ptr), hl
@@ -2999,8 +3010,7 @@ ew_write:
         jp      c, err_exit
         call    prt_name
         ld      hl, msg_saved
-        call    prt
-        jp      ed_loop
+        jp      prt_ed
 
 ; F - list files on the current drive
 ec_files:
@@ -3014,8 +3024,7 @@ ec_files:
         jr      nc, ef_ok
         ENDIF
         ld      hl, msg_nofile
-        call    prt
-        jp      ed_loop
+        jp      prt_ed
 ef_ok:
         ld      a, (ed_drv)
         or      a
@@ -3108,12 +3117,10 @@ eu_show:
         or      a
         jr      nz, eu_rd
         ld      hl, msg_drv0
-        call    prt
-        jp      ed_loop
+        jp      prt_ed
 eu_rd:
         ld      hl, msg_drv1
-        call    prt
-        jp      ed_loop
+        jp      prt_ed
 eu_bad:
         jp      err_exit
 
@@ -3178,8 +3185,7 @@ eb_nots:
         jp      c, err_exit
         call    prt_name
         ld      hl, msg_saved
-        call    prt
-        jp      ed_loop
+        jp      prt_ed
 
 ; ---------------------------------------------------------------
 ; Assembler (two passes over the text buffer)

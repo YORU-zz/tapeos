@@ -76,19 +76,24 @@ SG0: 等のセグメントデバイスは台帳名の規則を
 
 ```
 >i g c0                GRAM合成RD0を確保（48KB）
->r gtledit             常駐を明示ロード（RMM/BLINK/MONも同様）
+>r gtledit             行内編集を明示ロード（読むだけ）
+>n i                   メインメモリプール初期化
+>r rmm
+>g 4000                RMM常駐
+>r blink
+>g 4000                カーソル点滅（BLINK ON表示）
 >r copy
->g 4000 0 1 copy del newfile
+>g 4000 0 1 copy del newfile tvi
                        標準コマンドの選択複写
 >u 1                   カレントをRD0へ
-（編集閲覧盤へ入替え）r copy → g 4000 0 1 edas
-（言語盤へ入替え）    r copy → g 4000 0 1 sci .sciovl6
-（保存盤へ入替え）    r copy → g 4000 0 1 fib.c
+（images/edas.d88 へ入替え）r copy → g 4000 0 1 edas
+（images/smallc.d88 へ入替え）r copy → g 4000 0 1 sci .sciovl6
+（保存盤 images/tos.d88 へ入替え）r copy → g 4000 0 1 fib.c
                        編集・実行ループ
 >r del
 >g 4000 1 edas sci .sciovl6
-（言語盤へ入替え）    r copy → g 4000 0 1 scc .sccovl
-（保存盤へ入替え）    SCCコンパイル→実行
+（images/smallc.d88 へ入替え）r copy → g 4000 0 1 scc .sccovl
+（保存盤 images/tos.d88 へ入替え）SCCコンパイル（g 4000 fib.c hello）→実行
 >r copy
 >g 4000 1 0 fib.c hello
                        成果物を保存盤へ
@@ -124,7 +129,19 @@ X1turboZ フル構成では `i 100`（EMM 裏付け
   整形）か `FSUTIL 1 format fs1`（明示整形）で
   行います（手順の正は tos-disk.md、2026-12-22）。
 - MCED/SCED はファイルを開けません。編集は
-  EDAS で行ってください。
+  EDAS か、本盤収録の TVI（スクリーンエディタ、
+  `r tvi` → `g 4000 ファイル名`）で行って
+  ください（2026-12-23）。
+- SCI 対話形（REPL）は `.sciovl`／`.sciovl2`／
+  `.sciovl3`／`.sciovl6` がカレントドライブに
+  必要で、無いとエラー7です。`-s` 実行形は
+  `.sciovl6` だけで足ります。SCC は引数形
+  `g 4000 fib.c hello` で対話なしに使えます。
+- カーソル点滅は `r blink` だけでは有効に
+  なりません。上の `n i` → RMM → BLINK の順に
+  実行して `BLINK ON` を確認してください。
+  履歴（↑↓）は `.HISTMOD` 収録済みですが
+  EMM がある環境でのみ有効です。
 - 実機未検証です。
 
 手順の正は [tos-disk.md](tos-disk.md) です。
@@ -148,9 +165,15 @@ w 名前 アドレス 長さ   ドライブへ保存
 ```
 
 `r` で 0x4000 配置のプログラムを読むと標準シェルは
-最小モニタへ移ります（プロンプトは同じ `>`）。
-そのまま `g 4000` で起動でき、プログラムが
-`RET` で戻ると標準シェルに戻ります。
+最小モニタへ移ります（プロンプトは同じ `>` で
+見分けがつきません）。そのまま `g 4000` で起動でき、
+プログラムが `RET` で戻ると標準シェルに戻ります。
+**注意（2026-12-23 人柱指摘）**: 最小モニタの `r` は
+標準シェルと違い**ロード＋実行**です。例えば
+`r mon` の直後（まだ最小モニタに居る状態で）
+`r copy` と打つと COPY がそのまま対話起動します。
+MON を使う場合は `r mon` → `g 4000` と起動して
+ください。
 この「RET で戻る」が全プログラムの契約です。
 全コマンドは [shell-commands.md](shell-commands.md) と
 [shell-command-reference.md](shell-command-reference.md)

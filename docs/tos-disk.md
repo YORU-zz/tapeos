@@ -20,8 +20,9 @@
   GTLEDIT はドット無しの `GTLEDIT` として収録して
   あるため起動時には読み込まれず、`r gtledit` で
   明示的に読み込むと行内編集が有効になります
-  （履歴モジュール `.HISTMOD` は標準セット外のため
-  未収録で、履歴は使えません）。
+  （履歴モジュール `.HISTMOD` は 2026-12-23 に収録
+  しました。履歴は EMM と `.EPOOL` がある場合に
+  有効で、無い環境では従来どおり無効です）。
 - ボリュームは FS1 形式（TOSD＋階層1段階・127
   エントリ、2026-12-21 実装。interface-spec §3.7.9）
   です。本盤自身の上で `MKDIR`／`DELDIR`／`CWD`／
@@ -37,7 +38,7 @@
 | 起動系（自動） | .TOSBODY、.SHELL、.EPOOL、.FSMVEN、.FS1MOD、.FS1WRT、.FS1UTL、.FS2MOD、.FS2UTL |
 | 標準常駐（明示ロード） | GTLEDIT、RMM、BLINK、MON |
 | 標準外部コマンド | PWD、CWD、CD（CWD の別名）、DIR、COPY、DEL、REN、NEWFILE、MKDIR、DELDIR |
-| 支援（標準セット外） | FSUTIL、FDIR、FCOPY、FNEW、REBUILD、MKTAPE、MKTOSD、GRAMSV、GWDRV、RDGTST |
+| 支援（標準セット外） | FSUTIL、FDIR、FCOPY、FNEW、REBUILD、MKTAPE、MKTOSD、GRAMSV、GWDRV、RDGTST、TVI（スクリーンエディタ、2026-12-23 追加）、.HISTMOD（履歴、2026-12-23 追加） |
 
 - DIR と COPY には階層対応の `-r` があります
   （[dir.md](programs/dir.md)、[copy.md](programs/copy.md)）。
@@ -74,26 +75,41 @@ GRAM 合成は 256 ブロック（64KB）まで使えますが、
 
 ```
 >i g c0                GRAM 合成 RD0 を確保（48KB）
->r gtledit             常駐を明示ロード（RMM／BLINK／MON も同様）
+>r gtledit             行内編集を明示ロード（読むだけ）
+>n i                   メインメモリプール初期化
+>r rmm
+>g 4000                RMM常駐
+>r blink
+>g 4000                カーソル点滅（BLINK ON表示）
 >r copy
->g 4000 0 1 copy del newfile
+>g 4000 0 1 copy del newfile tvi
                        標準コマンドの選択複写
 >u 1                   カレントを RD0 へ
-（編集閲覧盤へ入替え）r copy → g 4000 0 1 edas
-（言語盤へ入替え）    r copy → g 4000 0 1 sci .sciovl6
-（保存盤へ入替え）    r copy → g 4000 0 1 fib.c
+（images/edas.d88 へ入替え）r copy → g 4000 0 1 edas
+（images/smallc.d88 へ入替え）r copy → g 4000 0 1 sci .sciovl6
+（保存盤 images/tos.d88 へ入替え）r copy → g 4000 0 1 fib.c
                        編集（EDAS）→ SCI 実行
 >r del
 >g 4000 1 edas sci .sciovl6
-（言語盤へ入替え）    r copy → g 4000 0 1 scc .sccovl
-（保存盤へ入替え）    SCC コンパイル → 実行
+（images/smallc.d88 へ入替え）r copy → g 4000 0 1 scc .sccovl
+（保存盤 images/tos.d88 へ入替え）SCC コンパイル（g 4000 fib.c hello）→ 実行
 >r copy
 >g 4000 1 0 fib.c hello
                        成果物を保存盤へ
 ```
 
 盤を入れ替えた後の `r copy` は RD0 上の COPY を
-読みます（カレントは RD0 のまま）。SCI／SCC の
+読みます（カレントは RD0 のまま）。SCI の `-s`
+実行形は `sci`＋`.sciovl6` で足りますが、対話形
+（REPL）は `.sciovl`／`.sciovl2`／`.sciovl3` も
+カレントドライブに必要で、無いとエラー7に
+なります（2026-12-23 人柱指摘）。対話形を使う
+場合は EDAS／TVI を段階削除してから
+`g 4000 0 1 sci .sciovl .sciovl2 .sciovl3 .sciovl6`
+と複写してください。SCC は `scc`＋`.sccovl`
+（`.OBJ` 出力時のみ `.sccobj` も）が必要です。
+引数形 `g 4000 fib.c hello` で対話なしに
+コンパイルできます（2026-12-23 追加）。SCI／SCC の
 ソース・オーバーレイ・出力はカレントドライブに
 追随します（2026-12-22。従来は FD 固定で、言語盤を
 抜くとエラー 7 になりました）。
@@ -102,7 +118,12 @@ GRAM 合成は 256 ブロック（64KB）まで使えますが、
 
 ```
 >i 100                 EMM 裏付け RD0 を確保（64KB）
->r gtledit             常駐を明示ロード（RMM／BLINK／MON も同様）
+>r gtledit             行内編集を明示ロード（読むだけ）
+>n i                   メインメモリプール初期化
+>r rmm
+>g 4000                RMM常駐
+>r blink
+>g 4000                カーソル点滅（BLINK ON表示）
 >r copy
 >g 4000 -r 0 1 copy del newfile cwd mkdir deldir
 >u 1                   カレントを RD0 へ
@@ -160,7 +181,9 @@ xmil 実走確認・実機未検証）。
 ### 空きセル
 - MCED／SCED はファイルを開けません
   （`NOT FOUND`／`FILE TOO BIG`、2026-12-22 実測）。
-  編集は EDAS で行いました。後続項目に切り分けました。
+  編集は EDAS か、本盤収録の TVI（スクリーン
+  エディタ、`r tvi` → `g 4000 ファイル名`）で
+  行ってください（2026-12-23）。
 - テープ単独では GRAM 合成 RD0 を確保できません
   （`i g` は FD の GRAMSV／GWDRV を読みます）。
   テープ起動後に本盤を入れれば `i g c0` が使えます
