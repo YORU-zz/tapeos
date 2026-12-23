@@ -555,8 +555,7 @@ cmd_mdel_resident:
 cmd_mdel_inuse:
         ld      hl, pin_msg_inuse
 cmd_mdel_msg:
-        call    C_PRTMSG
-        jp      shell_loop
+        jp      prtmsg_loop
 
 pin_w_pin:      db      "PIN", 0
 pin_w_unpin:    db      "UNPIN", 0

@@ -504,12 +504,10 @@ zp_e6:
 zp_e7:
         ld      hl, msg_zrsv
 zp_ep:
-        call    C_PRTMSG
-        jp      shell_loop
+        jp      prtmsg_loop
 zp_noemm:
         ld      hl, msg_znoemm
-        call    C_PRTMSG
-        jp      shell_loop
+        jp      prtmsg_loop
 
 msg_zat:
         db      "AT PAGE ", 0

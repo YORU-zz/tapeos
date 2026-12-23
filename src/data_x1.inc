@@ -409,7 +409,7 @@ msg_help:
         db      "FULL HELP IS THE 'HELP' PROGRAM ON DISK", 13, 10
         db      "KANJI IS THE 'KANJI' PROGRAM ON DISK", 0
 msg_tload:
-        db      " LOADED", 13, 10, 0
+        db      " LOADED", 0
 msg_tsave:
         db      "SAVED TO TAPE", 13, 10, 0
 msg_fdsave:
@@ -427,7 +427,8 @@ msg_drv2:
 msg_fdtag:
         db      "FD:", 13, 10, 0
 msg_go4000:
-        db      "4000 IS THE SHELL - R <PROG> FIRST", 13, 10, 0
+        db      "4000 IS THE SHELL", 13, 10
+        db      "R SHOWS THE ENTRY", 13, 10, 0
 msg_rdtag:
         db      "RAMDISK:", 13, 10, 0
 msg_rdmax:

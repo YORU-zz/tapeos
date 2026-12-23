@@ -58,8 +58,7 @@ cmn_no_i:
 cmn_no_r:
         ld      hl, msg_no_nr
 cmn_msg:
-        call    C_PRTMSG
-        jp      shell_loop
+        jp      prtmsg_loop
 
 cmn_list:
         call    C_MDIR                  ; live pool?
@@ -124,8 +123,7 @@ cmn_tail:
         pop     hl
         call    C_HEX16
         ld      hl, msg_rdsuf
-        call    C_PRTMSG
-        jp      shell_loop
+        jp      prtmsg_loop
 
 cmn_store:                              ; name in NAMEBUF
         call    skip_sp
@@ -170,8 +168,7 @@ cmn_grow:
         jp      c, err_exit
         call    prt_name
         ld      hl, msg_fdsave          ; " SAVED"
-        call    C_PRTMSG
-        jp      shell_loop
+        jp      prtmsg_loop
 cmn_nogrow:
         ld      hl, msg_nogrow
         jp      cmn_msg

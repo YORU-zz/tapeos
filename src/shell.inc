@@ -246,8 +246,7 @@ cmd_ver:
 err_exit:
         ld      hl, msg_err
 prt_loop:
-        call    C_PRTMSG
-        jp      shell_loop
+        jp      prtmsg_loop
 
 
 ; ---------------------------------------------------------------

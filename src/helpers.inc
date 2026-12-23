@@ -182,6 +182,35 @@ parse_tname_d:
         or      a
         ret
 
+; prt_loaded: print " LOADED" plus, unless hl is 0,
+; " XXXX" (the entry / destination), then CRLF. The
+; R and T success lines share it (2026-12-23); hl = 0
+; is the unknown-address case (FS2 compat root load,
+; data recorded at 0), shown without an address.
+prt_loaded:
+        ld      a, h
+        or      l
+        jr      z, prt_ld_msg
+        push    hl
+        ld      hl, msg_tload
+        call    C_PRTMSG
+        ld      a, ' '
+        call    C_CONOUT
+        pop     hl
+        call    C_HEX16
+        jp      C_CRLF
+prt_ld_msg:
+        ld      hl, msg_tload
+        call    C_PRTMSG
+        jp      C_CRLF
+
+; prtmsg_loop: print hl, return to the shell loop.
+; Shared tail for the message-and-prompt command
+; endings (front record budget, 2026-12-23).
+prtmsg_loop:
+        call    C_PRTMSG
+        jp      shell_loop
+
 ; prt_name: print NAMEBUF, stopping at the first space.
 prt_name:
         ld      hl, NAMEBUF

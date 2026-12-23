@@ -46,6 +46,13 @@ ct_cmp:
         inc     de
         djnz    ct_cmp
 ct_load:
+        IF      DEFINED FRONT_SEPARATE
+        IF      DEFINED HAS_LASTPROG
+        call    lp_clear                ; tape program: no
+                                        ; disk reload record
+                                        ; (spec 2.2)
+        ENDIF
+        ENDIF
         ld      hl, (TAPEBUF + 014h)    ; load address
         ld      de, (TAPEBUF + 012h)    ; size
         IF      DEFINED FRONT_SEPARATE
@@ -67,10 +74,6 @@ ct_load:
         cp      040h
         jr      c, ct_tdat              ; end < 04000h: safe
 ct_ovl:
-        IF      DEFINED HAS_LASTPROG
-        call    lp_clear                ; tape program: no
-                                        ; disk reload record
-        ENDIF
         call    SVC_TP_LOAD             ; overlap (never returns)
         jp      shell_loop              ; (never reached)
 ct_tdat:
@@ -81,8 +84,8 @@ ct_tdat:
         ld      (TAPEBUF + 011h), a     ; name becomes 0-terminated
         ld      hl, TAPEBUF + 1
         call    C_PRTMSG
-        ld      hl, msg_tload
-        call    C_PRTMSG
+        ld      hl, (TAPEBUF + 014h)    ; load address
+        call    prt_loaded
         jp      shell_loop
 ct_skip:
         ld      de, (TAPEBUF + 012h)    ; size of the skipped program
@@ -158,6 +161,5 @@ sc_rec:
         ld      de, (sv_len)
         call    C_TWDAT
         ld      hl, msg_tsave
-        call    C_PRTMSG
-        jp      shell_loop
+        jp      prtmsg_loop
 

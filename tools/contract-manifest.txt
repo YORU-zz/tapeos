@@ -17,7 +17,7 @@
 # canonical X1 monitor builds. Offset = iocs_template address -
 # LOADADDR, taken from each build's pasmo listing.
 IOCS build/tapeos-shell.bin 6044 d5a195d8fe2c649b8c3eab3688fa2ebdcfc0eed0d15b8a5afc9f32ad5aee0744 72
-IOCS build/tapeos-4800.bin 7871 5e69144d4f10e35ab40d6e576d11de17c28b558b06a3f85cff2e2a9e610eb364 72
+IOCS build/tapeos-4800.bin 7927 cdd33e004c3f85bbea4d648263bc619ec9efab62a4ccbd9def802ae32143ba4c 72
 
 # --- Interface constants (equates). Values in decimal.
 EQU src/common.inc I_INKEY 0
@@ -202,7 +202,7 @@ HASH 4eab53af88f1854fcd112710302e227872ed48bf9797cd15089be0c5e14e9704 build/fsmv
 HASH 0b7557d48b983924afa852d7a4eaf1ecc9cf9f6860c4279b16c0dc4bfff5ba12 build/fsmven-test.bin
 HASH bcf1e91f9d841dfa30004a5a4547752bd54a4a8bcfa27ef8f9e9fa08d6953455 build/fsmtst.bin
 HASH 97bf8c2a12ab25e579f43e0cd65ba08682a6369b3a0bb0c2e94c0a98d9766bd2 build/fsmprf.bin
-HASH 73ebc3326e38cb577272654780b74121cc2e883bfc952a150e0647af9006cf4f build/pathrun.bin
+HASH e6837d47f3a833e9d386626aded0b79094baa681355706419699afc43213a0a7 build/pathrun.bin
 HASH 046a0ad0ec8f6d923494ed49334a47c07d585031330d1b772570476d237290f5 build/ddmap.bin
 HASH 04b9df9f15d1316a65c7812c26652c1024ecb3fdce70cadaac651955ec21716c build/cfddovl.bin
 HASH 9fea9aa84febd8195d93a4f789caf8303719418c055bc77b3fed67394244060d build/ddtst.bin

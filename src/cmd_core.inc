@@ -131,7 +131,12 @@ cg_addr:
         ; image is fresh from disk, not the mutated
         ; in-memory copy. With no record (or on
         ; PC-8801, which has no record hole) the
-        ; explicit R-first error stands.
+        ; guidance stands: it must not claim no R
+        ; was done, because an R to any other
+        ; address clears the record on purpose
+        ; (2026-12-23 guinea-pig screenshot: R FIB
+        ; to 8000, then G 4000 blamed a missing R).
+        ; The R success line shows the entry.
         ld      a, h
         cp      040h
         jr      nz, cg_launch
@@ -145,8 +150,7 @@ cg_front:
         jp      cg_reload               ; hl = entry, de = args
         ELSE
         ld      hl, msg_go4000
-        call    C_PRTMSG
-        jp      shell_loop
+        jp      prtmsg_loop
         ENDIF
 cg_launch:
         ENDIF
@@ -168,12 +172,12 @@ cg_launch:
 ; records the token itself on a successful 04000h
 ; load/exec). The record is cleared before queueing:
 ; a successful R re-records it, a failed R leaves the
-; queued G segment to report the R-first error once
+; queued G segment to report the entry guidance once
 ; instead of looping. The current drive is switched
 ; to the recorded drive and ";u <saved>"
 ; restores it after the G. SEQBUF holds 48 bytes; a
-; queue that does not fit falls back to the R-first
-; error instead of overflowing into ENVST.
+; queue that does not fit falls back to the entry
+; guidance instead of overflowing into ENVST.
 ; ---------------------------------------------------------------
 cg_reload:
         ld      a, (LASTPROG)           ; 'L' of "LP"; every
@@ -237,8 +241,7 @@ cg_toolong:
         call    seq_copy
 cg_norec:
         ld      hl, msg_go4000
-        call    C_PRTMSG
-        jp      shell_loop
+        jp      prtmsg_loop
 ; cg_append: append NUL-terminated hl at de (SEQBUF
 ; build), de ends at the NUL. Carry set when the result
 ; would pass SEQBUF+47 (the 48-byte buffer, NUL last).
@@ -276,17 +279,37 @@ cg_semi:
         ret     c
         jp      cg_append
 
+        ENDIF
+        ENDIF
+
 ; ---------------------------------------------------------------
-; lp_record: R-command hook (cmd_media.inc). When the
-; file in NAMEBUF loads at 04000h (the R override wins),
-; record name + drive in LASTPROG for a later G 4000
-; reload; any other load (or a lookup failure, which
-; falls into the PATHRUN path) clears the record, so a
-; stale program is never rerun by mistake (the PATHRUN
-; fallback re-records on success, pathrun.z80). Preserves
-; NAMEBUF (the begin/find services do) and fr_ovr.
+; lp_record: R-command hook (cmd_media.inc), every build.
+; Resolves the effective load address (the R override
+; wins over the recorded one) into frd_addr so the R
+; success line can show it ("FIB LOADED 8000",
+; 2026-12-23: without it the user had no way to know
+; the entry but the F listing, and G 4000 then blamed
+; a missing R). frd_addr is the override alone when
+; the resident-layer lookup misses: a module-format
+; (FS2) root file still loads through the compat path,
+; whose recorded address no service exposes to the
+; front, so 0 there means "unknown" and the success
+; line omits the address rather than guessing (a data
+; file recorded at 0 reads the same way). TOSR/RREL
+; images are not relocated by a load, so the load
+; address is the entry (the head stub) either way.
+; Separated builds with a LASTPROG hole also record
+; name + drive when the effective address is 04000h,
+; for a later G 4000 reload; any other load (or a
+; lookup failure, which falls into the PATHRUN path)
+; clears the record, so a stale program is never
+; rerun by mistake (the PATHRUN fallback re-records
+; on success, pathrun.z80). Preserves NAMEBUF (the
+; begin/find services do) and fr_ovr.
 ; ---------------------------------------------------------------
 lp_record:
+        ld      hl, (fr_ovr)
+        ld      (frd_addr), hl          ; override / unknown
         call    SVC_FS_BEGIN
         jr      c, lp_clear
         call    SVC_FS_FIND             ; hl = entry
@@ -302,11 +325,13 @@ lp_record:
         jr      z, lp_addr
         ex      de, hl                  ; de = override
 lp_addr:
-        ld      a, d
-        cp      040h
-        jr      nz, lp_clear
-        ld      a, e
-        or      a
+        ld      (frd_addr), de
+        IF      DEFINED FRONT_SEPARATE
+        IF      DEFINED HAS_LASTPROG
+        ld      hl, 0c000h               ; de == 04000h?
+        add     hl, de
+        ld      a, h
+        or      l
         jr      nz, lp_clear
         ld      hl, NAMEBUF
         ld      de, LASTPROG + 3
@@ -316,13 +341,17 @@ lp_addr:
         ld      (LASTPROG + 2), a
         ld      hl, 'L' + 'P' * 256
         ld      (LASTPROG), hl
+        ENDIF
+        ENDIF
         ret
 lp_clear:
+        IF      DEFINED FRONT_SEPARATE
+        IF      DEFINED HAS_LASTPROG
         xor     a
         ld      (LASTPROG), a
+        ENDIF
+        ENDIF
         ret
-        ENDIF
-        ENDIF
 
 cg_demo:
         xor     a                       ; demo: no arguments

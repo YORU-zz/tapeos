@@ -174,3 +174,5 @@
 | 2026-12-22 16:30 JST | B | asa2yoru | 1 | SCC static/extern TOSOBJ direct output clib externalization SCI FMAX24 |
 | 2026-12-22 16:44 JST | B | asa2yoru | 1 | OVLA overlay-attached single file (user instruction 2026-12-22, queue q-20261222-143554-242): PATHRUN recognises OVLA header and loads/executes body only, LASTPROG cleared for OVLA; pathrun body 3540 -> 3829 bytes, HASH refresh. Real hardware unverified. |
 | 2026-12-23 13:49 JST | B | asa2yoru | 1 | guinea-pig vol1 ch0 fixes: SCC argument form, EDAS line numbers, TVI/HISTMOD on tos.d88 (2026-12-23) |
+| 2026-12-23 18:22 JST | B | asa2yoru | 2 | r/t loaded entry display and g4000 guidance wording 2026-12-23 |
+| 2026-12-23 18:22 JST | B | asa2yoru | 1 | 4800 IOCS template offset after r/t entry display 2026-12-23 |

@@ -124,7 +124,7 @@ LASTPROG        equ     ENVST + 25      ; last loaded 04000h
                                         ; the header), so the
                                         ; reload is absent there
                                         ; and G 4000 keeps the
-                                        ; explicit R-first error.
+                                        ; entry guidance.
         ENDIF
         IF      DEFINED TARGET_X1
 I_SIN           equ     28              ; serial in  (X1 only, roadmap 26)

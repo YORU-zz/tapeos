@@ -10,7 +10,10 @@
 ;     LIBPATH; load to the recorded address (or
 ;     DESTHEX).  Exit code 0 / 127 not found / 1 error.
 ;     Silent on success unless -v (prints the found
-;     candidate path).  This is the TMSH `r` fallback
+;     candidate path, then "NAME LOADED XXXX" with
+;     the entry, 2026-12-23; exec mode -v prints the
+;     path only, the program runs at once).  This is
+;     the TMSH `r` fallback
 ;     and the manual form for module loading.
 ;   G 4000 -x [-r HEX] NAME [ARGS...]
 ;     search and execute (spec 3.7.5: a #! first line
@@ -66,6 +69,7 @@ DIRBUF          equ     06800h
 C_CONOUT        equ     IOCS_BASE + 3 * 2
 C_PRTMSG        equ     IOCS_BASE + 3 * 3
 C_CRLF          equ     IOCS_BASE + 3 * 4
+C_HEX16         equ     IOCS_BASE + 3 * 9
 C_DREAD         equ     IOCS_BASE + 3 * 15
 C_RREAD         equ     IOCS_BASE + 3 * 24
 C_MINFO         equ     IOCS_BASE + 3 * 31
@@ -537,6 +541,43 @@ pr_tsname_fd:   db      "FD0:/TSHELL", 0
 pr_tsname_rd:   db      "RD0:/TSHELL", 0
 pr_ok:
         call    pr_lp_record
+        ld      a, (pr_verb)
+        or      a
+        jr      z, pr_ok_fe
+        ; -v load success: "NAME LOADED XXXX", the
+        ; same line the flat R prints (2026-12-23).
+        ; The entry is the load address (a load does
+        ; not relocate TOSR/RREL; the head stub is
+        ; the entry), plus the OVLA flat-body entry
+        ; offset when present. Data recorded at 0
+        ; loads to the 04000h scratch, shown as-is.
+        ld      hl, (pr_name_ptr)
+pr_ok_nm:
+        ld      a, (hl)
+        or      a
+        jr      z, pr_ok_msg
+        call    pl_upcase
+        inc     hl
+        push    hl
+        call    C_CONOUT
+        pop     hl
+        jr      pr_ok_nm
+pr_ok_msg:
+        ld      hl, msg_loaded
+        call    C_PRTMSG
+        ld      hl, (pr_home)
+        ld      a, (pr_ovla)
+        or      a
+        jr      z, pr_ok_hex
+        ld      a, (pr_ovla_kind)
+        or      a
+        jr      nz, pr_ok_hex
+        ld      de, (pr_ovla_entry)
+        add     hl, de
+pr_ok_hex:
+        call    C_HEX16
+        call    C_CRLF
+pr_ok_fe:
         ; Load mode at 04000h overwrote the TMSH front
         ; seat: hold the front restore (fe_prog, spec
         ; 2.2) so kern_return leaves the program resident
@@ -588,7 +629,7 @@ pr_exit:
 ; TMSH/TISH parsing. A load-mode DESTHEX 4000
 ; override is not recorded: the reload R uses the
 ; recorded address, so a file recorded elsewhere
-; then fails the G segment with the R-first error
+; then fails the G segment with the entry guidance
 ; instead of rerunning. Called on success paths only.
 LASTPROG        equ     0e4c9h
 pr_lp_record:
@@ -1396,6 +1437,7 @@ pr_bsa_put:
 
 
 msg_usage:      db      "PATHRUN NAME [ARGS...]", 13, 10, 0
+msg_loaded:     db      " LOADED ", 0
 msg_notfound:   db      "NO EXEC NAME", 0
 msg_error:      db      "LOAD ERROR", 0
 pr_verb:        db      0

@@ -43,8 +43,7 @@ cmd_fdlist:
         db      SYS_FS_BEGIN
         jr      nc, fl_ok
         ld      hl, msg_nofile
-        call    C_PRTMSG
-        jp      shell_loop
+        jp      prtmsg_loop
 fl_ok:
         ; roadmap 251: name the current drive either
         ; way (FD: as well as RAMDISK:).
@@ -604,8 +603,7 @@ cmd_fdwrite:
         jp      c, err_exit
         call    prt_name
         ld      hl, msg_fdsave
-        call    C_PRTMSG
-        jp      shell_loop
+        jp      prtmsg_loop
 
 ; R name [addr] - load a disk file to its recorded load
 ; address, or to addr when given (roadmap 83: load to an
@@ -625,12 +623,9 @@ cmd_fdread:
 frd_load:
         call    frd_guard               ; pool-seat guard
         jr      c, frd_refuse
-        IF      DEFINED FRONT_SEPARATE
-        IF      DEFINED HAS_LASTPROG
-        call    lp_record               ; G 4000 reload record
+        call    lp_record               ; frd_addr + G 4000
+                                        ; reload record
                                         ; (cmd_core.inc)
-        ENDIF
-        ENDIF
         call    SVC_FS_LOAD
         jr      nc, frd_ok
         ld      hl, 0                   ; drop a stale override
@@ -640,12 +635,12 @@ frd_refuse:
         ld      hl, 0                   ; drop the override
         ld      (fr_ovr), hl
         ld      hl, msg_hooklive
-        call    C_PRTMSG
-        jp      shell_loop
+        jp      prtmsg_loop
 frd_ok:
         call    prt_name
-        ld      hl, msg_tload           ; " LOADED"
-        call    C_PRTMSG
+        ld      hl, (frd_addr)          ; entry / destination
+                                        ; (0 = unknown: omit)
+        call    prt_loaded
         jp      shell_loop
 
 
@@ -780,7 +775,10 @@ frd_hex_put:
         ret
 msg_frd_g:      db      "g 4000 -v ", 0
 name_pathrun:   db      "PATHRUN   "
-frd_tok:        dw      0
+frd_tok:        dw      0               ; token start (PATH
+                                        ; fallback)
+frd_addr:       dw      0               ; R effective load
+                                        ; address (lp_record)
 
 ; ---------------------------------------------------------------
 ; Pool-seat load guard (JCON/HOOKSV vs CC seat conflict).
@@ -955,8 +953,7 @@ ud_show:
         or      a
         jr      nz, ud_rd
         ld      hl, msg_drv0
-        call    C_PRTMSG
-        jp      shell_loop
+        jp      prtmsg_loop
 ud_rd:
         IF      DEFINED EXTIOCS
         cp      2
@@ -965,8 +962,7 @@ ud_rd:
         ENDIF
         ld      hl, msg_drv1
 ud_prt:
-        call    C_PRTMSG
-        jp      shell_loop
+        jp      prtmsg_loop
 
 ; ---------------------------------------------------------------
 ; I [blocks] - initialise / reconfigure the RAMDISK (M5).
@@ -1155,8 +1151,7 @@ ri_g_have:
         call    hook_pool_live
         jr      nc, ri_g_acquire
         ld      hl, msg_hooklive
-        call    C_PRTMSG
-        jp      shell_loop
+        jp      prtmsg_loop
 ri_g_acquire:
         ; acquire + initialise through GRAMSV (193)
         ld      hl, ri_g_gramsv
@@ -1404,8 +1399,7 @@ ri_show:
         ENDIF
         call    C_HEX16
         ld      hl, msg_rdsuf
-        call    C_PRTMSG
-        jp      shell_loop
+        jp      prtmsg_loop
 ri_have:
         IF      DEFINED EXTIOCS
         ld      a, (ri_unit)
