@@ -5,6 +5,44 @@
 ; IOCS jump table template (copied to IOCS_BASE at startup)
 ; ---------------------------------------------------------------
 iocs_template:
+        IF      DEFINED KPROF
+        dw      kp_t0
+        dw      kp_t1
+        dw      kp_t2
+        dw      kp_t3
+        dw      kp_t4
+        dw      kp_t5
+        dw      kp_t6
+        dw      kp_t7
+        dw      kp_t8
+        dw      kp_t9
+        dw      kp_t10
+        dw      kp_t11
+        dw      kp_t12
+        dw      kp_t13
+        dw      kp_t14
+        dw      kp_t15
+        dw      kp_t16
+        dw      kp_t17
+        dw      kp_t18
+        dw      kp_t19
+        dw      kp_t20
+        dw      kp_t21
+        dw      kp_t22
+        dw      kp_t23
+        dw      kp_t24
+        dw      kp_t25
+        dw      kp_t26
+        dw      kp_t27
+        dw      kp_t28
+        dw      kp_t29
+        dw      kp_t30
+        dw      kp_t31
+        dw      kp_t32
+        dw      kp_t33
+        dw      kp_t34
+        dw      kp_t35
+        ELSE
         dw      i_inkey                 ;  0 INKEY
         dw      i_keyin                 ;  1 KEYIN
         dw      i_conout                ;  2 CONOUT
@@ -63,3 +101,4 @@ iocs_template:
         dw      i_stub                  ; 35 (reserved, roadmap 163)
         ENDIF
 
+        ENDIF

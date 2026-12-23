@@ -389,6 +389,7 @@ def main():
                "tclas3", "tclas4", "tclas5", "tclas6",
                "tcobol", "tfort", "tpascal",
                "lint", "lint2", "fmt", "prof", "prof2", "toolio",
+               "kprof",
                "sdbg", "sdbg2", "rexec", "cfiler",
                "cfiler2", "cfiler3"]:
         # THSP stays at -O1: its buffers are sized
@@ -816,6 +817,7 @@ def main():
                      ("fmt", "FMT"),
                      ("cfiler", "CFILER"),
                      ("prof", "PROF"),
+                     ("kprof", "KPROF"),
                      ("sdbg", "SDBG"),
                      ("tcobol", "TCOBOL"),
                      ("tfort", "TFORT"),
@@ -857,7 +859,7 @@ def main():
             [f"{OBJ}/tupl2.obj"] \
             if tu == "tupl" else \
             [f"{OBJ}/toolio.obj"] \
-            if tu == "fmt" else \
+            if tu in ("fmt", "kprof") else \
             [f"{OBJ}/cfiler2.obj",
              f"{OBJ}/cfiler3.obj"] \
             if tu == "cfiler" else \
@@ -895,6 +897,11 @@ def main():
             # loaded at 0x4000 must end below it
             assert tool_sizes[name] < 0x5000, \
                 name + " over the CFIO pool seat"
+        if tu == "kprof":
+            # profiler table at 0x6e00: loading
+            # KPROF must not overwrite it
+            assert tool_sizes[name] < 0x2e00, \
+                name + " over the profiler table"
         if tu == "cfiler":
             # No CFIO seat to respect (direct FSMOD
             # services), but the image must end

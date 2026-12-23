@@ -18,8 +18,8 @@
 | C FS2のみ | 4 | ver.0 に対応物なし。非v1 は明示拒否 |
 | D ver.0のみ・安全 | 10 | FS2 では拒否/空/意図的整形。無言破壊なし |
 | M 混在 | 6 | 副機能ごとに A/B/D が割れる |
-| E FS操作なし | 53 | 表示・ドライバ・診断・テープ・メモリのみ |
-| 合計 | 149 | docs/programs の文書単位（1文書に複数コマンドを含む場合がある） |
+| E FS操作なし | 54 | 表示・ドライバ・診断・テープ・メモリのみ |
+| 合計 | 150 | docs/programs の文書単位（1文書に複数コマンドを含む場合がある） |
 
 ## A 両対応・階層（42）
 
@@ -152,7 +152,7 @@ FS2 では拒否/空/意図的整形。無言破壊なし。
 | [tscm](programs/tscm.md) | dir-list/delete/rename/copy は階層、load 等はルート |
 | [tscmsh](programs/tscmsh.md) | 外部実行は階層、スクリプト/リダイレクトはルート |
 
-## E FS操作なし（53）
+## E FS操作なし（54）
 
 表示・ドライバ・診断・テープ・メモリのみ。
 
@@ -176,6 +176,7 @@ FS2 では拒否/空/意図的整形。無言破壊なし。
 | [help](programs/help.md) |  |
 | [hooksv](programs/hooksv.md) |  |
 | [ime](programs/ime.md) |  |
+| [kprof](programs/kprof.md) | 計測表の表示のみ |
 | [match3](programs/match3.md) |  |
 | [mmldrv](programs/mmldrv.md) | ドライバ |
 | [mon](programs/mon.md) |  |

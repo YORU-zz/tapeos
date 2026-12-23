@@ -336,6 +336,15 @@ TAPE_EQU=""
 if [ "$KCFG_TAPE4800" = "1" ]; then
     TAPE_EQU="--equ TAPE4800=1"
 fi
+# PROFILER=kprof: kernel profiler nucleus variant
+# (docs/kprof.md).  The define goes only to the nucleus
+# assembly and its TOSR packaging; every other image is
+# the standard build.  The profiler nucleus must fit
+# the 9216-byte frame exactly like the standard one.
+PROF_EQU=""
+if [ "$KCFG_PROFILER" = "kprof" ]; then
+    PROF_EQU="--equ KPROF=1"
+fi
 if [ "$KCFG_PERSONA" != "none" ]; then
     echo "build.sh: persona preset '$KCFG_NAME' is defined but" >&2
     echo "its body is a follow-up item; refusing to build" >&2
@@ -346,8 +355,9 @@ echo "== KernelConfig: $KCFG_NAME (front=$KCFG_FRONT tape=${KCFG_TAPE_BAUD}bps r
 echo "== assemble =="
 "$PASMO" src/boot.z80 build/tapeos.bin build/tapeos.lst
 "$PASMO" --equ KCFG_RAMDISK_NOVEL64=$KCFG_RAMDISK_NOVEL64 \
-    $TAPE_EQU \
+    $TAPE_EQU $PROF_EQU \
     "$KCFG_NUCLEUS_SRC" build/tapeos-shell.bin build/tapeos-shell.lst
+python3 -c "import os,sys; s=os.path.getsize('build/tapeos-shell.bin'); print(f'tapeos-shell.bin {s}/9216'); sys.exit(0 if s<=9216 else 'FAIL: nucleus exceeds the 9216-byte frame') "
 # Shell front (roadmap 163-S2): the CLI front as a separate
 # plain binary (the TOSD file SHELL at 0x4000); the nucleus
 # above loads it at boot.  Packed on every bootable shell
@@ -377,7 +387,7 @@ python3 tools/address_ledger check build/tapeos-shell.lst build/epool.lst
 "$PASMO" -I build src/bootstub_x1.z80 build/bootstub.bin build/bootstub.lst
 PASMO="$PASMO" python3 tools/mkreloc "$(basename "$KCFG_NUCLEUS_SRC")" machine_x1.inc \
     build/tapeos-shell.bin build/tapeos-x1.tosr \
-    --equ KCFG_RAMDISK_NOVEL64=$KCFG_RAMDISK_NOVEL64 $TAPE_EQU
+    --equ KCFG_RAMDISK_NOVEL64=$KCFG_RAMDISK_NOVEL64 $TAPE_EQU $PROF_EQU
 # GTLEDIT line-editing engine (roadmap 175): position-fixed
 # overlay loaded into its work-page seat at boot from the
 # dot-named file .GTLEDIT on every bootable shell disk
@@ -2736,6 +2746,7 @@ python3 tools/putfiles build/cdev.d88 --fs0 \
     build/cc/LINT LINT 0x4000 \
     build/cc/FMT FMT 0x4000 \
     build/cc/PROF PROF 0x4000 \
+    build/cc/KPROF KPROF 0x4000 \
     build/cc/SDBG SDBG 0x4000 \
     src/lintsamp.c LINTSMP.C 0 \
     src/fmtsamp.c FMTSMP.C 0 \
@@ -2747,6 +2758,18 @@ python3 tools/putfiles build/cdev.d88 --fs0 \
     build/echo.bin ECHO 0x4000 \
     build/true.bin TRUE 0x4000 \
     build/false.bin FALSE 0x4000
+# PROFILER=kprof stops here: the profiler nucleus is
+# larger than the standard one, so the full disks
+# below (uni/tools, 0 records free) cannot carry it.
+# The measurement disks are the ones built above,
+# cdev.d88 (KPROF dump program) first of all; see
+# docs/kprof.md.  Rebuild without KCFG to restore
+# the standard build/ images.
+if [ "$KCFG_PROFILER" = "kprof" ]; then
+    echo "== kprof build done: build/cdev.d88 (KPROF) =="
+    ls -l build/cdev.d88 build/shell.d88
+    exit 0
+fi
 # TPJS disk: shell + TPJS + HELLO.JS sample.
 # Script reading uses the legacy FS services, so
 # no .CFIO is needed for TPJS itself; the shell

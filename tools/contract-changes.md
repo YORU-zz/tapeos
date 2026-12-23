@@ -182,3 +182,5 @@
 | 2026-12-23 19:02 JST | B | Muse | 1 | 4800 IOCS template offset follow-up |
 | 2026-12-23 19:19 JST | B | Muse | 1 | pool unification candidates 2026-12-23: DIR -v SG0 EMM/TMEM owner listing, NMADR kind3/4 reservation |
 | 2026-12-24 00:02 JST | C | asa2yoru | 34 | HD0 file layer drive3 FS2 volume, FS2WRT write overlay split, FSMVEN seat cap 1632 to 1792, CFIO v12 buffer move, embedded SASI body |
+| 2026-12-24 00:50 JST | B | asa2yoru | 7 | KPROF kernel profiler variant + scroll/clr register-resident optimization; cursor-hook seat 0x3730->0x3703 (ledger/HOOKSV updated) |
+| 2026-12-24 00:51 JST | B | asa2yoru | 2 | IOCS template offsets after scroll shrink |

@@ -30,13 +30,18 @@ co_w40:
 ; scroll_up: shift the whole screen one line up, clear the
 ; last line. Follows the current width (roadmap 232): the
 ; copy runs [width, width*25) -> [0, width*24), then the
-; last line [width*24, width*25) is blanked. DE holds the
-; copy end across the loop (rd_*/wr_* destroy BC only).
+; last line [width*24, width*25) is blanked.  Register-
+; resident loop (2026-12-24, KPROF measurement: the old
+; memory-cell loop cost ~450 cycles/cell): HL = source,
+; DE = destination, the copy end (width*24) in sc_dst.
+; rd_*/wr_* preserve HL/DE on every machine (X1 destroys
+; BC only; MZ/PC-8801 push/pop), so the pointers stay in
+; registers across the four cell accesses.
 scroll_up:
         ld      a, (scr_w)
         ld      l, a
         ld      h, 0
-        ld      (sc_src), hl            ; src = width
+        push    hl                      ; src = width
         ld      e, l
         ld      d, h
         add     hl, hl                  ; 2 * width
@@ -44,56 +49,38 @@ scroll_up:
         add     hl, hl
         add     hl, hl
         add     hl, hl                  ; 24 * width
-        ex      de, hl                  ; de = copy end
-        ld      hl, 0
-        ld      (sc_dst), hl
+        ld      (sc_dst), hl            ; copy end
+        pop     hl                      ; src
+        ld      de, 0                   ; dst
 su_loop:
-        ld      hl, (sc_src)
         call    rd_chr
-        ld      (sc_tc), a
-        ld      hl, (sc_src)
-        call    rd_att
-        ld      (sc_ta), a
-        ld      hl, (sc_dst)
-        ld      a, (sc_tc)
+        ex      de, hl
         call    wr_chr2
-        ld      hl, (sc_dst)
-        ld      a, (sc_ta)
+        ex      de, hl
+        call    rd_att
+        ex      de, hl
         call    wr_att2
-        ld      hl, (sc_src)
+        ex      de, hl
         inc     hl
-        ld      (sc_src), hl
-        ld      hl, (sc_dst)
-        inc     hl
-        ld      (sc_dst), hl
-        ld      a, h
-        cp      d
+        inc     de
+        ld      a, (sc_dst)
+        cp      e
         jr      nz, su_loop
-        ld      a, l
-        cp      e                       ; dst == width*24: done
+        ld      a, (sc_dst + 1)
+        cp      d                       ; dst == width*24: done
         jr      nz, su_loop
-        ex      de, hl                  ; hl = width * 24
-        ld      a, (scr_w)
-        add     a, l
-        ld      e, a
-        ld      d, h
-        jr      nc, su_clr
-        inc     d                       ; de = width * 25
-su_clr:                         ; fall into clr_range
+        ex      de, hl                  ; hl = width*24,
+                                        ; de = width*25
+        ; fall into clr_range
 
 ; clr_range: blank cells [hl, de) with SPACE_CODE / attr 7.
-; Shared by scroll_up and CLRSCR (console.inc).
+; Shared by scroll_up and CLRSCR (console.inc).  HL/DE are
+; preserved by wr_* (see scroll_up), so no stack traffic.
 clr_range:
-        push    de
-        push    hl
         ld      a, SPACE_CODE           ; raw display code of blank
         call    wr_chr2
-        pop     hl
-        push    hl
         ld      a, 07h
         call    wr_att2
-        pop     hl
-        pop     de
         inc     hl
         ld      a, h
         cp      d
@@ -102,4 +89,3 @@ clr_range:
         cp      e
         jr      nz, clr_range
         ret
-

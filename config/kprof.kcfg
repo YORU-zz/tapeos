@@ -1,0 +1,18 @@
+# KernelConfig preset: kprof (kernel profiler variant).
+# The nucleus is assembled with KPROF defined: every IOCS
+# / shell-service / sys_tab entry is trampolined through
+# a call counter + CTC ch3 tick accumulator (X1turboZ;
+# docs/kprof.md).  The debug stub is dropped to fund the
+# trampolines inside the 9216-byte nucleus frame.  Read
+# the table with the KPROF program on cdev.d88.  This is
+# a measurement build, not a distribution configuration:
+# the packaged disks carry the profiler nucleus.
+NAME = kprof
+MACHINE = x1
+SHELL = tmsh
+FRONT = tmsh
+TAPE_BAUD = 1200
+PERSONA = none
+RAMDISK = lifted
+PROFILER = kprof
+MODULES = gtledit epool

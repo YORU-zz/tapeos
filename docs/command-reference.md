@@ -516,6 +516,7 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 | LINT | C ソース静的チェッカ | cdev.d88 | [programs/lint.md](programs/lint.md) |
 | FMT | ソースフォーマッタ | cdev.d88 | [programs/fmt.md](programs/fmt.md) |
 | PROF | プロファイラ（サンプル集計＋静的） | cdev.d88 | [programs/prof.md](programs/prof.md) |
+| KPROF | カーネルプロファイラ表示（KPROF構成） | cdev.d88 | [programs/kprof.md](programs/kprof.md) |
 | SDBG | シンボリックデバッガ | cdev.d88 | [programs/sdbg.md](programs/sdbg.md) |
 | DISASM | 逆アセンブラ | disasm.d88 | [programs/disasm.md](programs/disasm.md) |
 | EDIS | EDAS 内蔵の逆アセンブラ（モジュール） | EDAS に内蔵 | [programs/edis.md](programs/edis.md) |
@@ -552,7 +553,8 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 - FMT は C／SmallC ソースのフォーマッタです。`g 4000 [-s] [-2|-4|-8] FILE...` で整形済みソースだけを標準出力へ出し、冪等です。`-s` は SmallC 指定（配置規則は共通、LINT `-s` と対称）。
 - PROF はプロファイラです。`g 4000 MAP [SAMPLE...]` で PC サンプル列をシンボル（`NAME HEXADDR` または TLINK `--map` 行）へ集計し、`-a` でアドレス順。`g 4000 -s FILE.C...` は静的プロファイル（関数ごとの行数・分岐数・呼び出し数）。サンプル採取側は未実装で、空きセルとして明記しています。
 - SDBG はシンボリックデバッガです。`g 4000 [PROG [MAP]]` で対話（`SDBG>`）、`-c 'b entry;r;c;q'` でコマンド列を完走。ブレークポイントは RST 30H 書き換え＋0x0030 ハンドラで、レジスタ・SP 保存と継続再開に対応します。対象は専用1KBスタックで走り RET で戻ります。シングルステップは RDBG の領分です。
-- 詳細：[programs/lint.md](programs/lint.md)、[programs/fmt.md](programs/fmt.md)、[programs/prof.md](programs/prof.md)、[programs/sdbg.md](programs/sdbg.md)
+- KPROF はカーネルプロファイラ表示です。プロファイラ埋め込み版カーネル（`KCFG=config/kprof.kcfg`、X1turboZ の CTC ch3 で IOCS／シェルサービスの回数と tick を計測）の表を `g 4000` で表示し、`g 4000 RESET` でクリアします。通常カーネルでは表なしで終了します。詳細は [kprof.md](kprof.md)。
+- 詳細：[programs/lint.md](programs/lint.md)、[programs/fmt.md](programs/fmt.md)、[programs/prof.md](programs/prof.md)、[programs/kprof.md](programs/kprof.md)、[programs/sdbg.md](programs/sdbg.md)
 
 ### DISASM：逆アセンブラ
 

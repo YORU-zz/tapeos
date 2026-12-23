@@ -28,6 +28,9 @@
 #              B/C, the protagonist configuration); novel64
 #              keeps it (exhibit set A, stock X1).  GRAM/MM
 #              backing stays at its physical cap either way.
+#   PROFILER   none | kprof   kprof assembles the nucleus
+#              with KPROF defined (kernel profiler variant,
+#              docs/kprof.md; debug stub dropped).
 #   TAPE_BAUD  1200 | 4800    4800 assembles the same
 #              nucleus source with TAPE4800 defined; the
 #              4800 tape routines are size-balanced against
@@ -62,6 +65,7 @@ CHOICES = {
     "TAPE_BAUD": {"1200", "4800"},
     "PERSONA": {"none", "cpm", "sos"},
     "RAMDISK": {"lifted", "novel64"},
+    "PROFILER": {"none", "kprof"},
 }
 
 DEFAULTS = {
@@ -73,6 +77,7 @@ DEFAULTS = {
     "PERSONA": "none",
     "RAMDISK": "lifted",
     "MODULES": "",
+    "PROFILER": "none",
 }
 
 FRONT_SRC = {
@@ -168,6 +173,7 @@ def generate(cfg, modules, config_path):
             ("KCFG_RAMDISK_NOVEL64",
              "1" if cfg["RAMDISK"] == "novel64" else "0"),
             ("KCFG_MODULES", " ".join(modules)),
+            ("KCFG_PROFILER", cfg["PROFILER"]),
         ])
     inc = header.replace("#", ";") + "".join(
         "KCFG_%s equ %s\n" % (k, v) for k, v in [
@@ -190,6 +196,7 @@ def generate(cfg, modules, config_path):
         "persona": cfg["PERSONA"],
         "ramdisk": cfg["RAMDISK"],
         "modules": modules,
+        "profiler": cfg["PROFILER"],
         "stage": "build",
     }
     return sh, inc, json.dumps(manifest, indent=2,

@@ -78,6 +78,40 @@ shl_bad:
 
 ; Service entry targets, in SVC_* order (common.inc).
 svc_addr_list:
+        IF      DEFINED KPROF
+        dw      kp_t36
+        dw      kp_t37
+        dw      kp_t38
+        dw      kp_t39
+        dw      kp_t40
+        dw      kp_t41
+        dw      kp_t42
+        dw      kp_t43
+        dw      kp_t44
+        dw      kp_t45
+        dw      kp_t46
+        dw      kp_t47
+        dw      kp_t48
+        dw      kp_t49
+        dw      kp_t50
+        dw      kp_t51
+        dw      kp_t52
+        dw      kp_t53
+        dw      kp_t54
+        dw      kp_t55
+        dw      kp_t56
+        dw      kp_t57
+        dw      kp_t58
+        dw      kp_t59
+        dw      kp_t60
+        dw      kp_t61
+        dw      kp_t62
+        dw      kp_t63
+        dw      kp_t64
+        dw      kp_t65
+        dw      kp_t66
+        dw      kp_t67
+        ELSE
         dw      svc_exec_addr           ; 0: launch with args
         dw      svc_fs_load             ; 1: load file by name
         dw      fs_begin                ; 2: establish layer state
@@ -165,6 +199,8 @@ svc_addr_list:
         ELSE
         dw      svc_env                 ; 31: PATH/LIBPATH/cwd
                                         ; state (spec 3.7.4)
+        ENDIF
+
         ENDIF
 
 ; ---------------------------------------------------------------

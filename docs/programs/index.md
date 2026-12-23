@@ -142,6 +142,7 @@
 | [lint.md](lint.md) | LINT：C ソース静的チェッカ |
 | [fmt.md](fmt.md) | FMT：ソースフォーマッタ |
 | [prof.md](prof.md) | PROF：プロファイラ（サンプル集計＋静的） |
+| [kprof.md](kprof.md) | KPROF：カーネルプロファイラ表示（KPROF構成の計測表） |
 | [sdbg.md](sdbg.md) | SDBG：シンボリックデバッガ |
 | [disasm.md](disasm.md) | DISASM：逆アセンブラ |
 | [edis.md](edis.md) | EDIS：EDAS 内蔵の逆アセンブラ |

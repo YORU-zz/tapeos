@@ -140,6 +140,19 @@ boot_jp:
         ld      (hl), 'T' 
         ENDIF
 
+        IF      DEFINED KPROF
+        call    kp_init                 ; profiler table +
+                                        ; CTC ch3 (docs/kprof.md)
+        ds      50                      ; NOP sled: keep the
+                                        ; cursor-hook contract
+                                        ; seat (address ledger)
+                                        ; where the debug-stub
+                                        ; boot block puts it in
+                                        ; the standard build, so
+                                        ; HOOKSV chaining works
+                                        ; in the profiler build
+        ENDIF
+
         ; --- screen + banner, through the table from the start ---
         call    clear_gram              ; M3: erase IPL leftovers in GVRAM
         ; GRAM display convention (roadmap 86, spec 2.11):
