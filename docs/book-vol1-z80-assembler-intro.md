@@ -75,7 +75,7 @@ SG0: 等のセグメントデバイスは台帳名の規則を
 選択複写と段階削除が正規手順です。
 
 ```
->i g c0                GRAM合成RD0を確保（48KB）
+>i g a0                GRAM合成RD0を確保（既定40KB）
 >r gtledit             行内編集を明示ロード（読むだけ）
 >n i                   メインメモリプール初期化
 >r rmm
@@ -87,11 +87,14 @@ SG0: 等のセグメントデバイスは台帳名の規則を
                        標準コマンドの選択複写
 >u 1                   カレントをRD0へ
 （images/edas.d88 へ入替え）r copy → g 4000 0 1 edas
+                       編集（EDAS／TVI）
+>r del
+>g 4000 1 edas tvi     40KBに収める段階削除
 （images/smallc.d88 へ入替え）r copy → g 4000 0 1 sci .sciovl6
 （保存盤 images/tos.d88 へ入替え）r copy → g 4000 0 1 fib.c
-                       編集・実行ループ
+                       SCI 実行
 >r del
->g 4000 1 edas sci .sciovl6
+>g 4000 1 sci .sciovl6
 （images/smallc.d88 へ入替え）r copy → g 4000 0 1 scc .sccovl
 （保存盤 images/tos.d88 へ入替え）SCCコンパイル（g 4000 fib.c hello）→実行
 >r copy
@@ -100,9 +103,10 @@ SG0: 等のセグメントデバイスは台帳名の規則を
 ```
 
 盤を入れ替えた後の `r copy` は RD0 上の COPY を
-読みます（カレントは RD0 のまま）。`i g c0` の
-`c0` は192ブロック＝GRAM 48KBだけを使う指定で、
-後半64ブロックは 0x9000 席モジュールと
+読みます（カレントは RD0 のまま）。`i g a0` の
+`a0` は160ブロック＝40KBで、RD0 の既定サイズです
+（2026-12-23 確定）。GRAM の残り32ブロックと後半
+64ブロック（メインメモリ側）は 0x9000 席モジュールと
 0xB2C0 オーバーレイの配置領域として空けます。
 
 X1turboZ フル構成では `i 100`（EMM 裏付け

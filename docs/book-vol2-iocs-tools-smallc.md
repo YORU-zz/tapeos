@@ -40,17 +40,20 @@ DOS 共通規約（成分16・深さ4段・全体127・
 [tos-disk.md](tos-disk.md) を見てください。
 
 ```
->i g c0                GRAM合成RD0を確保（48KB、X1+GRAM縮小）
+>i g a0                GRAM合成RD0を確保（既定40KB、X1+GRAM縮小）
 >r gtledit             常駐を明示ロード
 >r copy
 >g 4000 0 1 copy del newfile
 >u 1                   カレントをRD0へ
 （編集盤）  r copy → g 4000 0 1 edas
+            編集
+>r del
+>g 4000 1 edas         40KBに収める段階削除
 （言語盤）  r copy → g 4000 0 1 sci .sciovl6
 （保存盤）  r copy → g 4000 0 1 fib.c
-            編集・実行ループ
+            SCI実行
 >r del
->g 4000 1 edas sci .sciovl6
+>g 4000 1 sci .sciovl6
 （言語盤）  r copy → g 4000 0 1 scc .sccovl
 （保存盤）  SCCコンパイル→実行、成果物を保存盤へ複写
 ```

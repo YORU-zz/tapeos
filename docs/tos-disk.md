@@ -70,11 +70,13 @@ GRAM 合成は 256 ブロック（64KB）まで使えますが、
 後半 64 ブロック（セグメント B）は 0x9000 席
 モジュールや 0xB2C0 オーバーレイ（`.SCCOVL`／
 `.SCIOVL6`）の配置領域と重なります。縮小手順では
-`i g c0`（192 ブロック＝GRAM 48KB のみ）で確保し、
-セグメント B を作業領域として空けておきます。
+`i g a0`（160 ブロック＝40KB、RD0 既定サイズ。
+2026-12-23 確定）で確保し、GRAM の残り 32 ブロックと
+セグメント B（メインメモリ側）を作業領域として
+空けておきます。
 
 ```
->i g c0                GRAM 合成 RD0 を確保（48KB）
+>i g a0                GRAM 合成 RD0 を確保（既定40KB）
 >r gtledit             行内編集を明示ロード（読むだけ）
 >n i                   メインメモリプール初期化
 >r rmm
@@ -86,11 +88,14 @@ GRAM 合成は 256 ブロック（64KB）まで使えますが、
                        標準コマンドの選択複写
 >u 1                   カレントを RD0 へ
 （images/edas.d88 へ入替え）r copy → g 4000 0 1 edas
+                       編集（EDAS／TVI）
+>r del
+>g 4000 1 edas tvi     40KBに収める段階削除
 （images/smallc.d88 へ入替え）r copy → g 4000 0 1 sci .sciovl6
 （保存盤 images/tos.d88 へ入替え）r copy → g 4000 0 1 fib.c
-                       編集（EDAS）→ SCI 実行
+                       SCI 実行
 >r del
->g 4000 1 edas sci .sciovl6
+>g 4000 1 sci .sciovl6
 （images/smallc.d88 へ入替え）r copy → g 4000 0 1 scc .sccovl
 （保存盤 images/tos.d88 へ入替え）SCC コンパイル（g 4000 fib.c hello）→ 実行
 >r copy
@@ -138,7 +143,7 @@ GRAM 合成は 256 ブロック（64KB）まで使えますが、
 
 ### RD0 を FS1 階層ボリュームにする手順
 
-`i`（`i 100`／`i g c0`／`i m …`）で初期化した RD0 は
+`i`（`i 100`／`i g a0`／`i m …`）で初期化した RD0 は
 平坦な FS0 形式で、そのままでは MKDIR は
 `NOT A HIERARCHY VOLUME` で拒否されます。FS1 化の
 ゲスト側手順は2経路あります（2026-12-22 整備、
@@ -159,7 +164,7 @@ xmil 実走確認・実機未検証）。
 2. **FSUTIL 明示整形**: 複写前に空の RD0 を整形します。
 
    ```
-   >i 100                 （または i g c0）
+   >i 100                 （または i g a0）
    >r fsutil
    >g 4000 1 format fs1   RD0 を FS1 に整形（破壊的・成功時無言）
    ```
@@ -186,7 +191,7 @@ xmil 実走確認・実機未検証）。
   行ってください（2026-12-23）。
 - テープ単独では GRAM 合成 RD0 を確保できません
   （`i g` は FD の GRAMSV／GWDRV を読みます）。
-  テープ起動後に本盤を入れれば `i g c0` が使えます
+  テープ起動後に本盤を入れれば `i g a0` が使えます
   （実走確認済み）。
 - PWD／CWD／MKDIR／DELDIR／DIR／REN は縮小構成の
   RD0 には複写しません（容量のため。RD0 自体は
