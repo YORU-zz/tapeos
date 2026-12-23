@@ -217,11 +217,11 @@ FS2 では拒否/空/意図的整形。無言破壊なし。
 
 | ツール | 対応 | 備考 |
 |---|---|---|
-| tostools | 両対応 | v1 実処理は隣接 fs1v1 へ委譲。単体では v0 まで |
+| tostools | 両対応 | FS2 実処理は隣接 fs1v1 へ委譲。単体では旧形式・FS0・FS1 まで |
 | fs1v1 | v1のみ | 非v1 は明示拒否 |
 | fs1t | v1のみ | テープ容器⇔v1像 |
 | fs1check | 両判定 | v1 は fs1-ver1 と分類し fs1v1 へ案内（2026-12-20） |
-| putfiles | v0のみ | v1像は拒否して不変。盤生成の主力、FS2統一時の移行対象 |
+| putfiles | 旧形式・FS0・FS1 | --fs0 平坦／--fs1 階層で作成、append は記述子判定。FS2像は拒否して不変（tostools へ案内）。盤生成の主力 |
 | putfile / putfont | v0のみ | 空盤へ1件 |
 | mkdiskdocs | 両対応 | tostools 経由で実像走査 |
 | mkd88 / hddimg | 形式中立 | 器/容量のみ |

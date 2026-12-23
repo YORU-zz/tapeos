@@ -128,6 +128,9 @@
 | [ep56test.md](ep56test.md) | EP56TEST：IOCS 診断テスト |
 | [emmdiag.md](emmdiag.md) | EMMDIAG：EMM 診断 |
 | [ddmap.md](ddmap.md) | DDMAP：デバイス直結 mmap（dd-mmap） |
+| [ovlmgr.md](ovlmgr.md) | OVLMGR：OVLS オーバーレイ容器／OVLA 単一ファイルの差し替え・呼び出し（席は MM0: 高位ピン確保。本体実行は PATHRUN `-x` が本体のみ読込） |
+| [pagebin.md](pagebin.md) | PAGEBIN：ページングバイナリ実行（PGB1、2KBページ＋8KB窓＋協調ゲート、64KB超単一像） |
+| [cfiotst.md](cfiotst.md) | CFIOTST：共通ファイルサービス（.CFIO）実証 |
 | [rrel.md](rrel.md) | RREL：RST 18H 相対ジャンプ/コール形式と RRELDEMO |
 | [procmgr.md](procmgr.md) | PROCMGR：プロセスイメージのファイル化と簡易マルチタスク受け皿 |
 | [fddiag.md](fddiag.md) | FDDIAG：FDD 診断 |
@@ -161,7 +164,8 @@
 | [smallc.md](smallc.md) | SmallC（SCC／SCI） |
 | [cpp.md](cpp.md) | CPP：C プリプロセッサ（CC の前段、専用盤 cc.d88） |
 | [cc.md](cc.md) | CC：フル K&R C コンパイラ（専用盤 cc.d88） |
-| [tiny-scheme.md](tiny-scheme.md) | Tiny Scheme（TSCM。計画中） |
+| [tiny-scheme.md](tiny-scheme.md) | Tiny Scheme（TSCM） |
+| [tash.md](tash.md) | TASH：Tiny ash（POSIX sh サブセット） |
 | [yahbi.md](yahbi.md) | YAHBI：Hu-BASIC 互換インタープリタ |
 | [calc.md](calc.md) | CALC：表計算 |
 | [calccfg.md](calccfg.md) | CALCCFG：CALC 設定プログラム |

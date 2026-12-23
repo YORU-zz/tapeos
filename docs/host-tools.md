@@ -67,7 +67,8 @@ tools/putfiles <image.d88> [--fs0|--fs1] [--append] [--rawname] [--total=N] \
     <file> <NAME> <loadaddr> [<file> <NAME> <loadaddr> ...]
 ```
 
-- `--fs1`：FS1 形式（目録 8 ブロック・最大 127 件）で書きます。
+- `--fs0`：平坦 FS0 形式（目録 8 ブロック・最大 127 件、階層なし）で
+  書きます。`--fs1`：階層 FS1 形式（TOSD＋1段階・127件）で書きます。
   無指定は旧形式（最大 15 件）。
 - `--append`：既存の TOSD 目録へ追加します（重複名は拒否）。
   無指定時は目録セクタが空でなければ拒否します。
@@ -88,7 +89,7 @@ tools/putfiles <image.d88> [--fs0|--fs1] [--append] [--rawname] [--total=N] \
 tools/putfile <image.d88> <file.bin> <NAME> <loadaddr> [--fs1] [--rawname]
 ```
 
-`--fs1`（第 5 引数以降）で FS1 形式を書けますが、役割は
+`--fs1`（第 5 引数以降）で階層 FS1 形式を書けますが、役割は
 「空ディスクへの最初の 1 ファイル」のままです。`--rawname` の
 意味と注意は putfiles と同じです。
 

@@ -94,8 +94,8 @@
 | `NEWASM` | アセンブラ単体（[個別文書](programs/newasm.md)） | [uni.d88](disk-overview.md#uni-d88):`BIN/NEWASM` |
 | `NEWFILE` | サイズ0ファイルの作成（[個別文書](programs/newfile.md)） | [fd.d88](disk-overview.md#fd-d88):`BIN/NEWFILE`、[tos.d88](disk-overview.md#tos-d88):`NEWFILE` |
 | `OVLDEMO` | OVLA オーバーレイ付き単一ファイルの実証（本体＋DDHELLO／OVLHELLO） | [ddmap.d88](disk-overview.md#ddmap-d88):`OVLDEMO` |
-| `OVLMGR` | OVLS オーバーレイ容器／OVLA 単一ファイルの差し替え・呼び出し（席は MM0: 高位ピン確保。本体実行は PATHRUN `-x` が本体のみ読込） | [ddmap.d88](disk-overview.md#ddmap-d88):`OVLMGR`、[root.d88](disk-overview.md#root-d88):`BIN/OVLMGR` |
-| `PAGEBIN` | ページングバイナリ実行（PGB1、2KBページ＋8KB窓＋協調ゲート、64KB超単一像） | [pagebin.d88](disk-overview.md#pagebin-d88):`PAGEBIN` |
+| `OVLMGR` | OVLS オーバーレイ容器／OVLA 単一ファイルの差し替え・呼び出し（席は MM0: 高位ピン確保。本体実行は PATHRUN `-x` が本体のみ読込）（[個別文書](programs/ovlmgr.md)） | [ddmap.d88](disk-overview.md#ddmap-d88):`OVLMGR`、[root.d88](disk-overview.md#root-d88):`BIN/OVLMGR` |
+| `PAGEBIN` | ページングバイナリ実行（PGB1、2KBページ＋8KB窓＋協調ゲート、64KB超単一像）（[個別文書](programs/pagebin.md)） | [pagebin.d88](disk-overview.md#pagebin-d88):`PAGEBIN` |
 | `PATCH` | 差分作成と適用（unified diff）（[個別文書](programs/diffpatch.md)） | [fd.d88](disk-overview.md#fd-d88):`BIN/PATCH`、[tools.d88](disk-overview.md#tools-d88):`BIN/PATCH`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/PATCH` |
 | `PROCMGR` | プロセスイメージのファイル化と簡易マルチタスク受け皿（[個別文書](programs/procmgr.md)） | [ddmap.d88](disk-overview.md#ddmap-d88):`PROCMGR` |
 | `PROCSAMP` | PROCMGR 用サンプル・プロセスイメージ | [ddmap.d88](disk-overview.md#ddmap-d88):`PROCSAMP` |

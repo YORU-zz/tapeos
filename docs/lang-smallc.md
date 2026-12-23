@@ -1,6 +1,6 @@
 # SmallC 言語仕様（SCC コンパイラ／SCI インタープリタ）
 
-TapeOS 上の Small-C 系言語処理系の仕様です。本書の内容は実装（`smallc/src/sccore.inc`、`clib.z80`）と実装レポート（`smallc-tos.md`、`scheme-call.md`）に基づきます。一般の Small-C や C 言語の知識からの補完はしていません。
+TapeOS 上の Small-C 系言語処理系の仕様です。本書の内容は実装（`src/sccore.inc`、`src/clib.z80`）に基づきます。一般の Small-C や C 言語の知識からの補完はしていません。
 
 ## 概要
 

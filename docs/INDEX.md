@@ -43,7 +43,7 @@ TapeOS の公開文書の一覧です。目的別に並べています。
 - [TOS 標準セット盤 tos.d88／tos.cmt](tos-disk.md) ― root 盤の TOS 版。INIT なし・常駐は明示ロード、標準常駐 GTLEDIT／RMM／BLINK／MON と標準外部コマンド一式入り。テープ版 tos.cmt／tos.wav は単独起動で TMSH まで到達。
 - [未結線・後続任せ・未実装の棚卸し](unwired-inventory.md) ― 2026-12-19時点の残件分類（判断待ち／実施可能／記録のみ）と推奨順の要約。
 - [盤毎概要（全 .d88 イメージ）](disk-overview.md) ―
-  同梱39盤の用途・形式・収録物全件（実イメージ走査で生成）。
+  同梱40盤の用途・形式・収録物全件（実イメージ走査で生成）。
 - [FS1 ver.0 / FS2 対応表](fs1-compatibility.md) ―
   全プログラムの対応分類と統一条件（生成物、tools/fscompat）。
 - [ファイル指定規約](file-specification.md) ― DOS 共通のファイル
@@ -110,6 +110,14 @@ TapeOS の公開文書の一覧です。目的別に並べています。
 - [Tiny Perl 言語仕様（TPERL）](lang-tinyperl.md)
 - [Tiny ash 言語仕様（TASH、POSIX sh サブセット）](lang-tash.md)
 - [Tiny古典言語 言語仕様（TCOBOL / TFORT / TPASCAL）](lang-tinyclassical.md)
+- [Tiny Python 言語仕様](lang-tinypython.md)
+- [Tiny PocketJS 言語仕様](lang-tinypocketjs.md)
+- [Tiny Prolog 言語仕様](lang-tinyprolog.md)
+- [Tiny Forth 言語仕様](lang-tinyforth.md)
+- [Tiny HSP 言語仕様](lang-tinyhsp.md)
+- [Tiny Julia 言語仕様](lang-tinyjulia.md)
+- [TinyAWK 言語仕様](lang-tinyawk.md)
+- [sed 言語仕様](lang-sed.md)
 
 ## 技術解説
 

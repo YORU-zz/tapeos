@@ -14,7 +14,7 @@ TLINK が行います。言語仕様は [../lang-cc.md](../lang-cc.md)
 拒否します。
 
 収録は専用盤 `images/cc.d88` と相方盤
-`images/cc2.d88` です。CPP＋CC 一式（CPP 28,703
+`images/cc2.d88` です。CPP＋CC 一式（CPP 30,932
 バイト、CC 常駐 31,144 バイト＋オーバーレイ13本
 70,419 バイト、合計 100KB 超）が
 UNI# DISK 3枚目（`images/uni3.d88`）の空きに収まらないため、
