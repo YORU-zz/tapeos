@@ -229,6 +229,46 @@ next-free へ追記し、置換で空いた領域は回収されません
 - X1／PC-8801 の IOCS テーブル（0xE400）前提のビルドです。
   MZ 版はまだありません。
 
+## 機上セルフビルドと非整列RELB（2026-12-24）
+
+TLINK 自身（8,400バイト、シンボル約592件）は
+TOSOBJ 4モジュールへ分割すれば機上で自己再生成できます。
+分割はホスト側生成器 `tools/split_tosobj_modules.py`
+（境界 reopen_scan/read_line/lk_pointer、include平坦化、
+EQU数値展開、EXT/PUB自動付与。生成時のみ
+`def_count`→`cnt_def` の改名1件が必要。理由は
+[newasm.md](newasm.md) の制限参照）。生成モジュール
+TLK0S–TLK3S は定義+EXT最大249/256件、アリーナ推定
+最大3,752/4,352バイト、PUB合計198/320件、境界跨ぎ
+JR/DJNZ 0件で像膨張なしです。
+
+機上手順（リンク順序固定。直接形式はシェルのGコマンド行長
+制約に当たるため `@LIST` 形式を正とします。盤はFS0／
+レガシー形式を推奨）:
+
+```
+r newasm
+g 4000 tlk0s tlk0o
+（tlk1s–tlk3s も同様）
+r tlink
+g 4000 -v tlink2 4000 @tlink.lst
+```
+
+検証（実機未検証、xmil実走まで）: 4モジュール全てASM OK、
+再生成TLINK2はpasmo参照像とバイト完全一致。あわせて
+SCC static/extern由来の非整列RELB（後続モジュールが
+ページ非整列に置かれる形）を再生成TLINKでリンクし、
+平坦BASE 8123と `-r` BASE 8000の両方でホスト
+`tools/tlink.py` とバイト一致、リンク像の実行結果も
+確認しました。
+
+注意: 2026-12-24以前のSCCLIB.Aはメンバー名
+`_x_poolload`（11文字）が上限10文字を超え、機上TLINKで
+丸ごと `BAD OBJECT` になりました（ホスト側は受理する
+非対称）。生成器 `tools/mksccclib` を修正し、メンバー名
+のみ `_x_poolld`（シンボル名は不変）にしています。
+古いSCCLIB.Aは作り直してください。
+
 ## 収録
 
 shell.d88、fd.d88、uni3.d88、cc.d88、cc2.d88 に収録しています。

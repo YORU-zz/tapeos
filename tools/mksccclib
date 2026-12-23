@@ -138,10 +138,18 @@ def main(argv):
                          "[sccclib.a]\n")
         return 2
     routines, libself, libdum, img = parse_clibtab(src)
+    # MEMBER names are TOSD file names (<= 10 chars, the
+    # on-machine TLINK limit); symbol/MODULE names keep
+    # the full C name.  _x_poolload is the one over-long
+    # case (2026-12-24: stock archive was BAD OBJECT on
+    # the machine while host tlink.py accepted it).
+    member_names = {"_x_poolload": "_x_poolld"}
     parts = ["TOSAR 1\n"]
     for rid in range(len(NAMES)):
         text = member_text(rid, routines, libself, libdum, img)
-        parts.append("MEMBER %s %d\n" % (NAMES[rid],
+        mname = member_names.get(NAMES[rid], NAMES[rid])
+        assert len(mname) <= 10, mname
+        parts.append("MEMBER %s %d\n" % (mname,
                                          len(text.encode())))
         parts.append(text)
     parts.append("END\n")
