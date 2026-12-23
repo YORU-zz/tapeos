@@ -167,7 +167,7 @@ DDMAP resize EM0:|EM1: PAGES
 DDMAP compact
 ```
 
-台帳一覧は [DIR](dir.md) でも直接表示できます（`dir SG0:` 等、2026-12-20。DIR がメタを読み取り専用で読み、`DDMAP dir` と同じ行形式にリロケータブル可否マーク（TOSR／WRAP／RREL／----／????、2026-12-21）を加えて出します。`DDMAP dir` 自体にはマークがありません（席余裕が1桁バイトのため）。名前パターンと `-p` ページングは DIR 側の追加です）。root disk は INITRC で `DDMAP init` を自動実行するので、起動直後から `dir SG0:` が出ます（[root-disk.md](../root-disk.md)）。
+台帳一覧は [DIR](dir.md) でも直接表示できます（`dir SG0:` 等、2026-12-20。`dir -v SG0:` は EMM プール名前台帳と TMEM 目録も所有者付きで出します（2026-12-23）。`DDMAP pool` 自体にはその節がありません。DDMAP の席余裕が 22 バイト（上限 14,336 に対し 14,314、2026-12-23 実測）しかないためで、空きセルとして記録します。DIR がメタを読み取り専用で読み、`DDMAP dir` と同じ行形式にリロケータブル可否マーク（TOSR／WRAP／RREL／----／????、2026-12-21）を加えて出します。`DDMAP dir` 自体にはマークがありません（席余裕が1桁バイトのため）。名前パターンと `-p` ページングは DIR 側の追加です）。root disk は INITRC で `DDMAP init` を自動実行するので、起動直後から `dir SG0:` が出ます（[root-disk.md](../root-disk.md)）。
 
 - `init` は MM0:／EM0:／GR0: を初期化します（既存ファイルは
   消えます）。`init em1` は初期化後に EM1: を追加します。

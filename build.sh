@@ -3296,6 +3296,10 @@ EOF
 # overflowed the disk; AWK remains on shell.d88,
 # the UNI# set and tools.d88).  Copy the disk
 # to RAMDISK (FCOPY/COPY) and swap the FD for a
+# ECHO and HELLO.TSH came off root.d88 on
+# 2026-12-23 (DIR grew +2 records with the -v SG0:
+# pool sections on a disk with 0 free; ECHO remains
+# on shell/uni/fd, HELLO.TSH in src/).
 # work disk; commands keep resolving through
 # PATH from the RAMDISK /BIN.  See docs/root-disk.md.
 python3 tools/mkd88 build/bootstub.bin build/root.d88 0x2000 0x2000 full tp=1c
@@ -3359,7 +3363,6 @@ build/tail.bin /BIN/TAIL 0x4000
 build/sort.bin /BIN/SORT 0x4000
 build/sed.bin /BIN/SED 0x4000
 build/less.bin /BIN/LESS 0x4000
-build/echo.bin /BIN/ECHO 0x4000
 build/true.bin /BIN/TRUE 0x4000
 build/false.bin /BIN/FALSE 0x4000
 build/cfio.bin /SHARE/.CFIO 0x9000
@@ -3367,7 +3370,6 @@ build/cfddovl.bin /SHARE/.CFDDOVL 0xc600
 build/tscmovl.bin /SHARE/.TSCMOVL 0
 build/scmcore.bin /SHARE/.SCMCORE 0x9000
 src/INITRC.ROOT /ETC/INITRC 0
-src/HELLO.TSH /SAMPLE/HELLO.TSH 0
 EOF
 # TRUE / FALSE and the PAGE.TXT / HELLO.TSH samples
 # came off tools.d88 on 2026-12-19 (CFIO version 9

@@ -61,7 +61,10 @@
 ;             refused (7). A = 0 on success.
 ;   4 QUERY   -> A = table version, HL = kind mask
 ;             (bit 0: main-memory pool initialised,
-;             bit 1: EMM pool present). Never fails once
+;             bit 1: EMM pool present; bits 3/4 are the
+;             reserved FEM / BANKRAM kinds below and
+;             read 0 until those services land). Never
+;             fails once
 ;             the table was obtained; lets a program
 ;             degrade without provoking an error first.
 ;   5 RESOLVE HL = name, A = kind 2 (dd-mmap MM0:
@@ -116,6 +119,17 @@
 NM_VERSION      equ     1
 NM_KIND_MM      equ     0
 NM_KIND_EMM     equ     1
+; Reserved kinds (pool unification candidates,
+; 2026-12-23): 2 = dd-mmap MM0: ledger (RESOLVE /
+; RELEASE only, below), 3 = FEM (File Extended
+; Memory), 4 = BANKRAM (BR0:).  FIND / ENSURE /
+; ALLOC / FREE with kind >= 2 keep refusing with
+; error 2 until the owning service lands; the table
+; version does not rise for a kind reservation, the
+; same entry-addition custom as RESOLVE / RELEASE.
+NM_KIND_DDMM    equ     2
+NM_KIND_FEM     equ     3
+NM_KIND_BANKRAM equ     4
 
 ; ---------------------------------------------------------------
 ; entry 4: QUERY

@@ -70,8 +70,14 @@
 ; A name pattern may follow the descriptor
 ; (SG0:FOO*) and filters entries; totals stay
 ; whole-device.  -v shows reservation entries, the
-; kind/ref/gen tags, FRAG and (SG0:) the KINDS line,
-; as DDMAP -v does; -p pages as usual.  Not
+; kind/ref/gen tags, FRAG and (SG0:) the KINDS line
+; plus the EMM pool name ledger and the TMEM directory
+; with owners (pool unification candidates, 2026-12-23;
+; read-only, -v only like reservations), as DDMAP -v
+; does for its part; -p pages as usual.  DDMAP pool
+; itself cannot carry the pool sections: its seat cap
+; has 22 bytes spare (measured 2026-12-23), the stated
+; empty cell.  Not
 ; initialised prints NOT INITIALISED, an absent
 ; segment NO DEVICE.  DIR never writes the meta.
 ; With no pattern the selected
@@ -1895,7 +1901,184 @@ sg_k_lp:
         ld      (sg_kind), a
         cp      7
         jr      c, sg_k_lp
-        jp      C_CRLF
+        call    C_CRLF
+        IF      NOT DEFINED DIR_MZ
+        jp      sg_pool_list
+        ELSE
+        ret
+        ENDIF
+
+
+; sg_pool_list: -v SG0: tail (X1 only): the EMM pool
+; name ledger (spec 2.4, EP_NTAB 16 x 20B: name 10,
+; owner key 4, head page, size blocks, flags bit0 =
+; reserved, extent slot) and the TMEM directory
+; (spec 2.5, MEMBASE+16, 8 x 16B TOSD form), each
+; entry with its owner, read-only.  Absent pool /
+; absent TMEM prints nothing for that section (the
+; explicit empty cell).  Pattern and -p apply as for
+; segment entries.
+EP_NTAB_DIR     equ     0ee60h          ; EPWORK+544
+sg_pool_list:
+        call    C_EPADR                 ; EPOOL live?
+        jp      c, sg_pl_tmem
+        ld      hl, sg_msg_emmpool
+        call    C_PRTMSG
+        call    C_CRLF
+        ld      hl, EP_NTAB_DIR
+        ld      (sg_pl_ptr), hl
+        ld      a, 16
+        ld      (sg_pl_cnt), a
+sg_pl_elp:
+        ld      hl, (sg_pl_ptr)
+        ld      a, (hl)
+        or      a
+        jr      z, sg_pl_enext
+        ld      (dr_entry), hl
+        call    dr_match
+        jr      c, sg_pl_enext
+        call    dr_page
+        ret     c                       ; -p quit
+        call    sg_pl_indent
+        ld      hl, (sg_pl_ptr)
+        ld      b, 10
+        call    sg_pl_chars
+        call    sg_pl_sp
+        ld      hl, (sg_pl_ptr)
+        ld      de, 10                  ; owner key
+        add     hl, de
+        ld      b, 4
+        call    sg_pl_chars
+        call    sg_pl_sp
+        ld      hl, (sg_pl_ptr)
+        ld      de, 16                  ; size (blocks)
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        call    prt_dec16
+        ld      hl, sg_msg_blkonly
+        call    C_PRTMSG
+        ld      hl, (sg_pl_ptr)
+        ld      de, 18                  ; flags
+        add     hl, de
+        ld      a, (hl)
+        and     1
+        jr      z, sg_pl_eeol
+        ld      hl, sg_msg_res
+        call    C_PRTMSG
+sg_pl_eeol:
+        call    C_CRLF
+sg_pl_enext:
+        ld      hl, (sg_pl_ptr)
+        ld      de, 20
+        add     hl, de
+        ld      (sg_pl_ptr), hl
+        ld      a, (sg_pl_cnt)
+        dec     a
+        ld      (sg_pl_cnt), a
+        jp      nz, sg_pl_elp
+sg_pl_tmem:
+        ld      hl, 09000h              ; MEMBASE magic
+        ld      a, (hl)
+        cp      'T'
+        ret     nz
+        inc     hl
+        ld      a, (hl)
+        cp      'M'
+        ret     nz
+        inc     hl
+        ld      a, (hl)
+        cp      'E'
+        ret     nz
+        inc     hl
+        ld      a, (hl)
+        cp      'M'
+        ret     nz
+        ld      hl, (09006h)             ; total blocks
+        ld      a, h
+        or      l
+        ret     z
+        ld      hl, sg_msg_tmem
+        call    C_PRTMSG
+        call    C_CRLF
+        ld      hl, 09010h              ; first entry
+        ld      (sg_pl_ptr), hl
+        ld      a, 8
+        ld      (sg_pl_cnt), a
+sg_pl_tlp:
+        ld      hl, (sg_pl_ptr)
+        ld      a, (hl)
+        or      a
+        jr      z, sg_pl_tnext
+        ld      (dr_entry), hl
+        call    dr_match
+        jr      c, sg_pl_tnext
+        call    dr_page
+        ret     c                       ; -p quit
+        call    sg_pl_indent
+        ld      hl, (sg_pl_ptr)
+        ld      b, 10
+        call    sg_pl_chars
+        call    sg_pl_sp
+        ld      hl, sg_msg_tmemown
+        call    C_PRTMSG
+        call    sg_pl_sp
+        ld      hl, (sg_pl_ptr)
+        ld      de, 12                  ; size (bytes)
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                  ; de = bytes
+        ld      a, e
+        ld      l, d                    ; blocks = hi byte
+        ld      h, 0
+        or      a
+        jr      z, sg_pl_tblk
+        inc     hl                      ; ceil
+sg_pl_tblk:
+        call    prt_dec16
+        ld      hl, sg_msg_blkonly
+        call    C_PRTMSG
+        ld      hl, sg_msg_load
+        call    C_PRTMSG
+        ld      hl, (sg_pl_ptr)
+        ld      de, 14                  ; load address
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        call    C_HEX16
+        call    C_CRLF
+sg_pl_tnext:
+        ld      hl, (sg_pl_ptr)
+        ld      de, 16
+        add     hl, de
+        ld      (sg_pl_ptr), hl
+        ld      a, (sg_pl_cnt)
+        dec     a
+        ld      (sg_pl_cnt), a
+        jp      nz, sg_pl_tlp
+        ret
+sg_pl_indent:
+        ld      a, ' '
+        call    C_CONOUT
+        jp      C_CONOUT
+sg_pl_sp:
+        ld      a, ' '
+        jp      C_CONOUT
+sg_pl_chars:                            ; hl, b = count
+        ld      a, (hl)
+        push    hl
+        push    bc
+        call    C_CONOUT
+        pop     bc
+        pop     hl
+        inc     hl
+        djnz    sg_pl_chars
+        ret
 
 ; sg_rd_total: hl = RAMDISK backing blocks (the
 ; DDMAP dir RDRESV figure: RD_BLOCKS plus RD_SHADOW
@@ -2563,6 +2746,12 @@ sg_msg_frag:    db      " FRAG ", 0
 sg_msg_cap:     db      " CAP ", 0
 sg_msg_rdresv:  db      " RDRESV ", 0
 sg_msg_kinds:   db      "KINDS ", 0
+sg_msg_emmpool: db      "EMMPOOL:", 0
+sg_msg_tmem:    db      "TMEM:", 0
+sg_msg_tmemown: db      "TMEM", 0
+sg_msg_blkonly: db      " BLK", 0
+sg_msg_res:     db      " RES", 0
+sg_msg_load:    db      " LOAD ", 0
 sg_msg_blk:     db      " BLK@", 0
 sg_msg_pin:     db      " PIN", 0
 sg_msg_sysf:    db      " SYS", 0
@@ -2595,6 +2784,8 @@ sg_big:         dw      0
 sg_free:        dw      0
 sg_free_tot:    dw      0
 sg_kinds:       ds      14
+sg_pl_ptr:      dw      0
+sg_pl_cnt:      db      0
 sg_desc:        ds      16
 
 

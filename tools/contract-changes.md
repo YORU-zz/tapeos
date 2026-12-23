@@ -180,3 +180,4 @@
 | 2026-12-23 18:55 JST | B | Muse | 2 | IOCS template offset follow-up for kernel function separation 2026-12-23 |
 | 2026-12-23 19:02 JST | B | Muse | 2 | histmod pointer magic validation, shell pointer clear (kernel separation follow-up) |
 | 2026-12-23 19:02 JST | B | Muse | 1 | 4800 IOCS template offset follow-up |
+| 2026-12-23 19:19 JST | B | Muse | 1 | pool unification candidates 2026-12-23: DIR -v SG0 EMM/TMEM owner listing, NMADR kind3/4 reservation |

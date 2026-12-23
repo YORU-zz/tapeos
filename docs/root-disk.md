@@ -55,15 +55,15 @@ SHELL=TISH
 | Scheme | TSCM、TSCMSH＋.SHBODY＋.TSCMOVL、.SCMCORE、FILER.SCM |
 | エディタ | SCED、TVI（vi 風、2026-12-20 追加）。行編集は起動系の .GTLEDIT（ルートのドット名モジュール） |
 | ファイル操作系 | DIR、COPY、REN、DEL、FDIR、FCOPY、FNEW、FSUTIL、REBUILD、TOUCH、NEWFILE |
-| フィルター系 | CAT、GREP、WC、HEAD、TAIL、SORT、SED、AWK、MORE、LESS、ECHO、TRUE、FALSE |
-| サンプル・文書 | HELLO.TSH（シェバング例） |
+| フィルター系 | CAT、GREP、WC、HEAD、TAIL、SORT、SED、AWK、MORE、LESS、TRUE、FALSE |
+| サンプル・文書 | なし（HELLO.TSH は 2026-12-23 に容量再配分で外し、src/ に残ります） |
 
 2D ディスク（320KB）1枚に収まります。2026-12-20 に
 TVI／RESCTL を追加した際、容量再配分で MDV 用サンプル
 INDEX.MD／GUIDE.MD（本盤に MDV は無い）、デモ DDHELLO、
 標準シェル全文 HELP を外しました（サンプル・デモは
 src/ と ddmap／shell 盤、HELP は ep56／uni3 盤に残ります）。
-空きは0レコード（2026-12-22 実測）で、シリアル／
+2026-12-23 に DIR の `-v SG0:` プール節（+2レコード）のため ECHO（shell／uni／fd 盤に残ります）と HELLO.TSH を外しました。空きは0レコードで、シリアル／
 BEEP 本体の .SEROVL は収録できていません。本盤から
 起動した場合は SIN／SOUT／SPOLL／BEEP が定義済み
 失敗（carry、無音）になります。.SEROVL のある盤
