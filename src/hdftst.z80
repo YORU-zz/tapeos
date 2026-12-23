@@ -1,0 +1,607 @@
+; hdftst.z80 - HDFTST: HD0: file-layer check
+; (interface-spec section 2.17). TOSD program, load
+; 0x4000 (X1 classic). HDDRV must be installed first
+; and an FS2-formatted HDD image attached
+; (XMIL_HDD_IMAGE, host-made with tools/mkhdimg or
+; tools/fs1v1 --raw):
+;   N I            (memory pool)
+;   R HDDRV / G 4000
+;   R HDFTST / G 4000
+; The FS2 services are exercised on drive 3 (HD0:)
+; through RST 08H numbers only. Prints HDFTST PASS /
+; FAIL and leaves an evidence block at 0xE680:
+; "HDFL", version, fail count, then one pass flag per
+; group:
+;   +6 PATH: "HD0:/" resolves to the volume root,
+;      "HD1:/" is refused
+;   +7 ALLOC + sector stream + COMMIT + FIND +
+;      readback of a 700-byte file in the root
+;   +8 MKDIR, a file inside it found through PATH,
+;      DELETE of the inner file, RMDIR
+;   +9 LINK (second name, same contents), RENAME,
+;      ENUM of the root sees the renamed file
+;   +10 DELETE cleanup: both names gone, FIND
+;      refuses afterwards
+;   +11 compat FS_WRITE on drive 3 is a defined
+;      refusal (empty cell, spec 2.17), no RAMDISK
+;      record stream is written
+; With no device attached or HDDRV not installed the
+; first group fails cleanly (defined failure, no
+; hang) and HDFTST FAIL is printed. The test files
+; are removed again; the volume is otherwise left
+; as found.
+;
+; Assemble from the tapeos/ directory.
+
+FRONT_SEPARATE  equ     1               ; shared-cell addresses
+        include "src/machine_x1.inc"
+        include "src/common.inc"
+
+STATUS          equ     0e680h
+BUF             equ     06000h          ; sector buffer
+ENUMBUF         equ     07000h
+
+        org     04000h
+        jp      start
+
+; Embedded SASI body: no HDDRV install needed
+; (the pool resident does not survive seat loads).
+hdd_write:
+        ld      a, 2
+        jp      hb_iface
+hdd_read:
+        ld      a, 1
+        jp      hb_iface
+        include "src/hdbody.inc"
+
+start:
+        ld      hl, STATUS
+        ld      de, STATUS + 1
+        ld      bc, 15
+        ld      (hl), 0
+        ldir
+        ld      hl, msg_magic
+        ld      de, STATUS
+        ld      bc, 4
+        ldir
+        ld      a, 1
+        ld      (STATUS + 4), a         ; evidence version
+        ld      a, 3
+        ld      (t_drv), a              ; drive 3 = HD0:
+        call    t_path
+        jr      c, g7
+        ld      a, 1
+        ld      (STATUS + 6), a
+g7:
+        call    t_file
+        jr      c, g8
+        ld      a, 1
+        ld      (STATUS + 7), a
+g8:
+        call    t_mkdir
+        jr      c, g9
+        ld      a, 1
+        ld      (STATUS + 8), a
+g9:
+        call    t_link
+        jr      c, g10
+        ld      a, 1
+        ld      (STATUS + 9), a
+g10:
+        call    t_clean
+        jr      c, g11
+        ld      a, 1
+        ld      (STATUS + 10), a
+g11:
+        call    t_compat
+        jr      c, finish
+        ld      a, 1
+        ld      (STATUS + 11), a
+finish:
+        ld      b, 6
+        ld      hl, STATUS + 6
+        ld      c, 0                     ; fail count
+fin_lp:
+        ld      a, (hl)
+        or      a
+        jr      nz, fin_next
+        inc     c
+fin_next:
+        inc     hl
+        djnz    fin_lp
+        ld      a, c
+        ld      (STATUS + 5), a
+        or      a
+        jr      nz, fin_fail
+        ld      hl, msg_pass
+        jp      C_PRTMSG
+fin_fail:
+        ld      hl, msg_fail
+        jp      C_PRTMSG
+
+fail:
+        ld      a, 1
+        ld      (t_step_lock), a
+        scf
+        ret
+; step_rec: record first substep reached in
+; STATUS+12 (diagnostic; later groups do not
+; overwrite the first failure point).
+step_rec:
+        push    hl
+        push    af
+        ld      a, (t_step_lock)
+        or      a
+        jr      nz, step_rec_done
+        pop     af
+        ld      (STATUS + 12), a
+        pop     hl
+        ret
+step_rec_done:
+        pop     af
+        pop     hl
+        ret
+t_step_lock:    db      0
+t_start_rec:    db      0
+
+; ---------------------------------------------------------------
+; PB helpers (the FS2TST shape; t_drv = 3 throughout).
+; ---------------------------------------------------------------
+pb_clear:
+        ld      hl, FS2PB
+        ld      b, 64
+        xor     a
+pb_cl:
+        ld      (hl), a
+        inc     hl
+        djnz    pb_cl
+        ld      a, (t_drv)
+        ld      (FS2PB + 0), a
+        ret
+
+pb_name:                                ; hl = 16-byte padded name
+        ld      de, FS2PB + 2
+        ld      bc, 16
+        ldir
+        ret
+
+pb_dir:                                 ; hl = directory head
+        ld      (FS2PB + 18), hl
+        ld      hl, 0
+        ld      (FS2PB + 20), hl
+        ret
+
+pb_size32:                              ; hl = size (16-bit)
+        ld      (FS2PB + 26), hl
+        ld      hl, 0
+        ld      (FS2PB + 28), hl
+        ret
+
+path_of:                                ; hl = path text, de = cwd
+        push    hl
+        call    pb_clear
+        pop     hl
+        ld      (FS2PB + 36), hl        ; PB_PTR
+        ex      de, hl
+        call    pb_dir
+        rst     008h
+        db      SYS_FS2_PATH
+        ret
+
+; ---------------------------------------------------------------
+; t_path: HD0:/ resolves, HD1:/ refused.
+; ---------------------------------------------------------------
+t_path:
+        ld      hl, p_root
+        ld      de, 0
+        call    path_of
+        jp      c, fail
+        ld      a, (FS2PB + 0)          ; resolved drive = 3
+        cp      3
+        jp      nz, fail
+        ld      a, (FS2PB + 1)          ; exists + directory
+        and     3
+        cp      3
+        jp      nz, fail
+        ld      hl, p_bad
+        ld      de, 0
+        call    path_of
+        jp      nc, fail                ; HD1: must refuse
+        or      a
+        ret
+
+; ---------------------------------------------------------------
+; write_file / verify_file: (t_name) in (t_dir), (t_size)
+; bytes of pattern (sector s, byte i = t_seed+s+i). Sector
+; stream rides hdd_write/hdd_read (the hd_io shape).
+; ---------------------------------------------------------------
+write_file:
+        ld      a, 1
+        call    step_rec
+        call    pb_clear
+        ld      hl, (t_name)
+        call    pb_name
+        ld      hl, (t_dir)
+        call    pb_dir
+        ld      hl, (t_size)
+        call    pb_size32
+        ld      hl, 04000h
+        ld      (FS2PB + 30), hl        ; recorded load
+        rst     008h
+        db      SYS_FS2_ALLOC
+        jp      c, fail
+        ld      (t_start), hl           ; start block
+        ld      a, (t_start_rec)
+        or      a
+        jr      nz, wf_start_done
+        ld      a, 1
+        ld      (t_start_rec), a
+        ld      hl, (t_start)
+        ld      (STATUS + 14), hl
+wf_start_done:
+        call    sec_count
+        xor     a
+        ld      (t_sidx), a
+wf_lp:
+        ld      a, (t_sidx)
+        ld      hl, t_sec
+        cp      (hl)
+        jr      nc, wf_commit
+        call    fill_buf
+        call    sec_addr                ; de = block
+        ld      hl, BUF
+        ld      a, 2
+        call    step_rec
+        call    hdd_write
+        ld      (STATUS + 13), a
+        jp      c, fail
+        ld      hl, t_sidx
+        inc     (hl)
+        jr      wf_lp
+wf_commit:
+        ld      a, 3
+        call    step_rec
+        ld      hl, (t_size)
+        call    pb_size32
+        ld      hl, 04000h
+        ld      (FS2PB + 30), hl
+        rst     008h
+        db      SYS_FS2_COMMIT
+        jp      c, fail
+        or      a
+        ret
+
+verify_file:
+        ld      a, 4
+        call    step_rec
+        call    pb_clear
+        ld      hl, (t_name)
+        call    pb_name
+        ld      hl, (t_dir)
+        call    pb_dir
+        rst     008h
+        db      SYS_FS2_FIND
+        jp      c, fail
+        ld      hl, (FS2PB + 26)        ; size low
+        ld      de, (t_size)
+        or      a
+        sbc     hl, de
+        jp      nz, fail
+        ld      hl, (FS2PB + 22)
+        ld      (t_start), hl
+        call    sec_count
+        xor     a
+        ld      (t_sidx), a
+vf_lp:
+        ld      a, (t_sidx)
+        ld      hl, t_sec
+        cp      (hl)
+        jr      nc, vf_done
+        call    sec_addr
+        ld      hl, BUF
+        call    hdd_read
+        jp      c, fail
+        ld      a, (t_seed)
+        ld      hl, t_sidx
+        add     a, (hl)
+        ld      hl, BUF
+        ld      b, 0
+vf_cmp:
+        cp      (hl)
+        jp      nz, fail
+        inc     a
+        inc     hl
+        djnz    vf_cmp
+        ld      hl, t_sidx
+        inc     (hl)
+        jr      vf_lp
+vf_done:
+        or      a
+        ret
+
+sec_count:                              ; t_sec = ceil(size/256)
+        ld      hl, (t_size)
+        ld      a, l
+        or      a
+        ld      a, h
+        jr      z, sc_done
+        inc     a
+sc_done:
+        ld      (t_sec), a
+        ret
+
+sec_addr:                               ; de = t_start + t_sidx
+        ld      hl, (t_start)
+        ld      a, (t_sidx)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ex      de, hl
+        ret
+
+fill_buf:                               ; BUF[i] = t_seed+sidx+i
+        ld      a, (t_seed)
+        ld      hl, t_sidx
+        add     a, (hl)
+        ld      hl, BUF
+        ld      b, 0
+fb_lp:
+        ld      (hl), a
+        inc     a
+        inc     hl
+        djnz    fb_lp
+        ret
+
+delete_file:                            ; carry = refused
+        call    pb_clear
+        ld      hl, (t_name)
+        call    pb_name
+        ld      hl, (t_dir)
+        call    pb_dir
+        rst     008h
+        db      SYS_FS2_DELETE
+        ret
+
+; ---------------------------------------------------------------
+; t_file: 700-byte root file round trip.
+; ---------------------------------------------------------------
+t_file:
+        ld      hl, nm_file
+        ld      (t_name), hl
+        ld      hl, 0
+        ld      (t_dir), hl
+        ld      hl, 700
+        ld      (t_size), hl
+        ld      a, 041h
+        ld      (t_seed), a
+        call    write_file
+        ret     c
+        jp      verify_file
+
+; ---------------------------------------------------------------
+; t_mkdir: MKDIR, inner file via PATH, DELETE, RMDIR.
+; ---------------------------------------------------------------
+t_mkdir:
+        call    pb_clear
+        ld      hl, nm_dir
+        call    pb_name
+        ld      hl, 0
+        call    pb_dir
+        rst     008h
+        db      SYS_FS2_MKDIR
+        jp      c, fail
+        ld      hl, (FS2PB + 18)        ; new directory head
+        ld      (dir_head), hl
+        ld      (t_dir), hl
+        ld      hl, nm_inner
+        ld      (t_name), hl
+        ld      hl, 300
+        ld      (t_size), hl
+        ld      a, 061h
+        ld      (t_seed), a
+        call    write_file
+        ret     c
+        ; find it through the path text instead
+        ld      hl, p_inner
+        ld      de, 0
+        call    path_of
+        jp      c, fail
+        ld      a, (FS2PB + 1)
+        and     1                       ; exists
+        jp      z, fail
+        ld      hl, (dir_head)
+        ld      (t_dir), hl
+        ld      hl, nm_inner
+        ld      (t_name), hl
+        call    delete_file
+        jp      c, fail
+        call    pb_clear
+        ld      hl, nm_dir
+        call    pb_name
+        ld      hl, 0
+        call    pb_dir
+        rst     008h
+        db      SYS_FS2_RMDIR
+        jp      c, fail
+        or      a
+        ret
+
+; ---------------------------------------------------------------
+; t_link: LINK the root file, RENAME the link, ENUM sees it.
+; ---------------------------------------------------------------
+t_link:
+        call    pb_clear
+        ld      hl, nm_file
+        call    pb_name
+        ld      hl, 0
+        call    pb_dir
+        ld      hl, nm_link
+        ld      (FS2PB + 36), hl        ; new name (16B)
+        ld      hl, 0
+        ld      (FS2PB + 38), hl        ; new parent = root
+        ld      (FS2PB + 40), hl
+        rst     008h
+        db      SYS_FS2_LINK
+        jp      c, fail
+        ld      hl, nm_link
+        ld      (t_name), hl
+        ld      hl, 0
+        ld      (t_dir), hl
+        ld      hl, 700
+        ld      (t_size), hl
+        ld      a, 041h
+        ld      (t_seed), a
+        call    verify_file             ; same contents
+        ret     c
+        ; RENAME HDFTST.LNK -> HDFTST.REN
+        call    pb_clear
+        ld      hl, nm_link
+        call    pb_name
+        ld      hl, 0
+        call    pb_dir
+        ld      hl, nm_ren
+        ld      (FS2PB + 36), hl
+        ld      hl, 0
+        ld      (FS2PB + 38), hl
+        ld      (FS2PB + 40), hl
+        rst     008h
+        db      SYS_FS2_RENAME
+        jp      c, fail
+        ; ENUM the root until HDFTST.REN appears
+        ld      hl, 0
+        ld      (t_index), hl
+        ld      a, 40
+        ld      (t_count), a             ; runaway guard
+tl_enum:
+        call    pb_clear
+        ld      hl, 0
+        call    pb_dir
+        ld      hl, ENUMBUF
+        ld      (FS2PB + 36), hl
+        ld      hl, 1
+        ld      (FS2PB + 26), hl        ; capacity 1
+        ld      hl, (t_index)
+        ld      (FS2PB + 22), hl        ; start index
+        rst     008h
+        db      SYS_FS2_ENUM
+        jp      c, fail
+        ld      a, (FS2PB + 26)
+        or      a
+        jp      z, fail                 ; not seen
+        ld      hl, ENUMBUF             ; entry name field
+        ld      de, nm_ren
+        ld      b, 16
+tl_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, tl_next
+        inc     hl
+        inc     de
+        djnz    tl_cmp
+        or      a                       ; seen
+        ret
+tl_next:
+        ld      a, (FS2PB + 1)
+        and     1                       ; more entries?
+        jp      z, fail
+        ld      hl, (FS2PB + 22)
+        ld      (t_index), hl
+        ld      hl, t_count
+        dec     (hl)
+        jp      z, fail
+        jr      tl_enum
+
+; ---------------------------------------------------------------
+; t_clean: DELETE both names; FIND refuses afterwards.
+; ---------------------------------------------------------------
+t_clean:
+        ld      hl, 0
+        ld      (t_dir), hl
+        ld      hl, nm_ren
+        ld      (t_name), hl
+        call    delete_file
+        jp      c, fail
+        ld      hl, nm_file
+        ld      (t_name), hl
+        call    delete_file
+        jp      c, fail
+        call    pb_clear
+        ld      hl, nm_file
+        call    pb_name
+        ld      hl, 0
+        call    pb_dir
+        rst     008h
+        db      SYS_FS2_FIND
+        jp      nc, fail                 ; must refuse now
+        or      a
+        ret
+
+; ---------------------------------------------------------------
+; t_compat: compat FS_WRITE with cur_drv = 3 refuses.
+; ---------------------------------------------------------------
+t_compat:
+        ld      a, 3
+        ld      (cur_drv), a
+        rst     008h
+        db      SYS_FS_BEGIN            ; may refuse here
+        jr      c, tc_refused
+        ld      hl, nm_compat10
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        ld      hl, pattern
+        ld      (fw_addr), hl
+        ld      hl, 16
+        ld      (fw_len), hl
+        ld      hl, 1
+        ld      (fw_sec), hl
+        ld      hl, 04000h
+        ld      (fw_load), hl
+        rst     008h
+        db      SYS_FS_WRITE
+        jp      nc, fail                ; must refuse
+tc_refused:
+        ld      a, 0
+        ld      (cur_drv), a            ; restore FD
+        or      a
+        ret
+
+; ---------------------------------------------------------------
+msg_magic:
+        db      "HDFL"
+msg_pass:
+        db      "HDFTST PASS", 13, 10, 0
+msg_fail:
+        db      "HDFTST FAIL", 13, 10, 0
+p_root:
+        db      "HD0:/", 0
+p_bad:
+        db      "HD1:/", 0
+p_inner:
+        db      "HD0:/HDFTST.D/INNER.TXT", 0
+nm_file:
+        db      "HDFTST.DAT      "
+nm_link:
+        db      "HDFTST.LNK      "
+nm_ren:
+        db      "HDFTST.REN      "
+nm_dir:
+        db      "HDFTST.D        "
+nm_inner:
+        db      "INNER.TXT       "
+nm_compat10:
+        db      "HDFTSTCW  "
+pattern:
+        db      "HDFTST-COMPAT!!!"
+
+t_drv:          db      3
+t_name:         dw      0
+t_dir:          dw      0
+t_size:         dw      0
+t_start:        dw      0
+dir_head:       dw      0
+t_index:        dw      0
+t_seed:         db      0
+t_sec:          db      0
+t_sidx:         db      0
+t_count:        db      0

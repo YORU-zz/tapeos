@@ -15,7 +15,7 @@
 ; paging choices live in the argument form below.
 ;
 ; Argument form (roadmap 82 argument service):
-; G 4000 [-v] [-p] [-r] [0|1|2] [PATTERN]. The
+; G 4000 [-v] [-p] [-r] [0|1|2|3] [PATTERN]. The
 ; -v/--verbose, -p/--page and -r/-R/--recursive
 ; options may lead in any order.  -r (TOS standard
 ; set, 2026-12-21) lists an FS2 directory tree
@@ -37,6 +37,8 @@
 ; case-insensitive).  On FS1 ver.1 the pattern may
 ; carry a directory path and/or a drive descriptor:
 ; FD0:/BIN/*.TXT, RD0:*.TXT (that drive's cwd),
+; HD0:/BIN/*.TXT (the SASI HDD FS2 volume, spec 2.17;
+; no ENV cwd cell yet, so HD0: relative = root),
 ; BIN/*.TXT and a bare pattern (both cwd-relative on
 ; the selected drive), /BIN/*.TXT (root-relative),
 ; FD0: alone (that drive's cwd), FD0:/ (its root).
@@ -45,10 +47,10 @@
 ; ..), like DOS/UNIX dir/ls; BIN/ keeps working too
 ; (2026-12-20: "dir bin" showed only the BIN/ entry,
 ; which read as "cannot see inside subdirectories").
-; A FD0:/RD0: prefix alone decides the drive,
+; A FD0:/RD0:/HD0: prefix alone decides the drive,
 ; overriding the 0|1 argument / drive prompt, for
 ; the volume check and the listing alike (the TOUCH
-; rule); an unsupported descriptor (FD1:/HD0: etc.)
+; rule); an unsupported descriptor (FD1:/HD1: etc.)
 ; is BAD PATTERN.  The dd-mmap segment descriptors
 ; (MM0:/EM0:/EM1:/GR0:/SG0:/SYS:) list the segment
 ; ledger directly (2026-12-20 user request: root
@@ -158,7 +160,9 @@ C_EPADR         equ     IOCS_BASE + 3 * 34
         org     04000h
         jp      dir_main
 
+FS1_HDIO        equ     1       ; HD0: record route
         include "src/fs1prog.inc"
+F2_HDIO         equ     1       ; HD0: path route
         include "src/fs2cons.inc"
 
 dir_main:
@@ -213,8 +217,14 @@ dir_beg_go:
         ; descriptor flags left in DIRBUF by MINFO:
         ; bit2 set = FS1 (contiguous extents, the
         ; trailer is reachable), clear = FS2 (chained,
-        ; ????); see the header MARK note
+        ; ????); see the header MARK note.  HD0: claims
+        ; by FS2_PATH probe (no MINFO), flags are FS2's.
+        ld      a, (fs_drv)
+        cp      3
+        ld      a, 3
+        jr      z, dir_beg_flags
         ld      a, (DIRBUF + 14)
+dir_beg_flags:
         ld      (dv_flags), a
         jp      dir_ver1
 dir_beg_v0:
@@ -735,6 +745,11 @@ tj_read:
         ld      a, (fs_drv)
         or      a
         jp      z, C_DREAD
+        cp      3
+        jr      nz, tj_read_ram
+        ld      a, 1
+        jp      hd_rec_io
+tj_read_ram:
         call    rd_pre                  ; select RD unit
         call    C_RREAD
         jp      rd_post                 ; keeps carry
@@ -1557,6 +1572,8 @@ da_drivechk:
         cp      '1'
         jr      z, da_maybedrv
         cp      '2'
+        jr      z, da_maybedrv
+        cp      '3'
         jr      nz, da_pattern
 da_maybedrv:
         push    af
@@ -1613,8 +1630,8 @@ prt_verb:
 pv_go:
         jp      C_PRTMSG
 
-; dr_pfx: hl = text -> a = drive 0/1/2 from an
-; FD0:/RD0:/RD1: prefix, 80h+dev (0 MM0:, 1 EM0:,
+; dr_pfx: hl = text -> a = drive 0/1/2/3 from an
+; FD0:/RD0:/RD1:/HD0: prefix, 80h+dev (0 MM0:, 1 EM0:,
 ; 2 GR0:, 3 EM1:, 4 SG0:, 5 SYS:) from a dd-mmap
 ; segment descriptor, 0ffh = no prefix; carry set =
 ; an unsupported descriptor (??? : form).  hl kept.
@@ -1641,9 +1658,14 @@ dr_pfx:
         call    upcase
         cp      'F'
         jr      z, drp_fd
+        cp      'H'
+        jr      z, drp_hd
         cp      'R'
         jr      nz, drp_bad
         ld      b, 1
+        jr      drp_rest
+drp_hd:
+        ld      b, 3
         jr      drp_rest
 drp_fd:
         ld      b, 0
@@ -1660,8 +1682,8 @@ drp_rest:
         cp      '1'
         jr      nz, drp_bad
         ld      a, b
-        or      a
-        jr      z, drp_bad               ; FD1: no device
+        cp      1
+        jr      nz, drp_bad              ; FD1:/HD1: no device
         ld      b, 2                    ; RD1:
 drp_ok:
         ld      a, b

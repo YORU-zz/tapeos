@@ -10,19 +10,31 @@ with the existing host tools, using the raw geometry
 data 10..):
 
   tools/hddimg create hdd.img 10
-  tools/fs1v1 create hdd.img --raw --total=40960
+  tools/hddimg format hdd.img
   tools/fs1v1 put hdd.img FILE.TXT --raw
   XMIL_HDD_IMAGE=hdd.img <emulator>
 
+`format` writes an FS2 volume (the FS1 ver.1 raw
+geometry) over the image. The FS2 file layer keeps
+block numbers in 16 bits, so the volume total is
+capped at 65535 blocks (just under 16MB) however
+large the image is; the rest of a bigger disk stays
+reachable through the raw stream (/DEV/HD0) and the
+32-bit driver interface. build.sh generates the
+distribution image build/tapeos-hd.img this way.
+
 usage:
   hddimg create <image> <MB> [--force]
+  hddimg format <image> [--label=NAME]
   hddimg info <image>
 """
 import os
+import subprocess
 import sys
 
 BLK = 256
 MAX_BLOCKS = 2097152  # 512MB, 21-bit SASI LBA
+FS2_MAX_BLOCKS = 65535  # FS2 file layer: 16-bit blocks
 
 
 def die(msg):
@@ -69,6 +81,30 @@ def info(path):
             print("  no TOSD descriptor (blank image)")
 
 
+def format_img(path, label):
+    if not os.path.exists(path):
+        die(f"{path} not found (create it first)")
+    blocks = os.path.getsize(path) // BLK
+    if blocks < 64:
+        die(f"{path}: {blocks} blocks is too small "
+            f"for an FS2 volume")
+    total = min(blocks, FS2_MAX_BLOCKS)
+    fs1v1 = os.path.join(os.path.dirname(
+        os.path.abspath(__file__)), "fs1v1")
+    cmd = [sys.executable, fs1v1, "create", path,
+           "--raw", f"--total={total}", "--force"]
+    if label:
+        cmd.append(f"--label={label}")
+    env = dict(os.environ)
+    r = subprocess.run(cmd, env=env)
+    if r.returncode != 0:
+        die("fs1v1 create failed")
+    print(f"{path}: FS2 volume, total {total} blocks"
+          + (f" (image {blocks} blocks; the file layer "
+             f"uses the first {total})"
+             if blocks > total else ""))
+
+
 def main(argv):
     if len(argv) >= 2 and argv[1] == "create":
         force = "--force" in argv
@@ -80,6 +116,15 @@ def main(argv):
         except ValueError:
             die("size must be an integer number of MB")
         create(args[0], mb, force)
+    elif len(argv) >= 3 and argv[1] == "format":
+        label = None
+        for a in argv[3:]:
+            if a.startswith("--label="):
+                label = a[8:]
+            else:
+                die("usage: hddimg format <image> "
+                    "[--label=NAME]")
+        format_img(argv[2], label)
     elif len(argv) == 3 and argv[1] == "info":
         info(argv[2])
     else:

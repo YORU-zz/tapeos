@@ -36,6 +36,10 @@ F2_ATTR         equ     42
 ; legacy/ver.0 path, which refuses ver.1 volumes it
 ; cannot handle.
 f2_is_ver1:
+        IF      DEFINED F2_HDIO
+        cp      3
+        jr      z, f2v_hd
+        ENDIF
         ld      hl, DIRBUF
         call    C_MINFO
         ret     c
@@ -50,6 +54,25 @@ f2_is_ver1:
 f2v_no:
         scf
         ret
+        IF      DEFINED F2_HDIO
+; Drive 3 (HD0:, spec 2.17): MINFO has no such drive,
+; so claim by resolving the root through FS2_PATH
+; itself (the module validates the descriptor, the
+; superblock and the index; HDDRV absent or a blank /
+; foreign disk fails defined).  PB is clobbered, as
+; DIRBUF is on the MINFO path.
+f2v_hd:
+        call    f2_pb_clear
+        ld      a, 3
+        ld      (F2PB + F2_DRV), a
+        ld      hl, f2v_root
+        ld      (F2PB + F2_PTR), hl
+        rst     008h
+        db      059h                    ; FS2_PATH
+        ret                             ; carry = not ver.1
+f2v_root:
+        db      "/", 0
+        ENDIF
 
 ; f2_pb_clear: zero the parameter block.
 f2_pb_clear:
@@ -73,11 +96,17 @@ f2pc_lp:
 f2_path:
         ld      (f2p_ptr), hl
         ld      (f2p_drv), a
-        ; drive prefix FD0:/RD0:/RD1: selects the cwd drive
+        ; drive prefix FD0:/RD0:/RD1:/HD0: selects the
+        ; cwd drive (HD0: has no ENV cwd cell yet, so
+        ; its relative paths start at the root)
         ld      a, (hl)
         call    upcase
         cp      'F'
         jr      z, f2p_fd
+        IF      DEFINED F2_HDIO
+        cp      'H'
+        jr      z, f2p_hd
+        ENDIF
         cp      'R'
         jr      nz, f2p_go
         inc     hl
@@ -103,6 +132,25 @@ f2p_rset:
         ld      a, c
         ld      (f2p_drv), a
         jr      f2p_go
+        IF      DEFINED F2_HDIO
+f2p_hd:
+        inc     hl
+        ld      a, (hl)
+        call    upcase
+        cp      'D'
+        jr      nz, f2p_go
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jr      nz, f2p_go
+        inc     hl
+        ld      a, (hl)
+        cp      ':'
+        jr      nz, f2p_go
+        ld      a, 3
+        ld      (f2p_drv), a
+        jr      f2p_go
+        ENDIF
 f2p_fd:
         inc     hl
         ld      a, (hl)

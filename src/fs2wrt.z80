@@ -1,0 +1,37 @@
+; fs2wrt.z80 - FS2WRT: the write-side FS2 file-layer
+; module (spec 3.7.2), an FSMOD module (spec 3.7.3).
+; Split 2026-12-23 (the FS1WRT shape) so the main
+; FS2MOD body has room for the HD0: drive-3 block route
+; (spec 2.17): the main module keeps probe / find /
+; path / compat, this overlay (caps 40h, the single
+; write row the veneer falls back to for every write
+; class) carries ALLOC / COMMIT / DELETE / MKDIR /
+; RMDIR / LINK, and FS2UTL keeps format / enum /
+; rename / rebuild.  Layout: +0 "FSMD", +4 ABI 1,
+; +5 format ID 1, +6 caps 40h, +7 entry count 13,
+; +8 JP table in the main module's order (entries the
+; veneer routes elsewhere are defined failures).
+IOCS_BASE       equ     0e400h
+DIRBUF          equ     0e500h
+IDXBUF          equ     0e700h
+FS2PB           equ     0e9c0h
+FSMSCR          equ     0e933h
+FS2_WRT         equ     1
+
+        org     0d000h
+        db      "FSMD", 1, 1, 040h, 13
+        jp      fs2_probe               ; 0: probe (claim)
+        jp      fs2_find                ; 1: FIND (refused)
+        jp      fs2_alloc               ; 2: FS2_ALLOC (20)
+        jp      fs2_commit              ; 3: FS2_COMMIT (21)
+        jp      fs2_delete              ; 4: FS2_DELETE (22)
+        jp      fs2_mkdir               ; 5: FS2_MKDIR (23)
+        jp      fs2_rmdir               ; 6: FS2_RMDIR (24)
+        jp      fs2_path                ; 7: PATH (refused)
+        jp      fs2_link                ; 8: FS2_LINK (26)
+        jp      fs2_format              ; 9: FORMAT (refused)
+        jp      fs2_compat_find         ; 10: compat (refused)
+        jp      fs2_compat_write        ; 11: compat (refused)
+        jp      fs2_compat_load         ; 12: compat (refused)
+
+        include "src/fs2_core.inc"

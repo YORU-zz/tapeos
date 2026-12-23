@@ -1,14 +1,14 @@
 ; cfio-hd.z80 - .CFHDOVL: HD0 SASI HDD raw stream
-; overlay for CFIO version 8 (spec 2.17/3.7.7),
-; loaded by the CFIO stub into FATBUF (0xC600) via
+; overlay for CFIO version 12 (introduced in version 8) (spec 2.17/3.7.7),
+; loaded by the CFIO stub into FATBUF (0xC800) via
 ; FS_LOAD and kept in the per-handle context area,
 ; like .CFT1OVL (the overlays reload each other by
 ; magic).  Entry table: open / refill / flush /
 ; close / query / seek, magic at +18.
 ;
 ; The device is HD0: the whole SASI disk as a raw
-; 256-byte sector stream through the resident
-; HDDRV (version 2: 32-bit block numbers, 500MB
+; 256-byte sector stream through the embedded
+; SASI body (32-bit block numbers, 500MB
 ; class, 21-bit LBA).  Sequential from block 0;
 ; reads end at the capacity, writes destroy the
 ; medium sector by sector (the raw FD/RD volume
@@ -18,7 +18,7 @@
 ; handle at a time.  Per-handle state in
 ; cf_name10: [0] id 13, [1..4] next block (LE32),
 ; [5..8] capacity blocks (LE32), [9] unused.
-        org     0c600h
+        org     0c800h
         jp      cf_hd_open
         jp      cf_hd_refill
         jp      cf_hd_flush
@@ -29,65 +29,13 @@
 IOCS_BASE       equ     0e400h
         include "build/cfio-hd-equ.inc"
 
-; hd_call: A = HDDRV function; DE/HL/BC as defined
-; by hddlib.inc.  Finds the resident by name each
-; time (NMADR kind 0), so a freed/reinstalled
-; driver is picked up.  Carry + A = error code
-; (1 = no HDDRV resident or no device).
+; hd_call: A = driver function; DE/HL/BC as
+; defined by hddlib.inc.  Embedded SASI body
+; (src/hdbody.inc): the pool resident does not
+; survive the CFIO seat load itself.
 hd_call:
-        ld      (hd_fn), a
-        push    bc
-        push    de
-        push    hl
-        call    hd_base
-        jr      c, hdc_none
-        ld      de, 24                  ; iface offset
-        add     hl, de
-        ld      (hd_ent), hl
-        pop     hl
-        pop     de
-        pop     bc
-        ld      a, (hd_fn)
-        push    hl
-        ld      hl, (hd_ent)
-        ex      (sp), hl
-        ret                             ; tail-jump
-hdc_none:
-        pop     hl
-        pop     de
-        pop     bc
-        ld      a, 1
-        scf
-        ret
-hd_fn:          db      0
-hd_ent:         dw      0
-hd_name:        db      "HDDRV     "
-
-; hd_base: -> HL = HDDRV body base, carry = absent.
-hd_base:
-        ld      a, (IOCS_BASE + 3 * 35) ; NMADR seat?
-        cp      0c3h                    ; JP opcode
-        jr      nz, hdb_none
-        call    IOCS_BASE + 3 * 35      ; hl = table
-        ret     c
-        inc     hl
-        inc     hl                      ; entry 0 = find
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
-        ex      de, hl                  ; hl = find
-        ld      (hd_find), hl
-        ld      hl, hd_name
-        xor     a                       ; kind 0
-        push    hl
-        ld      hl, (hd_find)
-        ex      (sp), hl
-        ret                             ; jump to find
-hdb_none:
-        ld      a, 1
-        scf
-        ret
-hd_find:        dw      0
+        jp      hb_iface
+        include "src/hdbody.inc"
 
 ; hd_info32: -> capacity stored at cf_name10+5,
 ; carry = no driver / no device.

@@ -37,6 +37,24 @@ FS_CURDRV         equ     0e904h          ; kernel drive cell:
                                         ; 0 = FD0, 1 = RD0,
                                         ; 2 = RD1 (X1 classic)
 
+; hd_rec_io is included only when the program defines
+; FS1_HDIO (DIR/DEL/REN/COPY/FSUTIL/CFIO): the helper
+; is ~90 bytes and several fs1prog includers sit at
+; their seat caps.  Without it drive 3 fails defined
+; in fs_begin and the record routes below.
+        IF      DEFINED FS1_HDIO
+; hd_rec_io: a = driver function (1 read /
+; 2 write), de = block, hl = buffer; drive 3 =
+; HD0: (spec 2.17).  Embedded SASI body
+; (src/hdbody.inc, the fs2_core hd_io rule: the
+; pool resident does not survive seat loads).
+; Preserves bc/de/hl on success; carry + A = 1
+; when no device answers.
+hd_rec_io:
+        jp      hb_iface
+        include "src/hdbody.inc"
+        ENDIF
+
 ; rd_pre / rd_post: the kernel picks the RAMDISK unit
 ; from cur_drv, so select (fs_drv) around a RAMDISK
 ; transfer and restore the caller's drive.  rd_post
@@ -68,6 +86,14 @@ dir_load_n:
         ld      hl, DIRBUF
         jp      C_DREAD
 dln_rd:
+        IF      DEFINED FS1_HDIO
+        cp      3
+        jr      nz, dln_ram
+        ld      hl, DIRBUF
+        ld      a, 1
+        jp      hd_rec_io
+dln_ram:
+        ENDIF
         ld      hl, DIRBUF
         call    rd_pre
         call    C_RREAD
@@ -93,6 +119,14 @@ dir_save_n:
         ld      hl, DIRBUF
         jp      C_DWRITE
 dsn_rd:
+        IF      DEFINED FS1_HDIO
+        cp      3
+        jr      nz, dsn_ram
+        ld      hl, DIRBUF
+        ld      a, 2
+        jp      hd_rec_io
+dsn_ram:
+        ENDIF
         ld      hl, DIRBUF
         call    rd_pre
         call    C_RWRITE
@@ -105,6 +139,11 @@ idx_load:
         ld      a, (fs_drv)
         or      a
         jp      z, C_DREAD
+        IF      DEFINED FS1_HDIO
+        cp      3
+        ld      a, 1
+        jp      z, hd_rec_io
+        ENDIF
         call    rd_pre
         call    C_RREAD
         jp      rd_post
@@ -115,6 +154,11 @@ idx_save:
         ld      a, (fs_drv)
         or      a
         jp      z, C_DWRITE
+        IF      DEFINED FS1_HDIO
+        cp      3
+        ld      a, 2
+        jp      z, hd_rec_io
+        ENDIF
         call    rd_pre
         call    C_RWRITE
         jp      rd_post
@@ -125,9 +169,43 @@ idx_save:
 ; carry = unreadable / no "TOSD" / broken descriptor.
 fs_begin:
         ld      a, (fs_drv)
+        cp      3
+        jr      z, fsb_hd
         ld      hl, DIRBUF
         call    C_MINFO
         ret     c
+        jr      fs_setup
+fsb_hd:
+        IF      NOT DEFINED FS1_HDIO
+        scf                             ; no HD route here
+        ret
+        ELSE
+        ; HD0: MINFO has no drive 3; the raw descriptor
+        ; is block 0 (spec 2.17).  A ver.1 volume lands
+        ; in fs_setup's read-only mode 2 as on FD/RD;
+        ; the FS2 services own its writes.
+        ld      de, 0
+        ld      hl, DIRBUF
+        ld      a, 1
+        call    hd_rec_io
+        ret     c
+        ld      hl, DIRBUF
+        ld      de, dir_magic2
+        ld      b, 4
+fsb_mg:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, fsb_bad
+        inc     hl
+        inc     de
+        djnz    fsb_mg
+        jr      fs_setup
+fsb_bad:
+        scf
+        ret
+        ENDIF
+dir_magic2:
+        db      "TOSD"
 ; fs_setup: DIRBUF holds the effective header (MINFO output)
 fs_setup:
         ld      hl, (DIRBUF + 8)

@@ -24,7 +24,7 @@ sha256 と実物が違えば失敗」を判定するものです。バイナリ�
 
 台帳の内容は次のとおりです。
 
-- `images/` のディスク／テープイメージ（46 件）と自作 IPL
+- `images/` のディスク／テープ／HD イメージ（47 件。HD は `images/tapeos-hd.img`、4MB FS2 ボリューム）と自作 IPL
   `images/tos-ipl.bin`（`src/ipl_x1.z80` から生成、MIT）：
   本リポジトリのソースから `build.sh` で生成した配布
   スナップショットです（ライセンスは MIT）。

@@ -1,7 +1,12 @@
 ; fsmven.z80 - FSMVEN: the FSMOD veneer overlay
 ; (spec 3.7.3).  A TOSD file loaded by the nucleus
 ; trampoline (shellsvc.inc) into the DBGOVL seat
-; (0EFA0h, 1632 bytes; mutually evicting with DBGOVL)
+; (0EFA0h, 1792 bytes; mutually evicting with DBGOVL.
+; The seat span 0EFA0h-0FFFFh is 4192 bytes; the
+; historical 1632 cap was raised to 1792 on 2026-12-23
+; for the FS2WRT registry row and the HD0: compat-write
+; guard, the nucleus loader/stash constants moving with
+; it.  The other seat overlays keep their 1632 cap.)
 ; on demand.  It holds everything format-generic that
 ; the nucleus has no room for: the format registry, the
 ; probe/claim scan, service dispatch, module ensure
@@ -242,6 +247,9 @@ fd_util_bad:
         scf
 fd_restore:
         push    af                      ; overlay result
+        push    bc
+        push    de
+        push    hl
         jr      fd_restore_body
 fd_normal:
         pop     hl
@@ -252,11 +260,17 @@ fd_normal:
         call    fd_jump
 fd_restore_dec:
         push    af
+        push    bc
+        push    de
+        push    hl
         call    fsm_ref_dec             ; seat refcount--
 fd_restore_body:
         call    fsm_restore_main        ; no-op unless a
-        pop     af                      ; main module is
-        ret                             ; stashed (util)
+        pop     hl                      ; main module is
+        pop     de                      ; stashed (util);
+        pop     bc                      ; entry results in
+        pop     af                      ; af/bc/de/hl survive
+        ret                             ; the restore
 fd_jump:
         ld      a, (FSM_SEAT + 7)
         dec     a
@@ -623,7 +637,7 @@ fsm_ovl_setup:
         ld      a, (fsm_ovlcaps)
         cp      002h
         jr      z, fsm_os_util
-        ld      hl, fsm_registry + 61   ; minix write/
+        ld      hl, fsm_registry + 66   ; minix write/
         ld      bc, 0601h               ; format overlay
 fsm_os_lp:                              ; caps column,
         cp      (hl)                    ; 5B row stride;
@@ -675,7 +689,7 @@ fsm_stash_seat:
         cp      030h                    ; veneer self-stash
         jr      nz, fsm_st_go
         ld      hl, 0efa0h
-        ld      de, 1632
+        ld      de, 1792
 fsm_st_go:
         push    hl
         call    fsm_emm_addr
@@ -1096,11 +1110,19 @@ fsm_cw_commit:
         jr      fsm_rebegin_out
 ; fsm_cw_write: de = record, hl = buffer -> the PB
 ; drive's record writer (FD DWRITE / RAMDISK RWRITE).
+; Drive 3 (HD0:) is refused: the record stream would
+; otherwise land on RAMDISK unit 1 while ALLOC reserved
+; on the HDD.  Compat WRITE to HD0: is an empty cell
+; (the FS2_ALLOC + stream + FS2_COMMIT shape consumers
+; use streams through hd_io instead, spec 2.17).
 fsm_cw_write:
         ld      a, (FSMPB)
         or      a
         jp      z, C_DWRITE
-        jp      C_RWRITE
+        cp      3
+        jp      c, C_RWRITE
+        scf
+        ret
 fsm_fw_alloc:
         dec     a                       ; fw_op 1 or 2
         jr      z, fsm_fw_a1
@@ -1291,6 +1313,9 @@ fsm_registry:
         db      "FS2"
         db      1, 002h     ; its utility overlay
         db      "UTL"
+        db      1, 040h     ; its write overlay (2026-12-23
+                                        ; split, HD0: room)
+        db      "WRT"
         db      6, 009h, 9     ; FS1 (3.7.9): hier/compat,
                                         ; claim gen3 flags 7
         db      "FS1"

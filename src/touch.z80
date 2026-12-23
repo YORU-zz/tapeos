@@ -6,7 +6,7 @@
 ; ver.1 mtime to now, which is what TMAKE's rebuild
 ; decision reads.
 ;
-; Run: R TOUCH, then G 4000 [-v] [0|1] FILE [FILE ...]
+; Run: R TOUCH, then G 4000 [-v] [0|1|2|3] FILE [FILE ...]
 ; A leading single-char "0"/"1" is the drive
 ; (default FD) only when a name follows it, so a
 ; lone "0"/"1" still touches a file of that name on
@@ -23,7 +23,7 @@
 ;
 ; Media and formats (native only, like DEL/NEWFILE;
 ; foreign formats are out of scope):
-;   FS1 ver.1 (FD or RAMDISK): FILE is a path
+;   FS1 ver.1 / FS2 (FD, RAMDISK or HD0:): FILE is a path
 ;     (FD0:/BIN/FOO form; a drive prefix selects the
 ;     drive, a bare name is cwd-relative).  An
 ;     absent file is created empty with the current
@@ -56,7 +56,9 @@ STAGE           equ     08000h          ; 1-record copy buffer
         org     04000h
         jp      to_main
 
+FS1_HDIO        equ     1       ; HD0: record route
         include "src/fs1prog.inc"
+F2_HDIO         equ     1       ; HD0: path route
         include "src/fs2cons.inc"
 
 to_main:
@@ -154,6 +156,8 @@ to_cp_done:
         call    upcase
         cp      'F'
         jr      z, to_pfx_fd
+        cp      'H'
+        jr      z, to_pfx_hd
         cp      'R'
         jr      nz, to_pfx_chk
         inc     hl
@@ -177,6 +181,23 @@ to_pfx_rset:
         cp      ':'
         jr      nz, to_pfx_chk
         ld      a, c
+        ld      (to_drv), a
+        jr      to_dispatch
+to_pfx_hd:
+        inc     hl
+        ld      a, (hl)
+        call    upcase
+        cp      'D'
+        jr      nz, to_pfx_chk
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jr      nz, to_pfx_chk
+        inc     hl
+        ld      a, (hl)
+        cp      ':'
+        jr      nz, to_pfx_chk
+        ld      a, 3
         ld      (to_drv), a
         jr      to_dispatch
 to_pfx_fd:
@@ -347,10 +368,20 @@ tvc_loop:
         ld      (to_done_units), hl
         jr      tvc_loop
 sec_read:                               ; a = drive, de = record
+        cp      3
+        jr      nz, sec_read_fd
+        ld      a, 1
+        jp      hd_rec_io
+sec_read_fd:
         or      a
         jp      nz, C_RREAD
         jp      C_DREAD
 sec_write:
+        cp      3
+        jr      nz, sec_write_fd
+        ld      a, 2
+        jp      hd_rec_io
+sec_write_fd:
         or      a
         jp      nz, C_RWRITE
         jp      C_DWRITE
@@ -472,7 +503,14 @@ ask_drive:
         cp      '1'
         jr      z, ad_rd
         cp      '2'
+        jr      z, ad_rd1
+        cp      '3'
         jr      nz, ad_bad
+        ld      a, 3
+        ld      (fs_drv), a
+        or      a
+        ret
+ad_rd1:
         ld      a, 2
         ld      (fs_drv), a
         or      a
@@ -561,6 +599,8 @@ ta_drivechk:
         cp      '1'
         jr      z, ta_maybedrv
         cp      '2'
+        jr      z, ta_maybedrv
+        cp      '3'
         jr      nz, ta_done
 ta_maybedrv:
         push    af
@@ -600,8 +640,8 @@ msg_verb_short: db      "-v", 0
 msg_verb_long:  db      "--verbose", 0
 msg_dd:         db      "--", 0
 msg_banner:     db      "TOUCH - CREATE FILE / UPDATE MTIME", 13, 10, 0
-msg_usage:      db      "USAGE: TOUCH [-v] [0|1|2] FILE [FILE ...]", 13, 10, 0
-msg_driveq:     db      "DRIVE (0=FD, 1=RD0, 2=RD1)? ", 0
+msg_usage:      db      "USAGE: TOUCH [-v] [0|1|2|3] FILE [FILE ...]", 13, 10, 0
+msg_driveq:     db      "DRIVE (0=FD, 1=RD0, 2=RD1, 3=HD0)? ", 0
 msg_fileq:      db      "FILE? ", 0
 msg_touched:    db      " TOUCHED", 13, 10, 0
 msg_badname:    db      "BAD NAME", 13, 10, 0

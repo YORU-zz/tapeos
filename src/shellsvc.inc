@@ -1566,7 +1566,7 @@ fsm_ensure_veneer:
         out     (c), a                  ; H
         inc     c                       ; data port
         ld      hl, FSMVEN_SEAT
-        ld      de, 1632
+        ld      de, 1792
 fv_rs_lp:
         in      a, (c)
         ld      (hl), a
@@ -1590,12 +1590,13 @@ fsm_core_tbl:
         dw      fw_start, fr_ovr, fr_start
 
 ; fsm_ensure_seat: hl = TOSD name (10B), bc = magic
-; (4B). Ensure the 0xEFA0 overlay seat (1632 bytes,
+; (4B). Ensure the 0xEFA0 overlay seat (1792 bytes for
+; .FSMVEN since 2026-12-23, the span is 4192;
 ; .FSMVEN / .DBGOVL / .SYSOVL mutually evicting)
 ; holds it; the three seat loaders share this form.
 fsm_ensure_seat:
         ld      de, FSMVEN_SEAT
-        ld      ix, 1632
+        ld      ix, 1792
         ; fall into fsm_ensure_raw
 
 ; fsm_ensure_raw: hl = TOSD name (10B), de = seat,

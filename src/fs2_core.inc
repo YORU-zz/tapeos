@@ -22,6 +22,16 @@
 ; this file with FS2_UTL defined plus fs2utl.inc) loaded
 ; into the driver-area seat (0D000h) for FORMAT / ENUM /
 ; RENAME / REBUILD only, so the hot body fits the area.
+; Split again 2026-12-23 for the HD0: file layer: the
+; write classes (ALLOC / COMMIT / DELETE / MKDIR /
+; RMDIR / LINK) live in FS2WRT (this file with FS2_WRT
+; defined, caps 40h, the FS1WRT shape), the main module
+; keeps probe / find / path / compat, and the room freed
+; carries drive 3 = HD0: (the SASI HDD through the
+; resident HDDRV, spec 2.17; raw geometry, descriptor
+; block 0, total at most 65535 blocks = just under
+; 16 MB because block numbers are 16 bits internally;
+; a larger disk is used up to that volume total).
 ;
 ; The including file defines, before the include:
 ;   IOCS_BASE  IOCS table address (0E400h)
@@ -91,12 +101,18 @@ v_read:
         ld      a, (v_drv)
         or      a
         jp      z, C_DREAD2
+        cp      3
+        ld      a, 1                    ; HDDRV read
+        jr      z, hd_io
         xor     a
         jr      v_rdio
 v_write:
         ld      a, (v_drv)
         or      a
         jp      z, C_DWRITE2
+        cp      3
+        ld      a, 2                    ; HDDRV write
+        jr      z, hd_io
         ld      a, 1
 ; The kernel picks the RAMDISK unit from cur_drv
 ; (1 = RD0, 2 = RD1), so select v_drv around the
@@ -135,6 +151,20 @@ rd_idx:                                 ; de = block -> IDXBUF
 wr_idx:
         ld      hl, IDXBUF
         jr      v_write
+
+; hd_io: a = driver function (0 info / 1 read /
+; 2 write), de = block, hl = buffer.  The SASI
+; body is embedded (src/hdbody.inc): the pool
+; resident dies on any 0x9000-seat load (PATHRUN
+; on TISH exec) and NMADR dies on FSMOD loads
+; (EPOOL eviction), so resolving the resident
+; cannot work on the normal exec path (measured
+; 2026-12-23).  Read/write preserve bc/de/hl;
+; info returns hl = capacity capped at 65535.
+; Carry + A = 1 when no device answers.
+hd_io:
+        jp      hb_iface
+        include "src/hdbody.inc"
 
 ; magic_ok: hl = buffer, de = 4-byte magic.  Carry = mismatch.
 magic_ok:
@@ -304,13 +334,13 @@ v_open:
         xor     a
         ld      (v_claim), a
         ld      a, (FS2PB + PB_DRV)
-        cp      3
+        cp      4
         jr      nc, vo_bad
         ld      (v_drv), a
         or      a
         ld      de, 32                  ; FD descriptor record
         jr      z, vo_rd
-        ld      e, 0                    ; RAMDISK block 0 (d=0)
+        ld      e, 0                    ; RAMDISK / HD block 0
 vo_rd:
         call    rd_dir
         jr      c, vo_bad
@@ -601,7 +631,7 @@ ent_to_pb:
         ld      de, FS2PB + PB_MTIME
         jp      ldir4
 
-        IF      NOT DEFINED FS2_UTL
+        IF      DEFINED FS2_WRT
 ; free_slot: (w_head) -> (e_blk)/(e_slot) of a free slot,
 ; extending the chain by one block when full.  Carry =
 ; corrupt / disk full.  Clobbers DIRBUF/IDXBUF.
@@ -697,7 +727,7 @@ we_save:
         ld      de, (e_blk)
         jp      wr_dir
 
-        IF      NOT DEFINED FS2_UTL
+        IF      DEFINED FS2_WRT
 ; stamp_ent: entcopy mtime = now.
 stamp_ent:
         call    mtime_now
@@ -852,7 +882,7 @@ ext_ptr:
         add     hl, de
         ret
 
-        IF      NOT DEFINED FS2_UTL
+        IF      DEFINED FS2_WRT
 ; ext_put88: copy the FSMSCR+88 extent into slot a of
 ; the TOSG block in IDXBUF.
 ext_len_ptr:                            ; a = slot -> hl = &len
@@ -1342,6 +1372,7 @@ sr_done:
 sr_bad:
         scf
         ret
+        IF      DEFINED FS2_WRT
 scan_refs:
         ld      (t_refstart), hl
         xor     a
@@ -1453,6 +1484,7 @@ sr_chain:
         jp      z, sr_lp
         jp      sr_bad
 
+        ENDIF
 ; scan_push: hl = head, a = depth.  Stack at FSMSCR+64,
 ; 3 bytes per entry, at most 16 entries.
 scan_push:
@@ -1564,6 +1596,7 @@ open_find:
         ret     c
         jp      find_in_dir
 
+        IF      NOT DEFINED FS2_UTL AND NOT DEFINED FS2_WRT
 fs2_find:
         xor     a
         call    svc_open_dir
@@ -1671,8 +1704,9 @@ lt_no:
         xor     a
         scf
         ret
+        ENDIF
 
-        IF      NOT DEFINED FS2_UTL
+        IF      DEFINED FS2_WRT
 ; st_e_save: record e_blk/e_slot in the ALLOC state.
 st_e_save:
         ld      hl, (e_blk)
@@ -1980,6 +2014,7 @@ fs2_mkdir:
         ld      hl, (t_newblk)
         jp      set_pb_dir              ; carry clear (xor in set_pb_dir)
         ENDIF
+        IF      DEFINED FS2_WRT OR DEFINED FS2_UTL
 ; make_dir_block: write a fresh TDIR block at (t_newblk)
 ; with parent (t_parent); A = 1 adds the "." / ".." head
 ; entries, A = 0 writes a plain chain-extension block.
@@ -2020,8 +2055,9 @@ make_dir_block:
 mdb_write:
         ld      de, (t_newblk)
         jp      wr_dir
+        ENDIF
 
-        IF      NOT DEFINED FS2_UTL
+        IF      DEFINED FS2_WRT
 ; fs2_rmdir: PB drive/dir(parent)/name.  The directory
 ; must hold only "." and ".."; its chain blocks are freed.
 ; The root cannot be removed (it has no parent entry).
@@ -2126,9 +2162,11 @@ fl_write:
 fl_bad:
         scf
         ret
+        ENDIF
 
+        IF      NOT DEFINED FS2_UTL AND NOT DEFINED FS2_WRT
 ; fs2_path: resolve the NUL-terminated path at PB_PTR.
-; Grammar: [FD0:|RD0:|RD1:] [/] component {/ component}; the
+; Grammar: [FD0:|RD0:|RD1:|HD0:] [/] component {/ component}; the
 ; separator is '/' only (D5), backslash is malformed.  PB_DRV/PB_DIR give the
 ; starting drive and cwd head (0 = root); a drive prefix
 ; overrides the drive, a leading slash restarts at that
@@ -2170,12 +2208,20 @@ fs2_path:
         ld      a, c
         cp      'R'
         jr      z, fp_rd
+        cp      'H'
+        jr      z, fp_hd
         cp      'F'
-        jp      nz, fp_bad              ; HD0: no device
+        jp      nz, fp_bad              ; unknown device
         ld      a, e
         or      a
         jp      nz, fp_bad              ; FD1: no device
         xor     a
+        jr      fp_setdrv
+fp_hd:
+        ld      a, e
+        or      a
+        jp      nz, fp_bad              ; HD1: no device
+        ld      a, 3                    ; HD0: = drive 3
         jr      fp_setdrv
 fp_rd:
         ld      a, e
@@ -2393,7 +2439,7 @@ pc_bad:
 ; system disks stay ver.0 (spec 3.7.2).
 fs2_format:
         ld      a, (FS2PB + PB_DRV)
-        cp      3
+        cp      4
         jp      nc, ff_bad
         ld      (v_drv), a
         call    norm_name
@@ -2408,6 +2454,8 @@ ff_label:
         or      l
         jr      nz, ff_total
         ld      a, (v_drv)
+        cp      3
+        jr      z, ff_hdtot
         ld      hl, DIRBUF
         call    C_MINFO2                ; total at +10 even when
         ld      hl, (DIRBUF + 10)       ; the FD read failed
@@ -2418,6 +2466,14 @@ ff_label:
         or      a
         jp      nz, ff_bad              ; RAMDISK total unknown
         ld      hl, 1280
+        jr      ff_total
+ff_hdtot:
+        xor     a                       ; HDDRV info: capacity
+        call    hd_io                   ; capped at 65535
+        jp      c, ff_bad               ; no HDDRV / no device
+        ld      a, h
+        or      l
+        jp      z, ff_bad
 ff_total:
         ld      (v_cap), hl
         ld      a, (v_drv)
@@ -2569,12 +2625,14 @@ ff_deflabel:
         db      "FS1V1           "
 
         ELSE
+        IF      NOT DEFINED FS2_WRT
 fs2_format:
         scf                             ; in FS2UTL overlay
         ret
         ENDIF
+        ENDIF
 
-        IF      NOT DEFINED FS2_UTL
+        IF      NOT DEFINED FS2_UTL AND NOT DEFINED FS2_WRT
 ; ---------------------------------------------------------------
 ; Compatibility entries for the existing interfaces on a
 ; ver.1 volume (root directory only, 10-character names,
@@ -2617,45 +2675,14 @@ cf_bad:
         scf
         ret
 
-; fs2_compat_write: PB_PTR = source, PB_SIZE = bytes,
-; PB_LOAD = load address.  ALLOC + sector writes + COMMIT
-; as one operation (the FS_WRITE shape).
+; fs2_compat_write: retained in the entry table but not
+; dispatched (the veneer synthesises compat WRITE from
+; ALLOC + record stream + COMMIT, spec 3.7.3, which is
+; what lets ALLOC/COMMIT live in FS2WRT); explicit
+; refusal here, the FS1 shape.
 fs2_compat_write:
-        ld      hl, FS2PB + PB_SIZE
-        ld      de, t_reqsize
-        call    ldir4
-        ld      hl, (FS2PB + PB_LOAD)
-        ld      (t_load), hl
-        ld      hl, (FS2PB + PB_PTR)
-        ld      (t_ptr), hl
-        xor     a
-        ld      (FS2PB + PB_FLAG), a
-        call    fs2_alloc
-        ret     c
-        ; write the sectors from (t_ptr) to (st_start)
-        call    restore_reqsize
-        call    size_to_sec
-        ret     c
-        ld      b, h
-        ld      c, l                    ; sectors to write
-        ld      hl, (FS2PB + PB_START)
-        ld      (t_blk), hl
-cw_lp:
-        ld      a, b
-        or      c
-        jr      z, cw_commit
-        dec     bc
-        ld      de, (t_blk)
-        ld      hl, (t_ptr)
-        call    v_write
-        ret     c
-        call    adv_blk_ptr
-        jr      cw_lp
-cw_commit:
-        call    restore_reqsize
-        ld      hl, (t_load)
-        ld      (FS2PB + PB_LOAD), hl
-        jp      fs2_commit
+        scf
+        ret
 
 ; fs2_compat_load: load the PB root file to its recorded
 ; load address (or PB_LOAD when PB_FLAG bit3 is set, the
@@ -2696,6 +2723,12 @@ cl_go:
         and     0f0h
         cp      0d0h
         jr      nz, cl_lp
+        ld      a, (v_drv)
+        cp      3
+        jr      z, cl_bad               ; HD seat load: the
+                                        ; stub's hd_io would be
+                                        ; overwritten mid-load;
+                                        ; copy via FD/RD first
         ld      hl, cl_stub
         ld      de, DIRBUF
         ld      bc, cl_stub_end - cl_stub
@@ -2778,12 +2811,6 @@ cl_stub_read:
         ret
 cl_stub_end:
 
-; restore_reqsize: PB_SIZE = (t_reqsize).
-restore_reqsize:
-        ld      hl, t_reqsize
-        ld      de, FS2PB + PB_SIZE
-        jp      ldir4
-
 ; adv_blk_ptr: (t_blk)++, (t_ptr) += 256.
 adv_blk_ptr:
         ld      hl, (t_blk)
@@ -2794,6 +2821,33 @@ adv_blk_ptr:
         ret
 
         ENDIF
+; Entry stubs for the split build: each module refuses
+; the entries the veneer routes elsewhere (main =
+; probe/find/path/compat, FS2WRT = the write classes,
+; FS2UTL = format/enum/rename/rebuild; FS2UTL's table
+; points at its own bad entry, so it needs no stubs).
+        IF      DEFINED FS2_WRT
+fs2_find:
+fs2_path:
+fs2_compat_find:
+fs2_compat_write:
+fs2_compat_load:
+fs2_format:
+        scf
+        ret
+        ELSE
+        IF      NOT DEFINED FS2_UTL
+fs2_alloc:
+fs2_commit:
+fs2_delete:
+fs2_mkdir:
+fs2_rmdir:
+fs2_link:
+        scf
+        ret
+        ENDIF
+        ENDIF
+
 ; ---------------------------------------------------------------
 ; Module data.
 ; ---------------------------------------------------------------

@@ -2835,12 +2835,22 @@ fs_read2:
         ld      a, (fs_drv)
         or      a
         jp      z, C_DREAD
+        IF      DEFINED FMT_HDIO
+        cp      3
+        ld      a, 1
+        jp      z, hd_rec_io            ; HD0: (fs1prog.inc)
+        ENDIF
         jp      C_RREAD
 
 fs_write2:
         ld      a, (fs_drv)
         or      a
         jp      z, C_DWRITE
+        IF      DEFINED FMT_HDIO
+        cp      3
+        ld      a, 2
+        jp      z, hd_rec_io
+        ENDIF
         jp      C_RWRITE
 
 ; tsd_read_open: NAMEBUF + (fs_drv) set by the caller.

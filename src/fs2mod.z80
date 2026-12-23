@@ -12,6 +12,10 @@
 ; The body is src/fs2_core.inc; see its header for why
 ; the layer lives in a loaded module (nucleus size
 ; budget) and for the parameter-block contract.
+; 2026-12-23: write class split into FS2WRT
+; (src/fs2wrt.z80, caps 40h) so drive 3 (HD0:)
+; fits the seat; this module keeps probe/find/
+; path/compat and refuses write entries.
 IOCS_BASE       equ     0e400h
 DIRBUF          equ     0e500h
 IDXBUF          equ     0e700h

@@ -1,7 +1,7 @@
 ; cfio-aux.z80 - .CFAUOVL: AUX tape-audio PCM
 ; stream overlay for CFIO version 10 (spec
 ; 3.7.7), loaded by the CFIO stub into FATBUF
-; (0xC600) via FS_LOAD and kept in the per-handle
+; (0xC800) via FS_LOAD and kept in the per-handle
 ; context area, like .CFLOOVL (the overlays reload
 ; each other by magic).  Entry table: open /
 ; refill / flush / close / query / block transfer,
@@ -48,7 +48,7 @@
 ; mode is cf_mode.  cf_seek_blk carries the
 ; cf_ctl 11 descriptor buffer, and for cf_ctl 12
 ; the user buffer (+0) and count (+2).
-        org     0c600h
+        org     0c800h
         jp      cf_aux_open
         jp      cf_aux_refill
         jp      cf_aux_flush

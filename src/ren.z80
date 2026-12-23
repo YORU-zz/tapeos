@@ -20,7 +20,7 @@
 ; side inherits the other side's prefix drive.
 ; Prefixes naming different drives are CROSS DRIVE
 ; (a rename never crosses volumes; use COPY), and
-; an unsupported descriptor (FD1:/HD0: etc.) is
+; an unsupported descriptor (FD1:/HD1: etc.) is
 ; BAD NAME.  The prefix is stripped before the
 ; format parsers, so FD0:DIR/FILE.TXT renames on a
 ; FAT disk and a CP/M user prefix may follow it.
@@ -91,7 +91,9 @@ STAGE           equ     08000h
         org     04000h
         jp      ren_main
 
+FS1_HDIO        equ     1       ; HD0: record route
         include "src/fs1prog.inc"
+F2_HDIO         equ     1       ; HD0: path route
         include "src/fs2cons.inc"
         include "src/hubsig.inc"
 FMT_NO_TSD      equ     1       ; no TOSD streaming
@@ -665,8 +667,8 @@ rns_lp:
         xor     a
         ld      (de), a
         ret
-; rn_pfx: hl = text -> a = drive 0/1 from an
-; FD0:/RD0: prefix, 0ffh = no prefix; carry set =
+; rn_pfx: hl = text -> a = drive 0/1/2/3 from an
+; FD0:/RD0:/RD1:/HD0: prefix, 0ffh = no prefix; carry set =
 ; an unsupported descriptor (??? : form).  hl kept.
 rn_pfx:
         push    hl
@@ -691,9 +693,14 @@ rn_pfx:
         call    upcase
         cp      'F'
         jr      z, rnp_fd
+        cp      'H'
+        jr      z, rnp_hd
         cp      'R'
         jr      nz, rnp_bad
         ld      b, 1
+        jr      rnp_rest
+rnp_hd:
+        ld      b, 3
         jr      rnp_rest
 rnp_fd:
         ld      b, 0
@@ -710,8 +717,8 @@ rnp_rest:
         cp      '1'
         jr      nz, rnp_bad
         ld      a, b
-        or      a
-        jr      z, rnp_bad               ; FD1: no device
+        cp      1
+        jr      nz, rnp_bad              ; FD1:/HD1: no device
         ld      b, 2                    ; RD1:
 rnp_ok:
         ld      a, b
@@ -944,7 +951,13 @@ rn_interactive:
         cp      '1'
         jr      z, rn_i_drv1
         cp      '2'
+        jr      z, rn_i_drv2
+        cp      '3'
         jp      nz, rn_abort
+        ld      a, 3
+        ld      (rn_drv), a
+        jr      rn_i_old
+rn_i_drv2:
         ld      a, 2
         ld      (rn_drv), a
         jr      rn_i_old
@@ -1048,7 +1061,7 @@ msg_notosd:     db      "NO TOSD DISK", 13, 10, 0
 msg_damaged:    db      "INDEX DAMAGED - RUN REBUILD", 13, 10, 0
 msg_ioerr:      db      "DISK ERROR", 13, 10, 0
 msg_abort:      db      "ABORTED", 13, 10, 0
-msg_usage:      db      "USAGE: G 4000 [-v] [0|1] OLD NEW [Y]", 13, 10, 0
+msg_usage:      db      "USAGE: G 4000 [-v] [0|1|2|3] OLD NEW [Y]", 13, 10, 0
 
 rn_on:          db      0
 rn_verb:        db      0

@@ -129,8 +129,8 @@
 ; Foreign writes stream without a cap.  Reads
 ; stream everywhere (ver.1 sizes are 32-bit).
 ;
-; The module occupies 0x9000..0xCDFF (code below the
-; buffer block at 0xC200; version 6 moved the buffer
+; The module occupies 0x9000..0xCEFF (code below the
+; buffer block at 0xC400; version 6 moved the buffer
 ; block up for the dd-mmap wiring).  The seat is 62
 ; blocks of the dd-mmap MM0: ledger (.SEAT9000); the
 ; dd-mmap stream code is an overlay (.CFDDOVL, built
@@ -216,14 +216,19 @@ IOCS_BASE       equ     0e400h
 CUR_DRV         equ     0e904h  ; kernel cur_drv cell
                                 ; (FRONT_CELL + 4)
 F2PB            equ     0e9c0h  ; FSMPB (spec 3.7.2)
+FMT_HDIO        equ     1       ; fmtprog: HD0: record route
 FMT_MINIMAL     equ     1       ; fmtprog: drop the
                                 ; print/append/resume/
                                 ; delete helpers CFIO
                                 ; never calls
-DIRBUF          equ     0c200h
-IDXBUF          equ     0c300h
-SECBUF          equ     0c400h
-SECBUF2         equ     0c500h
+; Buffer block raised two pages 2026-12-23 (HD0:
+; file layer + embedded SASI body room; the seat
+; runs to 0D000h, staging now ends at 0D000h).
+; The FATBUF overlays moved with it (org 0C800h).
+DIRBUF          equ     0c400h
+IDXBUF          equ     0c500h
+SECBUF          equ     0c600h
+SECBUF2         equ     0c700h
 ; FATBUF, CPMDIR and STAGE (the TOSD write staging)
 ; share one 2 KB area.  Whichever role it plays for
 ; the current handle (format cache or staging) it
@@ -234,13 +239,13 @@ SECBUF2         equ     0c500h
 ; other's cache.  (Two write handles on one foreign
 ; medium still share the medium itself: their
 ; caches are snapshots, last close wins.)
-FATBUF          equ     0c600h
-CPMDIR          equ     0c600h
+FATBUF          equ     0c800h
+CPMDIR          equ     0c800h
 STAGE           equ     FATBUF          ; TOSD write staging
 STAGE_MAX       equ     2048            ; FATBUF..CPMDIR end
 
         org     09000h
-        db      "CF", 10, 0
+        db      "CF", 12, 0
         jp      cf_open
         jp      cf_close
         jp      cf_getc
@@ -255,6 +260,7 @@ STAGE_MAX       equ     2048            ; FATBUF..CPMDIR end
 cf_ctl_tramp:
         jp      cf_ctl
 
+FS1_HDIO        equ     1       ; HD0: record route
         include "src/fs1prog.inc"
         include "src/hubsig.inc"
         include "src/fmtprog.inc"
@@ -663,7 +669,7 @@ cfo_tparse:
         jp      cfo_ok
 
 ; cf_prefix: SRCNAM -> (cf_drv) = drive to open on
-; (the FD0:/RD0: prefix, else cur_drv), with any
+; (the FD0:/RD0:/HD0: prefix, else cur_drv), with any
 ; prefix stripped from SRCNAM in place.  Carry =
 ; a prefix with nothing after it.  A name that
 ; merely starts with F/R (README, FD0 without the
@@ -678,8 +684,10 @@ cfp_cur:
         ld      hl, SRCNAM
         ld      a, (hl)
         call    upcase
-        ld      (cf_alt), a             ; F / R candidate
+        ld      (cf_alt), a             ; F / R / H candidate
         cp      'F'
+        jr      z, cfp_d
+        cp      'H'
         jr      z, cfp_d
         cp      'R'
         jr      nz, cfp_no
@@ -705,6 +713,10 @@ cfp_digit:
         ld      a, (hl)
         cp      ':'
         jr      nz, cfp_no
+        ld      a, (cf_alt)
+        cp      'H'
+        ld      a, 3                    ; HD0: = drive 3
+        jr      z, cfp_set
         ld      a, (cf_alt)
         cp      'R'
         ld      a, 0
@@ -735,9 +747,24 @@ cfp_no:
 ; MINFO failed (not TOSD / unreadable).
 cf_v1chk:
         ld      a, (cf_drv)
+        cp      3
+        jr      z, cfv1_hd
         ld      hl, DIRBUF
         call    C_MINFO
         jr      c, cfv1_fail
+        jr      cfv1_got
+cfv1_hd:
+        ; HD0:: descriptor block 0 through HDDRV
+        ; (MINFO has no drive 3, spec 2.17)
+        ld      de, 0
+        ld      hl, DIRBUF
+        ld      a, 1
+        call    hd_rec_io
+        jr      c, cfv1_fail
+        ld      a, (DIRBUF)
+        cp      'T'
+        jr      nz, cfv1_fail
+cfv1_got:
         ld      a, (DIRBUF + 14)
         and     1
         inc     a
@@ -2749,29 +2776,9 @@ cf_dd_ovlname:  db      ".CFDDOVL  "
 ; Without the overlay file on the current drive (or
 ; /SHARE) tape opens and queries fail with error 1.
 cf_t1_bare:                             ; SRCNAM = "MT0:"?
-        ld      hl, SRCNAM
         ld      de, cf_t1_barename
-        ld      b, 4
-cftb_lp:
-        ld      a, (hl)
-        call    upcase
-        ex      de, hl
-        cp      (hl)
-        ex      de, hl
-        jr      nz, cftb_no
-        inc     hl
-        inc     de
-        djnz    cftb_lp
-        ld      a, (hl)
-        or      a
-        jr      nz, cftb_no
         ld      a, 11
-        or      a                        ; carry clear
-        ret
-cftb_no:
-        xor     a
-        scf
-        ret
+        jp      cf_bare_go              ; shared bare check
 cf_t1_barename: db      "MT0:"
 ; cf_t1_release: clear the busy flag when the current
 ; handle is a tape handle (read close path).
@@ -2837,7 +2844,7 @@ cf_t1_ovlname:  db      ".CFT1OVL  "
 ; query / seek, magic "CFHD" at FATBUF+18.  Without the
 ; overlay file on the current drive (or /SHARE, old /LIB) HD
 ; opens and queries fail with error 1; without the
-; resident HDDRV they fail in the overlay.
+; a device they fail in the overlay.
 ; HD/LO shared stub machinery: bare-name check,
 ; busy release, overlay ensure and entry jump are
 ; one copy for both devices (the CFIO image cap
@@ -2965,8 +2972,10 @@ cf_ensure_go:
         jr      z, cf_ensure_ok
         pop     hl
         push    hl
-        ld      de, 4
-        add     hl, de                  ; overlay name
+        inc     hl
+        inc     hl
+        inc     hl
+        inc     hl                      ; overlay name
         ld      de, 0e358h              ; NAMEBUF
         ld      bc, 10
         ldir
@@ -3032,5 +3041,5 @@ cf_aux_magic:   db      "CFAU"
 cf_aux_ovlname: db      ".CFAUOVL  "
 
         ; the code must end below the buffer block
-        ; (0xC200); the build gate checks the size
+        ; (0xC400); the build gate checks the size
         end

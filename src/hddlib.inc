@@ -7,9 +7,13 @@
 ; touched (kernel +/-0 bytes): the driver body lives
 ; in the MM pool under the name "HDDRV" (RMM shape,
 ; spec 2.9), installed by running HDDRV once after
-; N I. Consumers of the file layer (drive HD0:) are a
-; separate follow-up; this library is the driver
-; layer boundary they will ride on.
+; N I. The file layer (drive 3 = HD0:, 2026-12-23)
+; does not ride this resident: the pool body does
+; not survive 0x9000-seat loads and the NMADR name
+; service is evicted by FSMOD module loads, so file
+; consumers embed the SASI body (src/hdbody.inc).
+; This library remains the driver-layer boundary
+; (32-bit functions 3-6 are resident-only).
 ;
 ; The including program defines, before the include:
 ;   IOCS_BASE   IOCS table address (0xE400 / 0xC400)

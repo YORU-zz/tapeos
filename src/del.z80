@@ -22,7 +22,7 @@
 ; resolution and the deletion alike (the TOUCH rule),
 ; so one run may mix drives and FS1 ver.1 / ver.0
 ; volumes name by name; an unsupported descriptor
-; (FD1:/HD0: etc.) is BAD NAME for that name.  On a
+; (FD1:/HD1: etc.) is BAD NAME for that name.  On a
 ; ver.0 volume the name after the prefix is a plain
 ; root name (a path there is NOT AN FS2
 ; VOLUME).  Each named file is deleted WITHOUT the
@@ -65,7 +65,9 @@ IDXBUF          equ     06900h
         org     04000h
         jp      del_main
 
+FS1_HDIO        equ     1       ; HD0: record route
         include "src/fs1prog.inc"
+F2_HDIO         equ     1       ; HD0: path route
         include "src/fs2cons.inc"
 
 del_main:
@@ -315,8 +317,8 @@ dl_show_ok:
 dls_yes:
         scf
         ret
-; dl_pfx: hl = text -> a = drive 0/1 from an
-; FD0:/RD0: prefix, 0ffh = no prefix; carry set =
+; dl_pfx: hl = text -> a = drive 0/1/2/3 from an
+; FD0:/RD0:/RD1:/HD0: prefix, 0ffh = no prefix; carry set =
 ; an unsupported descriptor (??? : form).  hl kept.
 dl_pfx:
         push    hl
@@ -341,9 +343,14 @@ dl_pfx:
         call    upcase
         cp      'F'
         jr      z, dlp_fd
+        cp      'H'
+        jr      z, dlp_hd
         cp      'R'
         jr      nz, dlp_bad
         ld      b, 1
+        jr      dlp_rest
+dlp_hd:
+        ld      b, 3
         jr      dlp_rest
 dlp_fd:
         ld      b, 0
@@ -360,8 +367,8 @@ dlp_rest:
         cp      '1'
         jr      nz, dlp_bad
         ld      a, b
-        or      a
-        jr      z, dlp_bad               ; FD1: no device
+        cp      1
+        jr      nz, dlp_bad              ; FD1:/HD1: no device
         ld      b, 2                    ; RD1:
 dlp_ok:
         ld      a, b
@@ -419,6 +426,8 @@ ask_drive:
         jr      z, ad_rd
         cp      '2'
         jr      z, ad_rd1
+        cp      '3'
+        jr      z, ad_hd
         scf
         ret
 ad_fd:
@@ -431,6 +440,10 @@ ad_rd:
         ret
 ad_rd1:
         ld      a, 2
+        ld      (fs_drv), a
+        ret
+ad_hd:
+        ld      a, 3
         ld      (fs_drv), a
         ret
 

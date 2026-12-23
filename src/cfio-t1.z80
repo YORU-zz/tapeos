@@ -1,6 +1,6 @@
 ; cfio-t1.z80 - .CFT1OVL: FS1T tape stream overlay
 ; for CFIO version 7 (spec 3.7.7/4.7), loaded by the
-; CFIO stub into FATBUF (0xC600) via FS_LOAD and kept
+; CFIO stub into FATBUF (0xC800) via FS_LOAD and kept
 ; in the per-handle context area, like .CFDDOVL (the
 ; two reload each other by magic).  Entry table:
 ; open / refill / flush / close / query, magic at +15.
@@ -22,7 +22,7 @@
 ; One tape handle at a time (one deck, one stage).
 ; Per-handle state in cf_name10: [0] id, [1] record
 ; in block, [2..3] block, [4..5] total blocks.
-        org     0c600h
+        org     0c800h
         jp      cf_t1_open
         jp      cf_t1_refill
         jp      cf_t1_flush

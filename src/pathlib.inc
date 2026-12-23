@@ -19,6 +19,19 @@
 ; exist, a blank/foreign volume, or a subdirectory of
 ; a ver.0 volume are skipped.  The search never writes
 ; to a volume (MINFO gate before any FS_BEGIN).
+;
+; PL_HDIO (2026-12-23, HD0: file layer, spec 2.17):
+; with it defined, HD0: is a search drive like FD0:/
+; RD0: -- direct HD0:/BIN/NAME, PATH/LIBPATH entries
+; HD0:/BIN, and pl_load sector reads ride the
+; resident HDDRV by name resolution.  MINFO has no
+; drive 3, so the descriptor block 0 is read through
+; HDDRV instead; a non-FS2 HD volume is not searched
+; (no compat root path).  HD0: has no ENV cwd cell:
+; relative resolution is root-relative.  Only
+; PATHRUN defines it for now; the other includers
+; (ddmap at its seat cap, use/ovlmgr/procmgr/
+; pagebin/fsutil) keep HD0: as a defined not-found.
 PL_NAMEBUF      equ     0e358h
         IF      NOT DEFINED CUR_DRV
 CUR_DRV         equ     0e904h          ; shared cell cur_drv
@@ -46,6 +59,15 @@ pl_def_lib:
 ; pl_cwd: b = drive -> hl = cwd LE32 cell (0 = root),
 ; carry = no ENV service / bad drive (hl = pl_zero).
 pl_cwd:
+        IF      DEFINED PL_HDIO
+        ld      a, b
+        cp      3
+        jr      nz, pl_cwd_env
+        ld      hl, pl_zero             ; HD0: root-relative
+        or      a
+        ret
+pl_cwd_env:
+        ENDIF
         ld      a, 4
         ld      de, pl_zero
 pl_env:                                 ; a = ENV op, de = default
@@ -93,6 +115,10 @@ pl_direct:
         call    pl_upcase
         cp      'F'
         jp      z, pl_direct_fd
+        IF      DEFINED PL_HDIO
+        cp      'H'
+        jp      z, pl_direct_hd
+        ENDIF
         cp      'R'
         jp      nz, pl_direct_go
         inc     hl
@@ -127,6 +153,24 @@ pl_direct_fd:
         jp      nz, pl_direct_go
         xor     a
         ld      (pl_try_drv), a
+        IF      DEFINED PL_HDIO
+pl_direct_hd:
+        inc     hl
+        ld      a, (hl)
+        call    pl_upcase
+        cp      'D'
+        jp      nz, pl_direct_go
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jp      nz, pl_direct_go        ; HD1:: FS2_PATH refuses
+        inc     hl
+        ld      a, (hl)
+        cp      ':'
+        jp      nz, pl_direct_go
+        ld      a, 3
+        ld      (pl_try_drv), a
+        ENDIF
 pl_direct_go:
         ld      a, 1
         ld      (pl_root_ok), a         ; FS2_PATH judges
@@ -199,6 +243,10 @@ pl_ent_done:
         call    pl_upcase
         cp      'F'
         jp      z, pl_ent_fd
+        IF      DEFINED PL_HDIO
+        cp      'H'
+        jp      z, pl_ent_hd
+        ENDIF
         cp      'R'
         jp      nz, pl_ent_nodrv
         inc     hl
@@ -244,6 +292,25 @@ pl_ent_fd:
         xor     a
         ld      (pl_try_drv), a
         jp      pl_ent_join
+        IF      DEFINED PL_HDIO
+pl_ent_hd:
+        inc     hl
+        ld      a, (hl)
+        call    pl_upcase
+        cp      'D'
+        jp      nz, pl_ent_nodrv
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jp      nz, pl_ent_skip          ; HD1: no device
+        inc     hl
+        ld      a, (hl)
+        cp      ':'
+        jp      nz, pl_ent_nodrv
+        ld      a, 3
+        ld      (pl_try_drv), a
+        jp      pl_ent_join
+        ENDIF
 pl_ent_nodrv:
         ; a ':' anywhere else names an unknown device
         ld      hl, pl_cand
@@ -353,10 +420,23 @@ pl_notfound:
 ; uses pl_try_drv and the bare name).
 pl_resolve:
         ld      (pl_cand_ptr), hl
+        IF      DEFINED PL_HDIO
+        ld      a, (pl_try_drv)
+        cp      3
+        jr      nz, pl_res_minfo
+        ld      de, 0                   ; descriptor block 0
+        ld      hl, DIRBUF
+        ld      a, 1
+        call    pl_hd_io
+        ret     c                       ; no HDDRV / no device
+        jr      pl_res_desc
+pl_res_minfo:
+        ENDIF
         ld      a, (pl_try_drv)
         ld      hl, DIRBUF
         call    C_MINFO                 ; a = drive
         ret     c                       ; blank/foreign/absent
+pl_res_desc:
         ld      a, (DIRBUF + 4)
         cp      3
         jp      nz, pl_res_ver0
@@ -411,6 +491,11 @@ pl_res_no:
         scf
         ret
 pl_res_ver0:
+        IF      DEFINED PL_HDIO
+        ld      a, (pl_try_drv)
+        cp      3
+        jp      z, pl_res_no             ; HD0: FS2 volumes only
+        ENDIF
         ld      a, (pl_root_ok)
         or      a
         jp      z, pl_res_no
@@ -606,6 +691,14 @@ pl_ld_loop:
         call    C_DREAD
         jp      pl_ld_chk
 pl_ld_rd:
+        IF      DEFINED PL_HDIO
+        cp      3
+        jr      nz, pl_ld_ram
+        ld      a, 1
+        call    pl_hd_io                ; de/hl already set
+        jp      pl_ld_chk
+pl_ld_ram:
+        ENDIF
         call    C_RREAD
 pl_ld_chk:
         ret     c
@@ -634,6 +727,18 @@ pl_upcase:
         ret     nc
         sub     32
         ret
+
+        IF      DEFINED PL_HDIO
+; pl_hd_io: PATHRUN seat (4096) cannot embed the
+; 547-byte SASI body and the pool resident does
+; not survive the PATHRUN seat load itself, so
+; HD0: PATH search is a defined failure (empty
+; cell, spec 2.17).  Copy to RAM/FD to execute.
+pl_hd_io:
+        ld      a, 1
+        scf
+        ret
+        ENDIF
 
 pl_name_ptr:    dw      0
 pl_cand_ptr:    dw      0

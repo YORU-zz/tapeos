@@ -1,7 +1,7 @@
 ; cfio-lo.z80 - .CFLOOVL: LO0 loop-device raw
 ; stream overlay for CFIO version 9 (spec
 ; 3.7.7), loaded by the CFIO stub into FATBUF
-; (0xC600) via FS_LOAD and kept in the per-handle
+; (0xC800) via FS_LOAD and kept in the per-handle
 ; context area, like .CFHDOVL (the overlays reload
 ; each other by magic).  Entry table: open /
 ; refill / flush / close / query / seek, magic
@@ -25,7 +25,7 @@
 ; [1..4] next block LE32, [5..8] total blocks
 ; LE32, [9] backing drive; cf_rem holds the
 ; backing start sector LE32.
-        org     0c600h
+        org     0c800h
         jp      cf_lo_open
         jp      cf_lo_refill
         jp      cf_lo_flush

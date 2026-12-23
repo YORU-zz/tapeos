@@ -850,6 +850,7 @@ PYEOF
 "$PASMO" -I src src/fsmven.z80 build/fsmven.bin build/fsmven.lst
 "$PASMO" --equ FSM_REG_TEST=1 -I src src/fsmven.z80 build/fsmven-test.bin
 "$PASMO" -I src src/fs2mod.z80 build/fs2mod.bin build/fs2mod.lst
+"$PASMO" -I src src/fs2wrt.z80 build/fs2wrt.bin build/fs2wrt.lst
 "$PASMO" -I src src/fs2utl.z80 build/fs2utl.bin build/fs2utl.lst
 # FS1MOD / FS1UTL (FS1 one-level hierarchy, spec 3.7.9,
 # format ID 6): main + utility overlay on the FSMOD frame.
@@ -902,8 +903,8 @@ PYEOF
 "$PASMO" -I src src/fsmprf.z80 build/fsmprf.bin build/fsmprf.lst
 python3 - <<'PYEOF'
 import os, re, sys
-for name, cap in (("fsmven", 1632), ("fsmven-test", 1632),
-                  ("fs2mod", 3968), ("fs2utl", 3968),
+for name, cap in (("fsmven", 1792), ("fsmven-test", 1792),
+                  ("fs2mod", 3968), ("fs2utl", 3968), ("fs2wrt", 3968),
                   ("fs1mod", 3968), ("fs1utl", 3968), ("fs1wrt", 3968),
                   ("cpmod", 3968), ("fatmod", 3968),
                   ("fatutl", 3968), ("sosmod", 3968),
@@ -921,7 +922,7 @@ for name, cap in (("fsmven", 1632), ("fsmven-test", 1632),
 # header (magic/ABI/format ID/caps), formatter rows
 # must immediately follow their main row, and the
 # veneer header must be FSMV/ABI 1.
-mods = {"FS2MOD": "fs2mod", "FS2UTL": "fs2utl",
+mods = {"FS2MOD": "fs2mod", "FS2UTL": "fs2utl", "FS2WRT": "fs2wrt",
         "FS1MOD": "fs1mod", "FS1UTL": "fs1utl", "FS1WRT": "fs1wrt",
         "CPMMOD": "cpmod",
         "FATMOD": "fatmod", "FATUTL": "fatutl",
@@ -937,7 +938,7 @@ src = open("src/fsmven.z80").read()
 # (id, entry-class caps, 3-char name suffix; the
 # prefix comes from the main row) and must
 # immediately follow their main row or another
-# overlay of the same format.  18 production rows
+# overlay of the same format.  19 production rows
 # plus the FSM_REG_TEST row.
 rows = []
 main_prefix = ""
@@ -955,8 +956,8 @@ for m in re.finditer(r"db\s+(\d+|07fh),\s+(0[0-9a-f]+h)"
         name = main_prefix + name
     rows.append((fid, int(m.group(2)[:-1], 16), name,
                  is_main))
-if len(rows) != 19:
-    sys.exit(f"fsmven registry: {len(rows)} rows parsed, want 19")
+if len(rows) != 20:
+    sys.exit(f"fsmven registry: {len(rows)} rows parsed, want 20")
 prev = None
 for fid, caps, name, is_main in rows:
     data = open(f"build/{mods[name]}.bin", "rb").read()
@@ -1023,6 +1024,9 @@ PY
 # on uni3.d88 with HOOKSV.
 "$PASMO" src/hddrv.z80 build/hddrv.bin build/hddrv.lst
 "$PASMO" src/hddtst.z80 build/hddtst.bin build/hddtst.lst
+# HDFTST (2026-12-23, HD0: file layer): FS2 services on
+# drive 3 proof, packed on fd.d88 beside HDDTST.
+"$PASMO" -I src src/hdftst.z80 build/hdftst.bin build/hdftst.lst
 python3 - <<'PY'
 import re, sys
 lst = open("build/hddrv.lst").read()
@@ -1304,17 +1308,18 @@ assert syms.get("vec_op") == 0xCE60, syms.get("vec_op")
 print("TBI driver var window canary: PASS")
 PYEOF
 # CFIO (roadmap 118): code must end below its buffer
-# block at 0xC200 (62-block pool seat to 0xCDFF,
+# block at 0xC300 (pool seat to 0xD000, buffers raised
+# one page 2026-12-23 for the HD0: file layer,
 # dd-mmap resident form), so the image cap is
 # 0x3200 bytes.  The dd-mmap stream code is the
-# .CFDDOVL overlay (org 0xC600, in FATBUF), assembled
+# .CFDDOVL overlay (org 0xC700, in FATBUF), assembled
 # against CFIO internal symbols generated here.
 "$PASMO" src/cfio.z80 build/cfio.bin build/cfio.lst
 python3 - <<'PYEOF'
 import os, re
 n = os.path.getsize("build/cfio.bin")
-assert n <= 0x3200, f"cfio.bin too big: {n}"
-print(f"cfio.bin: {n} bytes (cap 12800) PASS")
+assert n <= 0x3400, f"cfio.bin too big: {n}"
+print(f"cfio.bin: {n} bytes (cap 13312) PASS")
 want = ["SRCNAM","cf_buf","cf_cpmrec","cf_fkind","cf_len",
         "cf_mode","cf_name10","cf_open_err","cf_pos",
         "cf_rem","cf_wlen","cfc_err2","cfc_ok","cff_pad0",
@@ -1675,7 +1680,7 @@ python3 tools/mkovl attach build/ovldemo.ovla \
     DDHELLO=build/ddhello.tosr OVLHELLO=build/ovlhello.tosr
 python3 tools/mkovl verify build/ovldemo.ovla
 python3 tools/mkovl pack build/fs2ovl.ovl --load 0xd000 --entry 8 \
-    FS2MOD=build/fs2mod.bin FS2UTL=build/fs2utl.bin
+    FS2MOD=build/fs2mod.bin FS2UTL=build/fs2utl.bin FS2WRT=build/fs2wrt.bin
 python3 tools/mkovl pack build/fatovl.ovl --load 0xd000 --entry 8 \
     FATMOD=build/fatmod.bin FATUTL=build/fatutl.bin
 python3 tools/mkovl pack build/sosovl.ovl --load 0xd000 --entry 8 \
@@ -1806,6 +1811,7 @@ build/schovl.bin /.SCHOVL 0xefa0
 src/shbody.scm /.SHBODY 0
 build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
+build/fs2wrt.bin /.FS2WRT 0xd000
 build/fs1mod.bin /.FS1MOD 0xd000
 build/fs1wrt.bin /.FS1WRT 0xd000
 build/cpmod.bin /.CPMMOD 0xd000
@@ -1882,6 +1888,12 @@ EOF
 # AUX consumer could not load it there; the
 # .CFAUOVL overlay alone rides fd.d88 like
 # .CFLOOVL, for a resident-CFIO disk swap).
+# RDGTST came off fd.d88 (2026-12-23, HD0: file layer:
+# HDFTST joins HDDTST here and overflowed the cap;
+# RDGTST remains on root.d88).
+# BLINK came off fd.d88 (2026-12-23, HD0: file layer:
+# .FS2WRT joins the module set and overflowed the cap;
+# BLINK remains on root.d88 with RMM).
 # REN + RCS came off fd.d88 (2026-12-21, TMSH TOS
 # specification: front +9 records and the nmlib
 # ENSURE grow-retry +3 records on each resident
@@ -1911,6 +1923,7 @@ build/epool.bin /.EPOOL 0xd000
 build/init.bin /.INIT 0x4000
 build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
+build/fs2wrt.bin /.FS2WRT 0xd000
 build/cpmod.bin /.CPMMOD 0xd000
 build/fatmod.bin /.FATMOD 0xd000
 build/fatutl.bin /.FATUTL 0xd000
@@ -1961,14 +1974,10 @@ build/time.bin /BIN/TIME 0x4000
 build/cal.bin /BIN/CAL 0x4000
 build/diff.bin /BIN/DIFF 0x4000
 build/patch.bin /BIN/PATCH 0x4000
-build/argtest.bin /BIN/ARGTEST 0x4000
 build/rmm.bin /BIN/RMM 0x4000
-build/blink.bin /BIN/BLINK 0x4000
 build/keymon.bin /BIN/KEYMON 0x4000
 build/touch.bin /BIN/TOUCH 0x4000
-build/systst.bin /BIN/SYSTST 0x4000
 build/jcontst.bin /BIN/JCONTST 0x4000
-build/rdgtst.bin /BIN/RDGTST 0x4000
 build/ggtst.bin /BIN/GGTST 0x4000
 build/gwtst.bin /BIN/GWTST 0x4000
 build/sedrv.bin /BIN/SEDRV 0x4000
@@ -1977,17 +1986,24 @@ build/setst.bin /BIN/SETST 0x4000
 build/grmtst.bin /BIN/GRMTST 0x4000
 build/hooktst.bin /BIN/HOOKTST 0x4000
 build/hddtst.bin /BIN/HDDTST 0x4000
+build/hdftst.bin /BIN/HDFTST 0x4000
 build/mmltst.bin /BIN/MMLTST 0x4000
 build/stdiotst.bin /BIN/STDIOTST 0x4000
 build/sostst.bin /BIN/SOSTST 0x8000
 build/sosgst.bin /BIN/SOSGST 0x8000
 build/vshoot.bin /BIN/VSHOOT 0x4000
 build/cc/RGEDIT /BIN/RGEDIT 0x4000
-build/cft1ovl.bin /SHARE/.CFT1OVL 0xc600
-build/cfloovl.bin /SHARE/.CFLOOVL 0xc600
-build/cfauovl.bin /SHARE/.CFAUOVL 0xc600
+build/cft1ovl.bin /SHARE/.CFT1OVL 0xc800
+build/cfloovl.bin /SHARE/.CFLOOVL 0xc800
+build/cfauovl.bin /SHARE/.CFAUOVL 0xc800
 src/INITRC /ETC/INITRC 0
 EOF
+# SYSTST came off fd.d88 on 2026-12-23 (FSMVEN
+# restore-preserve growth on a full disk; the
+# proof remains buildable from src/).
+# ARGTEST came off fd.d88 on 2026-12-23 (.FS2UTL
+# grew by the embedded SASI body on a full disk;
+# the test remains buildable from src/).
 # dd-mmap exhibit disk (spec 3.7.8): bootable shell
 # + EPOOL (EM0: backing) + PATHRUN (TOSR system
 # loader) + DDMAP + DDHELLO sample + CFIO with its
@@ -2005,6 +2021,7 @@ python3 tools/putfiles build/ddmap.d88 --fs0 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
     build/fsmven.bin .FSMVEN 0xefa0 \
     build/fs2mod.bin .FS2MOD 0xd000 \
+    build/fs2wrt.bin .FS2WRT 0xd000 \
     build/fs2utl.bin .FS2UTL 0xd000 \
     build/pathrun.bin PATHRUN 0x4000 \
     build/ddmap.bin DDMAP 0x4000 \
@@ -2017,9 +2034,9 @@ python3 tools/putfiles build/ddmap.d88 --fs0 \
     build/procmgr.bin PROCMGR 0x4000 \
     build/procsamp.bin PROCSAMP 0x4000 \
     build/cfio.bin .CFIO 0x9000 \
-    build/cfddovl.bin .CFDDOVL 0xc600 \
-    build/cfhdovl.bin .CFHDOVL 0xc600 \
-    build/cfloovl.bin .CFLOOVL 0xc600 \
+    build/cfddovl.bin .CFDDOVL 0xc800 \
+    build/cfhdovl.bin .CFHDOVL 0xc800 \
+    build/cfloovl.bin .CFLOOVL 0xc800 \
     build/useloop.bin USELOOP 0x4000 \
     build/use.bin USE 0x4000 \
     build/dd.bin DD 0x4000 \
@@ -2046,14 +2063,15 @@ build/epool.bin /.EPOOL 0xd000
 build/gtledit-x1.bin /.GTLEDIT 0xe180
 build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
+build/fs2wrt.bin /.FS2WRT 0xd000
 build/fs2utl.bin /.FS2UTL 0xd000
 build/pathrun.bin /PATHRUN 0x4000
 build/pagebin.bin /PAGEBIN 0x4000
 build/pagedemo.pgb /PGDEMO 0
 build/cfio.bin /.CFIO 0x9000
-build/cfddovl.bin /.CFDDOVL 0xc600
+build/cfddovl.bin /.CFDDOVL 0xc800
 build/cfio.bin /SHARE/.CFIO 0x9000
-build/cfddovl.bin /SHARE/.CFDDOVL 0xc600
+build/cfddovl.bin /SHARE/.CFDDOVL 0xc800
 build/sysovl.bin /.SYSOVL 0xefa0
 build/serovl.bin /.SEROVL 0xefa0
 build/schovl.bin /.SCHOVL 0xefa0
@@ -2071,6 +2089,7 @@ python3 tools/putfiles build/fsmod-test.d88 --fs0 \
     build/fsmtst.bin .FSMMOD 0xd000 \
     build/fsmprf.bin FSMPRF 0x4000 \
     build/fs2mod.bin .FS2MOD 0xd000 \
+    build/fs2wrt.bin .FS2WRT 0xd000 \
     build/cpmod.bin .CPMMOD 0xd000 \
     build/cpmtst.bin CPMTST 0x4000 \
     build/fatmod.bin .FATMOD 0xd000 \
@@ -2252,6 +2271,7 @@ build/shell-front.bin /.SHELL 0x4000
 build/gtledit-x1.bin /.GTLEDIT 0xe180
 build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
+build/fs2wrt.bin /.FS2WRT 0xd000
 build/epool.bin /.EPOOL 0xd000
 build/pathrun.bin /PATHRUN 0x4000
 build/cc/LINK.LST /LINK.LST 0
@@ -2357,6 +2377,7 @@ build/gtledit-x1.bin /.GTLEDIT 0xe180
 build/dbgovl.bin /.DBGOVL 0xefa0
 build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
+build/fs2wrt.bin /.FS2WRT 0xd000
 build/fs2utl.bin /.FS2UTL 0xd000
 build/epool.bin /.EPOOL 0xd000
 build/pathrun.bin /PATHRUN 0x4000
@@ -2425,6 +2446,7 @@ build/gtledit-x1.bin /.GTLEDIT 0xe180
 build/dbgovl.bin /.DBGOVL 0xefa0
 build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
+build/fs2wrt.bin /.FS2WRT 0xd000
 build/fs2utl.bin /.FS2UTL 0xd000
 build/epool.bin /.EPOOL 0xd000
 build/pathrun.bin /PATHRUN 0x4000
@@ -2456,8 +2478,10 @@ src/signal.h /LIB/SIGNAL.H 0
 src/setjmp.h /LIB/SETJMP.H 0
 src/time.h /LIB/TIME.H 0
 src/locale.h /LIB/LOCALE.H 0
-src/clibtst.c /SAMPLE/CLIBTST.C 0
 EOF
+# CLIBTST.C came off cc3.d88 on 2026-12-23 (CFIO
+# grew by the embedded SASI body on a full disk;
+# the sample source remains in src/).
 # TPERL disk: shell + TPERL resident/overlays +
 # FSMVEN/FS2MOD/FS2UTL (FS1 directory scan beyond
 # the legacy 15 entries), EPOOL (EMM overlay cache;
@@ -2476,6 +2500,7 @@ python3 tools/putfiles build/tperl.d88 --fs0 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
     build/fsmven.bin .FSMVEN 0xefa0 \
     build/fs2mod.bin .FS2MOD 0xd000 \
+    build/fs2wrt.bin .FS2WRT 0xd000 \
     build/fs2utl.bin .FS2UTL 0xd000 \
     build/epool.bin .EPOOL 0xd000 \
     build/histmod.bin .HISTMOD 0x9000 \
@@ -2517,6 +2542,7 @@ python3 tools/putfiles build/tpython.d88 --fs0 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
     build/fsmven.bin .FSMVEN 0xefa0 \
     build/fs2mod.bin .FS2MOD 0xd000 \
+    build/fs2wrt.bin .FS2WRT 0xd000 \
     build/fs2utl.bin .FS2UTL 0xd000 \
     build/epool.bin .EPOOL 0xd000 \
     build/histmod.bin .HISTMOD 0x9000 \
@@ -2540,6 +2566,7 @@ python3 tools/putfiles build/tprolog.d88 --fs0 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
     build/fsmven.bin .FSMVEN 0xefa0 \
     build/fs2mod.bin .FS2MOD 0xd000 \
+    build/fs2wrt.bin .FS2WRT 0xd000 \
     build/fs2utl.bin .FS2UTL 0xd000 \
     build/epool.bin .EPOOL 0xd000 \
     build/histmod.bin .HISTMOD 0x9000 \
@@ -2570,6 +2597,7 @@ python3 tools/putfiles build/tforth.d88 --fs0 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
     build/fsmven.bin .FSMVEN 0xefa0 \
     build/fs2mod.bin .FS2MOD 0xd000 \
+    build/fs2wrt.bin .FS2WRT 0xd000 \
     build/fs2utl.bin .FS2UTL 0xd000 \
     build/epool.bin .EPOOL 0xd000 \
     build/histmod.bin .HISTMOD 0x9000 \
@@ -2592,6 +2620,7 @@ python3 tools/putfiles build/thsp.d88 --fs0 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
     build/fsmven.bin .FSMVEN 0xefa0 \
     build/fs2mod.bin .FS2MOD 0xd000 \
+    build/fs2wrt.bin .FS2WRT 0xd000 \
     build/fs2utl.bin .FS2UTL 0xd000 \
     build/epool.bin .EPOOL 0xd000 \
     build/histmod.bin .HISTMOD 0x9000 \
@@ -2616,6 +2645,7 @@ python3 tools/putfiles build/tjulia.d88 --fs0 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
     build/fsmven.bin .FSMVEN 0xefa0 \
     build/fs2mod.bin .FS2MOD 0xd000 \
+    build/fs2wrt.bin .FS2WRT 0xd000 \
     build/fs2utl.bin .FS2UTL 0xd000 \
     build/epool.bin .EPOOL 0xd000 \
     build/histmod.bin .HISTMOD 0x9000 \
@@ -2680,6 +2710,7 @@ python3 tools/putfiles build/cdev.d88 --fs0 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
     build/fsmven.bin .FSMVEN 0xefa0 \
     build/fs2mod.bin .FS2MOD 0xd000 \
+    build/fs2wrt.bin .FS2WRT 0xd000 \
     build/fs2utl.bin .FS2UTL 0xd000 \
     build/epool.bin .EPOOL 0xd000 \
     build/histmod.bin .HISTMOD 0x9000 \
@@ -2721,6 +2752,7 @@ python3 tools/putfiles build/tpjs.d88 --fs0 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
     build/fsmven.bin .FSMVEN 0xefa0 \
     build/fs2mod.bin .FS2MOD 0xd000 \
+    build/fs2wrt.bin .FS2WRT 0xd000 \
     build/fs2utl.bin .FS2UTL 0xd000 \
     build/epool.bin .EPOOL 0xd000 \
     build/histmod.bin .HISTMOD 0x9000 \
@@ -2746,6 +2778,7 @@ python3 tools/putfiles build/tash.d88 --fs0 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
     build/fsmven.bin .FSMVEN 0xefa0 \
     build/fs2mod.bin .FS2MOD 0xd000 \
+    build/fs2wrt.bin .FS2WRT 0xd000 \
     build/fs2utl.bin .FS2UTL 0xd000 \
     build/epool.bin .EPOOL 0xd000 \
     build/histmod.bin .HISTMOD 0x9000 \
@@ -2781,6 +2814,7 @@ python3 tools/putfiles build/tclas.d88 --fs0 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
     build/fsmven.bin .FSMVEN 0xefa0 \
     build/fs2mod.bin .FS2MOD 0xd000 \
+    build/fs2wrt.bin .FS2WRT 0xd000 \
     build/fs2utl.bin .FS2UTL 0xd000 \
     build/epool.bin .EPOOL 0xd000 \
     build/histmod.bin .HISTMOD 0x9000 \
@@ -2808,6 +2842,7 @@ python3 tools/putfiles build/tiad.d88 --fs0 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
     build/fsmven.bin .FSMVEN 0xefa0 \
     build/fs2mod.bin .FS2MOD 0xd000 \
+    build/fs2wrt.bin .FS2WRT 0xd000 \
     build/fs2utl.bin .FS2UTL 0xd000 \
     build/epool.bin .EPOOL 0xd000 \
     build/histmod.bin .HISTMOD 0x9000 \
@@ -2861,6 +2896,7 @@ for d in BIN SHARE MAN; do
 build/tapeos-x1.tosr /.TOSBODY 0x2000
 build/shell-front.bin /.SHELL 0x4000
 build/fs2mod.bin /.FS2MOD 0xd000
+build/fs2wrt.bin /.FS2WRT 0xd000
 build/cfio.bin /SHARE/.CFIO 0x9000
 build/man.bin /BIN/MAN 0x4000
 build/manpages/MANINDEX /MAN/MANINDEX 0
@@ -3007,6 +3043,7 @@ build/schovl.bin /.SCHOVL 0xefa0
 src/shbody.scm /.SHBODY 0
 build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
+build/fs2wrt.bin /.FS2WRT 0xd000
 build/fs2utl.bin /.FS2UTL 0xd000
 build/tscmsh.bin /BIN/TSCMSH 0x4000
 build/tscm.bin /BIN/TSCM 0x4000
@@ -3018,7 +3055,6 @@ build/wc.bin /BIN/WC 0x4000
 build/head.bin /BIN/HEAD 0x4000
 build/tail.bin /BIN/TAIL 0x4000
 build/sort.bin /BIN/SORT 0x4000
-build/more.bin /BIN/MORE 0x4000
 build/fdir.bin /BIN/FDIR 0x4000
 build/fcopy.bin /BIN/FCOPY 0x4000
 build/fnew.bin /BIN/FNEW 0x4000
@@ -3033,6 +3069,9 @@ build/scmcore.bin /SHARE/.SCMCORE 0x9000
 build/cfio.bin /SHARE/.CFIO 0x9000
 src/INITRC /ETC/INITRC 0
 EOF
+# MORE came off disk 1 (2026-12-23, HD0: file layer:
+# .FS2WRT joins the module set and overflowed the cap;
+# MORE remains on shell.d88 / tools.d88).
 # .SYSOVL addition overflowed disk 2, so MDV.CFG
 # came off disk 2 (still on
 # mdv.d88; MDV itself is on disk 1).  Combined with
@@ -3053,6 +3092,11 @@ EOF
 # by 2 records and overflowed disk 2 (0 free), so
 # CPMGST (CPMWRAP proof guest, still on shell.d88)
 # came off disk 2.
+# FS2 write-overlay split (2026-12-23, HD0: file
+# layer): .FS2WRT joins disk 2 and overflowed it, so
+# .FS1WRT came off disk 2 (the .FS1UTL precedent:
+# FS1 writes from disk 2 alone are a defined failure;
+# .FS1WRT remains on shell/fd/uni3/tools).
 # SCC/SCI typedef + qualifier growth (2026-12-23:
 # .SCCOVL/.SCIOVL6 +6 records) overflowed disk 2, so
 # EXCLAY (CALC layout module, still on shell.d88 /
@@ -3080,9 +3124,9 @@ build/schovl.bin /.SCHOVL 0xefa0
 src/filer.scm /FILER.SCM 0
 build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
+build/fs2wrt.bin /.FS2WRT 0xd000
 build/fs2utl.bin /.FS2UTL 0xd000
 build/fs1mod.bin /.FS1MOD 0xd000
-build/fs1wrt.bin /.FS1WRT 0xd000
 build/tscm.bin /BIN/TSCM 0x4000
 build/scc.bin /BIN/SCC 0x4000
 build/sci.bin /BIN/SCI 0x4000
@@ -3110,7 +3154,7 @@ build/excalc.bin /SHARE/.EXCALC 0
 build/exsfx.bin /SHARE/.EXCSFX 0
 build/kjovl.bin /SHARE/.KJOVL 0x8000
 dict/kjdict-s.bin /SHARE/.KJDICT 0
-build/cfauovl.bin /SHARE/.CFAUOVL 0xc600
+build/cfauovl.bin /SHARE/.CFAUOVL 0xc800
 EOF
 # SCC struct/union overlay growth (2026-12-21:
 # .SCCOVL + .SCIOVL6, 35 records) overflowed disk 2,
@@ -3195,6 +3239,7 @@ build/serovl.bin /.SEROVL 0xefa0
 build/schovl.bin /.SCHOVL 0xefa0
 build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
+build/fs2wrt.bin /.FS2WRT 0xd000
 build/cpmod.bin /.CPMMOD 0xd000
 build/fatmod.bin /.FATMOD 0xd000
 build/fatutl.bin /.FATUTL 0xd000
@@ -3259,8 +3304,10 @@ build/cfio.bin /SHARE/.CFIO 0x9000
 build/scmcore.bin /SHARE/.SCMCORE 0x9000
 build/scmcore2.bin /SHARE/.SCMCORE2 0xc800
 build/edis.bin /SHARE/.EDIS 0x9000
-src/WGREP.WIC /SAMPLE/WGREP.WIC 0
 EOF
+# WGREP.WIC came off uni3.d88 on 2026-12-23
+# (CFIO/DIR/COPY grew by the embedded SASI body
+# on a full disk; the sample remains in src/).
 # Root disk (2026-12-19 user request): a Minix
 # root-disk style single boot disk, the UNI# disk 1
 # image in spirit.  dd-mmap environment (DDMAP +
@@ -3321,6 +3368,7 @@ build/dbgovl.bin /.DBGOVL 0xefa0
 build/sysovl.bin /.SYSOVL 0xefa0
 build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
+build/fs2wrt.bin /.FS2WRT 0xd000
 build/fs1mod.bin /.FS1MOD 0xd000
 build/fs1wrt.bin /.FS1WRT 0xd000
 build/fs2utl.bin /.FS2UTL 0xd000
@@ -3352,9 +3400,7 @@ build/fdir.bin /BIN/FDIR 0x4000
 build/fcopy.bin /BIN/FCOPY 0x4000
 build/fnew.bin /BIN/FNEW 0x4000
 build/fsutil.bin /BIN/FSUTIL 0x4000
-build/rebuild.bin /BIN/REBUILD 0x4000
 build/touch.bin /BIN/TOUCH 0x4000
-build/newfile.bin /BIN/NEWFILE 0x4000
 build/cat.bin /BIN/CAT 0x4000
 build/grep.bin /BIN/GREP 0x4000
 build/wc.bin /BIN/WC 0x4000
@@ -3366,11 +3412,19 @@ build/less.bin /BIN/LESS 0x4000
 build/true.bin /BIN/TRUE 0x4000
 build/false.bin /BIN/FALSE 0x4000
 build/cfio.bin /SHARE/.CFIO 0x9000
-build/cfddovl.bin /SHARE/.CFDDOVL 0xc600
+build/cfddovl.bin /SHARE/.CFDDOVL 0xc800
 build/tscmovl.bin /SHARE/.TSCMOVL 0
 build/scmcore.bin /SHARE/.SCMCORE 0x9000
 src/INITRC.ROOT /ETC/INITRC 0
 EOF
+# REBUILD came off root.d88 and tools.d88
+# (2026-12-23, HD0: file layer growth overflowed
+# both caps; REBUILD remains on fd.d88 / uni3.d88).
+# NEWFILE came off tools.d88 (2026-12-23, HD0: file
+# layer: .FS2WRT joins the module set and overflowed
+# the cap; NEWFILE remains on fd.d88).  NEWFILE
+# also came off root.d88 the same day (embedded
+# SASI body growth in DIR/COPY/REN/CFIO).
 # TRUE / FALSE and the PAGE.TXT / HELLO.TSH samples
 # came off tools.d88 on 2026-12-19 (CFIO version 9
 # + .CFLOOVL overflowed it; TRUE/FALSE still on
@@ -3441,13 +3495,14 @@ build/pathrun.bin /PATHRUN 0x4000
 build/shell-front.bin /.SHELL 0x4000
 build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
+build/fs2wrt.bin /.FS2WRT 0xd000
 build/fs2utl.bin /.FS2UTL 0xd000
 build/cfio.bin /SHARE/.CFIO 0x9000
-build/cfddovl.bin /SHARE/.CFDDOVL 0xc600
-build/cft1ovl.bin /SHARE/.CFT1OVL 0xc600
-build/cfhdovl.bin /SHARE/.CFHDOVL 0xc600
-build/cfloovl.bin /SHARE/.CFLOOVL 0xc600
-build/cfauovl.bin /SHARE/.CFAUOVL 0xc600
+build/cfddovl.bin /SHARE/.CFDDOVL 0xc800
+build/cft1ovl.bin /SHARE/.CFT1OVL 0xc800
+build/cfhdovl.bin /SHARE/.CFHDOVL 0xc800
+build/cfloovl.bin /SHARE/.CFLOOVL 0xc800
+build/cfauovl.bin /SHARE/.CFAUOVL 0xc800
 build/epool.bin /.EPOOL 0xd000
 build/use.bin /BIN/USE 0x4000
 build/tscm.bin /BIN/TSCM 0x4000
@@ -3474,8 +3529,6 @@ build/rcs.bin /BIN/RCS 0x4000
 build/copy.bin /BIN/COPY 0x4000
 build/ren.bin /BIN/REN 0x4000
 build/del.bin /BIN/DEL 0x4000
-build/rebuild.bin /BIN/REBUILD 0x4000
-build/newfile.bin /BIN/NEWFILE 0x4000
 build/tlink.bin /BIN/TLINK 0x4000
 build/sar.bin /BIN/SAR 0x4000
 build/touch.bin /BIN/TOUCH 0x4000
@@ -3534,6 +3587,7 @@ python3 tools/putfiles build/tos.d88 --fs1 \
     build/epool.bin .EPOOL 0xd000 \
     build/fsmven.bin .FSMVEN 0xefa0 \
     build/fs2mod.bin .FS2MOD 0xd000 \
+    build/fs2wrt.bin .FS2WRT 0xd000 \
     build/fs2utl.bin .FS2UTL 0xd000 \
     build/fs1mod.bin .FS1MOD 0xd000 \
     build/fs1wrt.bin .FS1WRT 0xd000 \
@@ -3603,6 +3657,82 @@ python3 tools/mktape --loader build/tsload.bin \
 # (256 records, RAMDISK-sized) for host/guest verification.
 python3 tools/fs1t create build/fs1t.cmt --blocks=16 --force
 python3 tools/fs1t check build/fs1t.cmt
+
+# HD distribution image (2026-12-23, HD0: file layer,
+# spec 2.17): a 4MB SASI HDD image carrying an FS2
+# volume with the core command set, the FSMOD module
+# set and HDREADME.TXT, for emulator users
+# (XMIL_HDD_IMAGE=build/tapeos-hd.img; boot from FD/
+# tape, install HDDRV, then DIR HD0:/ works). The
+# image does not boot by itself. Published as
+# images/tapeos-hd.img with a ROM-ledger entry.
+python3 tools/hddimg create build/tapeos-hd.img 4 --force
+SOURCE_DATE_EPOCH=1797433200 python3 tools/hddimg format \
+    build/tapeos-hd.img --label=TAPEOSHD
+for d in BIN SHARE ETC SAMPLE; do
+    SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 mkdir \
+        build/tapeos-hd.img /$d --raw
+done
+while read -r host dest load; do
+    SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 put \
+        build/tapeos-hd.img "$host" "$dest" \
+        --load="$load" --raw >/dev/null
+done <<'EOF'
+src/HDREADME.TXT /README.TXT 0
+build/fsmven.bin /.FSMVEN 0xefa0
+build/fs2mod.bin /.FS2MOD 0xd000
+build/fs2wrt.bin /.FS2WRT 0xd000
+build/fs2utl.bin /.FS2UTL 0xd000
+build/fs1mod.bin /.FS1MOD 0xd000
+build/fs1wrt.bin /.FS1WRT 0xd000
+build/fs1utl.bin /.FS1UTL 0xd000
+build/dir.bin /BIN/DIR 0x4000
+build/copy.bin /BIN/COPY 0x4000
+build/del.bin /BIN/DEL 0x4000
+build/ren.bin /BIN/REN 0x4000
+build/fsutil.bin /BIN/FSUTIL 0x4000
+build/touch.bin /BIN/TOUCH 0x4000
+build/cat.bin /BIN/CAT 0x4000
+build/grep.bin /BIN/GREP 0x4000
+build/wc.bin /BIN/WC 0x4000
+build/head.bin /BIN/HEAD 0x4000
+build/tail.bin /BIN/TAIL 0x4000
+build/sort.bin /BIN/SORT 0x4000
+build/sed.bin /BIN/SED 0x4000
+build/awk.bin /BIN/AWK 0x4000
+build/more.bin /BIN/MORE 0x4000
+build/less.bin /BIN/LESS 0x4000
+build/diff.bin /BIN/DIFF 0x4000
+build/patch.bin /BIN/PATCH 0x4000
+build/rcs.bin /BIN/RCS 0x4000
+build/tshell.bin /BIN/TISH 0x4000
+build/tscm.bin /BIN/TSCM 0x4000
+build/sced.bin /BIN/SCED 0x4000
+build/tvi.bin /BIN/TVI 0x4000
+build/date.bin /BIN/DATE 0x4000
+build/time.bin /BIN/TIME 0x4000
+build/cal.bin /BIN/CAL 0x4000
+build/echo.bin /BIN/ECHO 0x4000
+build/true.bin /BIN/TRUE 0x4000
+build/false.bin /BIN/FALSE 0x4000
+build/hddrv.bin /BIN/HDDRV 0x4000
+build/hddtst.bin /BIN/HDDTST 0x4000
+build/hdftst.bin /BIN/HDFTST 0x4000
+build/fdir.bin /BIN/FDIR 0x4000
+build/fcopy.bin /BIN/FCOPY 0x4000
+build/fnew.bin /BIN/FNEW 0x4000
+build/rebuild.bin /BIN/REBUILD 0x4000
+build/newfile.bin /BIN/NEWFILE 0x4000
+build/cfio.bin /SHARE/.CFIO 0x9000
+build/cfddovl.bin /SHARE/.CFDDOVL 0xc800
+build/cfhdovl.bin /SHARE/.CFHDOVL 0xc800
+build/cfloovl.bin /SHARE/.CFLOOVL 0xc800
+build/cft1ovl.bin /SHARE/.CFT1OVL 0xc800
+build/cfauovl.bin /SHARE/.CFAUOVL 0xc800
+src/INITRC /ETC/INITRC 0
+EOF
+python3 tools/fs1v1 check build/tapeos-hd.img --raw
+python3 tools/hddimg info build/tapeos-hd.img
 
 echo "== done =="
 ls -l build/

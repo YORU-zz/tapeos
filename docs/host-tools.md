@@ -188,11 +188,11 @@ raw 形状で整形します。
 
 ```
 tools/hddimg create <image> <MB> [--force]
+tools/hddimg format <image> [--label=NAME]
 tools/hddimg info <image>
-tools/fs1v1 create <image> --raw --total=<blocks>
 ```
 
-容量上限は 65,535 ブロック（約 16MB）です。
+ドライバ容量上限は 2,097,152 ブロック（512MB）です。`format` は FS2 ボリュームを書き、総量は FS2 ファイル層の上限 65,535 ブロック（16MB 弱）で頭打ちになります（大きな像の残りは生ストリーム／32 ビット接口の領分）。配布像 `images/tapeos-hd.img` は `build.sh` がこの手順で生成します。
 
 ### cpmfs
 

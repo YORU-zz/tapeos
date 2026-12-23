@@ -78,6 +78,7 @@ CUR_DRV         equ     0e904h
         org     09000h
         jp      pr_main
 
+PL_HDIO         equ     1       ; HD0: search drive
         include "src/pathlib.inc"
         include "src/arglib.inc"
 

@@ -92,7 +92,9 @@ DPMAX           equ     60
         org     04000h
         jp      dp_main
 
+FS1_HDIO        equ     1       ; HD0: record route
         include "src/fs1prog.inc"
+F2_HDIO         equ     1       ; HD0: path route
         include "src/fs2cons.inc"
         include "src/arglib.inc"
         include "src/veropt.inc"
@@ -556,10 +558,20 @@ t_advance:
         ld      (t_buf), hl
         ret
 sec_read:
+        cp      3
+        jr      nz, sec_read_fd
+        ld      a, 1
+        jp      hd_rec_io
+sec_read_fd:
         or      a
         jp      nz, C_RREAD
         jp      C_DREAD
 sec_write:
+        cp      3
+        jr      nz, sec_write_fd
+        ld      a, 2
+        jp      hd_rec_io
+sec_write_fd:
         or      a
         jp      nz, C_RWRITE
         jp      C_DWRITE
@@ -1362,8 +1374,8 @@ opp_ioerr:
         scf
         ret
 ; opp_prefix: (opp_text) -> A = drive, (opp_pfx) =
-; 1 when a FD0:/RD0: prefix is present.  Carry =
-; an unsupported XXn: device prefix (FD1:/HD0:
+; 1 when a FD0:/RD0:/HD0: prefix is present.  Carry =
+; an unsupported XXn: device prefix (FD1:/HD1:
 ; and friends are grammar-reserved, spec 3.7.2).
 opp_prefix:
         xor     a
@@ -1373,6 +1385,8 @@ opp_prefix:
         call    upcase
         cp      'F'
         jp      z, opp_p_fd
+        cp      'H'
+        jp      z, opp_p_hd
         cp      'R'
         jp      z, opp_p_rd
         jr      opp_p_chk
@@ -1393,6 +1407,24 @@ opp_p_fd:
         ld      a, 1
         ld      (opp_pfx), a
         xor     a                       ; FD = drive 0
+        ret
+opp_p_hd:
+        inc     hl
+        ld      a, (hl)
+        call    upcase
+        cp      'D'
+        jp      nz, opp_p_chk
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jp      nz, opp_p_chk
+        inc     hl
+        ld      a, (hl)
+        cp      ':'
+        jp      nz, opp_p_chk
+        ld      a, 1
+        ld      (opp_pfx), a
+        ld      a, 3                    ; HD0: = drive 3
         ret
 opp_p_rd:
         inc     hl

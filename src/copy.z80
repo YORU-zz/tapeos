@@ -31,7 +31,12 @@
 ; decides that file's source drive, overriding S
 ; (and the FD<->FD swap / RAMDISK->RAMDISK refusal
 ; are judged per file on the effective drives); an
-; unsupported descriptor (FD1:/HD0: etc.) is BAD
+; unsupported descriptor (FD1:/HD1: etc.) is BAD.
+; HD0: is the SASI HDD FS2 volume (spec 2.17); whole-
+; volume raw copy to/from HD0: is refused (the FD raw
+; geometry, descriptor at record 32, is not the HD raw
+; geometry, descriptor at block 0 -- file copy or the
+; host image tool is the route)
 ; NAME.  A bare NAME is cwd-relative on a ver.1
 ; source, a plain root name on ver.0 (a directory
 ; operand naming a subdirectory of a ver.0 volume
@@ -162,7 +167,9 @@ DISKCHUNK       equ     64      ; disk copy chunk
         org     04000h
         jp      copy_main
 
+FS1_HDIO        equ     1       ; HD0: record route
         include "src/fs1prog.inc"
+F2_HDIO         equ     1       ; HD0: path route
         include "src/fs2cons.inc"
         include "src/arglib.inc"
         include "src/veropt.inc"
@@ -507,8 +514,8 @@ cpo_ok:
 cpo_bad:
         scf
         ret
-; cp_pfx: hl = text -> a = drive 0/1 from an
-; FD0:/RD0: prefix, 0ffh = no prefix; carry set =
+; cp_pfx: hl = text -> a = drive 0/1/2/3 from an
+; FD0:/RD0:/RD1:/HD0: prefix, 0ffh = no prefix; carry set =
 ; an unsupported descriptor (??? : form).  hl kept.
 cp_pfx:
         push    hl
@@ -533,9 +540,14 @@ cp_pfx:
         call    upcase
         cp      'F'
         jr      z, cpp_fd
+        cp      'H'
+        jr      z, cpp_hd
         cp      'R'
         jr      nz, cpp_bad
         ld      b, 1
+        jr      cpp_rest
+cpp_hd:
+        ld      b, 3
         jr      cpp_rest
 cpp_fd:
         ld      b, 0
@@ -552,8 +564,8 @@ cpp_rest:
         cp      '1'
         jr      nz, cpp_bad
         ld      a, b
-        or      a
-        jr      z, cpp_bad               ; FD1: no device
+        cp      1
+        jr      nz, cpp_bad              ; FD1:/HD1: no device
         ld      b, 2                    ; RD1:
 cpp_ok:
         ld      a, b
@@ -2749,10 +2761,20 @@ t_advance:
 ; sec_read / sec_write: A = drive, DE = record,
 ; HL = buffer.  carry = error.
 sec_read:
+        cp      3
+        jr      nz, sec_read_fd
+        ld      a, 1
+        jp      hd_rec_io
+sec_read_fd:
         or      a
         jp      nz, C_RREAD
         jp      C_DREAD
 sec_write:
+        cp      3
+        jr      nz, sec_write_fd
+        ld      a, 2
+        jp      hd_rec_io
+sec_write_fd:
         or      a
         jp      nz, C_RWRITE
         jp      C_DWRITE
@@ -3096,6 +3118,12 @@ cpro_no:
 ; hold at least the source total (MINFO).  Same
 ; drive is refused.  Confirmation as disk_copy.
 cp_raw_copy:
+        ld      a, (cp_src)
+        cp      3
+        jp      z, cp_raw_err            ; HD geometry differs
+        ld      a, (cp_dst)
+        cp      3
+        jp      z, cp_raw_err
         ld      a, (cp_src)
         ld      hl, cp_dst
         cp      (hl)

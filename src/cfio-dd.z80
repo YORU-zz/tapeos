@@ -1,13 +1,13 @@
 ; cfio-dd.z80 - .CFDDOVL: dd-mmap stream overlay
 ; for CFIO version 6 (spec 3.7.8), loaded by the
-; CFIO stub into FATBUF (0xC600) via FS_LOAD and
+; CFIO stub into FATBUF (0xC800) via FS_LOAD and
 ; kept in the per-handle context area.  Meta cache
 ; is the 1024B small-buffer block at 0xC200
 ; (DIRBUF..SECBUF2, transient in dd operations;
 ; close reloads meta before finalizing).
 ; Entry table: try / refill / flush / close /
 ; raw open / raw refill, magic at +18.
-        org     0c600h
+        org     0c800h
         jp      cf_dd_try
         jp      cf_dd_refill
         jp      cf_dd_flush

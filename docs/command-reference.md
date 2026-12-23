@@ -639,7 +639,7 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 | GRAMSV／GRMTST | GRAM リソース管理層（所有・調停）と実証 | uni3.d88 | [programs/gramsv.md](programs/gramsv.md) |
 | HOOKSV／HOOKTST | フック管理者（JP リソース汎用化 v2）と実証 | uni3.d88 | [programs/hooksv.md](programs/hooksv.md) |
 | JCON／JCONTST | 日本語コンソールドライバ（全角2セル表示＋SKK変換）と実証 | uni3.d88 | [programs/jcon.md](programs/jcon.md) |
-| HDDRV／HDDTST | SASI HDD ブロックドライバ（256バイトブロック、容量512MBまで）と実証 | uni3.d88 | [programs/hddrv.md](programs/hddrv.md) |
+| HDDRV／HDDTST／HDFTST | SASI HDD ブロックドライバ（256バイトブロック、容量512MBまで）、HD0: ファイル層と実証 | uni3.d88（HDDRV）、fd.d88（HDDTST/HDFTST） | [programs/hddrv.md](programs/hddrv.md) |
 | MMLDRV／MMLTST | MML音楽ドライバ（PSG 3チャンネル、CTC割込み／ポーリング駆動）と実証 | fd.d88、uni3.d88（MMLTST は fd.d88） | [programs/mmldrv.md](programs/mmldrv.md) |
 | MATCH3 | Match 3 tiles Unlimited（マッチスリー、PCG／MML最初の消費者） | uni3.d88 | [programs/match3.md](programs/match3.md) |
 | GGTST | GGDRV ゲーム専用グラフィックライブラリ（PCGダブルバッファ）の実証 | fd.d88 | [programs/ggdrv.md](programs/ggdrv.md) |
@@ -856,11 +856,11 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 - `r jcontst` → `g 4000` で6群の実証が走り `JCONTST PASS` と表示します（引数 `SKK` で変換確定も検査）。
 - 詳細：[programs/jcon.md](programs/jcon.md)
 
-### HDDRV／HDDTST：SASI HDD ブロックドライバ
+### HDDRV／HDDTST／HDFTST：SASI HDD ブロックドライバと HD0: ファイル層
 
-- SASI ハードディスク（原作第128話 X1turbo SASI-IF の延長、I/O ページ 0x0E は再現側選定）のブロックデバイスドライバ層です（仕様 §2.17）。モジュール側常駐（RMM 型）で核は不変。256 バイトブロック読み書き（32 ビット版含む）と容量照会を提供し、CFIO `/DEV/HD0` 生ストリームが消費者です。ファイル層の消費者（`HD0:` パス）は後続項目です。
-- エミュレータ側で `XMIL_HDD_IMAGE` にイメージ（`tools/hddimg create` で作成、`tools/fs1v1 --raw` で FS2 整形可）を接続し、`r hddrv` → `g 4000` で導入・プローブ、`g 4000 INFO` で容量表示です。デバイス無しでは `NO HDD` です。
-- `r hddtst` → `g 4000` で6群の実証が走り `HDDTST PASS` と表示します（末尾3ブロックはスクラッチとして壊れます）。
+- SASI ハードディスク（原作第128話 X1turbo SASI-IF の延長、I/O ページ 0x0E は再現側選定）のブロックデバイスドライバ層です（仕様 §2.17）。モジュール側常駐（RMM 型）で核は不変。256 バイトブロック読み書き（32 ビット版含む）と容量照会を提供し、CFIO `/DEV/HD0` 生ストリームに加え、2026-12-23 からファイル層消費者（ドライブ3＝`HD0:` FS2 ボリューム、総量65,535ブロック上限）が DIR/COPY/DEL/REN/FSUTIL/TOUCH、CFIO で使えます（SASI 本体埋込み、HDDRV 導入不要。PATH 検索・直接実行は空きセル）。ENV cwd セルは無く相対パスはルート相対です。
+- エミュレータ側で `XMIL_HDD_IMAGE` にイメージ（配布像 `images/tapeos-hd.img`、または `tools/hddimg create`＋`tools/hddimg format` で作成）を接続し、`r hddrv` → `g 4000` で導入・プローブ、`g 4000 INFO` で容量表示です。デバイス無しでは `NO HDD` です。
+- `r hddtst` → `g 4000` でドライバ層の実証が走り `HDDTST PASS` と表示します（末尾3ブロックはスクラッチとして壊れます）。`r hdftst` → `g 4000` でファイル層6群の実証が走り `HDFTST PASS` と表示します。
 - 詳細：[programs/hddrv.md](programs/hddrv.md)
 
 ### MMLDRV／MMLTST：MML音楽ドライバ
@@ -985,7 +985,7 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 以下は現行実装の対象範囲と制限の記録であり、規約との差は
 後続項目で解消します。
 
-対象コマンド（CAT／MORE／LESS、GREP、WC、SED、AWK、HEAD、TAIL、SORT、MAN、TOUCH、DIR、COPY、REN、DEL、FSUTIL、TAR、RCS、DIFF、PATCH、SAR、NEWFILE、MDV、TVI、SCED、MCED、EDAS、NEWASM、TLINK、TMAKE、CC、CPP）のファイル／ディレクトリ指定は `FD0:/BIN/FOO`、`RD0:/BIN/FOO` のデバイス記述子形式を受け付けます。接頭辞がドライブを決定します。接頭辞が無い指定は現在のドライブのカレントディレクトリ相対です。FS2 では階層パスと16文字までのコンポーネント名が使えます。ver.0／旧形式では `FD0:/FOO` のようなルート表記までで、階層指定は拒否されます。`RD1:`（X1 classic の第2 RAMDISK ユニット）も受け付けます。`FD1:` など未対応の記述子はエラーになります。`HD0:`／`LO0:` は CFIO の生デバイス（§3.7.7）としては開けますが、ファイル層のパス解決（`HD0:/FOO` 形式）は未対応です。
+対象コマンド（CAT／MORE／LESS、GREP、WC、SED、AWK、HEAD、TAIL、SORT、MAN、TOUCH、DIR、COPY、REN、DEL、FSUTIL、TAR、RCS、DIFF、PATCH、SAR、NEWFILE、MDV、TVI、SCED、MCED、EDAS、NEWASM、TLINK、TMAKE、CC、CPP）のファイル／ディレクトリ指定は `FD0:/BIN/FOO`、`RD0:/BIN/FOO` のデバイス記述子形式を受け付けます。接頭辞がドライブを決定します。接頭辞が無い指定は現在のドライブのカレントディレクトリ相対です。FS2 では階層パスと16文字までのコンポーネント名が使えます。ver.0／旧形式では `FD0:/FOO` のようなルート表記までで、階層指定は拒否されます。`RD1:`（X1 classic の第2 RAMDISK ユニット）も受け付けます。`FD1:` など未対応の記述子はエラーになります。`HD0:` はファイル層のパス解決（`HD0:/FOO` 形式、FS2 ボリューム）に対応します（DIR/COPY/DEL/REN/FSUTIL/TOUCH と CFIO 経由のフィルター系。エディタ・NEWASM・RCS・SAR・TAR 等の自前接頭辞解析は定義済み拒否）。`LO0:` は CFIO の生デバイス（§3.7.7）としては開けますが、ファイル層のパス解決は未対応です。
 
 引数バッファは64バイトのため、長い記述子を複数並べると入り切らないことがあります。その場合は `FSUTIL cd FD0:/SAMPLE` のようにカレントディレクトリを移して短い相対名で指定してください。
 
