@@ -611,10 +611,12 @@ assert len(stub) == 34, f"pathrun stub: {len(stub)}"
 open("build/pathrun.bin", "wb").write(stub + body)
 print(f"pathrun.bin: {34 + len(body)} bytes (body {len(body)}/4096) PASS")
 PYEOF4
-# USE (driver install / detach, 2026-12-23):
+# USE (driver install / stop / detach, 2026-12-23):
 # relocator stub at 0x4000 + body assembled at the
-# 0x7D00 staging seat; installation delegates to
-# PATHRUN -x, so drivers stay plain installers.
+# 0x7D00 staging seat; USE loads drivers itself
+# (PATHRUN -x seat overlaps the pool directory),
+# so drivers stay plain installers.  GTLEDIT is
+# the seat-image form.
 # Packed on tos.d88 (with RMM/BLINK),
 # ddmap.d88 (USELOOP sibling) and tools.d88.
 "$PASMO" src/use.z80 build/use-body.bin build/use.lst

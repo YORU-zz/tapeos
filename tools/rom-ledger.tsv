@@ -32,23 +32,23 @@ tools/stub-template.bin	bd1b915a807d344da921776145fe56e02278125cd8be0ccbd0bd1304
 build/	-	build.sh が本リポジトリのソースから生成する中間・最終生成物。外部由来のバイナリは含みません（代表成果物のバイト同一性は契約チェックが管理します）	MIT	自家生成
 dict/kjdict-s.bin	130dc5c11c64c5be9e9a1062ffd1d642e61bfee6130ad0c68fa1bf1cd2e8007b	SKK-JISYO.S（skk-dev/dict 0a164e6）から tools/mkkjdict で生成した KJDICT 形式のかな漢字変換辞書。生成元 dict/SKK-JISYO.S と GPL 本文 dict/COPYING.GPL-2.0 を同梱	GPL-2.0-or-later	skk-dev/dict
 images/tos-ipl.bin	245eff9a0f9e68bc1eed7e36bb1aa92f21f36488555697e786f430a5bada390f	本リポジトリのソース src/ipl_x1.z80 から build.sh で生成した自作IPL ROM（FDD 2D/2HD自動切替＋CMTフォールバック）	MIT	自家生成
-images/tools.d88	207a93d90327f5bbc691bce46888b95d038b4528ee8df44054216c396936fa22	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（FS1 ver.1 標準ディレクトリ配置ツール盤）	MIT	自家生成
+images/tools.d88	fc9305ae081c8864b4e5a48082b5186966e25480fac00430c972e841dfe0fd1a	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（FS1 ver.1 標準ディレクトリ配置ツール盤）	MIT	自家生成
 images/tperl.d88	ac2ea8b26ac0b5e632b41eefbae6bca51907d05c5ae96ec72efb168fc00432c9	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny Perl 専用盤、HELLO.PL／GREET.PM 入り）	MIT	自家生成
-images/ddmap.d88	822fff9f10affbd77e5b1106d75bbd0a5776df7f65ce70f16af62d3965ba3056	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（dd-mmap 展示盤。DDMAP／DDHELLO／OVLMGR／DDOVL／OVLDEMO／FATOVL／RRELDEMO／PROCMGR／PROCSAMP／PATHRUN／.CFIO／.CFDDOVL／.CFHDOVL／.CFLOOVL／USELOOP／DD／LOTST／CFIOTST／DDTST 入り）	MIT	自家生成
+images/ddmap.d88	0dcdbf156f31489e9ec573c8bab582a4d39b8b7d39b87f3591b39fb80b48560f	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（dd-mmap 展示盤。DDMAP／DDHELLO／OVLMGR／DDOVL／OVLDEMO／FATOVL／RRELDEMO／PROCMGR／PROCSAMP／PATHRUN／.CFIO／.CFDDOVL／.CFHDOVL／.CFLOOVL／USELOOP／DD／LOTST／CFIOTST／DDTST 入り）	MIT	自家生成
 images/tpython.d88	c2cca178e8e2c334ad7cc06dbffadb0c4ad7ab1c12d6fba1e5b8dc90c023abf6	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny Python 専用盤、HELLO.PY 入り）	MIT	自家生成
 images/tprolog.d88	a20fc296005fe5fcb4543cdda0fd2cf042a7d968b3f1ddc989d4a7f2ef37c29b	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny Prolog 専用盤、FAMILY.PRO 入り）	MIT	自家生成
 images/tpjs.d88	e6118f968f849a07f6de54375eb4e3ea39c3a90d82f4bfff921c15f3528ce5a9	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny PocketJS 専用盤、HELLO.JS 入り）	MIT	自家生成
 images/tash.d88	e9f822b040447a0fecd9c019edb7495a1310c000d28a868b4f274a1125605e63	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny ash 専用盤、HELLO.SH 入り）	MIT	自家生成
 images/tclas.d88	97e039667cccdcb26a6cd91bcb9500cdcd258038190575ab151a9765b34ef9d8	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny古典言語 TCOBOL/TFORT/TPASCAL 専用盤、HELLO サンプル3本入り）	MIT	自家生成
 images/tiad.d88	2cd8d54d9d513b650a7e94a545f13c84ae5bd6eca7c0185c79d3302063c52ff7	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（TIAD テキストモード専用盤、TIADAPP サンプルアプリと TUPL/SAMPLEPAD 入り）	MIT	自家生成
-images/man.d88	44f2bc81ab06978cab970a161e02bb0c2d3384660dacbac88633332024aa75c9	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（man ページ盤1枚目。MAN＋MANINDEX＋docs/programs 生成ページ（SJIS）入り）	MIT	自家生成
-images/man2.d88	a868e0c48a2b891c3cae90328918eb0d734246eb860d2f8017186ea8b004d880	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（man ページ盤2枚目。MAN＋MANINDEX＋docs/programs 生成ページ（SJIS）入り）	MIT	自家生成
-images/man3.d88	fbecc39ad767c7bd2f9fc276691f2626c4bbaaf64c56a4e3473d4d94fa305d34	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（man ページ盤3枚目。MAN＋MANINDEX＋docs/programs 生成ページ（SJIS）入り）	MIT	自家生成
-images/man4.d88	9931e39857993d0209a6ce67cb35094bfda266a0647285235ec4b4c246482d2e	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（man ページ盤 4/4、2026-12-21 追加）	MIT	自家生成
+images/man.d88	ee0800605a471bf3ba0b9acd51a10a07aa1c3e9447a56aaedf7e0f2d31b09749	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（man ページ盤1枚目。MAN＋MANINDEX＋docs/programs 生成ページ（SJIS）入り）	MIT	自家生成
+images/man2.d88	8f58144069e783814a189954cea3a0a0475092f5c084dad00e96652be84ce631	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（man ページ盤2枚目。MAN＋MANINDEX＋docs/programs 生成ページ（SJIS）入り）	MIT	自家生成
+images/man3.d88	99d120304ab9caa7a0552d4ee6d0b3b0d8eac79347eaa3476f87ffd328e9c505	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（man ページ盤3枚目。MAN＋MANINDEX＋docs/programs 生成ページ（SJIS）入り）	MIT	自家生成
+images/man4.d88	1d1ad86457ef439e0fbb69fe2aa858bf28588bc0568cd406f3ed275e09ad5bf5	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（man ページ盤 4/4、2026-12-21 追加）	MIT	自家生成
 images/pagebin.d88	f000893b953b6534e9638ba6569992d8f8ede0147c1680debec41113334801f7	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（ページングバイナリ盤。PAGEBIN＋80KB超デモ容器 PGDEMO 入り、FS1 ver.1）	MIT	自家生成
 images/tforth.d88	1c6baa63750d9dc19cb7407527081df2143b649193c895485cf16c8d6bf626cc	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny Forth 専用盤、HELLO.FTH 入り）	MIT	自家生成
 images/thsp.d88	3f83a1e5bd1f32258740a98f0719086dc871d3cce57c95cd63905bbb19f1b067	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny HSP 専用盤、HELLO.HSP 入り）	MIT	自家生成
-images/tos.d88	e1bf52f3a89230078dcb1512d7495584c8abcd19a479297a279fb06db2f1899e	自家生成（MIT）	TOS標準セット盤／テープ（2026-12-21）
+images/tos.d88	6f6612f7a163df8af09e8c2ede2b8d8cb8efeb342a397882aad4c9d5aa10c478	自家生成（MIT）	TOS標準セット盤／テープ（2026-12-21）
 images/tos.cmt	6ed61301bec05790ea7a85356e54ea65f03d22b9a4ca6b990144636624b4d8fe	自家生成（MIT）	TOS標準セット盤／テープ（2026-12-21）
 images/tos.wav	deef4f23c0bd52550df1e686e037e8027c8ee542df6f361edd2ffc601c263bce	自家生成（MIT）	TOS標準セット盤／テープ（2026-12-21）
 images/tjulia.d88	f7252de231d7e7c7ff929670c8dcfe65c5d888b45c75745643e475d04d91a215	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny Julia 専用盤、HELLO.JL 入り）	MIT	自家生成

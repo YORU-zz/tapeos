@@ -13,24 +13,49 @@
 ; (SEDRV / MMLDRV etc. need no resident wrapper
 ; of their own).  Delegating to PATHRUN -x was
 ; measured broken for this: its body seat 0x9000
-; is the pool directory.  Detach runs the driver's own OFF / STOP
-; word the same way, then frees the named pool
-; area (pool form; the dd-mmap ledger form of
-; RMM / BLINK / KEYMON still needs the documented
-; ddmap cleanup + del final removal).
+; is the pool directory.
+;
+; STOP and freeing are distinct operations
+; (2026-12-23 correction): -s runs the driver's
+; own OFF / STOP word only -- the resident body
+; and its registrations stay, a plain install
+; re-arms it.  -u additionally frees the named
+; pool area (pool form; the dd-mmap ledger form
+; of RMM / BLINK / KEYMON still needs the
+; documented ddmap cleanup + del final removal).
+; The service layers RMM / HOOKSV cannot be
+; detached (-u) while dependents remain: BLINK /
+; KEYMON registered blocks RMM, and any live
+; HOOKSV registrant (queried from the manager
+; itself, resource by resource) blocks HOOKSV,
+; so no registrant is orphaned by freeing the
+; manager under it.  -s on a service layer stays
+; allowed: STOP keeps registrations by design.
 ;
 ;   G 4000 [-v] DRIVER [args...]  install (args are
 ;                                 passed through,
 ;                                 e.g. BLINK 1500)
+;   G 4000 [-v] -s DRIVER         stop (OFF/STOP
+;                                 word only, body
+;                                 and registrations
+;                                 kept)
 ;   G 4000 [-v] -u DRIVER         detach + free
 ;   G 4000 [-l]                   list registered
 ;   G 4000 -V                     banner only
 ;
 ; Known drivers are table-driven below (detach
-; word + dependency).  BLINK / KEYMON depend on
-; RMM: installing them installs RMM first, and
-; detaching RMM is refused while they are
-; registered.  Install and detach are idempotent:
+; word + dependency + form).  BLINK / KEYMON
+; depend on RMM and JCON / IME on HOOKSV:
+; installing them installs the service layer
+; first.  GTLEDIT is the seat-image form: USE
+; loads the .GTLEDIT / GTLEDIT image into its
+; work-page seat (0E180h on X1, the address the
+; nucleus GETLIN gates on) instead of running an
+; installer; -s clears the seat magic (editing
+; off, image kept), -u also clears the history
+; flag and the second magic byte so the next
+; install reloads the file.  Install and detach
+; are idempotent:
 ; installing a registered, present driver without
 ; extra arguments is a no-op success, and
 ; detaching an absent driver likewise.  The
@@ -59,6 +84,7 @@ C_RREAD         equ     IOCS_BASE + 3 * 24
 C_MINFO         equ     IOCS_BASE + 3 * 31
 CUR_DRV         equ     0e904h
 REG_MAX         equ     20
+GTLED_SEAT      equ     0e180h          ; X1 seat (address ledger gtledit-x1)
 
         org     07d00h
         jp      use_main
@@ -72,6 +98,8 @@ use_main:
         xor     a
         ld      (u_verb), a
         ld      (u_detach), a
+        ld      (u_stop), a
+        ld      (u_swapped), a
         ld      (u_idx), a
         call    ver_check
         jp      c, u_exit0              ; banner printed
@@ -95,6 +123,8 @@ u_opts:
         jp      z, u_opt_v
         cp      'u'
         jp      z, u_opt_u
+        cp      's'
+        jp      z, u_opt_s
         cp      'l'
         jp      z, u_list
         jp      u_usage
@@ -105,6 +135,10 @@ u_opt_v:
 u_opt_u:
         ld      a, 1
         ld      (u_detach), a
+        jp      u_opt_next
+u_opt_s:
+        ld      a, 1
+        ld      (u_stop), a
 u_opt_next:
         ld      a, (u_idx)
         inc     a
@@ -127,14 +161,23 @@ u_driver:
         inc     hl
         ld      a, (hl)                 ; dependency code
         ld      (u_dep), a
+        inc     hl
+        ld      a, (hl)                 ; form code
+        ld      (u_form), a
         call    u_reg_ensure
         jp      c, u_reg_err
         ld      a, (u_detach)
         or      a
         jp      nz, u_do_detach
+        ld      a, (u_stop)
+        or      a
+        jp      nz, u_do_detach
         ; ---- install ----
-        ; idempotent no-op: registered + present and
-        ; no extra arguments to pass through
+        ld      a, (u_form)
+        or      a
+        jp      nz, u_inst_gtl          ; seat-image form
+        ; idempotent no-op: registered, state on,
+        ; present and no extra arguments to pass
         ld      a, (u_idx)
         inc     a
         ld      hl, u_argc
@@ -142,16 +185,22 @@ u_driver:
         jp      c, u_inst_go            ; extra args: run
         call    u_reg_find
         jp      c, u_inst_go
+        ld      de, 10
+        add     hl, de
+        ld      a, (hl)                 ; state
+        or      a
+        jp      z, u_inst_go            ; stopped: re-arm
         call    u_probe
         jp      c, u_inst_go            ; stale: reinstall
         call    u_verb_on
         jp      u_exit0
 u_inst_go:
-        ; dependency: BLINK / KEYMON need RMM first
+        ; dependency service layer first (RMM for
+        ; BLINK / KEYMON, HOOKSV for JCON / IME)
         ld      a, (u_dep)
         or      a
         jp      z, u_inst_run
-        call    u_ensure_rmm
+        call    u_ensure_dep
         jp      c, u_dep_err
 u_inst_run:
         call    u_run_driver            ; argv as given
@@ -165,33 +214,65 @@ u_inst_run:
         call    u_verb_on
         jp      u_exit0
 
-; ---- detach ----
+; ---- detach / stop ----
+; -u frees after the OFF / STOP word; -s stops
+; only.  Service layers (RMM / HOOKSV) refuse -u
+; while dependents remain; -s is always allowed
+; (STOP keeps registrations by design).
 u_do_detach:
-        ; RMM cannot go while dependents registered
+        ld      a, (u_stop)
+        or      a
+        jp      nz, u_det_go            ; stop: no guard
         ld      hl, drv_name
         ld      de, name_rmm
         call    u_name_eq
-        jp      nz, u_det_go
+        jp      nz, u_det_hk
         ld      hl, name_blink
         call    u_reg_find_name
         jp      nc, u_dep_busy
         ld      hl, name_keymon
         call    u_reg_find_name
         jp      nc, u_dep_busy
+        jp      u_det_go
+u_det_hk:
+        ld      hl, drv_name
+        ld      de, name_hooksv
+        call    u_name_eq
+        jp      nz, u_det_go
+        call    u_hook_busy
+        jp      c, u_hook_busy_err
 u_det_go:
+        ld      a, (u_form)
+        or      a
+        jp      nz, u_det_gtl
         call    u_reg_find
-        jp      nc, u_det_present
+        jp      c, u_det_unreg
+        ld      de, 10
+        add     hl, de
+        ld      a, (hl)                 ; state
+        ld      (u_state), a
+        jp      u_det_present
+u_det_unreg:
+        ld      a, 1
+        ld      (u_state), a
         call    u_probe
         jp      c, u_det_absent         ; idempotent
 u_det_present:
         ld      a, (u_det_code)
         or      a
         jp      z, u_no_detach          ; HDDRV: no word
+        ld      a, (u_state)
+        or      a
+        jp      z, u_det_word_done      ; already stopped
         call    u_run_detach
         jp      c, u_run_err
         call    u_child_code
         or      a
         jp      nz, u_child_fail
+u_det_word_done:
+        ld      a, (u_stop)
+        or      a
+        jp      nz, u_det_stopped
         ; free the named pool area (pool form).  The
         ; ledger form has no pool area; that error is
         ; expected and only noted under -v.
@@ -206,25 +287,184 @@ u_det_present:
         call    C_PRTMSG
 u_det_freed:
         call    u_reg_del
-        ld      a, (u_verb)
-        or      a
-        jp      z, u_exit0
-        ld      hl, msg_use
-        call    C_PRTMSG
-        call    u_print_name
         ld      hl, msg_off
-        call    C_PRTMSG
+        call    u_verb_msg
+        jp      u_exit0
+u_det_stopped:
+        call    u_reg_add               ; ensure entry
+        call    u_reg_set0              ; state = stopped
+        ld      hl, msg_stopped
+        call    u_verb_msg
         jp      u_exit0
 u_det_absent:
-        ld      a, (u_verb)
-        or      a
-        jp      z, u_exit0
-        ld      hl, msg_use
-        call    C_PRTMSG
-        call    u_print_name
         ld      hl, msg_absent
-        call    C_PRTMSG
+        call    u_verb_msg
         jp      u_exit0
+
+; u_hook_busy: carry set iff HOOKSV has a live
+; registrant.  The manager itself is asked
+; (interface function 8, resource query, for
+; resources 0..7): a chain with stages or a
+; single-ownership resource with an owner blocks
+; detaching, whoever registered it (JCON / IME /
+; stdio / manual installs included).  Declared
+; resources (kind 3, e.g. POLLVEC) never block.
+; HOOKSV absent: nothing to orphan, clear.  A
+; pre-v2 body has no resource query: fall back
+; to the registry (JCON / IME registered).
+u_hook_busy:
+        ld      hl, name_hooksv
+        xor     a
+        call    nm_find
+        jp      c, u_hb_free            ; absent: not busy
+        ld      (u_hk_base), hl
+        ld      de, 3
+        add     hl, de
+        ld      a, (hl)                 ; version
+        cp      2
+        jp      c, u_hb_reg
+        xor     a
+        ld      (u_hk_res), a
+u_hb_lp:
+        ld      hl, (u_hk_base)
+        ld      de, 96                  ; interface entry
+        add     hl, de
+        ld      (u_hk_ent), hl
+        ld      a, (u_hk_res)
+        ld      c, a                    ; c = resource
+        ld      a, 8                    ; resource query
+        call    u_hk_call
+        jp      c, u_hb_next            ; empty resource
+        cp      1                       ; chain?
+        jp      z, u_hb_chk
+        cp      2                       ; single ownership?
+        jp      nz, u_hb_next           ; declared: skip
+u_hb_chk:
+        ld      a, b                    ; stages / owner
+        or      a
+        jp      nz, u_hb_busy
+u_hb_next:
+        ld      a, (u_hk_res)
+        inc     a
+        ld      (u_hk_res), a
+        cp      8
+        jp      c, u_hb_lp
+        or      a
+        ret
+u_hb_busy:
+        scf
+        ret
+u_hb_reg:
+        ld      hl, name_jcon
+        call    u_reg_find_name
+        jp      nc, u_hb_busy
+        ld      hl, name_ime
+        call    u_reg_find_name
+        jp      nc, u_hb_busy
+        or      a
+        ret
+u_hb_free:
+        or      a
+        ret
+u_hk_call:
+        ld      hl, (u_hk_ent)
+        jp      (hl)
+
+; ---- GTLEDIT seat-image form ----
+; Install: revalidate a stopped image in place
+; (magic +1/+2 intact), else load the GTLEDIT /
+; .GTLEDIT file into the seat and verify the
+; magic.  Extra arguments force a file reload.
+; The history flag (+3) is preserved across a
+; reload; the shell front re-marks it at the
+; next prompt in any case.  Stop clears the
+; magic byte only (GETLIN editing off, image and
+; history flag kept).  Detach also clears +1 and
+; the history flag, so history dispatch is off
+; and the next install reloads the file; the
+; .HISTMOD module and its EMM extent are left
+; alone (the front reloads / re-marks them when
+; the engine returns).
+u_inst_gtl:
+        ld      a, (u_idx)
+        inc     a
+        ld      hl, u_argc
+        cp      (hl)
+        jp      c, u_gtl_load           ; extra: reload
+        call    u_probe                 ; magic present?
+        jp      c, u_gtl_resume
+        call    u_reg_add               ; state on
+        call    u_verb_on
+        jp      u_exit0
+u_gtl_resume:
+        ld      hl, GTLED_SEAT + 1
+        ld      a, (hl)
+        cp      'T'
+        jp      nz, u_gtl_load
+        inc     hl
+        ld      a, (hl)
+        cp      'L'
+        jp      nz, u_gtl_load
+        ld      a, 'G'                  ; stopped image
+        ld      (GTLED_SEAT), a
+        call    u_reg_add
+        call    u_verb_on
+        jp      u_exit0
+u_gtl_load:
+        ld      a, (GTLED_SEAT + 3)
+        ld      (u_gtl_flag), a
+        ld      a, (GTLED_SEAT + 1)
+        cp      'T'
+        jp      z, u_gtl_have_flag      ; image known
+        ld      a, 'E'
+        ld      (u_gtl_flag), a
+u_gtl_have_flag:
+        xor     a
+        ld      (u_extra_n), a
+        call    u_load_named            ; GTLEDIT file
+        jp      nc, u_gtl_loaded
+        ; dot-named form at the drive roots
+        ld      hl, name_dotgtl
+        ld      de, drv_name
+        call    u_copy10
+        call    u_load_named
+        push    af
+        ld      hl, name_gtledit
+        ld      de, drv_name
+        call    u_copy10
+        pop     af
+        jp      c, u_run_err
+u_gtl_loaded:
+        ld      hl, GTLED_SEAT
+        ld      a, (hl)
+        cp      'G'
+        jp      nz, u_not_resident
+        inc     hl
+        ld      a, (hl)
+        cp      'T'
+        jp      nz, u_not_resident
+        ld      a, (u_gtl_flag)
+        ld      (GTLED_SEAT + 3), a
+        call    u_reg_add
+        call    u_verb_on
+        jp      u_exit0
+u_det_gtl:
+        call    u_probe
+        jp      nc, u_det_gtl_go
+        call    u_reg_find
+        jp      c, u_det_absent         ; idempotent
+        ; registered but magic already clear:
+        ; fall through to finish the detach
+u_det_gtl_go:
+        xor     a
+        ld      (GTLED_SEAT), a         ; magic off
+        ld      a, (u_stop)
+        or      a
+        jp      nz, u_det_stopped
+        xor     a
+        ld      (GTLED_SEAT + 1), a     ; force reload
+        ld      (GTLED_SEAT + 3), a     ; history off
+        jp      u_det_freed
 
 ; ---- list ----
 u_list:
@@ -243,12 +483,20 @@ u_list:
 u_list_lp:
         ld      hl, (u_ptr)
         ld      de, drv_name
-        ld      bc, 10
-        ldir
+        call    u_copy10
         call    u_print_name
+        ld      hl, (u_ptr)
+        ld      de, 10
+        add     hl, de
+        ld      a, (hl)                 ; state
+        or      a
+        jp      z, u_list_off
         call    u_probe
         jp      c, u_list_stale
         ld      hl, msg_on
+        jp      u_list_state
+u_list_off:
+        ld      hl, msg_off
         jp      u_list_state
 u_list_stale:
         ld      hl, msg_stale
@@ -268,64 +516,77 @@ u_list_none:
         call    C_PRTMSG
         jp      u_exit0
 
-; u_ensure_rmm: install RMM first when absent.
+; u_ensure_dep: install the dependency service
+; layer first when absent (dep 1 = RMM for BLINK
+; / KEYMON, dep 2 = HOOKSV for JCON / IME).
 ; Carry set = could not.  Preserves drv_name by
-; running RMM under its own name, then restoring.
-u_ensure_rmm:
+; running the layer under its own name, then
+; restoring.  Both layers detach with STOP.
+u_ensure_dep:
+        ld      a, (u_dep)
+        dec     a
         ld      hl, name_rmm
+        jp      z, u_dep_name
+        ld      hl, name_hooksv
+u_dep_name:
+        ld      (u_dep_name_ptr), hl
         call    u_reg_find_name
-        jp      c, u_rmm_run
-        ; registered: probe under RMM's name
-        ld      hl, drv_name
-        ld      de, u_save_name
-        ld      bc, 10
-        ldir
-        ld      hl, name_rmm
-        ld      de, drv_name
-        ld      bc, 10
-        ldir
+        jp      c, u_dep_run
+        ; registered: probe under the layer's name
+        call    u_swap_name
         call    u_probe
         push    af
-        ld      hl, u_save_name
-        ld      de, drv_name
-        ld      bc, 10
-        ldir
+        call    u_swap_name
         pop     af
         ret     nc                      ; present
-u_rmm_run:
-        ld      hl, drv_name
-        ld      de, u_save_name
-        ld      bc, 10
-        ldir
-        ld      hl, name_rmm
-        ld      de, drv_name
-        ld      bc, 10
-        ldir
+u_dep_run:
+        call    u_swap_name
         xor     a
         ld      (u_extra_n), a
         call    u_run_named             ; no extra args
-        jp      c, u_rmm_fail
+        jp      c, u_dep_fail
         call    u_child_code
         or      a
-        jp      nz, u_rmm_fail
+        jp      nz, u_dep_fail
         call    u_probe
-        jp      c, u_rmm_fail
+        jp      c, u_dep_fail
         ld      a, 2                    ; STOP
         ld      (u_det_code_tmp), a
         call    u_reg_add_tmp
-u_rmm_ok:
-        ld      hl, u_save_name
-        ld      de, drv_name
-        ld      bc, 10
-        ldir
+        call    u_swap_name
         or      a
         ret
-u_rmm_fail:
+u_dep_fail:
+        call    u_swap_name
+        scf
+        ret
+; u_swap_name: exchange drv_name with the
+; dependency name (u_save_name holds the driver
+; name while the layer runs).  First call saves
+; drv_name and loads the layer name; the second
+; restores drv_name from u_save_name.  The layer
+; name pointer is re-read each time, so the
+; exchange is its own inverse only via the save
+; slot: callers pair the calls.
+u_swap_name:
+        ld      a, (u_swapped)
+        or      a
+        jp      nz, u_swap_back
+        ld      hl, drv_name
+        ld      de, u_save_name
+        call    u_copy10
+        ld      hl, (u_dep_name_ptr)
+        ld      de, drv_name
+        call    u_copy10
+        ld      a, 1
+        ld      (u_swapped), a
+        ret
+u_swap_back:
         ld      hl, u_save_name
         ld      de, drv_name
-        ld      bc, 10
-        ldir
-        scf
+        call    u_copy10
+        xor     a
+        ld      (u_swapped), a
         ret
 
 ; u_run_driver: PATHRUN -x DRIVER [argv[idx+1..]]
@@ -362,6 +623,15 @@ u_run_detach:
 ; Carry = driver file not found / not loadable /
 ; load range overlaps this body (0x7D00-0x8FFF).
 u_run_named:
+        call    u_load_named
+        ret     c
+        ld      hl, (u_entry)
+        call    u_call_hl
+        or      a
+        ret
+; u_load_named: find + load only (GTLEDIT seat
+; image: loaded, never called as an installer).
+u_load_named:
         call    u_build_argv
         ret     c
         ld      hl, u_name_z
@@ -427,10 +697,6 @@ u_drv_load:
         ld      hl, (u_entry)
         ld      bc, 04000h
         call    pl_load
-        ret     c
-        ld      hl, (u_entry)
-        call    u_call_hl
-        or      a
         ret
 u_call_hl:
         jp      (hl)
@@ -634,7 +900,7 @@ u_ft_cmp:
         ret
 u_ft_next:
         pop     hl
-        ld      de, 12
+        ld      de, 13
         add     hl, de
         jp      u_ft_lp
 u_ft_no:
@@ -721,7 +987,12 @@ u_reg_add:
         ld      (u_det_code_tmp), a
 u_reg_add_tmp:
         call    u_reg_find
-        ret     nc                      ; already there
+        jp      c, u_reg_new
+        ld      de, 10
+        add     hl, de
+        ld      (hl), 1                 ; state on
+        ret
+u_reg_new:
         ld      hl, (u_reg)
         inc     hl
         inc     hl
@@ -752,13 +1023,20 @@ u_reg_add_tmp:
         add     hl, de
         ex      de, hl                  ; de = entry
         ld      hl, drv_name
-        ld      bc, 10
-        ldir
+        call    u_copy10
         ld      a, 1
         ld      (de), a                 ; state on
         inc     de
         ld      a, (u_det_code_tmp)
         ld      (de), a
+        ret
+; u_reg_set0: state = stopped (entry must exist)
+u_reg_set0:
+        call    u_reg_find
+        ret     c
+        ld      de, 10
+        add     hl, de
+        ld      (hl), 0
         ret
 u_reg_del:
         call    u_reg_find
@@ -800,9 +1078,20 @@ u_rd_mul:
         ldir
         ret
 
-; u_probe: drv_name resident?  Pool form first,
-; then the dd-mmap ledger form (resolve+release).
+; u_probe: drv_name resident?  GTLEDIT is the
+; seat magic; others pool form first, then the
+; dd-mmap ledger form (resolve+release).
 u_probe:
+        ld      hl, drv_name
+        ld      de, name_gtledit
+        call    u_name_eq
+        jp      nz, u_probe_pool
+        ld      a, (GTLED_SEAT)
+        cp      'G'
+        ret     z                       ; carry clear
+        scf
+        ret
+u_probe_pool:
         ld      hl, drv_name
         xor     a
         call    nm_find
@@ -830,6 +1119,11 @@ u_ne_lp:
         xor     a
         ret
 
+; u_copy10: hl -> de, 10 bytes
+u_copy10:
+        ld      bc, 10
+        ldir
+        ret
 u_print_name:
         ld      hl, drv_name
         ld      b, 10
@@ -845,61 +1139,62 @@ u_pn_lp:
         inc     hl
         djnz    u_pn_lp
         ret
-u_verb_on:
+; u_verb_msg: hl = suffix; print "USE name<suffix>"
+; when -v.  u_verb_on is the ON form.
+u_verb_msg:
+        ld      (u_ptr), hl
         ld      a, (u_verb)
         or      a
         ret     z
         ld      hl, msg_use
         call    C_PRTMSG
         call    u_print_name
-        ld      hl, msg_on
+        ld      hl, (u_ptr)
         jp      C_PRTMSG
+u_verb_on:
+        ld      hl, msg_on
+        jp      u_verb_msg
 
 ; exits / errors ------------------------------------------
+; u_err1: hl = message, exit 1.  u_err_name adds
+; the driver name + CRLF.
+u_err_name:
+        call    C_PRTMSG
+        call    u_print_name
+        call    C_CRLF
+        ld      a, 1
+        jp      u_exit
+u_err1:
+        call    C_PRTMSG
+        ld      a, 1
+        jp      u_exit
 u_exit0:
         xor     a
         jp      u_exit
 u_usage:
         ld      hl, msg_usage
-        call    C_PRTMSG
-        ld      a, 1
-        jp      u_exit
+        jp      u_err1
 u_unknown:
         ld      hl, msg_unknown
-        call    C_PRTMSG
-        call    u_print_name
-        call    C_CRLF
-        ld      a, 1
-        jp      u_exit
+        jp      u_err_name
 u_reg_err:
         ld      hl, msg_reg_err
-        call    C_PRTMSG
-        ld      a, 1
-        jp      u_exit
+        jp      u_err1
 u_dep_err:
         ld      hl, msg_dep_err
-        call    C_PRTMSG
-        ld      a, 1
-        jp      u_exit
+        jp      u_err1
 u_dep_busy:
         ld      hl, msg_dep_busy
-        call    C_PRTMSG
-        ld      a, 1
-        jp      u_exit
+        jp      u_err1
+u_hook_busy_err:
+        ld      hl, msg_hook_busy
+        jp      u_err1
 u_no_detach:
         ld      hl, msg_no_detach
-        call    C_PRTMSG
-        call    u_print_name
-        call    C_CRLF
-        ld      a, 1
-        jp      u_exit
+        jp      u_err_name
 u_not_resident:
         ld      hl, msg_not_res
-        call    C_PRTMSG
-        call    u_print_name
-        call    C_CRLF
-        ld      a, 1
-        jp      u_exit
+        jp      u_err_name
 u_run_err:
         ld      hl, msg_no_pathrun
         call    C_PRTMSG
@@ -917,19 +1212,21 @@ u_exit:
         ld      (hl), a
         ret
 
-msg_banner:     db      "USE 1.0 DRIVER INSTALLER", 13, 10, 0
-msg_usage:      db      "USAGE: G 4000 [-v] DRIVER [ARGS] | -u DRIVER | -l", 13, 10, 0
+msg_banner:     db      "USE 1.1 DRIVER INSTALLER", 13, 10, 0
+msg_usage:      db      "USAGE: USE [-v] DRIVER [ARGS]|-s D|-u D|-l", 13, 10, 0
 msg_unknown:    db      "USE: UNKNOWN DRIVER ", 0
 msg_reg_err:    db      "USE: NO REGISTRY (POOL?)", 13, 10, 0
-msg_dep_err:    db      "USE: RMM DEPENDENCY FAILED", 13, 10, 0
+msg_dep_err:    db      "USE: DEPENDENCY FAILED", 13, 10, 0
 msg_dep_busy:   db      "USE: RMM IN USE (BLINK/KEYMON)", 13, 10, 0
+msg_hook_busy:  db      "USE: HOOKSV IN USE", 13, 10, 0
 msg_no_detach:  db      "USE: NO DETACH WORD FOR ", 0
-msg_not_res:    db      "USE: NOT RESIDENT AFTER INSTALL ", 0
+msg_not_res:    db      "USE: NOT RESIDENT ", 0
 msg_no_pathrun: db      "USE: DRIVER FILE NOT FOUND", 13, 10, 0
-msg_ledger_note: db     "USE: LEDGER FORM REMAINS (DDMAP CLEANUP+DEL)", 13, 10, 0
+msg_ledger_note: db     "USE: LEDGER REMAINS (DDMAP DEL)", 13, 10, 0
 msg_use:        db      "USE ", 0
 msg_on:         db      " ON", 13, 10, 0
 msg_off:        db      " OFF", 13, 10, 0
+msg_stopped:    db      " STOPPED", 13, 10, 0
 msg_absent:     db      " NOT INSTALLED", 13, 10, 0
 msg_stale:      db      " STALE", 13, 10, 0
 msg_none:       db      "NO DRIVERS", 13, 10, 0
@@ -939,23 +1236,32 @@ path_fd_root:   db      "FD0:/", 0
 path_rd_root:   db      "RD0:/", 0
 name_usedrv:    db      "USEDRV    "
 reg_magic:      db      "USE"
-name_rmm:       db      "RMM       "
-name_blink:     db      "BLINK     "
-name_keymon:    db      "KEYMON    "
+name_dotgtl:    db      ".GTLEDIT  "
 
 ; driver table: name10, detach (0 none, 1 OFF,
-; 2 STOP), dependency (1 = RMM first)
+; 2 STOP), dependency (0 none, 1 RMM first,
+; 2 HOOKSV first), form (0 installer program,
+; 1 seat image: GTLEDIT)
 drv_table:
-        db      "RMM       ", 2, 0
-        db      "BLINK     ", 1, 1
-        db      "KEYMON    ", 1, 1
-        db      "HOOKSV    ", 2, 0
-        db      "JCON      ", 1, 0
-        db      "IME       ", 1, 0
-        db      "HDDRV     ", 0, 0
-        db      "MMLDRV    ", 2, 0
-        db      "SEDRV     ", 2, 0
+        db      "RMM       ", 2, 0, 0
+        db      "BLINK     ", 1, 1, 0
+        db      "KEYMON    ", 1, 1, 0
+        db      "HOOKSV    ", 2, 0, 0
+        db      "JCON      ", 1, 2, 0
+        db      "IME       ", 1, 2, 0
+        db      "HDDRV     ", 0, 0, 0
+        db      "MMLDRV    ", 2, 0, 0
+        db      "SEDRV     ", 2, 0, 0
+        db      "GTLEDIT   ", 1, 0, 1
         db      0
+; name aliases into the table (13-byte entries)
+name_rmm        equ     drv_table
+name_blink      equ     drv_table + 13
+name_keymon     equ     drv_table + 26
+name_hooksv     equ     drv_table + 39
+name_jcon       equ     drv_table + 52
+name_ime        equ     drv_table + 65
+name_gtledit    equ     drv_table + 117
 
 drv_name:       ds      10
 u_save_name:    ds      10
@@ -965,6 +1271,12 @@ u_argc:         db      0
 u_idx:          db      0
 u_verb:         db      0
 u_detach:       db      0
+u_stop:         db      0
+u_form:         db      0
+u_state:        db      0
+u_swapped:      db      0
+u_gtl_flag:     db      0
+u_hk_res:       db      0
 u_det_code:     db      0
 u_det_code_tmp: db      0
 u_dep:          db      0
@@ -982,6 +1294,9 @@ u_buf:          dw      0
 u_entry:        dw      0
 u_root_buf:     ds      24
 u_str:          dw      0
+u_dep_name_ptr: dw      0
+u_hk_base:      dw      0
+u_hk_ent:       dw      0
 use_end:
         IF      use_end - 07d00h > 01300h
         .error  "use body exceeds 0x7D00 seat"

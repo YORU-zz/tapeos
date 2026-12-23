@@ -438,9 +438,9 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 - 通常ファイルを `LO0:`（`/DEV/LO0`）に束縛し、ディスクデバイスとして扱えるようにします（一瞬のマウント。原作に明示なし、再現側の味付け。interface-spec §3.7.7、CFIO 版9）。引数形式は `g 4000 [-v] [-r] LO0: FILE`（束縛、`-r` は読取り専用、FS2 読取り専用属性は自動で読取り専用）、`g 4000 [-v] -d LO0:`（解除）、`g 4000 [LO0:]`（状態表示、常時出力）、引数なしは対話形式、成功時は無言（`-v` で状態行）、`-V` はバナーのみです。FILE は `FD0:`／`RD0:`／`RD1:` 接頭辞または裸の名前（cwd 相対／ルート10文字名）。デバイスは LO0: のみで、束縛中の裏付けファイルの書換え・改名・削除と、解除なしの媒体交換は禁止です（open 時の媒体指紋照合あり）。LO0: 上のファイル層消費者（DIR／COPY）は後続で、現状は DD 等のセクタコピーが消費者です。ddmap.d88 に収録（`.CFLOOVL` は fd.d88／tools.d88 `/SHARE` にも）。
 - 詳細：[programs/useloop.md](programs/useloop.md)
 
-### USE：ドライバの組み込み／切り離し
+### USE：ドライバの組み込み／停止／切り離し
 
-- 常駐ドライバを組み込み／切り離す統一インターフェースです（2026-12-23、USELOOP の一般化。原作に明示なし、再現側の味付け）。引数形式は `g 4000 [-v] DRIVER [args...]`（組み込み、追加引数はインストーラへ素通し）、`g 4000 [-v] -u DRIVER`（切り離し＋プール領域解放）、`g 4000 [-l]`（一覧）、`-V` はバナーのみです。組み込み・切り離しとも冪等で、成功時は無言（`-v` で状態行、インストーラ自身の表示は出ます）。対応は RMM／BLINK／KEYMON／HOOKSV／JCON／IME／HDDRV／MMLDRV／SEDRV で、BLINK／KEYMON は RMM を先に自動組み込みし、依存中は RMM の切り離しを拒否します。台帳は名前付き領域 USEDRV です。INITRC に `USE SEDRV` と書くことで盤毎のドライバ構成を変更できます。台帳形 RMM／BLINK／KEYMON の最終除去は ddmap cleanup→del、HDDRV は切り離し作法が無く `-u` 拒否です。tos.d88、ddmap.d88、tools.d88 `/BIN` に収録。X1 専用。
+- 常駐ドライバを組み込み／切り離す統一インターフェースです（2026-12-23、USELOOP の一般化。原作に明示なし、再現側の味付け）。引数形式は `g 4000 [-v] DRIVER [args...]`（組み込み、追加引数はインストーラへ素通し）、`g 4000 [-v] -s DRIVER`（停止のみ、常駐体・登録保持）、`g 4000 [-v] -u DRIVER`（切り離し＋プール領域解放）、`g 4000 [-l]`（一覧）、`-V` はバナーのみです。組み込み・切り離しとも冪等で、成功時は無言（`-v` で状態行、インストーラ自身の表示は出ます）。対応は RMM／BLINK／KEYMON／HOOKSV／JCON／IME／HDDRV／MMLDRV／SEDRV／GTLEDIT（席像形）で、BLINK／KEYMON は RMM を、JCON／IME は HOOKSV を先に自動組み込みし、依存中はサービス層（RMM／HOOKSV）の切り離しを拒否します（HOOKSV は登録者照会で判定、2026-12-23 是正）。台帳は名前付き領域 USEDRV です。INITRC に `USE SEDRV` と書くことで盤毎のドライバ構成を変更できます。台帳形 RMM／BLINK／KEYMON の最終除去は ddmap cleanup→del、HDDRV は停止・切り離し作法が無く `-s`／`-u` 拒否です。tos.d88、ddmap.d88、tools.d88 `/BIN` に収録。X1 専用。
 - 詳細：[programs/use.md](programs/use.md)
 
 ### DD：ブロックコピー
