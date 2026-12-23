@@ -259,7 +259,10 @@ static int call_proc(int pi, int *args, int nargs)
     saved_frame = curframe;
     curframe = saved_frame + 1;
     {
-        char pname[NAMELEN];
+        /* static: used only during parameter
+           setup, before the body runs, so a
+           recursive call may reuse it (B40 stack) */
+        static char pname[NAMELEN];
         int i;
         save = ep;
         ep = procparams[pi];
@@ -291,7 +294,7 @@ static int call_proc(int pi, int *args, int nargs)
         ep = procparams[pi];
         i = 0;
         for (;;) {
-            char tn[NAMELEN];
+            static char tn[NAMELEN];
             skip_sep();
             if (ppeek("VAR"))
                 pkw("VAR");
@@ -808,6 +811,7 @@ static void parse_decls(void)
 }
 int run_pascal(void)
 {
+    tclas_call_hook = pascal_call;
     nproc = 0;
     depth = 0;
     flow = 0;

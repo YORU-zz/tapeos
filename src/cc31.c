@@ -63,8 +63,21 @@ void function_def(int sym, int ret_type)
         off += is_wide(t) ? 4 : 2;
         i++;
     }
-    /* K&R parameter declarations */
-    while (is_type_start()) {
+    /* K&R parameter declarations.  A function-pointer
+       parameter declaration (int (*cmp)(void *, void *))
+       parses its own parameter list at depth 0 and would
+       publish it over decl_param_*; save and restore the
+       declared function's list around the loop. */
+    {
+        int save_nparam;
+        int save_types[16];
+        save_nparam = decl_nparam;
+        i = 0;
+        while (i < 16) {
+            save_types[i] = decl_param_types[i];
+            i++;
+        }
+        while (is_type_start()) {
         int bt;
         bt = parse_type(0);
         while (1) {
@@ -84,6 +97,13 @@ void function_def(int sym, int ret_type)
                 break;
         }
         expect(';', "expected ; in K&R params");
+        }
+        decl_nparam = save_nparam;
+        i = 0;
+        while (i < 16) {
+            decl_param_types[i] = save_types[i];
+            i++;
+        }
     }
     /* recompute param offsets (K&R types) */
     off = 4;

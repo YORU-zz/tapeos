@@ -265,6 +265,15 @@ E_FORM          equ     10
 E_BLOCK         equ     11              ; scheduler: sem-wait would block
 E_YIELD         equ     12              ; scheduler: yield ends the step
 
+; Stack guard (B40, 2026-12-23): the private stack is
+; 640 bytes below tscm_stktop.  Deep non-tail recursion
+; used to run off its bottom into the cells below and
+; land in the debug stub (STOP B); the core now checks
+; SP in eval/read_expr and throws E_HEAP instead.
+; SCMCORE/TSLOAD do not define this (their images have
+; no room / different stacks), so they stay unchanged.
+STK_GUARD       equ     1
+
 ; The FS1 layer buffers overlay the head of the load
 ; buffer (roadmap 116 size reclaim): the directory entry
 ; fields are extracted before file data lands in the
@@ -353,7 +362,12 @@ tscm_noshbody:
         jr      tscm_exit
         ENDIF
 tscm_argfail:
+        ld      a, (auto_state)
+        cp      3
         ld      hl, msg_nofile
+        jr      nz, tscm_argfail2
+        ld      hl, msg_formlong
+tscm_argfail2:
         call    con_puts
         jr      tscm_exit
 
@@ -407,6 +421,8 @@ auto_eval:
 ; or unreadable); TSCM ignores that, TSCMSH reports it.
 ; Cap is the 4KB script buffer.
 autoload:
+        xor     a
+        ld      (auto_state), a
         call    parse_name
         ret     c
         call    file_begin
@@ -443,10 +459,16 @@ autoload_have:
         ds      6                       ; layout pad (above)
         ENDIF
         ld      hl, (exec_size)
-        ld      de, 513
+        ld      de, SCRPSIZE + 1
         or      a
         sbc     hl, de
         jp      nc, autoload_big
+        ; SCRPSIZE is 384, not 512: the old 513 threshold
+        ; sent 385..512-byte scripts down this small path,
+        ; where the cap check in file_read_sectors always
+        ; failed and the caller reported NO FILE for a
+        ; file that exists (B40, 2026-12-23).  Scripts
+        ; above SCRPSIZE take the EMM staging path.
         ld      hl, SCRBUF
         ld      (tscm_fdest), hl
         ld      hl, SCRPSIZE
@@ -635,7 +657,7 @@ autoload_take:
         ld      (auto_take), hl
         ld      a, h
         or      l
-        jr      z, autoload_evalall
+        jp      z, autoload_evalall
         ld      hl, SCRBUF
         ld      de, (auto_have)
         add     hl, de
@@ -662,7 +684,35 @@ autoload_take:
         call    auto_scan               ; hl = cut or 0
         ld      a, h
         or      l
-        jr      z, autoload_bigfail
+        jr      nz, autoload_havecut
+        ; No form boundary in a full buffer.  A comment
+        ; longer than SCRPSIZE is not a form at all:
+        ; evaluate all but the last byte (the reader
+        ; stops at the buffer end inside the comment),
+        ; and the shift below rewrites the one remainder
+        ; byte to ';' so the comment continues into the
+        ; next chunk instead of its tail being read as a
+        ; symbol.  A single form/atom/string longer than
+        ; SCRPSIZE still fails honestly.  (B40: a
+        ; 512-byte script whose tail was one long comment
+        ; printed its output, then reported NO FILE.)
+        ld      a, (auto_state)
+        cp      2
+        jr      nz, autoload_formlong
+        ld      a, (auto_depth)
+        or      a
+        jr      z, autoload_comcont
+autoload_formlong:
+        ; one form/atom/string over SCRPSIZE: mark
+        ; it so the caller does not report NO FILE
+        ; for a file that exists (B40)
+        ld      a, 3
+        ld      (auto_state), a
+        jp      autoload_bigfail
+autoload_comcont:
+        ld      hl, (auto_have)
+        dec     hl
+autoload_havecut:
         ld      (auto_cut), hl
         call    auto_user
         ld      hl, SCRBUF
@@ -685,6 +735,18 @@ autoload_take:
         or      c
         jp      z, autoload_fill
         ldir
+        ; long-comment continuation (above): the sole
+        ; remainder byte becomes the comment opener
+        ld      hl, (auto_have)
+        dec     hl
+        ld      a, h
+        or      l
+        jp      nz, autoload_fill
+        ld      a, (auto_state)
+        cp      2
+        jp      nz, autoload_fill
+        ld      a, ';'
+        ld      (SCRBUF), a
         jp      autoload_fill
 autoload_evalall:
         call    auto_user
@@ -2289,6 +2351,7 @@ msg_banner:     db      "TSCM - TINY SCHEME (STANDALONE)", 10, 0
         ENDIF
 msg_prompt:     db      "tscm> ", 0
 msg_nofile:     db      "NO FILE", 10, 0
+msg_formlong:   db      "FORM TOO LONG", 10, 0
 msg_noshbody:   db      "NO .SHBODY", 10, 0
 tscm_msg_err:        db      "ERR ", 0
 str_segpre:     db      "#<segadr ", 0

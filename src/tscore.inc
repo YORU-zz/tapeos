@@ -81,6 +81,27 @@ throw_big:
         ld      a, E_BIG
         jr      err_throw
 
+IF      DEFINED STK_GUARD
+; stk_guard: preserve hl/de; throw E_HEAP when SP has
+; descended to within 128 bytes of the stack bottom
+; (tscm_stktop - 640 in the TSCM packaging), leaving
+; room for err_throw and the landing pad.  Called at
+; eval and read_expr entry, the two recursion spines.
+stk_guard:
+        push    hl
+        push    de
+        ld      hl, 0
+        add     hl, sp
+        ld      de, tscm_stktop - 512
+        or      a
+        sbc     hl, de
+        pop     de
+        pop     hl
+        ret     nc
+        ld      a, E_HEAP
+        jp      err_throw
+ENDIF
+
 ; ---- value helpers ----
 ; fix_from_int: hl = raw signed int -> hl = fixnum (mod 2^15
 ; into the signed range, then encoded).
@@ -547,6 +568,9 @@ idl_y:
 ; read_expr: -> a = status (0 ok / 1 EOF / 2 RPAREN / 3 DOT),
 ; hl = value when status 0.
 read_expr:
+IF      DEFINED STK_GUARD
+        call    stk_guard
+ENDIF
         call    skip_ws
         call    rd_peek
         jr      c, re_eof
@@ -1522,6 +1546,9 @@ prim_apply:
         ret                             ; jump to the primitive
 
 eval:
+IF      DEFINED STK_GUARD
+        call    stk_guard
+ENDIF
         push    de                      ; saved env (see header)
 ev_loop:
         bit     0, l

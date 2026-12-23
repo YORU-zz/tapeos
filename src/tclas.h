@@ -77,8 +77,20 @@ int next_arg_str(char *buf, int cap);
 int load_script(char *file);
 void split_lines(void);
 void normalize(void);
+/* Each entry links only its own front end
+   (tclas2 COBOL / tclas3 FORTRAN / tclas4
+   Pascal) plus the shared core; linking all
+   three into every image cost ~10KB and left
+   TPASCAL so little stack below the 0xE000
+   seat that Pascal call depth 3 corrupted it
+   (B40).  The expression parser reaches the
+   Pascal procedure call through this hook,
+   registered by run_pascal. */
+extern int (*tclas_call_hook)(char *name,
+                              int *handled);
 int pascal_call(char *name, int *handled);
 int run_cobol(void);
 int run_fort(void);
 int run_pascal(void);
-int tclas_main(int m, int argc, char **argv);
+int tclas_main(int m, int argc, char **argv,
+               int (*run)(void));

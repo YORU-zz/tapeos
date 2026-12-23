@@ -42,8 +42,11 @@ SQR / LEN。
 
 - 宣言：program、const、var（integer / string / boolean、
   array[lo..hi] of integer）、procedure / function
-  （値引数。再帰はホスト実走のみ確認、CC実走では
-  深い再帰が固まるため未対応として扱う）。
+  （値引数。再帰可、呼び出し深さ上限8。2026-12-23
+  B40：3言語フロントを全入口にリンクしていたため
+  TPASCAL像が40KBに達しスタックが不足して深さ3で
+  破綻していた。各入口は自言語フロントのみを
+  リンクするよう分割し、再帰実走を確認）。
 - 文：begin/end、if/then/else、while/do、repeat/until、
   for/to/downto/do、case/of（else 可）、write/writeln、
   read/readln、exit。演算子 div / mod / and / or / not。

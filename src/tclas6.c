@@ -104,7 +104,9 @@ static int parse_atom(void)
             int handled;
             int rv;
             handled = 0;
-            rv = pascal_call(name, &handled);
+            rv = tclas_call_hook ?
+                 (*tclas_call_hook)(name,
+                                    &handled) : 0;
             if (handled)
                 return rv;
         }

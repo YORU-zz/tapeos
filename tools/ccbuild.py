@@ -821,7 +821,10 @@ def main():
             [f"{OBJ}/tpjs{c}.obj" for c in "23456"] \
             if tu == "tpjs" else \
             [f"{OBJ}/tclas{c}.obj"
-             for c in ["", "2", "3", "4", "5", "6"]] \
+             for c in ["", {"tcobol": "2",
+                            "tfort": "3",
+                            "tpascal": "4"}[tu],
+                       "5", "6"]] \
             if tu in ("tcobol", "tfort",
                       "tpascal") else \
             [f"{OBJ}/tiad2.obj", f"{OBJ}/tiad3.obj",

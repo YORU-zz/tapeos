@@ -16,7 +16,9 @@ static char *lang_prog(int m)
     return m == MODE_COBOL ? "TCOBOL" :
            m == MODE_FORT ? "TFORT" : "TPASCAL";
 }
-int tclas_main(int m, int argc, char **argv)
+int (*tclas_call_hook)(char *name, int *handled);
+int tclas_main(int m, int argc, char **argv,
+               int (*run)(void))
 {
     int i;
     int rc;
@@ -66,13 +68,9 @@ int tclas_main(int m, int argc, char **argv)
     }
     argpos = 0;
     normalize();
-    if (m == MODE_PASCAL)
-        rc = run_pascal();
-    else {
+    if (m != MODE_PASCAL)
         split_lines();
-        rc = m == MODE_COBOL ? run_cobol()
-                             : run_fort();
-    }
+    rc = (*run)();
     if (eerr) {
         out_s(lang_prog(m));
         out_s(": error line ");

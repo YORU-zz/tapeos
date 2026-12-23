@@ -201,6 +201,13 @@ extern int decl_param_types[16];
 extern char decl_param_names[256];
 extern int decl_nparam;
 extern int decl_variadic;
+/* nested parameter lists (a function-pointer parameter
+   inside a parameter list) parse into these scratch
+   buffers so they cannot clobber decl_param_* while the
+   outer list is still being built (2026-12-23, B40) */
+extern int nest_param_types[16];
+extern char nest_param_names[256];
+extern int param_depth;
 extern int npend;
 extern int pend_off[64];
 extern int pend_pool[64];

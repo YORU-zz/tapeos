@@ -151,12 +151,87 @@ int parse_type(int *unused)
     return sign ? 7 : 3;
 }
 
+/* parse one parameter list (the '(' is already
+   consumed) for a declarator suffix.  Only the outermost
+   list -- the declared function's own parameters -- is
+   published in decl_param_*; a nested list (the pointed-
+   to function of a function-pointer parameter, or the
+   outer suffix of a parenthesized declarator) parses
+   into the nest_* scratch buffers so it cannot clobber
+   the outer list still being built.  Before this, an
+   ANSI definition with a function-pointer parameter
+   (qsort) silently corrupted the earlier parameters. */
+static void parse_suffix_params(void)
+{
+    int var;
+    if (param_depth == 0) {
+        decl_nparam = parse_params(decl_param_types,
+            decl_param_names, &decl_variadic);
+    } else {
+        parse_params(nest_param_types,
+            nest_param_names, &var);
+    }
+    expect(')', "expected )");
+}
+
+/* collect declarator suffixes ([n] / (params)) into
+   kind/n arrays; returns the count (at most 8 kept). */
+static int collect_suffixes(int *suf_kind, int *suf_n)
+{
+    int nsuf;
+    nsuf = 0;
+    while (tok == '[' || tok == '(') {
+        if (accept('[')) {
+            int n;
+            n = -1;
+            if (tok != ']')
+                n = const_expr();
+            expect(']', "expected ]");
+            if (nsuf < 8) {
+                suf_kind[nsuf] = 1;
+                suf_n[nsuf] = n;
+                nsuf++;
+            }
+        } else {
+            next_tok();
+            parse_suffix_params();
+            if (nsuf < 8) {
+                suf_kind[nsuf] = 2;
+                suf_n[nsuf] = 0;
+                nsuf++;
+            }
+        }
+    }
+    return nsuf;
+}
+
+/* wrap t in the collected suffixes, last suffix first
+   (suffixes bind tighter than prefix pointers, and the
+   first suffix is the outermost constructor). */
+static int apply_suffixes(int t, int *suf_kind,
+    int *suf_n, int nsuf)
+{
+    int i;
+    i = nsuf - 1;
+    while (i >= 0) {
+        if (suf_kind[i] == 1)
+            t = array_type(t, suf_n[i]);
+        else
+            t = func_type(t);
+        i--;
+    }
+    return t;
+}
+
 /* declarator: pointers, name, suffixes. Returns type.
    name may be empty for abstract declarators. */
 int parse_declarator(int basetype, char *name, int abstract_ok)
 {
     int ptrs;
     int t;
+    int suf_kind[8];
+    int suf_n[8];
+    int nsuf;
     ptrs = 0;
     while (accept('*')) {
         ptrs++;
@@ -164,50 +239,65 @@ int parse_declarator(int basetype, char *name, int abstract_ok)
             next_tok();
     }
     if (tok == '(') {
-        /* parenthesized declarator: parse inner with a
-           placeholder, then apply suffixes, then rebuild.
-           Simplified: collect inner pointers/name. */
-        int inner_ptrs;
-        char inner_name[64];
+        /* Parenthesized declarator, e.g. the array of
+           function pointers in void (*fns[8])(void), a
+           pointer to an array int (*a)[8], or a function
+           returning a function pointer (signal).  Parse
+           the inner declarator recursively with void (type
+           0) as a placeholder base, apply the prefix
+           pointers and outer suffixes to the real base,
+           then substitute that type for the placeholder
+           by rebuilding the inner wrapper chain (ptr /
+           array / func constructors) around it.  The old
+           code collected only inner pointers and the name,
+           so an inner suffix ([8] above) was never
+           consumed and the caller looped forever.
+           The inner list of a declared function (signal's
+           own parameters) publishes decl_param_* as usual;
+           the outer suffix parameters belong to the
+           pointed-to function, so they are forced into
+           the nest_* scratch by raising param_depth. */
+        int inner;
         int suffix_type;
+        int wrap_kind[16];
+        int wrap_n[16];
+        int nwrap;
+        int i;
         next_tok();
-        inner_ptrs = 0;
-        while (accept('*'))
-            inner_ptrs++;
-        inner_name[0] = 0;
-        if (tok == TK_ID) {
-            str_copy(inner_name, tok_id);
-            next_tok();
-        }
+        name[0] = 0;
+        inner = parse_declarator(0, name, 1);
         expect(')', "expected ) in declarator");
         suffix_type = basetype;
         while (ptrs > 0) {
             suffix_type = ptr_type(suffix_type);
             ptrs--;
         }
-        /* suffixes apply to the parenthesized part */
-        while (tok == '[' || tok == '(') {
-            if (accept('[')) {
-                int n;
-                n = -1;
-                if (tok != ']')
-                    n = const_expr();
-                expect(']', "expected ]");
-                suffix_type = array_type(suffix_type, n);
-            } else {
-                next_tok();
-                decl_nparam = parse_params(decl_param_types,
-                    decl_param_names, &decl_variadic);
-                expect(')', "expected )");
-                suffix_type = func_type(suffix_type);
-            }
+        param_depth++;
+        nsuf = collect_suffixes(suf_kind, suf_n);
+        param_depth--;
+        suffix_type = apply_suffixes(suffix_type,
+            suf_kind, suf_n, nsuf);
+        nwrap = 0;
+        t = inner;
+        while (t != 0 && nwrap < 16) {
+            wrap_kind[nwrap] = ty_kind[t];
+            wrap_n[nwrap] = ty_count[t];
+            nwrap++;
+            t = ty_base[t];
         }
         t = suffix_type;
-        while (inner_ptrs > 0) {
-            t = ptr_type(t);
-            inner_ptrs--;
+        i = nwrap - 1;
+        while (i >= 0) {
+            if (wrap_kind[i] == TY_PTR)
+                t = ptr_type(t);
+            else if (wrap_kind[i] == TY_ARRAY)
+                t = array_type(t, wrap_n[i]);
+            else if (wrap_kind[i] == TY_FUNC)
+                t = func_type(t);
+            else
+                error("bad parenthesized declarator");
+            i--;
         }
-        str_copy(name, inner_name);
         return t;
     }
     name[0] = 0;
@@ -217,53 +307,13 @@ int parse_declarator(int basetype, char *name, int abstract_ok)
     } else if (!abstract_ok) {
         error("expected name in declarator");
     }
+    nsuf = collect_suffixes(suf_kind, suf_n);
     t = basetype;
-    /* suffixes bind tighter than prefix pointers:
-       collect suffix list first */
-    {
-        int suf_kind[8];
-        int suf_n[8];
-        int nsuf;
-        int i;
-        nsuf = 0;
-        while (tok == '[' || tok == '(') {
-            if (accept('[')) {
-                int n;
-                n = -1;
-                if (tok != ']')
-                    n = const_expr();
-                expect(']', "expected ]");
-                if (nsuf < 8) {
-                    suf_kind[nsuf] = 1;
-                    suf_n[nsuf] = n;
-                    nsuf++;
-                }
-            } else {
-                next_tok();
-                decl_nparam = parse_params(decl_param_types,
-                    decl_param_names, &decl_variadic);
-                expect(')', "expected )");
-                if (nsuf < 8) {
-                    suf_kind[nsuf] = 2;
-                    suf_n[nsuf] = 0;
-                    nsuf++;
-                }
-            }
-        }
-        while (ptrs > 0) {
-            t = ptr_type(t);
-            ptrs--;
-        }
-        i = nsuf - 1;
-        while (i >= 0) {
-            if (suf_kind[i] == 1)
-                t = array_type(t, suf_n[i]);
-            else
-                t = func_type(t);
-            i--;
-        }
+    while (ptrs > 0) {
+        t = ptr_type(t);
+        ptrs--;
     }
-    return t;
+    return apply_suffixes(t, suf_kind, suf_n, nsuf);
 }
 
 /* params: '(' already consumed. Fills types and names

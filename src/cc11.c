@@ -27,10 +27,12 @@ int parse_params(int *param_types, char *param_names,
     int n;
     int save[3];
     save_decl_flags(save);
+    param_depth++;
     n = 0;
     *is_variadic = 0;
     if (tok == ')') {
         restore_decl_flags(save);
+        param_depth--;
         return 0;
     }
     if (tok_is("void")) {
@@ -39,6 +41,7 @@ int parse_params(int *param_types, char *param_names,
         next_tok();
         if (tok == ')') {
             restore_decl_flags(save);
+            param_depth--;
             return 0;
         }
         pp_pos = save_pos;
@@ -86,6 +89,7 @@ int parse_params(int *param_types, char *param_names,
             break;
     }
     restore_decl_flags(save);
+    param_depth--;
     return n;
 }
 

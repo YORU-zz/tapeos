@@ -76,16 +76,17 @@ sighandler_t signal(int sig, sighandler_t handler)
 }
 
 /* ---- atexit / abort / raise ---- */
-/* Stored as ints: an array of function pointers
- * makes CC loop forever (measured 2026-12-18). */
-static int atexit_fns[8];
+/* An array of function pointers; CC hung on this
+ * declarator until the 2026-12-23 declarator fix
+ * (B40), when it was stored as ints. */
+static void (*atexit_fns[8])(void);
 static int atexit_n;
 
 int atexit(void (*fn)(void))
 {
     if (fn == NULL || atexit_n >= 8)
         return -1;
-    atexit_fns[atexit_n++] = (int)fn;
+    atexit_fns[atexit_n++] = fn;
     return 0;
 }
 
@@ -128,7 +129,7 @@ void exit(int code)
 {
     while (atexit_n > 0) {
         void (*fn)(void);
-        fn = (void (*)(void))atexit_fns[--atexit_n];
+        fn = atexit_fns[--atexit_n];
         fn();
     }
     if (__stdio_close_fn)

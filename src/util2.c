@@ -71,11 +71,12 @@ int (*cmp)(void *a, void *b);
     }
 }
 
-void qsort(base, n, size, cmp)
-void *base;
-size_t n;
-size_t size;
-int (*cmp)(void *a, void *b);
+/* ANSI definition; CC corrupted the earlier parameters
+   of a definition with a function-pointer parameter
+   until the 2026-12-23 declarator fix (B40), when this
+   was written in K&R form. */
+void qsort(void *base, size_t n, size_t size,
+           int (*cmp)(void *a, void *b))
 {
     size_t i;
     size_t j;
@@ -100,12 +101,8 @@ int (*cmp)(void *a, void *b);
     qs((char *)base, 0, (int)n - 1, size, cmp);
 }
 
-void *bsearch(key, base, n, size, cmp)
-void *key;
-void *base;
-size_t n;
-size_t size;
-int (*cmp)(void *a, void *b);
+void *bsearch(void *key, void *base, size_t n,
+              size_t size, int (*cmp)(void *a, void *b))
 {
     int lo;
     int hi;
