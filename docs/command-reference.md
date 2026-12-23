@@ -222,7 +222,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | NEWFILE | サイズ0ファイルの作成（TOSD／RAMDISK） | fd.d88 | [programs/newfile.md](programs/newfile.md) |
 | TLINK | TOSOBJ 1 モジュール／TOSAR 1 アーカイブの機上リンク | shell.d88、fd.d88、uni3.d88、cc.d88 | [programs/tlink.md](programs/tlink.md) |
 | SAR | TOSAR 1 オブジェクトアーカイブ（Small AR） | fd.d88、uni3.d88、cc2.d88 | [programs/sar.md](programs/sar.md) |
-| TMAKE | Tiny Make（依存関係による再ビルド） | uni3.d88、cc2.d88 | [programs/tmake.md](programs/tmake.md) |
+| TMAKE | Tiny Make（依存関係による再ビルド） | cc2.d88、cdev.d88 | [programs/tmake.md](programs/tmake.md) |
 | TOUCH／ECHO／TRUE／FALSE | UNIX 定番の外部コマンド（作成／mtime更新・表示・成否） | TOUCH は uni3.d88、fd.d88、tools.d88 `/BIN`。ECHO／TRUE／FALSE は uni3.d88、cc2.d88、tools.d88 `/BIN`（2026-12-19 に CFIO 版10 成長で fd.d88 から再配分） | [programs/touch.md](programs/touch.md) |
 | CPP | C プリプロセッサ（CC の前段） | cc.d88 | [programs/cpp.md](programs/cpp.md) |
 | CC | フル K&R C コンパイラ（常駐＋オーバーレイ13本） | cc.d88（相方盤 cc2.d88） | [programs/cc.md](programs/cc.md)、[lang-cc.md](lang-cc.md) |
@@ -339,7 +339,7 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 
 ### TMAKE：Tiny Make（依存関係による再ビルド）
 
-- `r tmake` → `g 4000 [-n] [-f MAKEFILE] [TARGET]`。Makefile（既定名 `MAKEFILE`、カレントドライブのルート直下、4,095バイト以内）の `ターゲット: 依存...` と字下げレシピ行を読み、依存を深さ優先（最大6）で処理して、古くなったターゲットのレシピだけ実行します。`-n` は表示のみ。時刻は FS2 の mtime で比較し、ver.0／時刻不明では安全側に再ビルドします。レシピは外部プログラムのみ（カレントドライブのルートから読み込み、PATH 検索は v1 未対応）、`$@` 展開あり。引数規約適合、バナーは `-V` のみ、レシピは実行前に表示します。本体は常駐席 0xC600–0xCF7F へ自己再配置します（TISH 席 0xC600–0xDF7F の前半と共有、同時使用不可）。子イメージの終端が席開始 0xC600 を超えるレシピはロードを拒否します。
+- `r tmake` → `g 4000 [-n] [-B] [-k] [-f MAKEFILE] [-C DIR] [VAR=value ...] [TARGET ...]`。Makefile（既定名 `MAKEFILE`、パス指定可、include 先含め 3,583 バイト以内）の変数（`=`／`:=`／`+=`／`?=`、置換参照、関数12種）・明示／パターン／サフィックス／組み込みルール（`%.C`→`%.I`→`%.OBJ`→プログラム、`%.S`／`%.Z80`／`%.M4`）・include・条件分岐・`.PHONY` を読み、依存を深さ優先（最大8）で処理して、古くなったターゲットのレシピだけ実行します。`-n` は表示のみ（`+` レシピは実行）、`-B` は無条件再ビルド、`-k` は失敗後も継続。時刻は FS1 ver.1 の mtime で比較し、ver.0／時刻不明では安全側に再ビルドします。裸の依存名は LIBPATH→PATH、レシピのプログラムは実行時に cwd→PATH→LIBPATH→FD0:/RD0: ルートの順で探します。自動変数は `$@`／`$<`／`$^`／`$?`／`$*`。引数規約適合、バナーは `-V` のみ、レシピは実行前に表示します（`@` で抑制）。判定相は 0x4000、実行相は常駐席 0xC600–0xCF7F（TISH 席の前半と共有、同時使用不可）へ複写して走り、子イメージの終端が席開始 0xC600 を超えるレシピはロードを拒否します。収録は cc2.d88（`/BIN`）と cdev.d88（ルート）。2026-12-23 拡張で本体 2,448→13,471 バイトになり cc3.d88 から移設しました。
 - 詳細：[programs/tmake.md](programs/tmake.md)
 
 ### CPP：C プリプロセッサ

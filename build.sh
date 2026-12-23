@@ -573,19 +573,24 @@ assert len(stub) == 34, f"tshell stub: {len(stub)}"
 open("build/tshell.bin", "wb").write(stub + body.ljust(0x1980, b"\0"))
 print(f"tshell.bin: {34 + 0x1980} bytes (body {len(body)}/6528) PASS")
 PYEOF3
-# TMAKE (Tiny Make, user request 2026-12-15): dependency-
-# driven rebuilds for on-machine self-builds. Same seat
-# pattern as TSHELL (relocator stub at 0x4000 + body at
-# the resident seat 0xD600, shared with TSHELL).
-"$PASMO" src/tmakeboot.z80 build/tmakeboot.bin
-"$PASMO" src/tmake.z80 build/tmake-body.bin build/tmake.lst
+# TMAKE (Tiny Make, user request 2026-12-15; extended
+# 2026-12-22): dependency-driven rebuilds for
+# on-machine self-builds. Two phases in one file: the
+# decide phase loads at 0x4000 (variables, pattern /
+# suffix / built-in rules, include, conditionals) and
+# embeds the recipe executor assembled at the resident
+# seat 0xC600 (src/tmakeexec.z80, incbin), which it
+# copies to the seat with the collected recipes so
+# recipe programs load at 0x4000 and return there.
+"$PASMO" src/tmakeexec.z80 build/tmakeexec.bin build/tmakeexec.lst
+"$PASMO" src/tmake.z80 build/tmake.bin build/tmake.lst
 python3 - <<'PYEOF3B'
-body = open("build/tmake-body.bin", "rb").read()
-assert len(body) <= 0x980, f"tmake body too big: {len(body)}"
-stub = open("build/tmakeboot.bin", "rb").read()
-assert len(stub) == 16, f"tmake stub: {len(stub)}"
-open("build/tmake.bin", "wb").write(stub + body.ljust(0x980, b"\0"))
-print(f"tmake.bin: {16 + 0x980} bytes (body {len(body)}/2432) PASS")
+import os
+exec_size = os.path.getsize("build/tmakeexec.bin")
+assert exec_size + 1024 <= 0x980, f"tmake executor too big: {exec_size}"
+size = os.path.getsize("build/tmake.bin")
+assert size <= 0x3800, f"tmake too big: {size}"
+print(f"tmake.bin: {size} bytes (executor {exec_size} + recipes 1024 <= 2432 seat) PASS")
 PYEOF3B
 # PATHRUN (spec 3.7.4): PATH/LIBPATH search loader.
 # Relocator stub at 0x4000 + body assembled at the
@@ -2277,11 +2282,18 @@ EOF
 # cdev.d88, and remain on tos.d88 / ddmap.d88).
 # TMAKE followed the same day (CLIB2.A kept
 # growing with the FS2 PATHRUN scan; TMAKE moved
-# to cdev.d88 and remains on uni3.d88), and so
+# to cdev.d88), and so
 # did CAPSUM / CAPDET / MACRO.M4 (moved to
 # cdev.d88; their only disk), and finally M4
 # itself (CLIB2.A front-cell/topslot saves;
 # M4 moved to cdev.d88 beside MACRO.M4).
+# TMAKE returned to cc2.d88 on 2026-12-23: the
+# extension (variables / pattern / built-in rules
+# / PATH search) grew it 2,448 -> 13,471 bytes,
+# which no longer fits cc3.d88 (2 records free);
+# cc2.d88 had 76 free, so BIN/TMAKE moved here
+# and came off cc3.d88.  It also remains on
+# cdev.d88 (root).
 python3 tools/mkd88 build/bootstub.bin build/cc2.d88 0x2000 0x2000 full tp=1c
 SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/cc2.d88 --label=CC2 --force
 for d in BIN LIB SHARE SAMPLE; do
@@ -2303,6 +2315,7 @@ build/pathrun.bin /PATHRUN 0x4000
 build/histmod.bin /.HISTMOD 0x9000
 build/tlink.bin /BIN/TLINK 0x4000
 build/sar.bin /BIN/SAR 0x4000
+build/tmake.bin /BIN/TMAKE 0x4000
 build/copy.bin /BIN/COPY 0x4000
 build/dir.bin /BIN/DIR 0x4000
 build/cfio.bin /SHARE/.CFIO 0x9000
@@ -2374,7 +2387,6 @@ build/cc/CGREP /BIN/CGREP 0x4000
 build/cc/TUPL /BIN/TUPL 0x4000
 build/tlink.bin /BIN/TLINK 0x4000
 build/sar.bin /BIN/SAR 0x4000
-build/tmake.bin /BIN/TMAKE 0x4000
 build/copy.bin /BIN/COPY 0x4000
 build/dir.bin /BIN/DIR 0x4000
 build/cfio.bin /SHARE/.CFIO 0x9000

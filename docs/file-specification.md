@@ -169,13 +169,13 @@ dd-mmap／/DEV・旧0/1形式）で組み直したものです。○＝規約ど
 
 | 群 | 件数 | 記述子 | 階層・成分16 | ワイルドカード | dd-mmap／/DEV | 旧0/1 | 空きセルの理由・後続 |
 |---|---:|---|---|---|---|---|---|
-| A 両対応・階層（DIR/COPY/DEL/REN/FSUTIL/NEWASM/EDAS/SCED/MCED/TVI/MDV/TAR/RCS/SAR/TLINK/DIFF/PATCH/NEWFILE/REBUILD/FILER 等） | 38 | ○ | ○ | DIR/DEL 等、最終成分のみ | DIR は SG0: 等台帳表示○、他は△ | 対話プロンプトに残存（下記） | — |
+| A 両対応・階層（DIR/COPY/DEL/REN/FSUTIL/NEWASM/EDAS/SCED/MCED/TVI/MDV/TAR/RCS/SAR/TLINK/TMAKE/DIFF/PATCH/NEWFILE/REBUILD/FILER 等） | 39 | ○ | ○ | DIR/DEL 等、最終成分のみ | DIR は SG0: 等台帳表示○、他は△ | 対話プロンプトに残存（下記） | — |
 | CFIO 消費者（CAT/MORE/LESS/GREP/WC/SED/AWK/HEAD/TAIL/SORT/MAN/TOUCH、fopen 系ライブラリ） | A の一部 | ○ | ○（全体63文字上限） | × 単一ファイル前提、個別文書に明記 | ○ | × 無し | 全体127文字への拡張は CFIO 名前バッファ（CPMEXT 上）の再配置が要るため後続（B14）。超過は明示エラー化済み（2026-12-22） |
 | CC／CPP | 2（B から移動） | ○ FD0:/RD0: | ○（全体127・成分16） | × 単一ファイル、明示拒否 | × 明示拒否 | × 無し | RD1:・/DEV/*・SG0: 等はセクタ I/O が FD/RD 対のため空きセル。stdio 経由（CFIO）では到達可。後続 B14 で再判断 |
 | B 両対応・ルート互換（CALC/CALCCFG/FCOPY/KSCED/LINT/M4/OBASE/COBASE/PRT/PROF/RESCTL/SCALC/SDBG/SMALLC/STDIO/TASH/TCLAS/TFORTH/THSP/TIAD/TINY-SCHEME/TINYBASIC/TPERL/TPJS/TPROLOG/TPYTHON/TUPL/WICS/WICS-TOOLS/WICSC 等） | 32 | △ 一部のみ | × ルート10文字 | × | △ CFIO 経由の一部のみ | △ | 旧 FS サービス／自前名前検証が上限。言語処理系は各々のファイル接口（LOAD/SAVE/open 等）の再設計が要るため、後続 B14「デバイス記述子未対応群の追随」で個別に寄せる。FS2 ボリュームを無言で壊す経路は無い（明示拒否かルート互換） |
 | C FS2 のみ（FSUTIL 系標準名 MKDIR/DELDIR、FS1T） | 4 | ○ | ○ | × | × | 引数 0/1/2 が残存（FSUTIL） | 裸ドライブ引数は記述子付きパスで代替可。撤廃は破壊的変更のため B14 で一括判断 |
 | D ver.0 のみ・安全（FDIR/FNEW/JCON/KANJI/MKTAPE/MKTOSD/SHELL-I/SOSFIL/SOSWRAP/YAHBI） | 10 | × | × | × | × | △ | 外来形式専用・意図的整形・ゲスト互換が理由のものは対象外セルとして正当。YAHBI/KANJI/JCON の階層対応は B14／個別項目 |
-| M 混在（CPMWRAP/DDMAP/診断/TMAKE/TSCM/TSCMSH） | 6 | △ | △ | △ | △ | △ | 副機能ごとに A/B/D が割れる。TMAKE の Makefile／レシピ解決、TSCM の load 等がルート制限。B14 で副機能単位に寄せる |
+| M 混在（CPMWRAP/DDMAP/診断/TSCM/TSCMSH） | 5 | △ | △ | △ | △ | △ | 副機能ごとに A/B/D が割れる。TSCM の load 等がルート制限。B14 で副機能単位に寄せる。TMAKE は 2026-12-23 拡張で Makefile パス指定・依存 LIBPATH/PATH 検索・レシピ PATH 検索が入り A へ移動 |
 | E FS 操作なし（ドライバ・診断・表示・シェル組み込み等） | 53 | — | — | — | — | — | ファイル指定を持たないため対象外。モジュール読込はローダー（PATHRUN／pathlib）の規約に従う |
 | TISH | 1 | ○ drv FD0:/RD0:（2026-12-22） | △ cd は FSUTIL 経由○、外部実行は PATH 検索○、リダイレクト先はルート | × | × | × 撤廃済み | RD1: 選択はセクタ I/O が FD/RD 対のため空きセル（表示は RD1: も出す）。リダイレクト／TMPDIR の階層指定は常駐席とモジュール席の重なりが理由 |
 | TMSH（TOS 標準シェル） | 1 | × 凍結例外 | FS0/FS1 限定 | △ | △ | ○ 0/1 凍結 | D8 の凍結例外。DOS へ持ち込まない |

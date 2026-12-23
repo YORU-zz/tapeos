@@ -1,0 +1,535 @@
+; tmakeexec.z80 - TMAKE recipe executor, assembled at
+; the resident seat 0xC600 (inside the TISH seat range,
+; not concurrent; below the 0xD000 FSMOD module seat,
+; whose FS service dispatch would otherwise overwrite
+; this body mid-service).  The decide phase
+; (src/tmake.z80, loaded at 0x4000) embeds this image
+; with incbin, copies it to the seat together with the
+; collected recipes, writes the -n / -k flags into the
+; header bytes at seat+3 / seat+4, and jumps to the
+; seat.  Recipe programs then load at 0x4000 and
+; return here, with no EMM needed (stock X1).
+;
+; Recipe records follow this image in the seat (the
+; exec_cmdbuf label): one flag byte (bit0 silent '@',
+; bit1 ignore-error '-', bit2 run-even-under-'-n' '+')
+; + NUL-terminated command text, repeated, ended by a
+; 0ffh byte.  Recipes are echoed as they run (make's
+; usual echo; '@' suppresses it except under -n).
+; A bare program name is searched in the current
+; drive's cwd (root on ver.0), then each PATH entry,
+; then each LIBPATH entry, then the FD0:/RD0: roots
+; (the PATHRUN order, spec 3.7.4), at execution time,
+; so a recipe may run a program an earlier recipe
+; just built.  A name carrying ':' or '/' resolves
+; directly.  The search never writes to a volume (the
+; MINFO gate in tmake-common.inc).
+;
+; Exit code: 0, the first failing recipe's code (the
+; build stops there unless '-' or -k), 127 when a
+; recipe program is not found.  Children that
+; overwrite the seat 0xC600-0xCF7F do not return (the
+; TISH limitation); a child image whose end would pass
+; the seat start is refused before loading.
+;
+; Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+NAMEBUF         equ     0e358h
+CUR_DRV         equ     0e904h
+DIRBUF          equ     08e00h
+F2PB            equ     0e9c0h
+C_ARGADR        equ     IOCS_BASE + 3 * 32
+SEATEND         equ     0cf80h
+
+        org     0c600h
+        jp      exec_main
+exec_flag_n:    db      0               ; seat+3: -n
+exec_flag_k:    db      0               ; seat+4: -k
+        ds      3                       ; header padding
+
+        include "src/tmake-common.inc"
+
+exec_main:
+        xor     a
+        ld      (exec_fail), a
+        ld      hl, exec_cmdbuf
+        ld      (exec_ptr), hl
+exec_loop:
+        ld      hl, (exec_ptr)
+        ld      a, (hl)
+        cp      0ffh
+        jr      z, exec_done
+        ld      (exec_rflag), a
+        inc     hl
+        ld      (exec_text), hl
+        ; echo (unless '@' and not -n)
+        ld      a, (exec_flag_n)
+        or      a
+        jr      nz, exec_echo
+        ld      a, (exec_rflag)
+        and     1
+        jr      nz, exec_maybe
+exec_echo:
+        ld      hl, (exec_text)
+        call    print_str
+        call    C_CRLF
+exec_maybe:
+        ld      a, (exec_flag_n)
+        or      a
+        jr      z, exec_run
+        ld      a, (exec_rflag)
+        and     4                       ; '+' runs under -n
+        jr      z, exec_next
+exec_run:
+        ld      hl, (exec_text)
+        call    exec_cmd                ; a = exit code
+        or      a
+        jr      z, exec_next
+        push    af
+        ld      hl, msg_failed
+        call    C_PRTMSG
+        pop     af
+        ld      b, a
+        ld      a, (exec_fail)
+        or      a
+        jr      nz, exec_fail_have
+        ld      a, b
+        ld      (exec_fail), a
+exec_fail_have:
+        ld      a, (exec_rflag)
+        and     2                       ; '-' ignores errors
+        jr      nz, exec_next
+        ld      a, (exec_flag_k)
+        or      a
+        jr      nz, exec_next
+        ld      a, (exec_fail)
+        jp      set_exit
+exec_next:
+        ld      hl, (exec_text)
+exec_skip:
+        ld      a, (hl)
+        inc     hl
+        or      a
+        jr      nz, exec_skip
+        ld      (exec_ptr), hl
+        jr      exec_loop
+exec_done:
+        ld      a, (exec_fail)
+        or      a
+        ret     z
+        jp      set_exit
+
+; set_exit: a = code -> ARGBUF+63, return to shell
+set_exit:
+        ld      b, a
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        ld      (hl), b
+        ret
+
+; ---------------------------------------------------------------
+; exec_cmd: hl = command text -> a = exit code
+; ---------------------------------------------------------------
+exec_cmd:
+        ld      de, progbuf
+        ld      b, 39
+ec_copy:
+        ld      a, (hl)
+        cp      021h
+        jr      c, ec_copied
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    ec_copy
+ec_copied:
+        xor     a
+        ld      (de), a
+        call    skip_sp
+        ld      (ec_args), hl
+        call    find_prog               ; hl = load address
+        jr      c, ec_noexec
+        push    hl
+        ld      hl, (ec_args)
+        call    build_argbuf
+        pop     hl
+        ; Child stack below the seat: the shell stack
+        ; top 0xdffe leaves only the 128-byte stack
+        ; room above the FSMOD module seat 0xd000, and
+        ; a C child (CPP/CC) plus FS2 service calls
+        ; exceed it and overwrite the FS2 module tail
+        ; (measured 2026-12-23: CPP stopped in the
+        ; work page).  The decide phase is dead by
+        ; now, so the area below 0xc600 is free; the
+        ; child's stack room is 0xc600 minus its image
+        ; end.  The executor's own stack is restored
+        ; on return (a child that abandons its stack
+        ; through __exit returns through the slot
+        ; crt_start saved, which is on this stack).
+        ld      (exec_sp), sp
+        ld      sp, 0c600h
+        call    call_hl
+        ld      sp, (exec_sp)
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        ld      a, (hl)
+        ret
+ec_noexec:
+        ld      hl, msg_noexec
+        call    C_PRTMSG
+        ld      hl, progbuf
+        call    print_str
+        call    C_CRLF
+        ld      a, 127
+        ret
+call_hl:
+        jp      (hl)
+
+; find_prog: progbuf = program name -> hl = load
+; address with the image loaded, carry = not found /
+; not loadable.  Direct form (':' or '/') resolves
+; as written; a bare name tries cwd, PATH, LIBPATH,
+; FD0:/, RD0:/ in that order.  A candidate that is
+; found but not loadable (bad range / read error)
+; stops the search: silently running a different
+; program of the same name would hide the real fault.
+find_prog:
+        ld      hl, progbuf
+fp_scan:
+        ld      a, (hl)
+        or      a
+        jr      z, fp_bare
+        cp      ':'
+        jr      z, fp_direct
+        cp      '/'
+        jr      z, fp_direct
+        inc     hl
+        jr      fp_scan
+fp_direct:
+        ld      hl, progbuf
+        jp      load_prog               ; carry + a = kind
+fp_bare:
+        ld      hl, progbuf
+        call    load_prog
+        ret     nc
+        or      a
+        jr      nz, fp_stop             ; found, not loadable
+        call    env_path
+        call    search_entries
+        ret     nc
+        or      a
+        jr      nz, fp_stop
+        call    env_lib
+        call    search_entries
+        ret     nc
+        or      a
+        jr      nz, fp_stop
+        ld      hl, str_fdroot
+        call    search_root
+        ret     nc
+        or      a
+        jr      nz, fp_stop
+        ld      hl, str_rdroot
+        jp      search_root
+fp_stop:
+        scf
+        ret
+str_fdroot:     db      "FD0:/", 0
+str_rdroot:     db      "RD0:/", 0
+
+; search_root: hl = "FD0:/" style prefix; candidate =
+; prefix + progbuf.
+search_root:
+        ld      de, candbuf
+        call    copy_z                  ; de past text
+        ld      hl, progbuf
+        call    copy_z
+        ld      hl, candbuf
+        jp      load_prog
+
+; search_entries: hl = ';'-separated directory list.
+; -> carry clear + hl = load address, or carry set +
+; a = 0 nothing found / a = 1 found-not-loadable.
+search_entries:
+        ld      (se_ptr), hl
+se_loop:
+        ld      hl, (se_ptr)
+        ld      a, (hl)
+        or      a
+        jr      z, se_none
+        ; copy one entry into candbuf (cap 48)
+        ld      de, candbuf
+        ld      b, 48
+se_copy:
+        ld      a, (hl)
+        or      a
+        jr      z, se_copied
+        cp      ';'
+        jr      z, se_copied
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    se_copy
+se_scan:                                ; entry over cap: skip
+        ld      a, (hl)                 ; to the real ';'
+        or      a
+        jr      z, se_copied
+        cp      ';'
+        jr      z, se_copied
+        inc     hl
+        jr      se_scan
+se_copied:
+        ld      (se_next), hl
+        xor     a
+        ld      (de), a
+        ld      a, (candbuf)
+        or      a
+        jr      z, se_advance           ; empty entry = cwd,
+                                        ; already tried
+        ; append '/' unless entry ends ':' or '/'
+        ld      hl, candbuf
+se_end:
+        ld      a, (hl)
+        or      a
+        jr      z, se_atend
+        inc     hl
+        jr      se_end
+se_atend:
+        dec     hl
+        ld      a, (hl)
+        inc     hl
+        cp      ':'
+        jr      z, se_name
+        cp      '/'
+        jr      z, se_name
+        ld      a, '/'
+        ld      (hl), a
+        inc     hl
+se_name:
+        ex      de, hl
+        ld      hl, progbuf
+        call    copy_z
+        ld      hl, candbuf
+        call    load_prog
+        ret     nc
+        or      a
+        ret     nz                      ; found, not loadable
+se_advance:
+        ld      hl, (se_next)
+        ld      a, (hl)
+        or      a
+        jr      z, se_none
+        inc     hl                      ; past ';'
+        ld      (se_ptr), hl
+        jr      se_loop
+se_none:
+        xor     a
+        scf
+        ret
+
+; copy_z: hl -> de, NUL-terminated; de past the NUL
+; is not kept (de ends at the NUL).
+copy_z:
+        ld      a, (hl)
+        ld      (de), a
+        or      a
+        ret     z
+        inc     hl
+        inc     de
+        jr      copy_z
+
+; load_prog: hl = program path text -> hl = load
+; address, image loaded.  Carry set + a = 0 not
+; found, a = 1 found but not loadable (directory,
+; bad range, read error, bad descriptor).
+load_prog:
+        call    path_resolve            ; (rf_drv), hl = text
+        jr      c, lp_v0bad
+        ld      a, (rf_drv)
+        call    f2_path
+        jr      c, lp_notfound
+        ld      a, (F2PB + 1)
+        and     6                       ; directory / trailing /
+        jr      nz, lp_bad
+        ld      hl, F2PB + 24           ; start/size high halves
+        ld      a, (hl)
+        inc     hl
+        or      (hl)
+        ld      hl, F2PB + 28
+        or      (hl)
+        inc     hl
+        or      (hl)
+        jr      nz, lp_bad
+        ld      de, (F2PB + 22)         ; start record
+        ld      bc, (F2PB + 26)         ; size
+        ld      hl, (F2PB + 30)         ; load address
+        jr      lp_check
+lp_v0bad:
+        or      a
+        jr      nz, lp_notfound         ; bad desc / unreadable
+        call    set_namebuf             ; hl = stripped text
+        jr      c, lp_notfound          ; path / too long
+        call    cur_switch
+        rst     008h
+        db      042h                    ; FS_BEGIN
+        jr      c, lp_v0fail
+        rst     008h
+        db      047h                    ; FS_FIND
+        jr      c, lp_v0fail
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                  ; de = start record
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)                  ; bc = size
+        inc     hl
+        push    bc
+        push    de
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)
+        ld      h, b
+        ld      l, c                    ; hl = load address
+        pop     de
+        pop     bc
+        call    cur_restore             ; preserves de/bc/hl
+        jr      lp_check
+lp_v0fail:
+        call    cur_restore
+        jr      lp_notfound
+lp_check:
+        ld      a, h
+        cp      040h
+        jr      c, lp_bad
+        push    hl
+        add     hl, bc
+        jr      c, lp_badpop
+        ld      a, h                    ; end must stay at or
+        cp      0c6h                    ; below the seat start
+        jr      c, lp_ok                ; 0c600h (seat audit
+        jr      nz, lp_badpop           ; 2026-12-19)
+        ld      a, l
+        or      a
+        jr      nz, lp_badpop
+lp_ok:
+        pop     hl
+        push    hl
+        call    read_sectors            ; on (rf_drv)
+        pop     hl
+        ret     nc
+        jr      lp_bad
+lp_badpop:
+        pop     hl
+lp_bad:
+        ld      a, 1
+        scf
+        ret
+lp_notfound:
+        xor     a
+        scf
+        ret
+
+; build_argbuf: hl = args text (spec 1.6, max 8
+; tokens, strings packed from ARGBUF+17; the exit
+; code cell +63 is cleared first so a child that
+; writes no code reads as success).  Tokens past the
+; eighth and text past the buffer are dropped.
+build_argbuf:
+        ld      (ba_src), hl
+        call    C_ARGADR
+        ld      (argbuf), hl
+        ld      b, 64
+        xor     a
+ba_clear:
+        ld      (hl), a
+        inc     hl
+        djnz    ba_clear
+        ld      hl, (argbuf)
+        ld      de, 17
+        add     hl, de
+        ld      (ba_dst), hl
+        xor     a
+        ld      (ba_argc), a
+ba_tok:
+        ld      hl, (ba_src)
+        call    skip_sp
+        ld      a, (hl)
+        or      a
+        jr      z, ba_done
+        ld      a, (ba_argc)
+        cp      8
+        jr      nc, ba_done
+        ld      (ba_src), hl
+        ld      hl, (argbuf)
+        inc     hl
+        ld      a, (ba_argc)
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      de, (ba_dst)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      hl, (ba_src)
+        ld      de, (ba_dst)
+ba_copy:
+        ld      a, (hl)
+        cp      021h
+        jr      c, ba_tokend
+        push    hl
+        ld      hl, (argbuf)
+        ld      bc, 62
+        add     hl, bc                  ; last writable cell
+        or      a
+        sbc     hl, de
+        pop     hl
+        jr      c, ba_tokend            ; buffer full: truncate
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        jr      ba_copy
+ba_tokend:
+        xor     a
+        ld      (de), a
+        inc     de
+        ld      (ba_dst), de
+        ld      (ba_src), hl
+        ld      hl, ba_argc
+        inc     (hl)
+        jr      ba_tok
+ba_done:
+        ld      hl, (argbuf)
+        ld      a, (ba_argc)
+        ld      (hl), a
+        ret
+
+msg_failed:
+        db      "RECIPE FAILED", 13, 10, 0
+msg_noexec:
+        db      "NO EXEC ", 0
+
+exec_ptr:       dw      0
+exec_sp:        dw      0
+exec_text:      dw      0
+ec_args:        dw      0
+se_ptr:         dw      0
+se_next:        dw      0
+argbuf:         dw      0
+ba_src:         dw      0
+ba_dst:         dw      0
+exec_rflag:     db      0
+exec_fail:      db      0
+ba_argc:        db      0
+progbuf:        ds      40
+candbuf:        ds      88
+exec_cmdbuf:
+        IF      exec_cmdbuf > SEATEND
+        .error  "tmake executor exceeds seat"
+        ENDIF

@@ -150,13 +150,14 @@ CC の字句解析でエラーになります。前処理済み
 テキストの拡張子は問いませんが、慣習として
 `.I` を使います。
 
-TMAKE のレシピでは2段に書きます（[tmake.md](tmake.md)）。
+TMAKE では組み込みルールが `SAMPLE.C`→`SAMPLE.I`（CPP）→
+`SAMPLE.OBJ`（CC）の連鎖を自動で張るので、明示ルールは
+リンク段だけで足ります（[tmake.md](tmake.md)）。
+ヘッダ依存を足したい場合は明示ルールで上書きできます。
 
 ```
-SAMPLE.I: SAMPLE.C STDIO.H
-	CPP SAMPLE.C $@
-SAMPLE.OBJ: SAMPLE.I
-	CC SAMPLE.I $@
+SAMPLE: SAMPLE.OBJ
+	TLINK $@ 4000 $< FD0:/LIB/CCRT.OBJ FD0:/LIB/CLIB.A
 ```
 
 ## 構成と自己再生成
