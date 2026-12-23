@@ -414,6 +414,53 @@ def main():
     mkobj(f"{OUT}/ccrt_cc.bin", f"{OUT}/ccrt_cc.lst",
           f"{OBJ}/ccrt_cc.obj", "ccrt_cc",
           srcpath=f"{OUT}/ccrt_cc.z80")
+    # ccrt_cpp: ccrt_cc plus an own stack.  The
+    # shell stack top (0xDFFE) leaves only the
+    # 128-byte room above the FSMOD module seat
+    # (0xD000), and CPP's call chain (preprocess
+    # -> expand_into's 1.4 KB frame -> FS service)
+    # overruns it, overwriting the module tail
+    # (measured 2026-12-23: file open stopped in
+    # the work page, -V/usage were fine).  Stack
+    # top 0xC600 is the TISH/TMAKE executor seat
+    # start: below it is free in every launch
+    # form (monitor, TISH, TMAKE child), and the
+    # CPP image must end below it (asserted at
+    # the CPP link below).  The switch is
+    # conditional: a TMAKE child already runs on
+    # SP=0xC600 with its return slot at 0xC5FE,
+    # and resetting SP would let CPP's stack
+    # overwrite that slot; only a higher entry
+    # SP (the shell stack) is moved down.
+    # __exit already
+    # restores crt_sp; the normal return path
+    # gets the same restore here.
+    cpp_lines = "".join(lines[:cut - 1])
+    old = ("        ld      (crt_sp), sp    ; shell return slot,\n"
+           "                                ; for __exit\n")
+    assert cpp_lines.count(old) == 1
+    cpp_lines = cpp_lines.replace(
+        old, old + "        ld      hl, 0           ; own stack (ccrt_cpp):\n"
+                   "        add     hl, sp          ; move down to 0xC600\n"
+                   "        ld      de, 0c601h      ; only when entry SP\n"
+                   "        or      a               ; is above it (shell\n"
+                   "        sbc     hl, de          ; stack); a TMAKE\n"
+                   "        jr      c, crt_cpp_sp   ; child keeps its SP\n"
+                   "        ld      sp, 0c600h\n"
+                   "crt_cpp_sp:\n")
+    old = ("        ld      (hl), a         ; exit code cell\n"
+           "        ret\n")
+    assert cpp_lines.count(old) == 1
+    cpp_lines = cpp_lines.replace(
+        old, "        ld      (hl), a         ; exit code cell\n"
+             "        ld      sp, (crt_sp)    ; shell stack\n"
+             "        ret\n")
+    open(f"{OUT}/ccrt_cpp.z80", "w").write(cpp_lines)
+    run([PASMO, f"{OUT}/ccrt_cpp.z80",
+         f"{OUT}/ccrt_cpp.bin", f"{OUT}/ccrt_cpp.lst"])
+    mkobj(f"{OUT}/ccrt_cpp.bin", f"{OUT}/ccrt_cpp.lst",
+          f"{OBJ}/ccrt_cpp.obj", "ccrt_cpp",
+          srcpath=f"{OUT}/ccrt_cpp.z80")
     # ccrt_m4: cut the signal/exec/SCMCORE tail
     # (M4 needs the CFIO entries but none of
     # those, and its image must end below the
@@ -857,20 +904,25 @@ def main():
             assert tool_sizes[name] < 0x5000, \
                 name + " over the CFIO pool seat"
     # CPP: the standalone preprocessor command.
-    # Truncated ccrt_cc runtime (no CFIO tail: CPP
-    # streams through the legacy FS services in
-    # cppplat.c) + platform + preprocessor TUs,
-    # flat at 0x4000 like the C tools.
+    # ccrt_cpp runtime (truncated, own stack
+    # below 0xC600; no CFIO tail: CPP streams through
+    # the legacy FS services in cppplat.c) +
+    # platform + preprocessor TUs, flat at
+    # 0x4000 like the C tools.
     run([sys.executable, TLINK, "--out",
          f"{OUT}/CPP", "--map", f"{OUT}/cpp.map",
-         "--base", "0x4000", f"{OBJ}/ccrt_cc.obj",
+         "--base", "0x4000", f"{OBJ}/ccrt_cpp.obj",
          f"{OBJ}/ccfs2.obj"] +
         [f"{OBJ}/{tu}.obj" for tu in
          ["cppplat"] + [f"cpp{i:02d}" for i in range(6)] +
          ["ccosrt"]])
     tool_sizes["CPP"] = os.path.getsize(f"{OUT}/CPP")
-    assert tool_sizes["CPP"] < 0xA000, \
-        "CPP over the program seat"
+    # Image end must stay below the own-stack top
+    # 0xC600 with stack room to spare: expand_into
+    # alone frames ~1.4 KB, plus preprocess/FS
+    # service depth (2026-12-23).
+    assert tool_sizes["CPP"] < 0x8600 - 0x800, \
+        "CPP leaves under 2KB of stack below 0xC600"
     # math sample binaries (verification; sources
     # on cc2.d88): two programs because one pulling
     # every math member links past the program seat

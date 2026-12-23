@@ -1,6 +1,6 @@
 path	sha256	provenance	license	source
 images/calc.d88	6e4c7acce35f4411e2213bda5a644ed102e6822b7f7e7bf5b31c4b0f60546cff	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
-images/cc.d88	016c70f0e2c7480666fc97b44cd413195924d8590d19dfa6274bb61ca399bb65	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（CPP／CC 専用盤）	MIT	自家生成
+images/cc.d88	b6009f217a72ba3c1e9de9ed7af79d9c3ae7fc12659ece0c512f4a7d454a6a4e	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（CPP／CC 専用盤）	MIT	自家生成
 images/cc2.d88	4a64603e470b5584e0984032549505974578edfc5e385bd55b480a99b85007d8	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（CC 相方盤。malloc・数学関数・scheme のアーカイブとサンプル）	MIT	自家生成
 images/cc3.d88	51c2705720801faf29b42da038e784031934186efe80aeddc1beeeae0c8187bc	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（CC 第3盤。clib 第2半分アーカイブ CLIB3.A/CLIB4.A と新規ヘッダ、自己検査サンプル）	MIT	自家生成
 images/cdev.d88	bc438bff8bfc7698cead929124e3f2df93dbc6183c488985cc362eea07b0aa33	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（C 開発補助ツール LINT/FMT/PROF/SDBG 専用盤、サンプル入り）	MIT	自家生成

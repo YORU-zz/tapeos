@@ -197,10 +197,16 @@ static void set_namebuf(char *name10)
 }
 
 /* is_fs2: the MINFO claim test (descriptor
- * generation 3 + flag bit1, spec 3.7.2). */
+ * generation 3 + flag bit1, spec 3.7.2).
+ * MINFO reads the whole 256-byte directory
+ * sector into buf (spec 3.6): the buffer must
+ * be 256 bytes, not 32 -- the short buffer
+ * overwrote the stack frame and return
+ * addresses on every file open (2026-12-23,
+ * same defect as cppplat.c). */
 static int is_fs2(int drv)
 {
-    char buf[32];
+    char buf[256];
     if (__cc_minfo(drv, buf) != 0)
         return 0;
     return buf[4] == 3 && (buf[14] & 2) != 0;

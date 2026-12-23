@@ -25,6 +25,14 @@
 ; explicit argument, like src/rexec.z80, and
 ; compute the self-patched service byte from it;
 ; no internal absolute reference remains.
+;
+; Stack order (2026-12-23 fix): the service number
+; must be pushed AFTER the frame IX, so the pops
+; (iy, ix, bc) recover it; pushed before, pop bc
+; took the saved IX and the final ret jumped to
+; the service-number word as an address, which is
+; why FS2_PATH resolved the PB yet CPP reported
+; cannot-open (and CC's FS2 path was equally dead).
         org     04000h
 
 C_MINFO equ     0e45dh
@@ -44,15 +52,15 @@ __cc_fs2_alloc:
 __cc_fs2_commit:
         ld      a, 055h                 ; FS2_COMMIT
 cfs_go:
-        push    af                      ; service num
         push    ix
         ld      ix, 0
         add     ix, sp
-        ld      l, (ix + 6)
-        ld      h, (ix + 7)             ; base
+        ld      l, (ix + 4)
+        ld      h, (ix + 5)             ; base
         ld      de, cfs_byte - __cc_fs2_base
         add     hl, de
         ld      (hl), a
+        push    af                      ; service num
         push    ix
         push    iy
         rst     008h
@@ -106,8 +114,10 @@ cec_done:
         ld      sp, ix
         pop     ix
         ret
-; __cc_minfo(drv, buf): MINFO descriptor into buf
-; (32 bytes).  0 / -1.
+; __cc_minfo(drv, buf): MINFO descriptor sector
+; into buf (256 bytes, spec 3.6 -- a shorter
+; buffer is overrun into the caller's frame).
+; 0 / -1.
 __cc_minfo:
         push    ix
         ld      ix, 0

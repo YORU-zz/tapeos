@@ -111,7 +111,7 @@ CPP／CC、CC オーバーレイ、ランタイムと基本ライブラリ、TLI
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `BIN/CC` | 31357 | 0x4000 | フル K&R C コンパイラ（専用盤 cc.d88）（[個別文書](programs/cc.md)） |
-| `BIN/CPP` | 30890 | 0x4000 | C プリプロセッサ（CC の前段、専用盤 cc.d88）（[個別文書](programs/cpp.md)） |
+| `BIN/CPP` | 30932 | 0x4000 | C プリプロセッサ（CC の前段、専用盤 cc.d88）（[個別文書](programs/cpp.md)） |
 
 ### ライブラリ（/LIB）
 
@@ -131,7 +131,7 @@ CPP／CC、CC オーバーレイ、ランタイムと基本ライブラリ、TLI
 | `SHARE/.CC4.OVL` | 5484 | 0xC000 | CC オーバーレイ |
 | `SHARE/.CC5.OVL` | 5356 | 0xC000 | CC オーバーレイ |
 | `SHARE/.CC6.OVL` | 6045 | 0xC000 | CC オーバーレイ |
-| `SHARE/.CC7.OVL` | 5213 | 0xC000 | CC オーバーレイ |
+| `SHARE/.CC7.OVL` | 5236 | 0xC000 | CC オーバーレイ |
 | `SHARE/.CC8.OVL` | 5219 | 0xC000 | CC オーバーレイ |
 | `SHARE/.CC9.OVL` | 5822 | 0xC000 | CC オーバーレイ |
 | `SHARE/.CCA.OVL` | 5160 | 0xC000 | CC オーバーレイ |
