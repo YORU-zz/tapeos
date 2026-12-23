@@ -98,6 +98,7 @@ lp_entryov equ  SCRIPTBUF + 541 ; entry override saved
                                 ; services do not preserve ix)
 PATHBUF equ     SCRIPTBUF + 560 ; "/BIN/" + name scratch
 GTLED_SEAT equ  0e180h
+GTLED_PTR equ   0ea0ch          ; engine base pointer cell (2026-12-23)
 
 init_main:
         ld      a, (PHASE)
@@ -294,6 +295,8 @@ load_gtledit:
         ldir
         ld      hl, 0e900h      ; cur_x shared cell
         ld      (GTLED_SEAT + 8), hl
+        ld      hl, GTLED_SEAT
+        ld      (GTLED_PTR), hl ; publish the engine base
         ret
 
 ; print_no: "INIT: NAME" + CRLF (NAMEBUF, spaces trimmed).

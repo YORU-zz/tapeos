@@ -32,15 +32,16 @@ driver_start:
         ; image and hang; the shell re-marks the flag
         ; at its next prompt).
         xor     a
-        ld      (0e183h), a             ; GTLED_SEAT + 3
-        ld      hl, STBLK
-        ld      (hl), 'S'
-        inc     hl
-        ld      (hl), 'C'
-        inc     hl
-        ld      (hl), 'C'
-        inc     hl
-        ld      (hl), 0ffh              ; running
+        ld      (0e183h), a             ; seat header +3
+                                        ; (old-kernel form)
+        inc     a
+        ld      (0ea0eh), a             ; GTLED_INHIBIT: GETLIN
+                                        ; clears the published
+                                        ; header's flag too
+        ld      hl, 'S' + 'C' * 256
+        ld      (STBLK), hl
+        ld      hl, 'C' + 0ff00h     ; running
+        ld      (STBLK + 2), hl
         ld      hl, drv_banner
         call    C_PRTMSG
         ; Argument form (roadmap 82; guinea-pig fix

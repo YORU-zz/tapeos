@@ -1,0 +1,29 @@
+; ===============================================================
+; schovl.z80 - cooperative scheduler system overlay (.SCHOVL).
+; The scheduler body (src/sched.inc, roadmap 161) used to
+; live in the X1 nucleus; the nucleus seat (0x1C00-0x4000,
+; 9216 bytes) had 61 bytes free after the .SEROVL move, so
+; the body moved here (2026-12-23 kernel function
+; separation), demand-loaded by the nucleus stub in
+; sched.inc into the overlay seat 0xEFA0 (1632 bytes,
+; mutually evicting with .DBGOVL / .FSMVEN / .SYSOVL /
+; .SEROVL, all reload on demand) through fsm_ensure_seat,
+; current drive then FD. Entry (seat + 8) is sched_entry
+; itself: A = function, registers per function, exactly
+; the SVC_SCHED contract. The task/semaphore tables live
+; in fixed work-page cells (0EA10h..0EA74h, boot-cleared),
+; not in this image, so eviction and reload lose no
+; scheduler state. If .SCHOVL is absent from both drives
+; the stub returns carry set (defined failure, the
+; MZ-80K i_stub shape). Do not call SVC_SCHED from code
+; resident in the 0xEFA0 seat or with the FSMVEN veneer
+; on the stack. X1 classic nucleus only; other targets
+; keep the body inline (sched.inc).
+; ===============================================================
+
+NUCLEUS         equ     1               ; tables in the fixed
+                                        ; work-page cells
+        org     0efa0h
+        db      ".SCH", 1, 0, 0, 0      ; magic + ABI 1
+        jp      sched_entry             ; +8 entry
+        include "src/sched.inc"

@@ -85,6 +85,7 @@ C_MINFO         equ     IOCS_BASE + 3 * 31
 CUR_DRV         equ     0e904h
 REG_MAX         equ     20
 GTLED_SEAT      equ     0e180h          ; X1 seat (address ledger gtledit-x1)
+GTLED_PTR       equ     0ea0ch          ; engine base pointer cell (2026-12-23)
 
         org     07d00h
         jp      use_main
@@ -393,6 +394,7 @@ u_inst_gtl:
         jp      c, u_gtl_load           ; extra: reload
         call    u_probe                 ; magic present?
         jp      c, u_gtl_resume
+        call    u_gtl_publish
         call    u_reg_add               ; state on
         call    u_verb_on
         jp      u_exit0
@@ -407,6 +409,7 @@ u_gtl_resume:
         jp      nz, u_gtl_load
         ld      a, 'G'                  ; stopped image
         ld      (GTLED_SEAT), a
+        call    u_gtl_publish
         call    u_reg_add
         call    u_verb_on
         jp      u_exit0
@@ -445,9 +448,14 @@ u_gtl_loaded:
         jp      nz, u_not_resident
         ld      a, (u_gtl_flag)
         ld      (GTLED_SEAT + 3), a
+        call    u_gtl_publish
         call    u_reg_add
         call    u_verb_on
         jp      u_exit0
+u_gtl_publish:
+        ld      hl, GTLED_SEAT
+        ld      (GTLED_PTR), hl         ; publish the engine
+        ret                             ; base for GETLIN
 u_det_gtl:
         call    u_probe
         jp      nc, u_det_gtl_go
@@ -464,6 +472,8 @@ u_det_gtl_go:
         xor     a
         ld      (GTLED_SEAT + 1), a     ; force reload
         ld      (GTLED_SEAT + 3), a     ; history off
+        ld      (GTLED_PTR), a          ; unpublish: GETLIN
+        ld      (GTLED_PTR + 1), a      ; must not re-adopt
         jp      u_det_freed
 
 ; ---- list ----

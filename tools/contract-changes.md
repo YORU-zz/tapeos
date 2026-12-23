@@ -176,3 +176,7 @@
 | 2026-12-23 13:49 JST | B | asa2yoru | 1 | guinea-pig vol1 ch0 fixes: SCC argument form, EDAS line numbers, TVI/HISTMOD on tos.d88 (2026-12-23) |
 | 2026-12-23 18:22 JST | B | asa2yoru | 2 | r/t loaded entry display and g4000 guidance wording 2026-12-23 |
 | 2026-12-23 18:22 JST | B | asa2yoru | 1 | 4800 IOCS template offset after r/t entry display 2026-12-23 |
+| 2026-12-23 18:55 JST | B | Muse | 9 | kernel function separation 2026-12-23: scheduler body to .SCHOVL demand overlay, GTLEDIT pointer indirection (GTLED_PTR), cursor_hook seat +0x6E, IOCS template offset move |
+| 2026-12-23 18:55 JST | B | Muse | 2 | IOCS template offset follow-up for kernel function separation 2026-12-23 |
+| 2026-12-23 19:02 JST | B | Muse | 2 | histmod pointer magic validation, shell pointer clear (kernel separation follow-up) |
+| 2026-12-23 19:02 JST | B | Muse | 1 | 4800 IOCS template offset follow-up |

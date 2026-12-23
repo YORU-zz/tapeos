@@ -254,27 +254,76 @@ i_crlf:
         ret
 
 ; GETLIN (5): line input with echo. Roadmap 175: when the
-; GTLEDIT engine is resident (loaded at boot into the work-page
-; seat GTLED_SEAT; its 'G' magic is the gate), full in-line
-; editing is available - cursor left/right, insert, DEL/^D
-; delete-at, HOME/^E line ends, ^U kill-to-end; the editing
-; state (base/pos/len) lives in the seat, see gtledit.z80.
-; Without the engine this is exactly the classic append +
-; backspace input (pos never leaves the line end). At the
-; line end 7fh acts as backspace, as does 08h. Up / down
-; (1eh / 1fh) recall command-line history and Enter commits
-; the line to it, both through the engine's dispatch to the
-; pool-seat .HISTMOD module when that is resident; without
-; it they are ignored (see gtledit.z80 / histmod.z80).
+; GTLEDIT engine is resident, full in-line editing is
+; available - cursor left/right, insert, DEL/^D delete-at,
+; HOME/^E line ends, ^U kill-to-end; the editing state
+; (base/pos/len) lives in the engine image header (see
+; gtledit.z80). Without the engine this is exactly the
+; classic append + backspace input (pos never leaves the
+; line end). At the line end 7fh acts as backspace, as
+; does 08h. Up / down (1eh / 1fh) recall command-line
+; history and Enter commits the line to it, both through
+; the engine's dispatch to the pool-seat .HISTMOD module
+; when that is resident; without it they are ignored (see
+; gtledit.z80 / histmod.z80).
+;
+; Engine location (2026-12-23 kernel separation): GETLIN
+; no longer assumes the fixed seat GTLED_SEAT. Loaders
+; (init, the shell's gl_boot, USE) publish the engine base
+; in the GTLED_PTR cell and GETLIN reaches the header and
+; the entry (+10) through it; the 'G' magic at the base
+; is still the gate. With no engine published the pointer
+; aims at gtled_dummy below, a kernel-owned header whose
+; magic is 0, so the classic path keeps its state there
+; and every state access below is one indirect form. A
+; manually loaded seat image (R .GTLEDIT / R GTLEDIT /
+; T GTLEDIT) is adopted at the next GETLIN when no engine
+; is published, preserving the explicit-load behaviour;
+; USE -u clears the seat magic and the pointer, so a
+; detached engine is not re-adopted. The seat is now a
+; placement default of the loaders, not an ABI: moving
+; the engine is a loader change plus reassembling the
+; (still position-dependent) image for its new base.
 ;   hl = buffer, b = max chars -> a = length, buffer
 ;   0-terminated, hl = buffer on return.
 i_getlin:
         push    bc
         push    de
         push    hl
-        ld      (GTLED_SEAT + 4), hl    ; seat state: base
-        ld      hl, 0
-        ld      (GTLED_SEAT + 6), hl    ; pos = 0, len = 0
+        ld      hl, (GTLED_PTR)         ; published engine?
+        ld      a, h
+        or      l
+        jr      z, gl_adopt             ; none: maybe manual
+        push    hl
+        ld      de, gtled_dummy
+        or      a
+        sbc     hl, de
+        pop     hl
+        jr      nz, gl_haveptr          ; a real engine base
+gl_adopt:
+        ld      a, (GTLED_SEAT)         ; manually loaded
+        cp      'G'                     ; seat image?
+        ld      hl, gtled_dummy
+        jr      nz, gl_setptr
+        ld      hl, GTLED_SEAT          ; adopt it
+gl_setptr:
+        ld      (GTLED_PTR), hl
+gl_haveptr:
+        push    hl
+        pop     ix                      ; ix = header base
+        pop     hl                      ; buffer
+        push    hl
+        ld      (ix + 4), l             ; header state: base
+        ld      (ix + 5), h
+        xor     a
+        ld      (ix + 6), a             ; pos = 0
+        ld      (ix + 7), a             ; len = 0
+        ld      a, (GTLED_INHIBIT)      ; a program that
+        or      a                       ; overwrote the EPOOL
+        jr      z, gl_loop              ; seat (SCC/SCI) sets
+        xor     a                       ; this: history off
+        ld      (ix + 3), a             ; until the shell
+                                        ; prompt clears it
 gl_loop:
         IF      DEFINED HAS_POLLHOOK
         ld      hl, GTLIN_ACT           ; roadmap 104: tell the
@@ -293,6 +342,7 @@ gl_loop:
         ld      (GTLIN_ACT), a
         pop     af
         ENDIF
+        ld      ix, (GTLED_PTR)         ; KEYIN may clobber ix
         cp      00dh
         jr      z, gl_enter
         cp      008h
@@ -306,71 +356,88 @@ gl_loop:
         ; printable: mid-line goes to the engine, at the end
         ; the character is appended (classic path)
         ld      c, a                    ; c = char
-        ld      hl, (GTLED_SEAT + 6)    ; l = pos, h = len
-        ld      a, l
-        cp      h
+        ld      a, (ix + 6)             ; pos
+        cp      (ix + 7)                ; pos == len?
         ld      a, c
         jr      nz, gl_edit             ; pos != len: engine
-        ld      a, h                    ; len
+        ld      a, (ix + 7)             ; len
         cp      b
         jr      nc, gl_loop             ; buffer full: drop char
-        ld      hl, (GTLED_SEAT + 4)    ; base
+        ld      l, (ix + 4)             ; base
+        ld      h, (ix + 5)
         ld      e, a
         ld      d, 0
         add     hl, de                  ; hl = base + len
         ld      (hl), c                 ; store the char
-        ld      hl, GTLED_SEAT + 6
-        inc     (hl)                    ; pos++
-        inc     hl
-        inc     (hl)                    ; len++
+        inc     (ix + 6)                ; pos++
+        inc     (ix + 7)                ; len++
         ld      a, c
         call    C_CONOUT                ; echo
         jr      gl_loop
 gl_bsdel:
         ld      c, a                    ; c = key (08h or 7fh)
-        ld      hl, (GTLED_SEAT + 6)    ; l = pos, h = len
-        ld      a, l
-        cp      h
+        ld      a, (ix + 6)             ; pos
+        cp      (ix + 7)                ; pos == len?
         jr      z, gl_bsend             ; at the end: both = BS
         ld      a, c
         jr      gl_edit                 ; mid-line: engine
 gl_bsend:
-        ld      a, (GTLED_SEAT + 7)     ; len
+        ld      a, (ix + 7)             ; len
         or      a
         jr      z, gl_loop
         dec     a
-        ld      l, a
-        ld      h, a
-        ld      (GTLED_SEAT + 6), hl    ; pos = len - 1, len--
+        ld      (ix + 6), a             ; pos = len - 1
+        ld      (ix + 7), a             ; len--
         ld      hl, gl_bsseq
         call    C_PRTMSG                ; BS, space, BS
         jr      gl_loop
 gl_edit:
         ld      c, a                    ; save the key code (the
                                         ; engine clobbers c)
-        ld      a, (GTLED_SEAT)         ; magic test clobbers a
+        ld      a, (ix)                 ; magic gate
         cp      'G'
-        ld      a, c                    ; restore the key code
-        call    z, GTLED_SEAT + 10      ; engine entry (a = code);
-                                        ; no engine: ignore
-        jr      gl_loop
+        jr      nz, gl_loop             ; no engine: ignore
+        ld      hl, (GTLED_PTR)
+        ld      de, 10
+        add     hl, de                  ; engine entry (+10)
+        ld      a, c                    ; a = code, b = max
+        ld      de, gl_loop
+        push    de                      ; return into the loop
+        jp      (hl)
 gl_bsseq:
         db      008h, ' ', 008h, 0
+; gtled_dummy: kernel-owned header for the no-engine form.
+; Magic 0 keeps the gate shut; base/pos/len (+4/+6/+7) are
+; the classic path's state. Published in GTLED_PTR by
+; GETLIN itself when no loader has published an engine.
+gtled_dummy:
+        ds      10
 gl_enter:
-        ld      hl, (GTLED_SEAT + 4)    ; base
-        ld      a, (GTLED_SEAT + 7)     ; len
+        ld      l, (ix + 4)             ; base
+        ld      h, (ix + 5)
+        ld      a, (ix + 7)             ; len
         ld      e, a
         ld      d, 0
         add     hl, de                  ; hl = base + len
         ld      (hl), d                 ; terminate
-        ld      a, (GTLED_SEAT)         ; engine resident?
+        ld      a, (ix)                 ; engine resident?
         cp      'G'
+        jr      nz, gl_ent2
+        ld      hl, (GTLED_PTR)
+        ld      de, 10
+        add     hl, de                  ; engine entry (+10)
         ld      a, 00dh                 ; history commit code:
-        call    z, GTLED_SEAT + 10      ; the engine forwards it
+                                        ; the engine forwards it
                                         ; to .HISTMOD when that
                                         ; is resident (gtledit.z80)
+        ld      de, gl_ent2
+        push    de
+        jp      (hl)
+gl_ent2:
         call    C_CRLF
-        ld      a, (GTLED_SEAT + 7)     ; a = length
+        ld      ix, (GTLED_PTR)         ; engine/CRLF may
+                                        ; have clobbered ix
+        ld      a, (ix + 7)             ; a = length
         pop     hl
         pop     de
         pop     bc

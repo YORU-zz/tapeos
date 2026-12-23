@@ -274,6 +274,9 @@ prt_loop:
 ; hist_ensure seat audit below is unchanged.
 ; ---------------------------------------------------------------
 gl_boot:
+        xor     a
+        ld      (GTLED_PTR), a          ; unpublished until
+        ld      (GTLED_PTR + 1), a      ; the engine is seated
         ld      b, 3
         call    glb_chk                 ; "GTL" already seated?
         jr      z, glb_patch            ; init seated it already
@@ -287,6 +290,11 @@ gl_boot:
 glb_patch:
         ld      hl, cur_x
         ld      (GTLED_SEAT + 8), hl    ; engine's cur_x pointer
+        ld      hl, GTLED_SEAT
+        ld      (GTLED_PTR), hl         ; publish the engine
+                                        ; base (2026-12-23:
+                                        ; GETLIN reaches it
+                                        ; through the pointer)
 gl_hist:
         IF      DEFINED EMMPOOL
         call    hist_ensure
@@ -344,14 +352,19 @@ glb_mlp:
 ; until the seat is free again.
 ; ---------------------------------------------------------------
 hist_ensure:
-        ld      a, (GTLED_SEAT)
+        xor     a
+        ld      (GTLED_INHIBIT), a      ; prompt: history
+                                        ; inhibit ends here
+        ld      ix, (GTLED_PTR)         ; engine header via
+        ld      a, (ix)                 ; the published base
         cp      'G'
         ret     nz                      ; no engine: no history
         call    he_magic                ; module magic "HIS"?
         jr      nz, he_load
         jr      he_mark                 ; resident: mark + pool
 he_load:
-        ld      a, (GTLED_SEAT + 3)
+        ld      ix, (GTLED_PTR)
+        ld      a, (ix + 3)
         cp      2
         ret     z                       ; load failed before: latch
         call    hook_pool_live          ; live resident stages?
@@ -381,17 +394,19 @@ he_go:
         call    he_magic                ; verify the magic
         jr      nz, he_fail
 he_mark:
-        ld      a, (GTLED_SEAT + 3)
+        ld      ix, (GTLED_PTR)
+        ld      a, (ix + 3)
         cp      3
         jr      z, he_poolck            ; pool absent latch:
                                         ; cheap resident check
                                         ; only, no EPADR retry
-        ld      a, 1                    ; mark the seat, then
-        ld      (GTLED_SEAT + 3), a     ; make the EMM pool
+        ld      a, 1                    ; mark the header, then
+        ld      (ix + 3), a             ; make the EMM pool
         call    C_EPADR                 ; resident (reloads
         ret     nc                      ; EPOOL if FS2MOD
-        ld      a, 3                    ; evicted it; the module
-        ld      (GTLED_SEAT + 3), a     ; never reloads it from
+        ld      ix, (GTLED_PTR)         ; evicted it; the module
+        ld      a, 3                    ; never reloads it from
+        ld      (ix + 3), a             ; inside GETLIN, where
         ret                             ; inside GETLIN, where
                                         ; TISH may be running)
 he_poolck:
@@ -404,12 +419,14 @@ he_poolck:
         ld      a, (0ec41h)
         cp      'P'
         ret     nz
+        ld      ix, (GTLED_PTR)
         ld      a, 1                    ; pool is back (Z etc.)
-        ld      (GTLED_SEAT + 3), a
+        ld      (ix + 3), a
         ret
 he_fail:
+        ld      ix, (GTLED_PTR)
         ld      a, 2                    ; latch: no prompt retry
-        ld      (GTLED_SEAT + 3), a
+        ld      (ix + 3), a
         ret
 he_name:
         db      ".HISTMOD", 0

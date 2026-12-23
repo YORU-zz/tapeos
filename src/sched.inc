@@ -51,6 +51,53 @@
 ; 80K and its 8 KB body zone (0x1000-0x2FFF) cannot
 ; hold it alongside ALLOC/COMMIT; see fs_core.inc.
 
+; Separation (2026-12-23 kernel function separation):
+; in the X1 nucleus build (SCHED_OVL) only the stub
+; below stays resident; the body is the .SCHOVL demand
+; overlay (src/schovl.z80) in the 0xEFA0 seat, mutually
+; evicting with .DBGOVL / .FSMVEN / .SYSOVL / .SEROVL,
+; loaded through fsm_ensure_seat (current drive, then
+; FD). The task/semaphore tables stay in their fixed
+; work-page cells, so an eviction reload loses no state.
+; Overlay absent from both drives = carry set with A
+; (the function number) preserved, the same defined
+; failure shape as the MZ-80K i_stub. Do not call
+; SVC_SCHED from code resident in the 0xEFA0 seat or
+; with the FSMVEN veneer on the stack: the demand load
+; would overwrite the executing overlay. The known
+; consumer (TSCM) calls from its 0x4000 body between
+; steps, which is safe; a following FS-module call
+; simply reloads FSMVEN on demand. Other targets
+; (MZ-80B, PC-8801, legacy single image) keep the body
+; inline: they have no 0xEFA0 seat loader.
+        IF      DEFINED SCHED_OVL
+sched_entry:
+        push    ix
+        push    af                      ; function in A
+        push    bc
+        push    de
+        push    hl
+        ld      hl, schovl_name
+        ld      bc, schovl_name         ; magic = name[0..3]
+        call    fsm_ensure_seat
+        jr      c, sch_fail
+        pop     hl
+        pop     de
+        pop     bc
+        pop     af
+        pop     ix
+        jp      FSMVEN_SEAT + 8         ; overlay entry
+sch_fail:
+        pop     hl
+        pop     de
+        pop     bc
+        pop     af
+        pop     ix
+        scf                             ; defined failure
+        ret
+schovl_name:
+        db      ".SCHOVL   "
+        ELSE
         IF      NOT DEFINED TARGET_MZ80K
 SCHED_MAXTASK   equ     16
 SCHED_MAXSEM    equ     8
@@ -384,3 +431,4 @@ sched_steps:    db      0
 sched_tmp:      dw      0
         ENDIF
         ENDIF
+        ENDIF                           ; SCHED_OVL

@@ -6,7 +6,21 @@ SIGADDR         equ     0e100h          ; harness signature
 LASTCMD         equ     0e110h          ; 32 bytes: last command line
 KEYLOGN         equ     0e13fh          ; 1 byte: logged key count
 KEYLOG          equ     0e140h          ; 64 bytes: accepted key codes
-GTLED_SEAT      equ     0e180h          ; GTLEDIT engine seat (roadmap 175): 0e180h..0e2ffh
+GTLED_SEAT      equ     0e180h          ; GTLEDIT engine default seat (roadmap 175): 0e180h..0e2ffh
+GTLED_PTR       equ     0ea0ch          ; GTLEDIT engine base pointer cell (2026-12-23 kernel
+                                        ; separation): 0 = none yet (GETLIN self-heals to its
+                                        ; dummy header / adopts a manually loaded seat image);
+                                        ; loaders publish the engine base here and every
+                                        ; consumer (GETLIN, HISTMOD, SCC/SCI, shell, init,
+                                        ; USE) reaches the engine through it, so the seat is
+                                        ; a placement default, not an ABI. Debug-mailbox
+                                        ; hole past the INIT cells (0EA08h..0EA0Bh); boot
+                                        ; clears it. X1 only address; MZ/PC-8801 have their
+                                        ; own cells in their machine files.
+GTLED_INHIBIT   equ     GTLED_PTR + 2   ; history-inhibit cell: a program that overwrites
+                                        ; the EPOOL seat (SCC/SCI) sets it so GETLIN clears
+                                        ; the header history flag; the shell clears it at
+                                        ; the prompt. Boot clears it.
 LINEBUF         equ     0e300h          ; shell line input buffer
 SUBBUF          equ     0e380h          ; scratch (tape info block)
 STACKTOP        equ     0e000h

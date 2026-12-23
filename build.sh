@@ -1220,6 +1220,22 @@ if n > 0x660:
     sys.exit(f"serovl.bin {n} bytes exceeds the 0xEFA0 seat (1632)")
 print(f"serovl.bin: {n} bytes (seat 1632)")
 PYEOF2
+# SCHOVL (2026-12-23 kernel function separation): the
+# cooperative scheduler body for the 0xEFA0 seat,
+# mutually evicting with DBGOVL/FSMVEN/SYSOVL/SEROVL.
+# The nucleus keeps only the SVC_SCHED stub; overlay
+# absent from both drives is the defined failure
+# (carry). Packed beside .SEROVL except on the
+# serial-only ep56/yahbi disks (no scheduler consumer;
+# root.d88 has 0 free records and does not carry it).
+"$PASMO" -I src src/schovl.z80 build/schovl.bin build/schovl.lst
+python3 - <<'PYEOF3'
+import os, sys
+n = os.path.getsize("build/schovl.bin")
+if n > 0x660:
+    sys.exit(f"schovl.bin {n} bytes exceeds the 0xEFA0 seat (1632)")
+print(f"schovl.bin: {n} bytes (seat 1632)")
+PYEOF3
 "$PASMO" src/newasm.z80 build/newasm.bin build/newasm.lst
 python3 - <<'PY'
 import os, sys
@@ -1761,6 +1777,10 @@ python3 tools/mkd88 build/bootstub.bin build/shell.d88 0x2000 0x2000 full tp=1c
 # grew 3 each for the nmlib ENSURE grow-retry and
 # RESCTL 4 for the shared poolgrow code; TLINK
 # remains on fd.d88, the UNI# set and tools.d88).
+# SCALC.SCM sample came off shell.d88 (2026-12-23
+# kernel function separation: .SCHOVL joins the seat
+# overlays and overflowed the cap; the sample remains
+# on uni2.d88).
 # DIFF came off shell.d88 (2026-12-19, inventory B3:
 # .SYSOVL grew 541 -> 1620 bytes with the GRAM_EVICT
 # body and overflowed the disk; DIFF remains on
@@ -1782,6 +1802,7 @@ build/gtledit-x1.bin /.GTLEDIT 0xe180
 build/dbgovl.bin /.DBGOVL 0xefa0
 build/sysovl.bin /.SYSOVL 0xefa0
 build/serovl.bin /.SEROVL 0xefa0
+build/schovl.bin /.SCHOVL 0xefa0
 src/shbody.scm /.SHBODY 0
 build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
@@ -1839,7 +1860,6 @@ build/scmcore2.bin /SHARE/.SCMCORE2 0xc800
 build/cfio.bin /SHARE/.CFIO 0x9000
 build/tscmovl.bin /SHARE/.TSCMOVL 0
 src/INITRC /ETC/INITRC 0
-src/scalc.scm /SAMPLE/SCALC.SCM 0
 EOF
 # IMETEST came off fd.d88 (CFIO version 7
 # tape overlay .CFT1OVL + CFIOTST growth overflowed fd).
@@ -1912,6 +1932,7 @@ build/gtledit-x1.bin /.GTLEDIT 0xe180
 build/dbgovl.bin /.DBGOVL 0xefa0
 build/sysovl.bin /.SYSOVL 0xefa0
 build/serovl.bin /.SEROVL 0xefa0
+build/schovl.bin /.SCHOVL 0xefa0
 build/pathrun.bin /PATHRUN 0x4000
 build/vsdata.bin /VSDATA 0
 build/cpmtst.bin /BIN/CPMTST 0x4000
@@ -2035,6 +2056,7 @@ build/cfio.bin /SHARE/.CFIO 0x9000
 build/cfddovl.bin /SHARE/.CFDDOVL 0xc600
 build/sysovl.bin /.SYSOVL 0xefa0
 build/serovl.bin /.SEROVL 0xefa0
+build/schovl.bin /.SCHOVL 0xefa0
 build/dbgovl.bin /.DBGOVL 0xefa0
 build/histmod.bin /.HISTMOD 0x9000
 EOF
@@ -2981,6 +3003,7 @@ build/gtledit-x1.bin /.GTLEDIT 0xe180
 build/dbgovl.bin /.DBGOVL 0xefa0
 build/sysovl.bin /.SYSOVL 0xefa0
 build/serovl.bin /.SEROVL 0xefa0
+build/schovl.bin /.SCHOVL 0xefa0
 src/shbody.scm /.SHBODY 0
 build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
@@ -2996,7 +3019,6 @@ build/head.bin /BIN/HEAD 0x4000
 build/tail.bin /BIN/TAIL 0x4000
 build/sort.bin /BIN/SORT 0x4000
 build/more.bin /BIN/MORE 0x4000
-build/less.bin /BIN/LESS 0x4000
 build/fdir.bin /BIN/FDIR 0x4000
 build/fcopy.bin /BIN/FCOPY 0x4000
 build/fnew.bin /BIN/FNEW 0x4000
@@ -3054,6 +3076,7 @@ build/gtledit-x1.bin /.GTLEDIT 0xe180
 build/dbgovl.bin /.DBGOVL 0xefa0
 build/sysovl.bin /.SYSOVL 0xefa0
 build/serovl.bin /.SEROVL 0xefa0
+build/schovl.bin /.SCHOVL 0xefa0
 src/filer.scm /FILER.SCM 0
 build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
@@ -3169,6 +3192,7 @@ build/gtledit-x1.bin /.GTLEDIT 0xe180
 build/dbgovl.bin /.DBGOVL 0xefa0
 build/sysovl.bin /.SYSOVL 0xefa0
 build/serovl.bin /.SEROVL 0xefa0
+build/schovl.bin /.SCHOVL 0xefa0
 build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
 build/cpmod.bin /.CPMMOD 0xd000

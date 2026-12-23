@@ -69,6 +69,7 @@ C_CONOUT        equ     IOCS + 3 * 2
 C_EPADR         equ     IOCS + 3 * 34
 C_NMADR         equ     IOCS + 3 * 35
 GTLED_SEAT      equ     0e180h
+GTLED_PTR       equ     0ea0ch          ; engine base pointer cell (2026-12-23)
 DIRBUF          equ     0e500h
 HS_BLK          equ     DIRBUF + 16     ; block staging (237 B)
 HS_STASH        equ     HS_BLK + 8
@@ -94,6 +95,18 @@ hs_install:
 
 ; hist_key: a = 1eh / 1fh / 0dh, b = max length.
 hist_key:
+        ld      hl, (GTLED_PTR)         ; engine base via the
+        ld      a, h                    ; published pointer;
+        or      l                       ; 0 / no magic = old
+        jr      z, hs_gtl_seat          ; kernel (the cell is
+        ld      a, (hl)                 ; not cleared there),
+        cp      'G'                     ; fall back to seat
+        jr      nz, hs_gtl_seat
+        jr      hs_gtl_set
+hs_gtl_seat:
+        ld      hl, GTLED_SEAT
+hs_gtl_set:
+        ld      (hs_gtl), hl
         push    af                      ; the code
         ld      a, b
         ld      (hs_max), a
@@ -154,7 +167,7 @@ hs_cl1:
 hs_dispatch:
         pop     af                      ; the code
         cp      00dh
-        jr      z, hs_commit
+        jp      z, hs_commit
         cp      01eh
         jr      z, hs_up
         ; fall into hs_down (1fh; the engine sends no other)
@@ -183,7 +196,8 @@ hs_up:
         ld      a, (HS_BLK + 4)         ; browse
         or      a
         jr      nz, hs_up2
-        ld      a, (GTLED_SEAT + 7)     ; current len: stash it
+        ld      ix, (hs_gtl)
+        ld      a, (ix + 7)     ; current len: stash it
         cp      HS_STASHLEN + 1
         jp      nc, hs_ret              ; too long to stash
         ld      (HS_STASH), a
@@ -191,18 +205,20 @@ hs_up:
         jr      z, hs_up2
         ld      c, a
         ld      b, 0
-        ld      hl, (GTLED_SEAT + 4)    ; base
+        ld      ix, (hs_gtl)
+        ld      l, (ix + 4)
+        ld      h, (ix + 5)    ; base
         ld      de, HS_STASH + 1
         ldir
 hs_up2:
         ld      a, (HS_BLK + 4)         ; browse
         ld      hl, HS_BLK + 2
         cp      (hl)                    ; browse >= count?
-        jr      nc, hs_ret              ; oldest already shown
+        jp      nc, hs_ret              ; oldest already shown
         inc     a
         ld      (HS_BLK + 4), a
         call    hs_browse
-        jr      hs_write
+        jp      hs_write
 
 ; hs_browse: show the slot browse steps back from head.
 ; A slot longer than the GETLIN max is refused and browse
@@ -220,8 +236,8 @@ hs_browse:
         ld      hl, hs_max
         cp      (hl)
         pop     hl
-        jr      c, hs_show              ; len < max
-        jr      z, hs_show              ; len == max
+        jp      c, hs_show              ; len < max
+        jp      z, hs_show              ; len == max
         ld      hl, HS_BLK + 4          ; too long: revert
         dec     (hl)
         ret
@@ -230,7 +246,8 @@ hs_browse:
 hs_commit:
         xor     a
         ld      (HS_BLK + 4), a         ; browse = 0
-        ld      a, (GTLED_SEAT + 7)     ; len
+        ld      ix, (hs_gtl)
+        ld      a, (ix + 7)     ; len
         or      a
         jr      z, hs_write             ; empty: not recorded
         cp      HS_MAXLEN + 1
@@ -247,7 +264,9 @@ hs_commit:
         cp      c
         jr      nz, hs_cm1
         inc     hl
-        ld      de, (GTLED_SEAT + 4)    ; base
+        ld      ix, (hs_gtl)
+        ld      e, (ix + 4)
+        ld      d, (ix + 5)    ; base
         ld      b, c
 hs_cm0:
         ld      a, (de)
@@ -263,7 +282,9 @@ hs_cm1:
         ld      (hl), c                 ; len
         inc     hl
         ex      de, hl
-        ld      hl, (GTLED_SEAT + 4)    ; base
+        ld      ix, (hs_gtl)
+        ld      l, (ix + 4)
+        ld      h, (ix + 5)    ; base
         ld      b, 0                    ; bc = len
         ldir
         ld      hl, HS_BLK + 2          ; count (cap 4), then
@@ -312,20 +333,21 @@ hs_show:
         ld      a, (hs_max)
         ld      b, a
         ld      a, 00bh                 ; home
-        call    GTLED_SEAT + 10
+        call    hs_engine
         ld      a, 015h                 ; kill to end of line
-        call    GTLED_SEAT + 10
+        call    hs_engine
         pop     hl
         ld      a, (hl)                 ; new len
-        ld      de, GTLED_SEAT + 6
-        ld      (de), a                 ; pos = new len
-        inc     de
-        ld      (de), a                 ; len = new len
+        ld      ix, (hs_gtl)
+        ld      (ix + 6), a             ; pos = new len
+        ld      (ix + 7), a             ; len = new len
         or      a
         ret     z
         ld      b, a
         inc     hl                      ; chars
-        ld      de, (GTLED_SEAT + 4)    ; base
+        ld      ix, (hs_gtl)
+        ld      e, (ix + 4)
+        ld      d, (ix + 5)    ; base
 hs_sh1:
         ld      a, (hl)
         ld      (de), a
@@ -391,6 +413,17 @@ hs_xf_fail:
 
 hs_name:
         db      ".HISTORY  "            ; 10-byte ledger name
+; hs_engine: call the GTLEDIT engine entry (base + 10)
+; with a = code, b = max length (preserved by the engine).
+hs_engine:
+        ld      c, a
+        ld      hl, (hs_gtl)
+        ld      de, 10
+        add     hl, de
+        ld      a, c
+        jp      (hl)
+hs_gtl:
+        dw      GTLED_SEAT              ; resolved engine base
 hs_max:
         db      0
 hs_desc:

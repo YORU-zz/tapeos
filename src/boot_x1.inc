@@ -21,6 +21,9 @@ clr1:
         inc     hl
         djnz    clr1
         ld      (KEYLOGN), a
+        ld      (GTLED_PTR), a          ; no GTLEDIT engine yet
+        ld      (GTLED_PTR + 1), a      ; (2026-12-23 pointer cell)
+        ld      (GTLED_INHIBIT), a
         ld      hl, KBHEAD              ; KBHEAD..GTLIN_ACT are
         ld      b, 6                    ; contiguous: key ring
 clrkb:                                  ; empty, POLLVEC inactive
