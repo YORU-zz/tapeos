@@ -166,7 +166,7 @@
 | `WICS` | 整数インタープリタ互換サブセット（原作第14話）（[個別文書](programs/wics.md)） | [uni3.d88](disk-overview.md#uni3-d88):`BIN/WICS` |
 | `WICSC` | WICSコンパイラ互換サブセット（原作第14話）（[個別文書](programs/wicsc.md)） | [uni3.d88](disk-overview.md#uni3-d88):`BIN/WICSC` |
 | `WIDTH` | テキスト桁数の切替（40／80）（[個別文書](programs/width.md)） | [root.d88](disk-overview.md#root-d88):`BIN/WIDTH`、[shell.d88](disk-overview.md#shell-d88):`BIN/WIDTH`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/WIDTH` |
-| `YAHBC` | TinyBASIC コンパイラ（スクリプト形）（[個別文書](programs/yahbc.md)） | [tinybasic.d88](disk-overview.md#tinybasic-d88):`YAHBC` |
+| `YAHBC` | TinyBASIC コンパイラ（スクリプト形） | [tinybasic.d88](disk-overview.md#tinybasic-d88):`YAHBC` |
 | `YAHBI` | Hu-BASIC 互換インタープリタ（[個別文書](programs/yahbi.md)） | [uni2.d88](disk-overview.md#uni2-d88):`BIN/YAHBI`、[yahbi.d88](disk-overview.md#yahbi-d88):`YAHBI` |
 
 ## 起動・システム要素／ライブラリ／共有モジュール（102 件）

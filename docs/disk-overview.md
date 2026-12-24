@@ -1529,7 +1529,7 @@ TIAD（パッド GUI 環境）と TUPL、サンプルアプリを収めた起動
 
 ## tinybasic.d88
 
-TBC／TBI とサンプル、.SCMCORE／.CFIO を収めた起動盤です。
+TBC／YAHBC／TBI とサンプル、.SCMCORE／.CFIO を収めた起動盤です。
 
 - 形式：FS0／ファイル数：24／空き：794 レコード（203264 バイト）
 
@@ -1557,7 +1557,7 @@ TBC／TBI とサンプル、.SCMCORE／.CFIO を収めた起動盤です。
 |---|---:|---|---|
 | `TBC` | 10538 | 0x4000 | TinyBASIC コンパイラ |
 | `TBI` | 10741 | 0x4000 | TinyBASIC インタープリタ |
-| `YAHBC` | 10665 | 0x4000 | TinyBASIC コンパイラ（スクリプト形）（[個別文書](programs/yahbc.md)） |
+| `YAHBC` | 10665 | 0x4000 | TinyBASIC コンパイラ（スクリプト形） |
 
 ### サンプル・文書・設定
 

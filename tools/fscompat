@@ -117,6 +117,7 @@ CLASS = {
     "tiad": ("B", "旧FSサービス、ルート10文字"),
     "tiny-scheme": ("B", "ルート10文字"),
     "tinybasic": ("B", "tblib poolload は v1 未対応"),
+    "yahbc": ("B", "TBC と同一コア、ルート10文字"),
     "tperl": ("B", "CFIO 経由、パス受付はルート"),
     "tpjs": ("B", "旧FSサービス、ルート10文字"),
     "tprolog": ("B", "旧FSサービス、ルート10文字"),
