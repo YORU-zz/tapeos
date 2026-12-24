@@ -719,6 +719,17 @@ crt_main_call:
                   .replace("@SEAT@", "0%04xh" % seat) \
                   .replace("@NOVL@", str(len(GROUPS))) \
                   .replace("@SELF@", "CC        ").replace("@SELFTRIM@", "CC")
+        # CC alone deepens the manager return stack
+        # to 192 (2026-12-25): compiling CC's own
+        # cc22.c (bin_expr/op_at_level, the deepest
+        # expression TU) on-machine overflowed the
+        # 128 cap (OVL FAIL id=04) in the stage-5
+        # self-build proof.  Cost 64*5=320 bytes of
+        # resident; the template default stays 128
+        # for TASH/TPERL (TASH resident margin 3B).
+        src = src.replace(
+            "OVL_DEPTH       equ     128",
+            "OVL_DEPTH       equ     192")
         open(f"{OUT}/ccovl_gen.z80", "w").write(src)
         run([PASMO, f"{OUT}/ccovl_gen.z80",
              f"{OUT}/ccovl_gen.bin",
@@ -854,6 +865,33 @@ crt_main_call:
                 os.path.join(OUT, "CCRTCC.OBJ"))
     shutil.copy(f"{OBJ}/ccrt_cpp.obj",
                 os.path.join(OUT, "CPPRT.OBJ"))
+    # CC overlay self-build kit staging
+    # (2026-12-25, stage 5): src/CC.LST links the
+    # resident image and src/CC1.LST..CCD.LST link
+    # the 13 overlays on-machine with TLINK.  The
+    # manager, stub table and per-group ABS modules
+    # are derived from the TU objects' symbol tables
+    # (cross-overlay scan above) and the manager is
+    # assembled from tools/ccovl.z80.tmpl; neither
+    # derivation nor assembly has an on-machine tool,
+    # so the generated objects ship in the kit like
+    # the crt objects (CCMGR.OBJ / CCSTUB.OBJ /
+    # CCABS1.OBJ..CCABSD.OBJ, names within the
+    # 10-character FS0 limit).  CCFS2.OBJ/CCOSRT.OBJ
+    # are the asm platform/helper modules of the
+    # resident link, staged under their kit names.
+    shutil.copy(f"{OBJ}/ccfs2.obj",
+                os.path.join(OUT, "CCFS2.OBJ"))
+    shutil.copy(f"{OBJ}/ccosrt.obj",
+                os.path.join(OUT, "CCOSRT.OBJ"))
+    shutil.copy(f"{OBJ}/ccovl_mgr.obj",
+                os.path.join(OUT, "CCMGR.OBJ"))
+    shutil.copy(f"{OBJ}/ccstubs.obj",
+                os.path.join(OUT, "CCSTUB.OBJ"))
+    for gi in range(1, len(GROUPS) + 1):
+        tag = str(gi) if gi < 10 else chr(ord('A') + gi - 10)
+        shutil.copy(f"{OBJ}/ccabs{gi}.obj",
+                    os.path.join(OUT, f"CCABS{tag}.OBJ"))
     # Archives by domain, each under the 64 KB file
     # limit: CLIB.A (stdio console core + stdio
     # file half + printf/string),
