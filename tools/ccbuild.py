@@ -804,7 +804,7 @@ crt_main_call:
     shutil.copy(f"{OBJ}/ccrt_cc.obj",
                 os.path.join(OUT, "CCRTCC.OBJ"))
     shutil.copy(f"{OBJ}/ccrt_cpp.obj",
-                os.path.join(OUT, "CCRTCPP.OBJ"))
+                os.path.join(OUT, "CPPRT.OBJ"))
     # Archives by domain, each under the 64 KB file
     # limit: CLIB.A (stdio console core + stdio
     # file half + printf/string),

@@ -17,7 +17,7 @@ KITS = ["COBASE","TUPL","LINT","PROF","SDBG","RGEDIT",
         "TCOBOL","TFORT","TPASCAL","CPP"]
 CRT = {"CCRT.OBJ": "build/cc/obj/ccrt.obj",
        "CCRTCC.OBJ": "build/cc/obj/ccrt_cc.obj",
-       "CCRTCPP.OBJ": "build/cc/obj/ccrt_cpp.obj"}
+       "CPPRT.OBJ": "build/cc/obj/ccrt_cpp.obj"}
 fail = []
 for name in KITS:
     lines = [l.strip() for l in open(f"src/{name}.LST") if l.strip()]

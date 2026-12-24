@@ -9,7 +9,7 @@
 |---|---|---|
 | COBASE／LINT／PROF／SDBG／RGEDIT | `src/COBASE.LST` 等 | `CCRT.OBJ` |
 | TUPL／TPYTHON／TPJS／TFORTH／THSP／TIAD／TCOBOL／TFORT／TPASCAL | `src/TUPL.LST` 等 | `CCRTCC.OBJ`（切詰め＋自前スタック） |
-| CPP | `src/CPP.LST` | `CCRTCPP.OBJ` |
+| CPP | `src/CPP.LST` | `CPPRT.OBJ` |
 | M4（第4段、cdev.d88 併録） | `src/M4.LST` | `CCRTM4.OBJ` |
 
 手順は M4 と同形です（[programs/m4.md](programs/m4.md)）:
@@ -29,3 +29,10 @@
 平坦キットにできません（オーバーレイマネージャ生成が
 機上に無い）。子項目で扱います。SCC 向け書き換えは
 M4 と同判断で未実施です。
+
+注意: 機上 TLINK の出力スパン上限は 27,648B で、
+CPP/TPYTHON/TPJS/TFORTH/THSP/TIAD/TCOBOL/TFORT/
+TPASCAL の像はこれを超えます。キット再リンクの
+バイト一致はホスト TLINK で確認済みですが、機上
+リンクには TLINK ステージング／シンボル表拡張が
+前提です（子項目）。(b)小群6本は上限内です。
