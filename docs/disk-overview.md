@@ -163,7 +163,7 @@ CLIB2.A／MATHLIB2.A／SCHEME.A、M4、SAR／TMAKE、サンプル等、cc.d88 �
 | `BIN/COPY` | 9454 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
 | `BIN/DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `BIN/SAR` | 7699 | 0x4000 | オブジェクトアーカイブ（Small AR、TOSAR 1）（[個別文書](programs/sar.md)） |
-| `BIN/TLINK` | 9900 | 0x4000 | 機上リンカー（TOSOBJ 1／TOSAR 1 アーカイブ）（[個別文書](programs/tlink.md)） |
+| `BIN/TLINK` | 9902 | 0x4000 | 機上リンカー（TOSOBJ 1／TOSAR 1 アーカイブ）（[個別文書](programs/tlink.md)） |
 | `BIN/TMAKE` | 14838 | 0x4000 | Tiny Make（依存関係による再ビルド）（[個別文書](programs/tmake.md)） |
 
 ### ライブラリ（/LIB）
@@ -226,7 +226,7 @@ CLIB3.A／CLIB4.A、新規ヘッダ一式、自己検査サンプル、C版ツ�
 | `BIN/CWC` | 24389 | 0x4000 | C版ツール CCAT／CWC／CGREP（[個別文書](programs/c-tools.md)） |
 | `BIN/DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `BIN/SAR` | 7699 | 0x4000 | オブジェクトアーカイブ（Small AR、TOSAR 1）（[個別文書](programs/sar.md)） |
-| `BIN/TLINK` | 9900 | 0x4000 | 機上リンカー（TOSOBJ 1／TOSAR 1 アーカイブ）（[個別文書](programs/tlink.md)） |
+| `BIN/TLINK` | 9902 | 0x4000 | 機上リンカー（TOSOBJ 1／TOSAR 1 アーカイブ）（[個別文書](programs/tlink.md)） |
 
 ### ライブラリ（/LIB）
 
@@ -554,7 +554,7 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 | `BIN/TAR` | 14295 | 0x4000 | ustar アーカイバ（LZRC 圧縮対応）（[個別文書](programs/tar.md)） |
 | `BIN/TIME` | 680 | 0x4000 | 日時・カレンダー（[個別文書](programs/datetime.md)） |
 | `BIN/TISH` | 6562 | 0x4000 | 小さいシェル（[個別文書](programs/tshell.md)） |
-| `BIN/TLINK` | 9900 | 0x4000 | 機上リンカー（TOSOBJ 1／TOSAR 1 アーカイブ）（[個別文書](programs/tlink.md)） |
+| `BIN/TLINK` | 9902 | 0x4000 | 機上リンカー（TOSOBJ 1／TOSAR 1 アーカイブ）（[個別文書](programs/tlink.md)） |
 | `BIN/TOUCH` | 3618 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/TSHELL` | 6562 | 0x4000 | TISH（小さいシェル）の旧ファイル名 |
 | `BIN/TVI` | 7055 | 0x4000 | 小さい vi 風スクリーンエディタ（[個別文書](programs/tvi.md)） |
@@ -1652,7 +1652,7 @@ FS2 標準ディレクトリ配置のデータ盤です。単体では起動し�
 | `BIN/SORT` | 3751 | 0x4000 | 行の並べ替え（[個別文書](programs/sort.md)） |
 | `BIN/TAIL` | 2856 | 0x4000 | 末尾行・末尾バイトの表示（[個別文書](programs/tail.md)） |
 | `BIN/TISH` | 6562 | 0x4000 | 小さいシェル（[個別文書](programs/tshell.md)） |
-| `BIN/TLINK` | 9900 | 0x4000 | 機上リンカー（TOSOBJ 1／TOSAR 1 アーカイブ）（[個別文書](programs/tlink.md)） |
+| `BIN/TLINK` | 9902 | 0x4000 | 機上リンカー（TOSOBJ 1／TOSAR 1 アーカイブ）（[個別文書](programs/tlink.md)） |
 | `BIN/TOUCH` | 3618 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/TSCM` | 18459 | 0x4000 | 単体版 Tiny Scheme（[個別文書](programs/tscm.md)） |
 | `BIN/USE` | 4889 | 0x4000 | ドライバの組み込み／切り離し（[個別文書](programs/use.md)） |

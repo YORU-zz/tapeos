@@ -1406,6 +1406,27 @@ crt_main_call:
           (tp_resident_end - 0x4000, tp_resident_end,
            len(tp_groups), max(tp_group_sizes),
            4608))
+    # TPERL overlay self-build kit staging
+    # (2026-12-25, stage 5): src/TPERL.LST links
+    # the resident image and src/TP1.LST..TPL.LST
+    # the overlays on-machine, same shape as the
+    # CC kit.  Manager/stub/ABS objects are
+    # derived from the TU symbol tables and the
+    # manager assembled from the template, so
+    # they ship generated, like the crt
+    # (CCRTTP.OBJ, the truncated ccrt_tp).
+    # Staged here because the TASH section below
+    # reuses the tpabs/tpstubs object names.
+    shutil.copy(f"{OBJ}/ccrt_tp.obj",
+                os.path.join(OUT, "CCRTTP.OBJ"))
+    shutil.copy(f"{OBJ}/tpovl_mgr.obj",
+                os.path.join(OUT, "TPMGR.OBJ"))
+    shutil.copy(f"{OBJ}/tpstubs.obj",
+                os.path.join(OUT, "TPSTUB.OBJ"))
+    for gi in range(1, len(tp_groups) + 1):
+        tag = str(gi) if gi < 10 else chr(ord('A') + gi - 10)
+        shutil.copy(f"{OBJ}/tpabs{gi}.obj",
+                    os.path.join(OUT, f"TPABS{tag}.OBJ"))
 
     # TASH (Tiny ash): resident (ccrt + globals +
     # overlay init + manager + stubs) below the arena
@@ -1635,6 +1656,22 @@ crt_main_call:
           (ta_resident_end - 0x4000, ta_resident_end,
            len(ta_groups), max(ta_group_sizes),
            4608))
+    # TASH overlay self-build kit staging
+    # (2026-12-25, stage 5): src/TASH.LST +
+    # src/TA1.LST..TA8.LST, same shape as CC.
+    # tashexec is assembly wrapped by pasmo +
+    # mkobj with no proven on-machine equivalent,
+    # so its object ships generated too
+    # (TAEXEC.OBJ); the C TUs compile on-machine.
+    shutil.copy(f"{OBJ}/tashovl_mgr.obj",
+                os.path.join(OUT, "TAMGR.OBJ"))
+    shutil.copy(f"{OBJ}/tastubs.obj",
+                os.path.join(OUT, "TASTUB.OBJ"))
+    shutil.copy(f"{OBJ}/tashexec.obj",
+                os.path.join(OUT, "TAEXEC.OBJ"))
+    for gi in range(1, len(ta_groups) + 1):
+        shutil.copy(f"{OBJ}/tpabs{gi}.obj",
+                    os.path.join(OUT, f"TAABS{gi}.OBJ"))
 
 
 
@@ -1816,6 +1853,16 @@ crt_main_call:
            tq_resident_end,
            len(tq_groups), max(tq_group_sizes),
            SEAT_CAP))
+    # TPROLOG overlay self-build kit staging
+    # (2026-12-25, stage 5): src/TPROLOG.LST +
+    # src/TQ1.LST..TQ8.LST, same shape as CC.
+    shutil.copy(f"{OBJ}/tqovl_mgr.obj",
+                os.path.join(OUT, "TQMGR.OBJ"))
+    shutil.copy(f"{OBJ}/tqstubs.obj",
+                os.path.join(OUT, "TQSTUB.OBJ"))
+    for gi in range(1, len(tq_groups) + 1):
+        shutil.copy(f"{OBJ}/tqabs{gi}.obj",
+                    os.path.join(OUT, f"TQABS{gi}.OBJ"))
 
 
     # TJULIA (Tiny Julia): resident (ccrt_tp +

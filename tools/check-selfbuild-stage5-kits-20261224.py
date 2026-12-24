@@ -13,8 +13,9 @@
 # 13 overlays at seat 0xC000; the manager/stub/ABS
 # objects are generated and ship in the kit, staged
 # by ccbuild.py as build/cc/CCMGR.OBJ etc.).
-# TASH/TPERL/TPROLOG overlay kits are a separate
-# child item.
+# TASH/TPERL/TPROLOG overlay kits landed
+# 2026-12-25 the same shape (resident LST +
+# TA/TP/TQ overlay LSTs at seat 0xC000).
 import os, subprocess, sys, tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.chdir(ROOT)
@@ -97,6 +98,66 @@ for lst, base, image in [("CC", "0x4000", "CC")] + [
             fail.append(f"{lst}: relink differs {len(got)} vs {len(want)}")
         else:
             print(f"PASS {lst} {len(want)}B kit relink byte-identical")
+# TASH/TPERL/TPROLOG overlay kits: same shape
+# as CC.  Kit objects staged by ccbuild.py in
+# build/cc/ (crt/manager/stub/ABS, plus the
+# asm tashexec as TAEXEC.OBJ); C TUs relink
+# from their host objects here and compile
+# on-machine in the xmil proof.
+OVLKITS = [
+    ("TASH", "TA", "12345678", ".TA%s.OVL"),
+    ("TPERL", "TP", "123456789ABCDEFGHIJKL",
+     ".TP%s.OVL"),
+    ("TPROLOG", "TQ", "12345678", ".TQ%s.OVL"),
+]
+KITOBJ = {"CCRTTP.OBJ", "TAMGR.OBJ", "TASTUB.OBJ",
+          "TAEXEC.OBJ", "TPMGR.OBJ", "TPSTUB.OBJ",
+          "TQMGR.OBJ", "TQSTUB.OBJ"}
+for _prog, _pre, _tags, _img in OVLKITS:
+    for _t in _tags:
+        KITOBJ.add(f"{_pre}ABS{_t}.OBJ")
+for prog, pre, tags, img in OVLKITS:
+    for lst, base, image in [(prog, "0x4000", prog)] + [
+            (f"{pre}{t}", "0xc000", img % t)
+            for t in tags]:
+        lines = [l.strip() for l in
+                 open(f"src/{lst}.LST") if l.strip()]
+        inputs = []
+        for line in lines:
+            if line in KITOBJ:
+                inputs.append(f"build/cc/{line}")
+            elif line.endswith(".OBJ"):
+                tu = line[:-4].lower()
+                if not os.path.exists(f"src/{tu}.c"):
+                    fail.append(
+                        f"{lst}: missing src/{tu}.c")
+                inputs.append(
+                    f"build/cc/obj/{tu}.obj")
+            else:
+                fail.append(
+                    f"{lst}: bad LST line {line}")
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, lst)
+            r = subprocess.run(
+                [sys.executable, "tools/tlink.py",
+                 "--out", out, "--map", out + ".map",
+                 "--base", base] + inputs,
+                capture_output=True, text=True)
+            if r.returncode != 0:
+                fail.append(
+                    f"{lst}: tlink failed "
+                    f"{r.stderr[-200:]}")
+                continue
+            got = open(out, "rb").read()
+            want = open(f"build/cc/{image}",
+                        "rb").read()
+            if got != want:
+                fail.append(
+                    f"{lst}: relink differs "
+                    f"{len(got)} vs {len(want)}")
+            else:
+                print(f"PASS {lst} {len(want)}B kit "
+                      "relink byte-identical")
 if fail:
     print("\n".join("FAIL " + f for f in fail), file=sys.stderr)
     sys.exit(1)

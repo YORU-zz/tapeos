@@ -1967,9 +1967,11 @@ img_ensure:
         ld      a, (img_emm)
         or      a
         jr      nz, ie_emm
-        ld      de, (img_base)
-        add     hl, de
-        ret
+        push    de                      ; img_get/put
+        ld      de, (img_base)          ; preserve DE
+        add     hl, de                  ; (mr_relb holds
+        pop     de                      ; the word low
+        ret                             ; byte in E)
 ie_emm:
         push    bc
         push    de

@@ -188,3 +188,4 @@
 | 2026-12-24 19:32 JST | B | Muse | 2 | OVLA migration stage 1 q-20261222-165420-479: ENV v4 self-path, PATHRUN producer, OVLA v2 variable slots, CC-family OVLA, cursor seat 0x370a->0x370e. Real hardware unverified. |
 | 2026-12-24 JST | B | asa2yoru | 4 | PM exec service (SYS_PM_EXEC/INFO 0xA0/0xA1, SYSVER 12): nucleus magic-check stubs shift IOCS template JP targets (hash refresh, offsets unchanged); tshell.bin HASH (PM stash-only consumer, help text shortened, EMM slot stride fix); systst.bin HASH (SYSVER 12, SYSCAP PM numbers). Surgical four-line refresh; full --generate not run. |
 | 2026-12-24 21:45 JST | B | asa2yoru | 1 | TLINK span/symbol expansion 2026-12-24: 32 modules, 1024 globals, 768/module, 49152B span with EMM staging |
+| 2026-12-25 07:50 JST | B | Muse | 1 | TLINK RELB low-byte fix q-20261224-121932-280: img_ensure direct path preserves DE so mr_relb word low byte survives; stage-5 TASH/TPERL/TPROLOG overlay kits |
