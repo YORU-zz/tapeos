@@ -2,5 +2,5 @@ build/
 *.TMP
 __pycache__/
 workspace/
-images/custom*.d88
-images/tapeos.d88
+images/*
+!images/.gitignore

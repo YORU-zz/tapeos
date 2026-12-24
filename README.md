@@ -64,8 +64,8 @@ TapeOS というもの自体――何を再現し、どういう考え方で作�
 [`docs/about-tapeos.md`](docs/about-tapeos.md) にまとめています。
 まず全体像を掴みたい方はそちらからどうぞ。
 
-とにかく試したい方は、ビルド済みイメージが `images/` に同梱されて
-います。パッチ版 xmil コアと RetroArch で `images/shell.d88` を
+とにかく試したい方は、まず `./build.sh` でイメージを生成して
+ください（生成物 `images/*` は git 管理外です）。パッチ版 xmil コアと RetroArch で `build/shell.d88` を
 起動する手順は[起動方法](#起動方法)にまとめています。
 root／uni／uni2／uni3／shell／fd／man／man2／man3／man4／cc／cc2／cc3 は
 FS2 階層ボリュームで、コマンドは `/BIN` にあります
@@ -230,8 +230,8 @@ newasm.bin、sced.bin、mced.bin など）とディスク／テープイメー�
 `d510ff3942203c010b6b299c7ba138480a55f16297a3bd2f9ee9ed3fb3f76ded`
 です。
 
-ビルド済みイメージは `images/` にも同梱してあるので、ビルド
-なしでもそのまま試せます。同梱 `.d88` 全34枚の用途と収録物は
+イメージは `./build.sh` が `build/` に生成します
+（`images/*` は生成物のため git 管理外で、同梱しません）。配布 `.d88` 全34枚の用途と収録物は
 [盤毎概要](docs/disk-overview.md)、コマンドやシステム要素から
 収録盤を引く場合は [逆引き目次](docs/disk-reverse-index.md) を
 参照してください（どちらも実イメージ走査で生成）。

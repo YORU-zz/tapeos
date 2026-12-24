@@ -24,10 +24,12 @@ sha256 と実物が違えば失敗」を判定するものです。バイナリ�
 
 台帳の内容は次のとおりです。
 
-- `images/` のディスク／テープ／HD イメージ（47 件。HD は `images/tapeos-hd.img`、4MB FS2 ボリューム）と自作 IPL
-  `images/tos-ipl.bin`（`src/ipl_x1.z80` から生成、MIT）：
-  本リポジトリのソースから `build.sh` で生成した配布
-  スナップショットです（ライセンスは MIT）。
+- `images/` のディスク／テープ／HD イメージと自作 IPL
+  `tos-ipl.bin`（`src/ipl_x1.z80` から生成、MIT）：
+  本リポジトリのソースから `build.sh` で生成する生成物です
+  （ライセンスは MIT）。生成物のため git 管理外
+  （`.gitignore` 対象）で、台帳では `images/` ディレクトリ
+  単位で許可します。
 - `images/font.d88` 内の漢字グリフ：美咲フォント（門真なむ氏）の
   BDF から `tools/mkfont` で変換したものを含みます。グリフ部分
   は美咲フォントのライセンス条件に従います（同梱の `misaki.txt`

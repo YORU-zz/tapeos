@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # Generate the per-disk overview and the reverse disk index
-# from the bundled images/*.d88 files themselves.
+# from the build/*.d88 files themselves (images/ is gitignored).
 #
 # The disk contents are read with tools/tostools (the same
 # reader users use), so the generated documents describe the
-# shipped images rather than a hand-maintained copy of the
+# built images rather than a hand-maintained copy of the
 # build recipe.  Only the one-paragraph purpose of each disk
 # is curated here; a new image without a purpose entry is an
 # error, which forces the overview to grow with the disk set.
@@ -344,7 +344,7 @@ def anchor(disk):
 
 
 def build():
-    paths = sorted(glob.glob(os.path.join(ROOT, "images", "*.d88")))
+    paths = [os.path.join(ROOT, "build", n) for n in sorted(DISKS)]
     disks = {}
     for p in paths:
         name = os.path.basename(p)
@@ -355,7 +355,7 @@ def build():
 
     out = []
     out.append("# 盤毎概要（全 .d88 イメージ）\n")
-    out.append("同梱の `images/*.d88` 全盤について、用途・形式・収録物を"
+    out.append("`build/*.d88` の配布盤について、用途・形式・収録物を"
                "一覧化したものです。収録物は実イメージを `tools/tostools` で"
                "走査して生成しているため、盤の中身と食い違いません"
                "（生成は `tools/mkdiskdocs`、陳腐化検査は `--check`）。"
@@ -414,7 +414,7 @@ def build():
     out.append("# コマンド・システム要素 逆引き目次（収録盤）\n")
     out.append("コマンドやシステム要素の名前から、それがどの盤のどのパスに"
                "入っているかを引くための目次です。実イメージ "
-               "`images/*.d88` の走査で生成しています"
+               "`build/*.d88` の走査で生成しています"
                "（`tools/mkdiskdocs`）。盤ごとの全体像は"
                "[盤毎概要](disk-overview.md) を参照してください。\n")
     sections = [

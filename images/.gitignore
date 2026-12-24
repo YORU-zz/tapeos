@@ -1,1 +1,2 @@
-custom*.d88
+*
+!.gitignore

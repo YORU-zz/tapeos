@@ -1,12 +1,12 @@
 #!/usr/bin/env -S python3
 """smoke-check - minimal sanity checks on build outputs and
-published images (used by CI; see docs/audit.md).
+build images (used by CI; see docs/audit.md).
 
 Checks:
   * the shell binary exists and fits the FD system-area cap
-  * every images/*.d88 has a D88 header whose size field equals
+  * every build/*.d88 has a D88 header whose size field equals
     the actual file size
-  * every images/*.wav starts with the RIFF/WAVE magic
+  * every build/*.wav starts with the RIFF/WAVE magic
   * the tape images are non-empty
 
 Exit status: 0 = all checks pass, 1 = at least one failure.
@@ -33,7 +33,7 @@ if os.path.isfile(shell):
     # base 0x1C00 (two-stage boot); the cap is 9216 bytes.
     check(0 < size <= 9216, "tapeos-shell.bin size out of range: %d" % size)
 
-for path in sorted(glob.glob(os.path.join(ROOT, "images", "*.d88"))):
+for path in sorted(glob.glob(os.path.join(ROOT, "build", "*.d88"))):
     data = open(path, "rb").read()
     rel = os.path.relpath(path, ROOT)
     check(len(data) >= 32, "%s: too small for a D88 header" % rel)
@@ -42,16 +42,16 @@ for path in sorted(glob.glob(os.path.join(ROOT, "images", "*.d88"))):
         check(declared == len(data),
               "%s: D88 header size %d != file size %d" % (rel, declared, len(data)))
 
-for path in sorted(glob.glob(os.path.join(ROOT, "images", "*.wav"))):
+for path in sorted(glob.glob(os.path.join(ROOT, "build", "*.wav"))):
     data = open(path, "rb").read(12)
     rel = os.path.relpath(path, ROOT)
     check(data[:4] == b"RIFF" and data[8:12] == b"WAVE",
           "%s: missing RIFF/WAVE magic" % rel)
 
 for name in ("tapeos.cmt", "tsboot.cmt"):
-    path = os.path.join(ROOT, "images", name)
+    path = os.path.join(ROOT, "build", name)
     check(os.path.isfile(path) and os.path.getsize(path) > 0,
-          "images/%s missing or empty" % name)
+          "build/%s missing or empty" % name)
 
 for msg in fails:
     print("FAIL", msg)
