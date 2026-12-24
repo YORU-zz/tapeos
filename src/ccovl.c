@@ -58,6 +58,7 @@ int ovl_init(void)
     int drv;
     int old;
     int id;
+    int i;
     int ent;
     char name10[10];
     drv = __cc_peek(K_CURDRV) == 1 ? 1 : 0;
@@ -67,7 +68,6 @@ int ovl_init(void)
     while (id <= __ovl_n) {
         old = __cc_peek(K_CURDRV);
         {
-            int i;
             char *nm;
             nm = ".CC?.OVL  ";
             for (i = 0; i < 10; i++)
@@ -92,28 +92,30 @@ int ovl_init(void)
         __ovl_size[id - 1] = __cc_peek16(ent + 12);
         id++;
     }
-    /* Reload the EPOOL driver into its 0xD000
-       seat before the EMM preload calls it.  The
-       seat is shared with .FS2MOD and sits just
-       below the stack (top 0xE000): a preceding
-       CPP run, whose macro expansion frames are
-       over a kilobyte deep, overwrites the driver
-       body with stack traffic, and the kernel
-       still believes EPOOL is resident, so the
-       preload's service call jumped into the
-       wreckage and hung (measured 2026-12-17 in
-       the cpp -> cc flow with an EMM RAMDISK).
-       Sector-reading the .EPOOL file back into
-       the seat restores it; the FS layer reloads
-       .FS2MOD on demand afterwards.  Without a
-       .EPOOL file on the launch drive, skip the
-       preload rather than call a possibly
-       wrecked driver: FD overlay loads and GRAM
-       buffers remain correct, just slower. */
+    /* EMM preload gate: without a .EPOOL file on
+       the launch drive, skip the preload (FD
+       overlay loads and GRAM buffers remain
+       correct, just slower).  The driver itself
+       is NOT sector-reloaded here any more: the
+       reload (added 2026-12-17 for a CPP run
+       whose kilobyte-deep macro frames overwrote
+       the 0xD000 seat tail) writes up to 0xDF7F,
+       over the shell-stack frames below 0xDF80,
+       and reboots on a plain shell launch
+       (measured 2026-12-24, CC -V; the seat tail
+       already differs from the file by then, and
+       the sector-read service itself runs on a
+       stack in that range, so an alternate stack
+       does not save it).  CPP has run on its own
+       0xC600 stack since 2026-12-23, so the
+       wreckage the reload repaired no longer
+       happens in the cpp -> cc flow; seat
+       eviction by .FS2MOD is handled by EPADR
+       reloading through the kernel module loader
+       during the preload alloc.  A driver wrecked
+       by some other deep-stack program remains
+       an empty cell. */
     {
-        int i;
-        int rec;
-        int size;
         char *nm;
         nm = ".EPOOL    ";
         for (i = 0; i < 10; i++)
@@ -126,18 +128,6 @@ int ovl_init(void)
         __cc_poke(K_CURDRV, old);
         if (ent == 0)
             return 0;
-        rec = __cc_peek16(ent + 10);
-        size = __cc_peek16(ent + 12);
-        if (size > 3968)
-            size = 3968;
-        i = 0;
-        while (i < size) {
-            if (__cc_blk_read(drv, rec,
-                              (char *)(0xD000 + i)) != 0)
-                return 0;
-            rec++;
-            i += 256;
-        }
     }
     ovl_emm_preload();
     return 0;

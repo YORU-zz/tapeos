@@ -340,7 +340,7 @@ def main():
     # c-tools.md); linked below once CLIB.A exists.
     for tu in ["ccat", "cwc", "cgrep", "scmsamp",
                "cobase", "cobase2", "m4", "m4b",
-               "m4c", "m4d", "m4e", "m4f",
+               "m4c", "m4d", "m4e", "m4f", "m4g", "m4h",
                "rgedit", "rgedit2", "rgedit3",
                "rgedit4", "tupl", "tupl2", "tiad", "tiad2", "tiad3", "tiad4", "tiad5", "tiad6", "tiad7",
                "tpython",
@@ -413,8 +413,31 @@ def main():
     lines = open(f"{SRC}/ccrt.z80").read().splitlines(True)
     cut = next(i for i, l in enumerate(lines)
                if "CFIO loader" in l)
-    open(f"{OUT}/ccrt_cc.z80", "w").write(
-        "".join(lines[:cut - 1]))
+    # ccrt_cc own stack at the shell top 0xDFFE:
+    # a TMAKE/TISH child enters on SP=0xC600, and
+    # CC's compile call chain is about 2 KB deep
+    # (min SP 0xD81E from the shell stack), so on
+    # the executor stack it overwrites the CC
+    # resident image below 0xC600 (measured
+    # 2026-12-24: TMAKE recipe CC produced no
+    # object and RD0 was lost).  The entry SP
+    # (return slot) is already saved in crt_sp;
+    # __exit restores it, and the normal return
+    # path gets the same restore here.
+    cc_lines = "".join(lines[:cut - 1])
+    old = ("        ld      (crt_sp), sp    ; shell return slot,\n"
+           "                                ; for __exit\n")
+    assert cc_lines.count(old) == 1
+    cc_lines = cc_lines.replace(
+        old, old + "        ld      sp, 0dffeh      ; own stack (ccrt_cc)\n")
+    old = ("        ld      (hl), a         ; exit code cell\n"
+           "        ret\n")
+    assert cc_lines.count(old) == 1
+    cc_lines = cc_lines.replace(
+        old, "        ld      (hl), a         ; exit code cell\n"
+             "        ld      sp, (crt_sp)    ; entry stack\n"
+             "        ret\n")
+    open(f"{OUT}/ccrt_cc.z80", "w").write(cc_lines)
     run([PASMO, f"{OUT}/ccrt_cc.z80",
          f"{OUT}/ccrt_cc.bin", f"{OUT}/ccrt_cc.lst"])
     mkobj(f"{OUT}/ccrt_cc.bin", f"{OUT}/ccrt_cc.lst",
@@ -480,6 +503,29 @@ def main():
     mkobj(f"{OUT}/ccrt_m4.bin", f"{OUT}/ccrt_m4.lst",
           f"{OBJ}/ccrt_m4.obj", "ccrt_m4",
           srcpath=f"{OUT}/ccrt_m4.z80")
+    # Strip ccrt_m4 PUB symbols the M4 modules do
+    # not reference: the on-machine TLINK global
+    # table is 20 bytes per PUB, and the full
+    # 138-symbol table pushed the M4 link span
+    # past the staged-image limit (IMAGE TOO BIG,
+    # measured 2026-12-24).  Internal references
+    # are absolute, so unreferenced PUBs are dead
+    # weight in the shipped CCRTM4.OBJ kit too.
+    refs = set()
+    for tu in ("m4", "m4b", "m4c", "m4d", "m4e",
+               "m4f", "m4g", "m4h"):
+        txt = open(f"{OBJ}/{tu}.obj").read()
+        refs |= set(re.findall(r"^EXT (\S+)", txt, re.M))
+        refs |= set(re.findall(r"^REL \d+ \S+ (\S+)",
+                               txt, re.M))
+    path = f"{OBJ}/ccrt_m4.obj"
+    kept = []
+    for line in open(path):
+        m = re.match(r"SYM (\S+) \d+ PUB", line)
+        if m and m.group(1) not in refs:
+            continue
+        kept.append(line)
+    open(path, "w").writelines(kept)
     # ccrt_tp: cut the setjmp/RTC tail (TPERL
     # resident must end below its 0x8700 arena;
     # the full ccrt tail is library-only).
@@ -823,7 +869,7 @@ def main():
                      ("tfort", "TFORT"),
                      ("tpascal", "TPASCAL")]:
         # COBASE is two TUs, RGEDIT four, and
-        # M4 is six (m4 + m4b..m4f): one TU hits
+        # M4 is eight (m4 + m4b..m4h): one TU hits
         # CC's relocation cap.  None of them links
         # the C stdio library (direct CFIO entries
         # instead; see src/m4.h), so the
@@ -833,7 +879,7 @@ def main():
             if tu == "cobase" else \
             [f"{OBJ}/rgedit{c}.obj" for c in "234"] \
             if tu == "rgedit" else \
-            [f"{OBJ}/m4{c}.obj" for c in "bcdef"] \
+            [f"{OBJ}/m4{c}.obj" for c in "bcdefgh"] \
             if tu == "m4" else \
             [f"{OBJ}/tpython{c}.obj" for c in "23456"] \
             if tu == "tpython" else \

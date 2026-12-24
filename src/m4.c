@@ -455,7 +455,7 @@ static int gram_claim(void)
 
 static void usage(void)
 {
-    con_s("USAGE:M4 [-V][-Dname[=v]][-Uname][-o OUT][FILE..]\r\n");
+    con_s("USAGE:M4 [-V][-Dname[=v]][-Uname][-oOUT][FILE]\r\n");
 }
 
 int main(int argc, char **argv)
@@ -563,17 +563,17 @@ int main(int argc, char **argv)
             return 1;
         }
         if (out_len > 8192)
-            m4_error("output too big");
+            m4_error("too big");
         for (i = 0; i < out_len && i < 8192;
              i++) {
             if (file_putc(h,
                           __cc_gram_get(i)) < 0) {
-                m4_error("write failed");
+                m4_error("write fail");
                 break;
             }
         }
         if (file_close(h) != 0 && !m4_err)
-            m4_error("close failed");
+            m4_error("close fail");
     }
     return m4_err ? 1 : 0;
 }

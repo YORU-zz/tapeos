@@ -99,7 +99,7 @@ void builtin(int bi, char **args, int nargs,
     }
     if (bi <= 2) {          /* define/pushdef */
         if (nargs < 1) {
-            m4_error("define: no name");
+            m4_error("no name");
             return;
         }
         t = strip_quotes(args[0]);
@@ -203,7 +203,7 @@ void builtin(int bi, char **args, int nargs,
         for (i = 0; i < nargs; i++) {
             v = arg_long(args, i, &ok);
             if (!ok || v < 1 || v >= DIVN) {
-                m4_error("bad undivert");
+                m4_error("bad divert");
                 continue;
             }
             if ((int)v == cur_divert)

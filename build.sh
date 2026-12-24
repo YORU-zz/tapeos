@@ -2715,10 +2715,21 @@ python3 tools/putfiles build/tjulia.d88 --fs0 \
 # does not fit tools.d88 / shell.d88 / root.d88 /
 # uni2.d88 beside FILER.SCM (22/3/0/10 records
 # free against its 110), so the TSCM script keeps
-# those disks and CFILER lives here.  MON and
-# CFIOTST moved here from cc2.d88 the same day
-# (CLIB2.A grew by the REXEC members; MON remains
-# on tos.d88, CFIOTST on ddmap.d88).
+# those disks and CFILER lives here.  MON moved
+# here from cc2.d88 the same day (CLIB2.A grew by
+# the REXEC members; MON remains on tos.d88).
+# CFIOTST also moved here then, but came off again
+# 2026-12-24: the M4 on-machine rebuild kit
+# (stage-4 self-build: M4.C..M4H.C + M4.H +
+# CCRTM4.OBJ + M4.LST) needed the room, and
+# CFIOTST remains on ddmap.d88.  The kit plus
+# CPP/CC from cc.d88 and TLINK from cc2.d88, staged
+# on one work disk, rebuilds M4 as RD0:M4NEW by
+# hand (CPP/CC per TU, TLINK -d1 @M4.LST; TMAKE
+# cannot run CC, its executor seat 0xC600 is
+# inside CC's overlay seat); CCRTM4.OBJ is the trimmed
+# runtime (the full CCRT.OBJ would push the image
+# into the 0x9000 CFIO pool seat).
 python3 tools/mkd88 build/bootstub.bin build/cdev.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles build/cdev.d88 --fs0 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
@@ -2741,8 +2752,18 @@ python3 tools/putfiles build/cdev.d88 --fs0 \
     build/capdet.bin CAPDET 0x4000 \
     build/cc/M4 M4 0x4000 \
     src/MACRO.M4 MACRO.M4 0 \
+    src/m4.c M4.C 0 \
+    src/m4b.c M4B.C 0 \
+    src/m4c.c M4C.C 0 \
+    src/m4d.c M4D.C 0 \
+    src/m4e.c M4E.C 0 \
+    src/m4f.c M4F.C 0 \
+    src/m4g.c M4G.C 0 \
+    src/m4h.c M4H.C 0 \
+    src/m4.h M4.H 0 \
+    build/cc/obj/ccrt_m4.obj CCRTM4.OBJ 0 \
+    src/M4.LST M4.LST 0 \
     build/mon.bin MON 0x4000 \
-    build/cfiotst.bin CFIOTST 0x4000 \
     build/cc/LINT LINT 0x4000 \
     build/cc/FMT FMT 0x4000 \
     build/cc/PROF PROF 0x4000 \

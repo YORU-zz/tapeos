@@ -72,7 +72,7 @@ int collect_args(struct Src *s, char **args)
                 args[nargs] = (char *)astart;
                 nargs++;
             } else
-                m4_error("too many args");
+                m4_error("too many");
             astart = b.len;
             started = 0;
             continue;
@@ -85,7 +85,7 @@ int collect_args(struct Src *s, char **args)
         args[nargs] = (char *)astart;
         nargs++;
     } else
-        m4_error("too many args");
+        m4_error("too many");
     /* All argument strings live in one heap
      * block (args[MAXARGS]..args[MAXARGS+1]);
      * offsets become pointers now that the
@@ -241,139 +241,4 @@ int valid_name(char *s)
             return 0;
     }
     return i <= MAXNAME;
-}
-
-/* ---------- user macro expansion ---------- */
-
-void expand_user(char *name, char *body,
-                        char **args, int nargs)
-{
-    struct Buf b;
-    int i;
-    int j;
-    int n;
-    char num[16];
-    char *t;
-    buf_init(&b);
-    for (i = 0; body[i]; i++) {
-        if (body[i] != '$' || body[i + 1] == 0) {
-            buf_putc(&b, body[i] & 255);
-            continue;
-        }
-        i++;
-        if (body[i] >= '0' && body[i] <= '9') {
-            n = body[i] - '0';
-            if (n == 0) {
-                buf_puts(&b, name);
-            } else if (n <= nargs) {
-                buf_puts(&b, args[n - 1]);
-            }
-        } else if (body[i] == '{') {
-            n = 0;
-            j = i + 1;
-            while (body[j] >= '0' &&
-                   body[j] <= '9') {
-                n = n * 10 + (body[j] - '0');
-                j++;
-            }
-            if (body[j] == '}' && j > i + 1) {
-                i = j;
-                if (n == 0) {
-                    buf_puts(&b, name);
-                } else if (n <= nargs) {
-                    buf_puts(&b, args[n - 1]);
-                }
-            } else {
-                buf_putc(&b, '$');
-                i--;
-            }
-        } else if (body[i] == '#') {
-            m4_ltoa((long)nargs, num);
-            buf_puts(&b, num);
-        } else if (body[i] == '@' ||
-                   body[i] == '*') {
-            for (j = 0; j < nargs; j++) {
-                if (j > 0) {
-                    buf_putc(&b, ',');
-                }
-                if (body[i] == '@') {
-                    buf_puts(&b, args[j]);
-                } else {
-                    t = strip_quotes(args[j]);
-                    if (t == 0)
-                        heap_fail();
-                    else {
-                        buf_puts(&b, t);
-                        free(t);
-                    }
-                }
-            }
-        } else {
-            buf_putc(&b, '$');
-            buf_putc(&b, body[i] & 255);
-        }
-    }
-    buf_shrink(&b);
-    if (b.p) {
-        process_string(b.p);
-        free(b.p);
-    }
-}
-
-/* ---------- include ---------- */
-
-int do_include(char *name, int silent)
-{
-    int h;
-    int c;
-    int i;
-    struct Buf b;
-    char *fn;
-    strip_bounds(name, &c, &i);
-    fn = m4_ndup(name + c, i);
-    if (fn == 0) {
-        heap_fail();
-        return 0;
-    }
-    /* Single-handle CFIO: close the main input
-     * first, read the included file whole, then
-     * reopen the main input and skip back to
-     * where the scanner had read to.  Pushback
-     * characters in main_src stay valid because
-     * fpos counts every byte taken from the
-     * file, pushback included. */
-    if (main_handle) {
-        file_close(main_handle);
-        main_handle = 0;
-    }
-    buf_init(&b);
-    h = file_open(fn, 'r');
-    if (h == 0) {
-        if (!silent)
-            m4_error("no include");
-    } else {
-        while ((c = file_getc(h)) >= 0)
-            buf_putc(&b, c);
-        file_close(h);
-    }
-    free(fn);
-    if (main_name) {
-        h = file_open(main_name, 'r');
-        if (h == 0) {
-            m4_error("reopen failed");
-            buf_free(&b);
-            return 0;
-        }
-        for (i = 0; i < main_src->fpos; i++) {
-            if (file_getc(h) < 0)
-                break;
-        }
-        main_handle = h;
-        main_src->handle = h;
-    }
-    if (b.p) {
-        process_string(b.p);
-        free(b.p);
-    }
-    return h != 0;
 }
