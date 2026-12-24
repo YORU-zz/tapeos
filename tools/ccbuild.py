@@ -149,7 +149,7 @@ def reloc_marks(srcpath, data, base=0x4000):
     return marks
 
 def mkobj(binpath, lstpath, outpath, module, base=0x4000,
-          extra=(), srcpath=None):
+          extra=(), srcpath=None, entry_ext="main"):
     # Wrap an assembled binary as TOSOBJ 1.  With the
     # default base, exports are labels starting with "__"
     # plus extra names; symbols >= 0x9000 are emitted ABS
@@ -179,9 +179,10 @@ def mkobj(binpath, lstpath, outpath, module, base=0x4000,
                     lines.append("SYM %s %d PUB"
                                  % (name, addr - 0x4000))
         if "crt_main_call" in syms:
-            lines.append("EXT main")
-            lines.append("REL %d A16 main 0"
-                         % (syms["crt_main_call"] - 0x4000 + 1))
+            lines.append("EXT " + entry_ext)
+            lines.append("REL %d A16 %s 0"
+                         % (syms["crt_main_call"] - 0x4000 + 1,
+                            entry_ext))
         if srcpath is None:
             raise SystemExit(
                 "ccbuild: mkobj %s needs srcpath for the "
@@ -411,6 +412,52 @@ def main():
           extra=("setjmp", "longjmp"),
           srcpath=f"{SRC}/ccrt.z80")
     lines = open(f"{SRC}/ccrt.z80").read().splitlines(True)
+    # sccrt: the SCC crt (SCCRT.OBJ, 2026-12-24).
+    # Same CC runtime helpers as CCRT.OBJ (the
+    # __enter/__leave frame helpers and arithmetic
+    # the CC library members reference), but the
+    # entry initialises the CC runtime cells
+    # (crt_sp for __exit, crt_argbuf for __argbuf)
+    # and then calls the SCC module's own runtime
+    # entry __scc_entry instead of main: the SCC
+    # rtentry zeroes the globals heap, runs the
+    # Scheme/CFIO preload hook and fetches
+    # argc/argv itself.  Linking plain CCRT.OBJ
+    # first would skip all of that.  Link order:
+    # SCCRT.OBJ, SCC module(s), CLIB4/3/2.A,
+    # CLIB.A, MATHLIB.A, SCCLIB.A (CC names win
+    # the collisions; SCC-only names still come
+    # from SCCLIB.A).
+    scc_lines = "".join(lines)
+    old = """        ld      a, (hl)         ; argc
+        ld      e, a
+        ld      d, 0
+        inc     hl              ; argv table
+        push    hl              ; argv
+        push    de              ; argc
+crt_main_call:
+        call    main
+        pop     bc
+        pop     bc
+"""
+    assert scc_lines.count(old) == 1
+    scc_lines = scc_lines.replace(
+        old, "crt_main_call:\n"
+             "        call    __scc_entry     ; SCC rtentry:\n"
+             "                                ; heap zero, hook,\n"
+             "                                ; main(argc, argv)\n")
+    assert scc_lines.count("main            equ     0\n") == 1
+    scc_lines = scc_lines.replace(
+        "main            equ     0\n",
+        "__scc_entry     equ     0\n")
+    open(f"{OUT}/sccrt.z80", "w").write(scc_lines)
+    run([PASMO, f"{OUT}/sccrt.z80",
+         f"{OUT}/sccrt.bin", f"{OUT}/sccrt.lst"])
+    mkobj(f"{OUT}/sccrt.bin", f"{OUT}/sccrt.lst",
+          f"{OBJ}/sccrt.obj", "sccrt",
+          extra=("setjmp", "longjmp"),
+          srcpath=f"{OUT}/sccrt.z80",
+          entry_ext="__scc_entry")
     cut = next(i for i, l in enumerate(lines)
                if "CFIO loader" in l)
     # ccrt_cc own stack at the shell top 0xDFFE:
@@ -744,6 +791,8 @@ def main():
     # fixpoint.
     shutil.copy(f"{OBJ}/ccrt.obj",
                 os.path.join(OUT, "CCRT.OBJ"))
+    shutil.copy(f"{OBJ}/sccrt.obj",
+                os.path.join(OUT, "SCCRT.OBJ"))
     # Archives by domain, each under the 64 KB file
     # limit: CLIB.A (stdio console core + stdio
     # file half + printf/string),

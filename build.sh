@@ -2221,6 +2221,7 @@ python3 tools/putfiles build/smallc.d88 --fs0 \
     build/sciovl6.bin .SCIOVL6 0xB280 \
     build/sccobj.bin .SCCOBJ 0xB2C0 \
     build/sccclib.a SCCLIB.A 0 \
+    build/cc/SCCRT.OBJ SCCRT.OBJ 0 \
     build/epool.bin .EPOOL 0xd000 \
     build/histmod.bin .HISTMOD 0x9000 \
     build/scmcore.bin .SCMCORE 0x9000 \

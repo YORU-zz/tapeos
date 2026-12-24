@@ -322,6 +322,7 @@ WHITELIST_SCCOBJ = [
     "gtab", "ftab", "fdef", "gcount", "fcount",
     "gtotal", "obj_globase", "bitmap_size", "BITMAP",
     "name_out", "sv_addr", "sv_len", "err", "E_BIG",
+    "obj_nomain",
     "ORIGIN",
 ]
 

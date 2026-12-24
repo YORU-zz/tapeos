@@ -226,6 +226,18 @@ owd_eol:
 ; ow_syms: SYM name value PUB for public defined
 ; functions and globals (static symbols omitted).
 ow_syms:
+        ; __scc_entry: the module runtime entry (offset
+        ; 0), for SCCRT.OBJ (the SCC crt for CC-library
+        ; links, 2026-12-24).  Only the module that
+        ; defines main carries it; a no-main module's
+        ; entry is a bare RET and must not claim the
+        ; symbol (duplicate definition at link time).
+        ld      a, (obj_nomain)
+        or      a
+        jr      nz, owsy_entry_done
+        ld      hl, s_sccentry
+        call    out_str
+owsy_entry_done:
         xor     a
         ld      (w_i), a
 owsy_f:
@@ -649,6 +661,7 @@ s_base:   db    "BASE REL", 10, 0
 s_size:   db    "SIZE ", 0
 s_data:   db    "DATA ", 0
 s_sym:    db    "SYM ", 0
+s_sccentry: db  "SYM __scc_entry 0x0000 PUB", 10, 0
 s_pub:    db    " PUB", 10, 0
 s_ext:    db    "EXT ", 0
 s_rel:    db    "REL ", 0

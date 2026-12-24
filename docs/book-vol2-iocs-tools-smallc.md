@@ -387,11 +387,11 @@ TOSD/FS1 への書き込みは RAM に溜めて
 （第1引数が最下位アドレス、源順に昇順。
 `int`/`char`/ポインタ引数のみ）。SCC の `.OBJ`
 出力＋ TLINK で他モジュールとリンクする経路も
-あります。ただし `CLIB.A`/`CLIB2.A`/`MATHLIB.A`
-等の CC 用 TOSOBJ アーカイブの実利用は、
-初期化（CCRT）と同名関数（`printf` 等）の衝突
-整理が要るため、実証は後続項目の受け持ちです
-（[abi.md](abi.md)）。SCC 自体にはオブジェクト／
+あります。`CLIB.A`/`CLIB2.A`/`MATHLIB.A`
+等の CC 用 TOSOBJ アーカイブも、SCC 用 crt の
+`SCCRT.OBJ` を入口にして使えます（2026-12-24
+実証。同名関数はリンク順で CC 版が勝ちます。
+[lang-smallc.md](lang-smallc.md)）。SCC 自体にはオブジェクト／
 アーカイブ入力が無く、リンクは TLINK の仕事です。
 
 組み込みに無い関数（例：`strlen`）は未定義

@@ -250,10 +250,9 @@ TOSR ではなく TOSOBJ 1 テキストを書きます
 - TOSR 直接出力は従来どおり clib 埋め込みで、互換です。
   SCC 自体はオブジェクト／アーカイブ入力を持ちません
   （リンクは TLINK の仕事です）。呼び出し規約は
-  2026-12-24 に CC と統一しました（下記）。ただし
-  CC 用ライブラリ（`CLIB.A` 等）の実利用は初期化・
-  同名衝突の整理が要るため、実証は後続項目の
-  受け持ちです。
+  2026-12-24 に CC と統一しました（下記）。CC 用
+  ライブラリ（`CLIB.A` 等）の実利用は `SCCRT.OBJ`
+  経由で実証済みです（下記）。
 - 呼び出し規約（2026-12-24、CC と統一。破壊的変更）：
   引数スロットは第1引数が最下位アドレスで、源順に
   昇順に並びます（CC の被呼出側が `(IX+4)`、`(IX+6)`…
@@ -270,6 +269,48 @@ TOSR ではなく TOSOBJ 1 テキストを書きます
   生成した TOSR／OBJ／`SCCLIB.A`／`FEM.OBJ` とは
   混ぜられません。同世代で再生成してください。
   TinyBASIC の規約とは分かれました。
+
+- CC ライブラリ利用（2026-12-24 実証）：SCC モジュール
+  （OBJ）から CC の `CLIB4.A`／`CLIB3.A`／`CLIB2.A`／
+  `CLIB.A`／`MATHLIB.A` が使えます。入口は
+  `SCCRT.OBJ`（`smallc.d88` 収録。SCC 用 crt）です。
+  CC ランタイムの初期化セル（終了コード・`__argbuf`・
+  `__exit` 用の戻りスタック）を用意し、CC ライブラリが
+  参照する `__enter`／`__leave` 等のヘルパを提供した
+  うえで、SCC モジュール自身のランタイム入口
+  （`SYM __scc_entry`。`main` 定義モジュールだけが出力）
+  を呼びます。グローバル尾部のゼロ化・Scheme／CFIO
+  先読みフック・`argc`／`argv` 取得は SCC 側入口の
+  ままです。リンク順は
+  `SCCRT.OBJ モジュール.OBJ CLIB4.A CLIB3.A CLIB2.A CLIB.A MATHLIB.A SCCLIB.A`
+  で、配置は 0x4000 が標準です（`malloc` のヒープは
+  像末尾から 0x9000 まで。像が 0x9000 を超えると
+  上限は 0xC600 になり、プールモジュール読み込みで
+  像尾部が壊れる CC 側の既存制約を受けます）。
+  実証済み：`strlen`／`strcpy`／`strcmp`／`isupper`／
+  `tolower`／`atoi`／`malloc`／`calloc`／`realloc`／
+  `free`／`sprintf`／CC 版 `printf`、`exit`、
+  SCC 専用の `poke`／`peek`（SCCLIB.A から）、
+  グローバル・再帰・`argc`。検証は
+  `tools/check-scc-cc-library-proof-20261224.py`。
+- 同名衝突：`puts`／`printf`／`getchar`／`putchar`／
+  `fopen`／`fclose`／`fgetc`／`fputc`／`fflush`／
+  `gets`／`fgets`／`fputs`／`signal`／`raise`／
+  `fread` は SCC clib と CC ライブラリの両方にあります。
+  上記リンク順では CC 版が勝ちます（意味はほぼ同じ
+  ですが、`fopen` の戻り値は SCC のハンドル 1 ではなく
+  CC の `FILE *`、`fread` は SCC の
+  `fread(name, addr, max)` ではなく CC の
+  `fread(ptr, size, n, FILE *)` になります。SCC 版の
+  意味が要る場合は SCCLIB.A を前に置くか、CC 版の
+  意味で書いてください。逆順では CC ライブラリ内部の
+  参照まで SCC 版に解決されて壊れることがあります）。
+  `signal` はどちらも HOOKSV 常駐が前提で、不在時は
+  -1（定義済み失敗）です。型が一致するのは
+  `int`／`char`／ポインタのみで、CC の `long`／
+  `float` を取る関数は呼べません（`printf` の `%f` は
+  MATHLIB.A をリンクすれば表示側は動きますが、SCC から
+  float 値を渡す手段はありません）。
 
 ### SCI の読み込み方式（常駐・単一ソース維持）
 
@@ -303,7 +344,7 @@ E2、未使用 extern は可、です。
 | OBJ：PUB／EXT／REL／RELB、main 無し、clib EXT | ○ | DATA 上限2,560バイト |
 | SCI：static 受理・断片不可視、extern 参照 E2 | ○ | 複数モジュール読み込みは ×（上記理由） |
 | SCC の OBJ／アーカイブ入力 | × | リンクは TLINK。SCC は生成側のみ |
-| CC ライブラリとのリンク | × | ABI が異なる。SCC 用は SCCLIB.A |
+| CC ライブラリとのリンク | ○ | SCCRT.OBJ 先頭＋CLIB 群＋SCCLIB.A（下記） |
 
 ## 文の一覧
 
