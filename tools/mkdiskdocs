@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # Generate the per-disk overview and the reverse disk index
-# from the build/*.d88 files themselves (images/ is gitignored).
+# from the build/*.d88 files themselves (images/ is gitignored,
+# except the tracked font.d88, which is scanned from images/).
 #
 # The disk contents are read with tools/tostools (the same
 # reader users use), so the generated documents describe the
@@ -344,10 +345,17 @@ def anchor(disk):
 
 
 def build():
-    # font.d88 is not a build.sh output (see its purpose
-    # entry); disks with no build output are skipped.
-    paths = [os.path.join(ROOT, "build", n) for n in sorted(DISKS)
-             if os.path.exists(os.path.join(ROOT, "build", n))]
+    # font.d88 is not a build.sh output; it is the one tracked
+    # exception under images/ (see .gitignore), so it is scanned
+    # from there. Other disks come from build/ and are skipped
+    # when they have no build output.
+    paths = []
+    for n in sorted(DISKS):
+        p = os.path.join(ROOT, "build", n)
+        if n == "font.d88":
+            p = os.path.join(ROOT, "images", n)
+        if os.path.exists(p):
+            paths.append(p)
     disks = {}
     for p in paths:
         name = os.path.basename(p)
@@ -358,7 +366,7 @@ def build():
 
     out = []
     out.append("# 盤毎概要（全 .d88 イメージ）\n")
-    out.append("`build/*.d88` の配布盤について、用途・形式・収録物を"
+    out.append("`build/*.d88` の配布盤と、追跡例外として同梱する `images/font.d88` について、用途・形式・収録物を"
                "一覧化したものです。収録物は実イメージを `tools/tostools` で"
                "走査して生成しているため、盤の中身と食い違いません"
                "（生成は `tools/mkdiskdocs`、陳腐化検査は `--check`）。"

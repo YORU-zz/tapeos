@@ -4,3 +4,4 @@ __pycache__/
 workspace/
 images/*
 !images/.gitignore
+!images/font.d88

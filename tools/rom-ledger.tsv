@@ -4,5 +4,6 @@ src/misaki8.fnt	e9745a8208c150064326aaecfb5436505d87bd87250252a9f40b73d5f94325de
 src/SAMPLE	7615344dc8d5ed4f5b77731bc81ecbdc5b2134eb47e6bb88b8c752069a46aee4	CALC 自身で作成したサンプルシート（CALC1 形式）	MIT	自家生成
 tools/stub-template.bin	bd1b915a807d344da921776145fe56e02278125cd8be0ccbd0bd130436d93944	TOSR 自己再配置スタブのテンプレート（EDAS／NEWASM が逐語的に内蔵します。interface-spec §5.6）	MIT	自家生成
 build/	-	build.sh が本リポジトリのソースから生成する中間・最終生成物。外部由来のバイナリは含みません（代表成果物のバイト同一性は契約チェックが管理します）	MIT	自家生成
-images/	-	build.sh が本リポジトリのソースから生成するディスク／テープ／HDイメージ（git管理外、.gitignore対象）。外部由来のバイナリは含みません	MIT（フォント・辞書部分は各条件）	自家生成
+images/	-	build.sh が本リポジトリのソースから生成するディスク／テープ／HDイメージ（git管理外、.gitignore対象。font.d88のみ追跡例外で個別行）。外部由来のバイナリは含みません	MIT（フォント・辞書部分は各条件）	自家生成
 dict/kjdict-s.bin	130dc5c11c64c5be9e9a1062ffd1d642e61bfee6130ad0c68fa1bf1cd2e8007b	SKK-JISYO.S（skk-dev/dict 0a164e6）から tools/mkkjdict で生成した KJDICT 形式のかな漢字変換辞書。生成元 dict/SKK-JISYO.S と GPL 本文 dict/COPYING.GPL-2.0 を同梱	GPL-2.0-or-later	skk-dev/dict
+images/font.d88	6a08f184186912ef6195412159efd8829604b6a5b7978cb17855dac5879006bb	本リポジトリのソースから生成したディスクイメージ。漢字グリフとして美咲フォントの BDF から tools/mkfont で変換したデータ（ファイル MISAKI8）を含む	MIT（グリフ部分は美咲フォントのライセンス条件に従います。misaki.txt を参照）	美咲フォント BDF（littlelimit.net、門真なむ氏）
