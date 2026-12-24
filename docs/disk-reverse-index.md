@@ -52,8 +52,8 @@
 | `FS2TST` | FS2 の検証プログラム（破壊的スイート含む） | [fd.d88](disk-overview.md#fd-d88):`BIN/FS2TST` |
 | `FSUTIL` | FS2 ディレクトリ／リンク操作（[個別文書](programs/fsutil.md)） | [fd.d88](disk-overview.md#fd-d88):`BIN/FSUTIL`、[root.d88](disk-overview.md#root-d88):`BIN/FSUTIL`、[shell.d88](disk-overview.md#shell-d88):`BIN/FSUTIL`、[tools.d88](disk-overview.md#tools-d88):`BIN/FSUTIL`、[tos.d88](disk-overview.md#tos-d88):`FSUTIL`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/FSUTIL` |
 | `GGTST` | ゲーム専用グラフィックドライバ（PCGテキスト面ダブルバッファ＋差分描画＋表示リスト）と実証（[個別文書](programs/ggdrv.md)） | [fd.d88](disk-overview.md#fd-d88):`BIN/GGTST` |
-| `GRAMOFF` | グラフィック面の表示切替（[個別文書](programs/gramon.md)） | [font.d88](disk-overview.md#font-d88):`GRAMOFF`、[shell.d88](disk-overview.md#shell-d88):`BIN/GRAMOFF`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/GRAMOFF` |
-| `GRAMON` | グラフィック面の表示切替（[個別文書](programs/gramon.md)） | [font.d88](disk-overview.md#font-d88):`GRAMON`、[shell.d88](disk-overview.md#shell-d88):`BIN/GRAMON`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/GRAMON` |
+| `GRAMOFF` | グラフィック面の表示切替（[個別文書](programs/gramon.md)） | [shell.d88](disk-overview.md#shell-d88):`BIN/GRAMOFF`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/GRAMOFF` |
+| `GRAMON` | グラフィック面の表示切替（[個別文書](programs/gramon.md)） | [shell.d88](disk-overview.md#shell-d88):`BIN/GRAMON`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/GRAMON` |
 | `GRAMSV` | GRAM リソース管理層（プール席モジュール） | [tos.d88](disk-overview.md#tos-d88):`GRAMSV`、[uni3.d88](disk-overview.md#uni3-d88):`GRAMSV` |
 | `GREP` | テキスト検索（[個別文書](programs/grep.md)） | [root.d88](disk-overview.md#root-d88):`BIN/GREP`、[shell.d88](disk-overview.md#shell-d88):`BIN/GREP`、[tools.d88](disk-overview.md#tools-d88):`BIN/GREP`、[uni.d88](disk-overview.md#uni-d88):`BIN/GREP` |
 | `GRMTST` | GRAM リソース管理層と実証（[個別文書](programs/gramsv.md)） | [fd.d88](disk-overview.md#fd-d88):`BIN/GRMTST` |
@@ -70,7 +70,7 @@
 | `IME` | ローマ字→半角カタカナ入力（[個別文書](programs/ime.md)） | [shell.d88](disk-overview.md#shell-d88):`BIN/IME`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/IME` |
 | `JCON` | 日本語コンソールドライバ（全角2セル表示＋SKK変換）と実証（[個別文書](programs/jcon.md)） | [uni3.d88](disk-overview.md#uni3-d88):`BIN/JCON` |
 | `JCONTST` | 日本語コンソールドライバ（全角2セル表示＋SKK変換）と実証（[個別文書](programs/jcon.md)） | [fd.d88](disk-overview.md#fd-d88):`BIN/JCONTST` |
-| `KANJI` | 漢字表示（[個別文書](programs/kanji.md)） | [ep56.d88](disk-overview.md#ep56-d88):`KANJI`、[font.d88](disk-overview.md#font-d88):`KANJI`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/KANJI` |
+| `KANJI` | 漢字表示（[個別文書](programs/kanji.md)） | [ep56.d88](disk-overview.md#ep56-d88):`KANJI`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/KANJI` |
 | `KEYMON` | キー監視サンプル常駐モジュール（RMM 上） | [fd.d88](disk-overview.md#fd-d88):`BIN/KEYMON` |
 | `KPROF` | カーネルプロファイラ表示（KPROF構成の計測表）（[個別文書](programs/kprof.md)） | [cdev.d88](disk-overview.md#cdev-d88):`KPROF` |
 | `KSCED` | 漢字表示対応 SCED（[個別文書](programs/ksced.md)） | [mdv.d88](disk-overview.md#mdv-d88):`KSCED`、[uni2.d88](disk-overview.md#uni2-d88):`BIN/KSCED` |
@@ -170,7 +170,7 @@
 | `WIDTH` | テキスト桁数の切替（40／80）（[個別文書](programs/width.md)） | [root.d88](disk-overview.md#root-d88):`BIN/WIDTH`、[shell.d88](disk-overview.md#shell-d88):`BIN/WIDTH`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/WIDTH` |
 | `YAHBI` | Hu-BASIC 互換インタープリタ（[個別文書](programs/yahbi.md)） | [uni2.d88](disk-overview.md#uni2-d88):`BIN/YAHBI`、[yahbi.d88](disk-overview.md#yahbi-d88):`YAHBI` |
 
-## 起動・システム要素／ライブラリ／共有モジュール（182 件）
+## 起動・システム要素／ライブラリ／共有モジュール（179 件）
 
 | 要素 | 説明 | 収録盤：パス |
 |---|---|---|
@@ -328,7 +328,7 @@
 | `FCNTL.H` | C ヘッダファイル | [cc3.d88](disk-overview.md#cc3-d88):`LIB/FCNTL.H`、[tools.d88](disk-overview.md#tools-d88):`LIB/FCNTL.H` |
 | `FEM.H` | C ヘッダファイル | [cc3.d88](disk-overview.md#cc3-d88):`LIB/FEM.H` |
 | `FLOAT.H` | C ヘッダファイル | [cc3.d88](disk-overview.md#cc3-d88):`LIB/FLOAT.H` |
-| `GTLEDIT` | 行内編集エンジン（明示ロード用、ドット無し） | [font.d88](disk-overview.md#font-d88):`GTLEDIT`、[tos.d88](disk-overview.md#tos-d88):`GTLEDIT` |
+| `GTLEDIT` | 行内編集エンジン（明示ロード用、ドット無し） | [tos.d88](disk-overview.md#tos-d88):`GTLEDIT` |
 | `INITRC` | 起動スクリプト（常駐読み込み・初期シェル指定） | [ddmap.d88](disk-overview.md#ddmap-d88):`INITRC`、[fd.d88](disk-overview.md#fd-d88):`ETC/INITRC`、[pagebin.d88](disk-overview.md#pagebin-d88):`INITRC`、[root.d88](disk-overview.md#root-d88):`ETC/INITRC`、[shell.d88](disk-overview.md#shell-d88):`ETC/INITRC`、[tools.d88](disk-overview.md#tools-d88):`ETC/INITRC`、[uni.d88](disk-overview.md#uni-d88):`ETC/INITRC` |
 | `LIMITS.H` | C ヘッダファイル | [cc3.d88](disk-overview.md#cc3-d88):`LIB/LIMITS.H` |
 | `LOCALE.H` | C ヘッダファイル | [cc3.d88](disk-overview.md#cc3-d88):`LIB/LOCALE.H` |
@@ -337,7 +337,6 @@
 | `MATHLIB.A` | CC 浮動小数点ライブラリ | [cc.d88](disk-overview.md#cc-d88):`LIB/MATHLIB.A` |
 | `MATHLIB2.A` | CC 数学関数ライブラリ | [cc2.d88](disk-overview.md#cc2-d88):`LIB/MATHLIB2.A` |
 | `MDV.CFG` | MDV チェーン先エディタ設定 | [mdv.d88](disk-overview.md#mdv-d88):`MDV.CFG` |
-| `MISAKI8` | 美咲フォント由来の漢字グリフ（ドット無し旧名） | [font.d88](disk-overview.md#font-d88):`MISAKI8` |
 | `PATHRUN` | PATH／LIBPATH 検索ローダー | [cc.d88](disk-overview.md#cc-d88):`PATHRUN`、[cc2.d88](disk-overview.md#cc2-d88):`PATHRUN`、[cc3.d88](disk-overview.md#cc3-d88):`PATHRUN`、[cdev.d88](disk-overview.md#cdev-d88):`PATHRUN`、[ddmap.d88](disk-overview.md#ddmap-d88):`PATHRUN`、[fd.d88](disk-overview.md#fd-d88):`PATHRUN`、[pagebin.d88](disk-overview.md#pagebin-d88):`PATHRUN`、[root.d88](disk-overview.md#root-d88):`PATHRUN`、[shell.d88](disk-overview.md#shell-d88):`PATHRUN`、[tash.d88](disk-overview.md#tash-d88):`PATHRUN`、[tools.d88](disk-overview.md#tools-d88):`PATHRUN`、[uni.d88](disk-overview.md#uni-d88):`PATHRUN`、[uni2.d88](disk-overview.md#uni2-d88):`PATHRUN`、[uni3.d88](disk-overview.md#uni3-d88):`PATHRUN` |
 | `REXEC.H` | C ヘッダファイル | [cc2.d88](disk-overview.md#cc2-d88):`LIB/REXEC.H` |
 | `SCCLIB.A` | オブジェクト・アーカイブ（ライブラリ） | [smallc.d88](disk-overview.md#smallc-d88):`SCCLIB.A` |
@@ -346,7 +345,6 @@
 | `SCHEME.H` | C ヘッダファイル | [cc2.d88](disk-overview.md#cc2-d88):`LIB/SCHEME.H`、[tools.d88](disk-overview.md#tools-d88):`LIB/SCHEME.H` |
 | `SCMLIB.H` | C ヘッダファイル | [cc2.d88](disk-overview.md#cc2-d88):`LIB/SCMLIB.H`、[tools.d88](disk-overview.md#tools-d88):`LIB/SCMLIB.H` |
 | `SETJMP.H` | C ヘッダファイル | [cc3.d88](disk-overview.md#cc3-d88):`LIB/SETJMP.H` |
-| `SHELL` | 標準シェル前面の旧形式イメージ（ドット無し旧名） | [font.d88](disk-overview.md#font-d88):`SHELL` |
 | `SIGNAL.H` | C ヘッダファイル | [cc3.d88](disk-overview.md#cc3-d88):`LIB/SIGNAL.H` |
 | `STDARG.H` | C ヘッダファイル | [cc3.d88](disk-overview.md#cc3-d88):`LIB/STDARG.H` |
 | `STDDEF.H` | C ヘッダファイル | [cc3.d88](disk-overview.md#cc3-d88):`LIB/STDDEF.H` |
@@ -354,7 +352,6 @@
 | `STDLIB.H` | C ヘッダファイル | [cc3.d88](disk-overview.md#cc3-d88):`LIB/STDLIB.H`、[tools.d88](disk-overview.md#tools-d88):`LIB/STDLIB.H` |
 | `STRING.H` | C ヘッダファイル | [cc3.d88](disk-overview.md#cc3-d88):`LIB/STRING.H`、[tools.d88](disk-overview.md#tools-d88):`LIB/STRING.H` |
 | `TIME.H` | C ヘッダファイル | [cc3.d88](disk-overview.md#cc3-d88):`LIB/TIME.H` |
-| `TOSBODY` | TMSH 核の旧形式イメージ（ドット無し旧名） | [font.d88](disk-overview.md#font-d88):`TOSBODY` |
 | `UNISTD.H` | C ヘッダファイル | [cc3.d88](disk-overview.md#cc3-d88):`LIB/UNISTD.H`、[tools.d88](disk-overview.md#tools-d88):`LIB/UNISTD.H` |
 
 ## サンプル・文書・設定・データ・man ページ（264 件）

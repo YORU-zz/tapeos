@@ -344,7 +344,10 @@ def anchor(disk):
 
 
 def build():
-    paths = [os.path.join(ROOT, "build", n) for n in sorted(DISKS)]
+    # font.d88 is not a build.sh output (see its purpose
+    # entry); disks with no build output are skipped.
+    paths = [os.path.join(ROOT, "build", n) for n in sorted(DISKS)
+             if os.path.exists(os.path.join(ROOT, "build", n))]
     disks = {}
     for p in paths:
         name = os.path.basename(p)
