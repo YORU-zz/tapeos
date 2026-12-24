@@ -9,7 +9,7 @@ char *known[] = {
     "printf", "fprintf", "sprintf", "snprintf",
     "vprintf", "vfprintf", "vsprintf", "puts",
     "putchar", "getchar", "fgets", "fputs",
-    "fgetc", "fputc", "fopen", "fclose", "fread",
+    "fgetc", "fputc", "fopen", "fclose", "fread", "fload",
     "fwrite", "fseek", "ftell", "rewind", "remove",
     "rename", "perror", "malloc", "calloc",
     "realloc", "free", "exit", "abort", "atoi",
@@ -33,7 +33,7 @@ char *known[] = {
  * relocation on the machine (xmil-measured:
  * known[] worked, known_smallc[] matched
  * nothing), a single string does. */
-static char known_smallc_s[] = "printf puts putchar getchar gets fgets fputs input locate cls inkey stick vsync peek poke rd wr signal raise fsave fread fopen fclose fgetc fputc fflush scmeval scmcall scmerr scmbind main";
+static char known_smallc_s[] = "printf puts putchar getchar gets fgets fputs input locate cls inkey stick vsync peek poke rd wr signal raise fsave fread fload fopen fclose fgetc fputc fflush scmeval scmcall scmerr scmbind main";
 static char smallc_bad_s[] = "typedef enum float double long short signed unsigned goto switch case default static extern const volatile register auto";
 
 static int word_in(char *tab, char *name)

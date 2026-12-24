@@ -37,7 +37,7 @@ int main(int argc, int *argv)
     getchar();          /* session disk-swap point */
 
     h = fopen("FIO.TXT", "w");
-    pw(0, h);
+    pw(0, h != 0);
     if (h) {
         for (i = 0; i < 600; i++)
             fputc(i % 251, h);
@@ -47,7 +47,7 @@ int main(int argc, int *argv)
     }
 
     h = fopen("FIO.TXT", "r");
-    pw(2, h);
+    pw(2, h != 0);
     n = 0;
     sum = 0;
     if (h) {
@@ -65,7 +65,7 @@ int main(int argc, int *argv)
     pw(3, n);
     pw(4, sum);
 
-    pw(6, fopen("NOSUCH.TXT", "r"));
+    pw(6, fopen("NOSUCH.TXT", "r") != 0);
 
     /* "map" may sit at argv[0] (compiled launch) or
        later (SCI -s form puts the source name first) */

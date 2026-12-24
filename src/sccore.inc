@@ -525,8 +525,7 @@ blk_read:
 ent_start:
         ld      de, 10
         add     hl, de
-        call    ld_de_hl
-        ret
+        jp      ld_de_hl
 
 ; dir_load_n: read directory block (dirblk) into DIRBUF.
 ; The directory starts at record 32 on FD, block 0 on
@@ -1321,7 +1320,7 @@ lx_pp:
         or      a
         jp      z, lx_synerr            ; '#' not at line start
         call    pp_line
-        jp      lex
+        jr      lex
 lx_slash:
         call    rd_raw                  ; maybe a comment
         cp      '*'
@@ -2049,7 +2048,7 @@ e_w:
         ld      a, l
         call    e_b
         ld      a, h
-        jp         e_b
+        jr         e_b
 
 ; e_wm: emit HL as a word and mark the high byte as a
 ; relocation target. (Same: e_bm/e_b preserve AF.)
@@ -2057,7 +2056,7 @@ e_wm:
         ld      a, l
         call    e_b
         ld      a, h
-        jp         e_bm
+        jr         e_bm
 
 ; e_bm: emit the byte in A, marking its position.
 e_bm:
@@ -2416,7 +2415,7 @@ td_is_common:
 tdic_ident:
         ld      a, (tok)
         cp      T_IDENT
-        jp      z, td_is_name
+        jr      z, td_is_name
         jr      td_no
 
 
@@ -2778,7 +2777,7 @@ p1_gitem:
         jr      nz, p1_gitem2
         ld      a, (gk_comp)
         or      a
-        jp      z, p1_type_err          ; incomplete struct
+        jr      z, p1_type_err          ; incomplete struct
 p1_gitem2:
         ld      a, (ts_arr)
         ld      (gk_arr), a
@@ -2858,7 +2857,7 @@ p1_type_err:
 ; function of the same name are E_DUP.
 reg_global:
         call    td_is_name
-        jp      z, p1_dup               ; typedef name reuse
+        jr      z, p1_dup               ; typedef name reuse
         call    find_global
         jr      nc, rg_have
         call    find_func
@@ -2956,12 +2955,12 @@ p1_func:
         or      a
         jp      nz, p1_type_err         ; array return
         call    td_is_name
-        jp      z, p1_dup
+        jr      z, p1_dup
         ld      a, (gk_type)
         cp      6
         jp      z, p1_type_err          ; struct value return
         call    find_global
-        jp      nc, p1_dup              ; global of same name
+        jr      nc, p1_dup              ; global of same name
         ; find or create the function entry
         call    find_func
         jr      nc, p1f_have
@@ -3905,11 +3904,11 @@ pb_done:
 parse_stmt:
         ld      a, (tok)
         cp      '{'
-        jp      z, parse_block
+        jr      z, parse_block
         cp      K_IF
-        jp      z, st_if
+        jr      z, st_if
         cp      K_WHILE
-        jp      z, st_while
+        jr      z, st_while
         cp      K_DO
         jp      z, st_do
         cp      K_FOR
@@ -4249,8 +4248,7 @@ fsv_push:
         ldir
         ex      de, hl
         ld      de, (fsv_len)
-        call    st_de_hl
-        ret
+        jp      st_de_hl
 fsv_pop:
         ; (fsv_sp) is an OFFSET into capstk, not a
         ; pointer: form the absolute entry-end first
@@ -4402,7 +4400,7 @@ st_expr:
 ; stack at the call site.
 lv_chk:
         call    lv_load
-        jp      chk_val
+        jr      chk_val
 lex_tok:
         call    lex
         ld      a, (tok)
@@ -4697,7 +4695,7 @@ parse_assign:
         cp      '='
         jr      z, pa_eq
         cp      T_AADD
-        jp      nc, pa_comp             ; compound ops are
+        jr      nc, pa_comp             ; compound ops are
         ret                             ; AADD..ASHR (0aah+)
 pa_eq:
         ld      a, (lv_valid)
@@ -5450,7 +5448,7 @@ pu_paren:
         ; find (paren_pend) set
         ld      a, 1
         ld      (paren_pend), a
-        jp      parse_postfix
+        jr      parse_postfix
 pu_cast:
         ld      a, 2
         ld      (ts_mode), a
@@ -5511,15 +5509,15 @@ parse_postfix:
 ppf_lp:
         ld      a, (tok)
         cp      '['
-        jp      z, ppf_sub
+        jr      z, ppf_sub
         cp      '.'
         jp      z, ppf_dot
         cp      T_ARROW
         jp      z, ppf_arrow
         cp      T_INC
-        jp      z, ppf_inc
+        jr      z, ppf_inc
         cp      T_DEC
-        jp      z, ppf_dec
+        jr      z, ppf_dec
         ret
 ppf_sub:
         ; element type into (sub_elem)
@@ -6117,7 +6115,8 @@ exttab:
         db      36, 1, 0, "raise", 0
 IF NOT DEFINED SCI_BUILD
         db      38, 4, 0, "fsave", 0
-        db      39, 3, 0, "fread", 0
+        db      39, 3, 0, "fload", 0
+        db      42, 4, 0, "fread", 0
         db      40, 1, 0, "rd", 0
         db      41, 2, 0, "wr", 0
 ENDIF

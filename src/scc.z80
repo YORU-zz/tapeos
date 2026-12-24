@@ -203,8 +203,7 @@ drv_save:
         call    C_PRTMSG
         ld      hl, (total_file)
         call    print_dec
-        call    C_CRLF
-        ret
+        jp      C_CRLF
 
 drv_objerr:
         ld      a, E_FILE

@@ -150,7 +150,8 @@ int *sig;
 | `goto`／`switch` | × | SCC／SCI 共通言語のため。SCI の関数単位 JIT では前方ラベル解決が煩雑 |
 | `gets`／`fgets`／`fputs` | ○ | 下記 clib 参照 |
 | `signal`／`raise` | ○ | SIGINT のみ。下記参照。SIGABRT 等は × |
-| `fsave`／`fread` | ○（SCCのみ） | 像全体の保存／ファイル全体の読込み。SCIは空きセル（バイナリ容量のため）。下記参照 |
+| `fsave`／`fload` | ○（SCCのみ） | 像全体の保存／ファイル全体の読込み。SCIは空きセル（バイナリ容量のため）。下記参照 |
+| `fread` | ○（SCCのみ） | CC stdio 形 `fread(ptr, size, n, fp)`（2026-12-24 CC合わせ）。SCIは空きセル。下記ファイル入出力参照 |
 | `rd`／`wr` | ○（SCCのみ） | ワード単位のメモリ読み書き。`peek`／`poke`（バイト）の対。SCIは空きセル（バイナリ容量のため） |
 | `fem_*`（FEM） | △（SCC OBJ のみ） | 主メモリ外の大容量領域。埋め込み clib ではなく `SCCLIB.A` の `FEM.OBJ` メンバーを extern＋TLINK で使う。SCI は空きセル。下記参照 |
 | 文字列関数（`strlen`／`strcmp`／`strcpy` 等） | × | clib に無い空きセル。SCC／SCI 本体が容量上限（0x7880 の表領域まで残り数バイト）のため追加できず、ソース内で小さく書くのが現行形（例：`SCAT.C` の `seq`、`SGREP.C` の走査）。CC の `string.h` 一式とは非対称で、理由はこの容量です（2026-12-22 確認） |
@@ -297,13 +298,14 @@ TOSR ではなく TOSOBJ 1 テキストを書きます
   `fopen`／`fclose`／`fgetc`／`fputc`／`fflush`／
   `gets`／`fgets`／`fputs`／`signal`／`raise`／
   `fread` は SCC clib と CC ライブラリの両方にあります。
-  上記リンク順では CC 版が勝ちます（意味はほぼ同じ
-  ですが、`fopen` の戻り値は SCC のハンドル 1 ではなく
-  CC の `FILE *`、`fread` は SCC の
-  `fread(name, addr, max)` ではなく CC の
-  `fread(ptr, size, n, FILE *)` になります。SCC 版の
-  意味が要る場合は SCCLIB.A を前に置くか、CC 版の
-  意味で書いてください。逆順では CC ライブラリ内部の
+  上記リンク順では CC 版が勝ちます。2026-12-24 の
+  CC 合わせで `fopen` の戻り値は SCC でも `FILE *`
+  （不透明ポインタ、失敗で 0）、`fread` は SCC でも
+  CC の `fread(ptr, size, n, FILE *)` 形になったため、
+  `fopen`／`fread` を使うソースはどちらのライブラリが
+  勝っても同じ意味で動きます（旧 SCC の全体読み
+  `fread(name, addr, max)` は `fload` に改名されました。
+  破壊的変更）。逆順では CC ライブラリ内部の
   参照まで SCC 版に解決されて壊れることがあります）。
   `signal` はどちらも HOOKSV 常駐が前提で、不在時は
   -1（定義済み失敗）です。型が一致するのは
@@ -415,7 +417,7 @@ E2、未使用 extern は可、です。
 - `getchar()`：1行分の入力バッファから1文字ずつ返します。EOF の概念はありません。
 - `char *gets(char *buf)`：1行入力（GETLIN 経由。`.GTLEDIT` 常駐時は行編集が効きます）を改行なしで `buf` へ入れ、NUL 終端して `buf` を返します。バッファは81バイト必要です。EOF はなく、空行は空文字列です。`getchar` の行バッファとは独立しています（混用すると `getchar` 側に残った行が先に消費されます）。
 - `int signal(int sig, int handler)`／`int raise(int sig)`：CC と同方式です。配送できるのは `SIGINT`（2）だけで、HOOKSV が常駐し、キー入力時（ESC／Ctrl-C）に KEYIN 段からハンドラ `handler(SIGINT)` が呼ばれます。ハンドラから戻るとキーは通常どおり読み手へ渡ります。`SIG_IGN`（1）では ESC／Ctrl-C が消費されます。`SIG_DFL`（0）で登録解除です。戻り値は直前のハンドラ（0／1／アドレス）で、HOOKSV 不在・未対応シグナルでは -1（`SIG_ERR`）です。`raise(SIGINT)` は登録済みハンドラを直接呼びます（無視・既定では -1）。非同期配送はありません。**`main` から戻る前に `signal(SIGINT, SIG_DFL)` で解除してください**（KEYIN 段が死んだプログラム像を指し続けます）。SCI ではセッション終了・再登録前にも解除してください。
-- `int fsave(char *name, char *addr, int len, int load)`／`int fread(char *name, char *addr, int max)`（2026-12-21 追加、SCC のみ。SCI では未定義関数エラー）：FD 上のファイルへ像全体を書き／ファイル全体を読む関数です。`fsave` はシェルサービス SVC_FS_WRITE 経由で、`fopen`／`fputc` の 2048 バイト上限を受けません。`load` は記録するロードアドレスです。`fread` は SVC_FS_FIND＋セクタ読みで、`max` を超えるファイルは -1 を返します。名前は10文字の TOSD 名（小文字は大文字化、不足分は空白詰め）で、ドライブは FD 固定です。成功時 `fsave` は 0、`fread` はファイルサイズ、失敗時どちらも -1 です。SmallC で書いたコンパイラ（SCCSELF）が自分の出力を書くための経路です。
+- `int fsave(char *name, char *addr, int len, int load)`／`int fload(char *name, char *addr, int max)`（2026-12-21 追加、SCC のみ。SCI では未定義関数エラー）：FD 上のファイルへ像全体を書き／ファイル全体を読む関数です。`fsave` はシェルサービス SVC_FS_WRITE 経由で、`fopen`／`fputc` の 2048 バイト上限を受けません。`load` は記録するロードアドレスです。`fload` は SVC_FS_FIND＋セクタ読みで、`max` を超えるファイルは -1 を返します。名前は10文字の TOSD 名（小文字は大文字化、不足分は空白詰め）で、ドライブは FD 固定です。成功時 `fsave` は 0、`fload` はファイルサイズ、失敗時どちらも -1 です。SmallC で書いたコンパイラ（SCCSELF）が自分の出力を書くための経路です。全体読みは 2026-12-24 まで `fread` という名前でしたが、CC stdio の `fread(ptr, size, n, fp)` と意味が衝突するため `fload` に改名しました（破壊的変更。旧名で書かれたソースは `fload` へ書き換えてください）。
 - `input()`：1行入力を符号付き10進として解釈して返します。
 - `locate(x, y)`：カーソルを移動します。
 - `cls()`：画面をクリアします。
@@ -432,8 +434,8 @@ E2、未使用 extern は可、です。
   `fem_capacity()`／`fem_free_all()`。主メモリ外の
   大容量バイト領域を窓（`buf`）経由で読み書き
   します。**埋め込み clib には入りません**
-  （scc.bin は表領域まで空き0バイト、sci.bin は
-  29バイトのため）。使うには `extern int
+  （scc.bin は表領域まで空き33バイト、sci.bin は
+  159バイトのため、2026-12-24）。使うには `extern int
   fem_alloc(int size);` のように宣言し、SCC で
   `.OBJ` 出力して `SCCLIB.A`（`FEM.OBJ` メンバー
   入り）と TLINK してください。TOSR 直接出力と
@@ -460,13 +462,14 @@ E2、未使用 extern は可、です。
 
 挿入中のディスク上のファイルをバイト単位で読み書きする関数です。実行には、ディスク上に TOSD ファイル `.CFIO` が必要です（プログラム開始時に 0x9000 へ自動で読み込まれます。`smallc.d88` と `shell.d88` に入っています）。同時に開けるファイルは 1 本だけです。
 
-- `int fopen(char *name, char *mode)`：`mode` の先頭文字が `r`（読み取り）か `w`（書き込み。既存ファイルは置き換え）です。成功でハンドル 1、失敗で 0 を返します。`.CFIO` が無い場合も 0 です。
+- `int fopen(char *name, char *mode)`：`mode` の先頭文字が `r`（読み取り）か `w`（書き込み。既存ファイルは置き換え）です。成功で `FILE *`（不透明ポインタ。CC ライブラリの `fopen` と同じく、値そのものには意味がなく、0 かどうかだけを見てください）、失敗で 0 を返します。`.CFIO` が無い場合も 0 です。2026-12-24 以前は成功でハンドル 1 を返していました（破壊的変更。`h == 1` で判定していたソースは `h != 0` へ書き換えてください）。SCI でも同じです。
 - `int fclose(int h)`：閉じます。成功で 0、失敗で -1 です。
 - `int fgetc(int h)`：1 バイトを返します。EOF・エラーで -1 です。
 - `int fputc(int c, int h)`：1 バイト書きます。書いたバイト、失敗で -1 を返します。
 - `int fflush(int h)`：閉じずに書き出します。成功で 0、失敗で -1 を返します。CFIO 版5以降（cf_ctl flush）が必要で、旧版 CFIO や `.CFIO` 不在では -1 です。意味論は CC stdio の `fflush` と同じです（TOSD／FS1 はスナップショット確定＋追記継続、外来形式の部分レコードは拒否）。
 - `char *fgets(char *buf, int n, int h)`：最大 `n-1` バイトを読み、改行は保持して止まり、NUL 終端して `buf` を返します。1文字も読めず EOF のときと `.CFIO` 不在では 0（`NULL`）です。`n<=0` は 0、`n==1` は空文字列を入れて `buf` を返します。
 - `int fputs(char *s, int h)`：文字列を書きます。成功で 0、`.CFIO` 不在で -1 です（ISO C の「非負」とは異なります）。
+- `int fread(char *ptr, int size, int n, int fp)`（SCC のみ。SCI では未定義関数エラー）：CC stdio と同じ形で、最大 `n` 個の `size` バイト項目を `ptr` へ読み、読み切れた項目数を返します。末尾の半端な項目は書き込まれますが数には入りません（CC 版と同じ）。`size`／`n` が 0、`fp` が 0、`.CFIO` 不在、最初の項目が読み切れる前の EOF では 0 です。対になる `fwrite` は SCC clib にありません（空きセル。書く場合は `fputc`／`fputs` を使ってください）。
 
 ディスク形式は読み取り専用の判定（仕様 §3.8）で自動判別し、TOSD／FS1、CP/M（X1-2D）、FAT12（TOSFAT）、Hu-BASIC に対応します。不明・未決の形式には書きません。CP/M ディスクへの書き込みは、開く前にコンソールで `CP/M disk: write? (Y/N)` と確認し、`Y`／`y` 以外では開きません。FAT（BPB 自己記述）と Hu-BASIC（署名判定）は確認なしで書けます。
 
@@ -541,6 +544,6 @@ SCI のホスト版はありません（対話は機上のみ）。
 - SCC の生成物上限（生成ファイル 12,992 バイト）に1段では収まらないため5段構成です（最大の第2段は 12,922 バイトで収まります）。SCCSELF1 が前処理・字句解析（ソース→TK）、SCCSELF2 が宣言・記号解決・文構造解析（TK→IR2）、SCCSELF3 が式解析・低位化（IR2→IR3）、SCCSELF4 が機械語生成・ラベル解決（IR3→OB）、SCCSELF5 がランタイム・起動コード・TOSR リンク（OB→TOSR）を担当します。いずれも対話形で、`SRC:`／`OUT:` の順にファイル名を聞き、成功時は `OK サイズ`、失敗時は `ERR LINE 行 Eコード` を表示します。
 - 起動は配置先を指定して読み込みます。SCC の生成物は原点 0x8000 の TOSR ですが、SCCSELF は像を 0x4000、作業表を 0x7600、出力像を 0x8000、ソース／中間バッファを 0xb600 に置く前提です。各段とも `r SCCSELF1 4000` → `g 4000` のように起動してください。
 - セルフビルド手順：まず SCC で `SCCSELF1.C`〜`SCCSELF5.C` をコンパイルします。次に各ソースについて SCCSELF1→2→3→4→5 を順に実行すると、自分自身を再生成できます。ただし SCCSELF の生成コードは旧呼び出し規約のままで（2026-12-24 の SCC 本体の CC 規約統一に未追随）、SCC の生成物とのバイト一致は現在成り立ちません。生成側の追随は機上セルフビルド第5段の受け持ちです（破壊的変更）。中間ファイル名と出力名は10文字の TOSD 名に収めてください（例：`FIB.TK`、`FIB.IR2`、`FIB.IR3`、`FIB.OB`、`FIB`）。
-- 対応範囲は容量優先の最小サブセットです。型は `int` のみ（ポインタは整数アドレス、文字列はアドレス）で、`char`・ポインタ型・キャスト・`sizeof`・struct／union・typedef・float はありません。宣言は初期化子なしの `int 名前;`／`int 名前[N];`、関数は再帰・前方参照・`main(argc, argv)` 可、文は `if/else`・`while`・`do/while`・`for`・`break`・`continue`・`return`、代入は `=`／`+=`／`-=`、単項は `- + ! ~` と前置／後置 `++/--`、添字は常に2バイトスケールです。アドレス演算子 `&`、間接参照 `*`、三項演算子、`switch`／`goto` はありません。バイト／ワードの読み書きは `peek`／`poke` と `rd`／`wr`、ファイル全体の読み書きは `fread`／`fsave` を使います。
+- 対応範囲は容量優先の最小サブセットです。型は `int` のみ（ポインタは整数アドレス、文字列はアドレス）で、`char`・ポインタ型・キャスト・`sizeof`・struct／union・typedef・float はありません。宣言は初期化子なしの `int 名前;`／`int 名前[N];`、関数は再帰・前方参照・`main(argc, argv)` 可、文は `if/else`・`while`・`do/while`・`for`・`break`・`continue`・`return`、代入は `=`／`+=`／`-=`、単項は `- + ! ~` と前置／後置 `++/--`、添字は常に2バイトスケールです。アドレス演算子 `&`、間接参照 `*`、三項演算子、`switch`／`goto` はありません。バイト／ワードの読み書きは `peek`／`poke` と `rd`／`wr`、ファイル全体の読み書きは `fread`（SCCSELF 内部の全体読み。SCC 本体の全体読みは `fload`）／`fsave` を使います。
 - プリプロセッサはオブジェクト形式 `#define`（最大16個、本文31文字まで）、`#undef`、`#ifdef`／`#ifndef`／`#else`／`#endif`、`__SCC__` に対応します。関数形式マクロと `#include` はありません。組み込みは `printf`（`%d %u %c %s %%`）、`puts`、`putchar`、`getchar`、`gets`、`peek`、`poke`、`rd`、`wr`、`fread`、`fsave` です。`fopen` 系はありません。
 - 制限：ソース／中間ファイルは約10,224 バイトまで、識別子辞書112名前まで、ラベル511個まで、文字列アドレス解決256件までです。グローバル24個、関数24個、ローカル＋引数16個、ループ入れ子8段、識別子11文字（超過分は切り捨て）、文字列リテラル63文字までです。グローバルは使用前に宣言してください（1パス処理のため）。重複宣言と引数個数不一致は確実には診断しません。

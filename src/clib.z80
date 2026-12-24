@@ -55,12 +55,19 @@
 ;   KEYIN stage, SIGINT only, as in CC)
 ;  37 x_revargs (2026-12-24: reverse the caller's
 ;   argument slots into CC layout; in both builds)
-;  38 x_fsave  39 x_fread  (2026-12-21: whole-image
+;  38 x_fsave  39 x_floadfile  (2026-12-21: whole-image
 ;   save / whole-file read through the shell FS
-;   services, for the SCC self-build compiler)
+;   services, for the SCC self-build compiler; the
+;   whole-file read was fread(name, addr, max) until
+;   2026-12-24, when fread took the CC stdio form
+;   fread(ptr, size, n, fp) as id 42 and the whole-file
+;   read was renamed fload, the fsave counterpart)
 ;  40 x_rd     41 x_wr     (2026-12-21: word peek/poke,
 ;   the 16-bit counterparts of peek/poke; SCC only,
-;   like fsave/fread, for the same capacity reason)
+;   like fsave/fload, for the same capacity reason)
+;  42 x_fread  (2026-12-24: CC stdio fread form, SCC
+;   only like fsave/fload; SCI keeps the fopen family
+;   without fread, an empty cell)
 ;  31 x_fflush (2026-12-18: the CC stdio fflush
 ;   counterpart; CFIO version 5 ctl flush)
 ;   (roadmap 118: the CFIO file-service gate; 24 also
@@ -120,7 +127,8 @@ X_SIGNAL        equ     0c069h
 X_RAISE         equ     0c06ch
 X_REVARGS       equ     0c06fh
 X_FSAVE         equ     0c072h
-X_FREAD         equ     0c075h
+X_FLOADFILE     equ     0c075h
+X_FREAD         equ     0c07eh
 
         org     __ORG__
 
@@ -751,11 +759,10 @@ RTB_20:
         push    iy
         ld      iy, 0
         add     iy, sp
-        ld      a, (09000h)
-        cp      'S'
-        jr      nz, xse_none
-        ld      a, (09001h)
-        cp      'C'
+        ld      hl, (09000h)
+        ld      de, 04353h              ; "SC"
+        or      a
+        sbc     hl, de
         jr      nz, xse_none
         ld      l, (iy + 4)
         ld      h, (iy + 5)             ; HL = text pointer
@@ -791,11 +798,10 @@ RTB_21:
         push    ix
         ld      ix, 0
         add     ix, sp
-        ld      a, (09000h)
-        cp      'S'
-        jr      nz, xsc_none
-        ld      a, (09001h)
-        cp      'C'
+        ld      hl, (09000h)
+        ld      de, 04353h              ; "SC"
+        or      a
+        sbc     hl, de
         jr      nz, xsc_none
         ; copy count B = min(argc, 8); argc is the word
         ; at (IX+6), so a nonzero high byte clamps too
@@ -880,11 +886,10 @@ xsl_id:
 ; the fixnum range, 0fdh = result not convertible).
 ; ---------------------------------------------------------------
 RTB_23:
-        ld      a, (09000h)
-        cp      'S'
-        jr      nz, xsr_none
-        ld      a, (09001h)
-        cp      'C'
+        ld      hl, (09000h)
+        ld      de, 04353h              ; "SC"
+        or      a
+        sbc     hl, de
         jr      nz, xsr_none
         ld      a, (09003h)
         ld      l, a
@@ -898,7 +903,11 @@ xsr_none:
 ; 24: x_fopen -- fopen(name, mode): open the single CFIO
 ; stream (roadmap 118).  name at (IY+4), mode at (IY+6);
 ; mode is a string whose first character is 'r' or 'w'.
-; Returns the handle 1, or 0 when CFIO is not loaded
+; Returns a FILE * (the address of a static cell holding
+; the CFIO handle; opaque, single stream, as the CC
+; library's fopen returns a FILE * -- unified
+; 2026-12-24, was the bare handle 1), or 0 when CFIO
+; is not loaded
 ; (no CFIO file on the boot disk, or SCMCORE occupies
 ; the shared 0x9000 base) or the open fails.  The disk
 ; format is detected read-only; a CP/M write asks the
@@ -908,11 +917,10 @@ RTB_24:
         push    iy
         ld      iy, 0
         add     iy, sp
-        ld      a, (09000h)
-        cp      'C'
-        jr      nz, xfo_none
-        ld      a, (09001h)
-        cp      'F'
+        ld      hl, (09000h)
+        ld      de, 04643h              ; "CF"
+        or      a
+        sbc     hl, de
         jr      nz, xfo_none
         ld      l, (iy + 6)
         ld      h, (iy + 7)
@@ -920,8 +928,14 @@ RTB_24:
         ld      l, (iy + 4)
         ld      h, (iy + 5)             ; name
         call    09004h                  ; cf_open
+        ld      a, h
+        or      l
+        jr      z, xfo_none             ; open failed: 0
+        ld      (xfo_cell), hl          ; self-ref (diff)
+        ld      hl, xfo_cell            ; FILE * (opaque)
         pop     iy
         ret
+xfo_cell:       dw      0
 xfo_none:
         ld      hl, 0
         pop     iy
@@ -934,11 +948,10 @@ xfo_none:
 ; Returns 0, or -1 on error / no stream.
 ; ---------------------------------------------------------------
 RTB_25:
-        ld      a, (09000h)
-        cp      'C'
-        jr      nz, xfc_none
-        ld      a, (09001h)
-        cp      'F'
+        ld      hl, (09000h)
+        ld      de, 04643h              ; "CF"
+        or      a
+        sbc     hl, de
         jr      nz, xfc_none
         jp      09007h                  ; cf_close
 xfc_none:
@@ -950,11 +963,10 @@ xfc_none:
 ; 26: x_fgetc -- fgetc(h): next byte, or -1 at EOF.
 ; ---------------------------------------------------------------
 RTB_26:
-        ld      a, (09000h)
-        cp      'C'
-        jr      nz, xfg_none
-        ld      a, (09001h)
-        cp      'F'
+        ld      hl, (09000h)
+        ld      de, 04643h              ; "CF"
+        or      a
+        sbc     hl, de
         jr      nz, xfg_none
         jp      0900ah                  ; cf_getc
 xfg_none:
@@ -970,11 +982,10 @@ RTB_27:
         push    iy
         ld      iy, 0
         add     iy, sp
-        ld      a, (09000h)
-        cp      'C'
-        jr      nz, xfp_none
-        ld      a, (09001h)
-        cp      'F'
+        ld      hl, (09000h)
+        ld      de, 04643h              ; "CF"
+        or      a
+        sbc     hl, de
         jr      nz, xfp_none
         ld      a, (iy + 4)
         call    0900dh                  ; cf_putc
@@ -1209,11 +1220,10 @@ RTB_30:
         push    iy
         ld      iy, 0
         add     iy, sp
-        ld      a, (09000h)
-        cp      'S'
-        jr      nz, xsb_none
-        ld      a, (09001h)
-        cp      'C'
+        ld      hl, (09000h)
+        ld      de, 04353h              ; "SC"
+        or      a
+        sbc     hl, de
         jr      nz, xsb_none
         ld      a, (09002h)
         cp      4
@@ -1260,11 +1270,10 @@ xsb_desc:       defs    4
 ; CFIO has the single current stream.
 ; ---------------------------------------------------------------
 RTB_31:
-        ld      a, (09000h)
-        cp      'C'
-        jr      nz, xff_none
-        ld      a, (09001h)
-        cp      'F'
+        ld      hl, (09000h)
+        ld      de, 04643h              ; "CF"
+        or      a
+        sbc     hl, de
         jr      nz, xff_none
         ld      a, (09002h)             ; CFIO version
         cp      5
@@ -1320,11 +1329,10 @@ RTB_33:
         push    iy
         ld      iy, 0
         add     iy, sp
-        ld      a, (09000h)
-        cp      'C'
-        jr      nz, xfg2_none
-        ld      a, (09001h)
-        cp      'F'
+        ld      hl, (09000h)
+        ld      de, 04643h              ; "CF"
+        or      a
+        sbc     hl, de
         jr      nz, xfg2_none
         ld      l, (iy + 6)
         ld      h, (iy + 7)             ; n
@@ -1334,50 +1342,54 @@ RTB_33:
         bit     7, h
         jr      nz, xfg2_none           ; n < 0
         dec     hl                      ; capacity = n - 1
-        ld      (xfg2_cap), hl          ; self-ref (diff)
+        ld      c, l
+        ld      b, h                    ; BC = capacity
         ld      l, (iy + 4)
-        ld      h, (iy + 5)             ; buf
-        ld      (xfg2_buf), hl
-        ld      (xfg2_ptr), hl
+        ld      h, (iy + 5)             ; HL = ptr
+        push    hl                      ; buf
 xfg2_lp:
-        ld      hl, (xfg2_cap)
-        ld      a, h
-        or      l
+        ld      a, b
+        or      c
         jr      z, xfg2_done            ; capacity exhausted
+        push    bc
+        push    hl
         call    0900ah                  ; cf_getc -> HL
         ld      a, h
         inc     a
         jr      z, xfg2_eof             ; HL = -1: EOF
         ld      a, l
-        ld      hl, (xfg2_ptr)
+        pop     hl
         ld      (hl), a
         inc     hl
-        ld      (xfg2_ptr), hl
-        ld      hl, (xfg2_cap)
-        dec     hl
-        ld      (xfg2_cap), hl
+        pop     bc
+        dec     bc
         cp      00ah
         jr      z, xfg2_done            ; newline kept, stop
         jr      xfg2_lp
 xfg2_eof:
-        ld      hl, (xfg2_ptr)
-        ld      de, (xfg2_buf)
-        or      a
-        sbc     hl, de
+        pop     hl                      ; ptr
+        pop     bc
+        pop     de                      ; buf
+        ld      a, h
+        cp      d
+        jr      nz, xfg2_edone
+        ld      a, l
+        cp      e
         jr      z, xfg2_none            ; nothing read
-xfg2_done:
-        ld      hl, (xfg2_ptr)
+xfg2_edone:
         ld      (hl), 0
-        ld      hl, (xfg2_buf)
+        ex      de, hl                  ; return buf
+        pop     iy
+        ret
+xfg2_done:
+        ld      (hl), 0
+        pop     hl                      ; return buf
         pop     iy
         ret
 xfg2_none:
         ld      hl, 0
         pop     iy
         ret
-xfg2_cap:       dw      0
-xfg2_buf:       dw      0
-xfg2_ptr:       dw      0
         dw      X_FLOAD
 
 ; ---------------------------------------------------------------
@@ -1390,11 +1402,10 @@ RTB_34:
         push    iy
         ld      iy, 0
         add     iy, sp
-        ld      a, (09000h)
-        cp      'C'
-        jr      nz, xfp2_none
-        ld      a, (09001h)
-        cp      'F'
+        ld      hl, (09000h)
+        ld      de, 04643h              ; "CF"
+        or      a
+        sbc     hl, de
         jr      nz, xfp2_none
         ld      l, (iy + 4)
         ld      h, (iy + 5)             ; s
@@ -1561,7 +1572,7 @@ xsg_unreg:
         ld      b, 'C'
         ld      c, 0
         ld      hl, 0
-        jp      xsg_call
+        jr      xsg_call
 
 ; xsg_call: call (xsg_target); the indirect call the
 ; template mechanism cannot spell directly.
@@ -1716,8 +1727,31 @@ xrv_lp:
 ; SCC itself uses, exposed so that a compiler written
 ; in SmallC can write its output (2026-12-21, SCC
 ; self-build).  Returns 0, or -1 on any failure.
+; The fload body (id 39) shares this template: its
+; wrapper pushes a marker word (0001h, never a return
+; address) under the return address and jumps here;
+; the common entry pops one word -- the marker means
+; fload, anything else is the fsave return address
+; itself.  (A mode flag byte in DIRBUF would be
+; overwritten by the directory sector the pool loader
+; reads there, misrouting a first fsave after fopen.)
+; Sharing the pad/register/prologue code keeps
+; scc.bin under the gtab cap (2026-12-24).
 ; ---------------------------------------------------------------
 RTB_38:
+        pop     hl                      ; marker or return
+        ld      a, l
+        dec     a
+        or      h
+        jr      nz, xsv_direct          ; HL = return: fsave
+        pop     hl                      ; real return: fload
+        ld      a, 1
+        jr      xsv_mode_set
+xsv_direct:
+        xor     a
+xsv_mode_set:
+        push    hl
+        ld      (xsv_mode), a           ; self-ref (diff)
         push    iy
         ld      iy, 0
         add     iy, sp
@@ -1726,6 +1760,9 @@ RTB_38:
         call    xsv_pad
         xor     a
         ld      (0e904h), a             ; cur_drv = FD
+        ld      a, (xsv_mode)
+        or      a
+        jp      nz, xsv_load            ; fload path below
         ld      l, (iy + 6)
         ld      h, (iy + 7)
         ld      (0e907h), hl            ; fw_addr
@@ -1787,33 +1824,15 @@ xsv_reg:
         jp      0e463h                  ; SHLSVC
 xsv_jp:
         jp      (hl)
-
-; ---------------------------------------------------------------
-; 39: x_fread -- fread(name, addr, max): read the FD
-; file name whole into addr through SVC_FS_FIND plus
-; IOCS DREAD sector reads.  Returns the file size,
-; or -1 when the file is missing, larger than max,
-; or a read fails.  The companion of fsave for a
-; compiler written in SmallC: the source is read in
-; one shot, with no CFIO staging cap and no CFIO
-; resident module (2026-12-21, SCC self-build).
-; ---------------------------------------------------------------
-RTB_39:
-        push    iy
-        ld      iy, 0
-        add     iy, sp
-        ld      l, (iy + 4)
-        ld      h, (iy + 5)             ; name
-        call    xfr_pad
-        xor     a
-        ld      (0e904h), a             ; cur_drv = FD
-        call    xfr_reg
-        jr      c, xfr_err
+xsv_mode:       db      0
+; fload path: SVC_FS_FIND + DREAD whole-file read
+; (the former RTB_39 body; see the id 39 comment).
+xsv_load:
+        call    xsv_reg
+        jr      c, xsv_err
         ld      hl, (0d500h + 3 + 3 * 7 + 1)
-        call    xfr_jp                  ; SVC_FS_FIND
-        jr      c, xfr_err
-        ; HL = directory entry: +10 start record,
-        ; +12 size.  Extract both before DREAD runs.
+        call    xsv_jp                  ; SVC_FS_FIND
+        jr      c, xsv_err
         ld      de, 10
         add     hl, de
         ld      e, (hl)
@@ -1826,7 +1845,6 @@ RTB_39:
         ld      d, (hl)
         push    de                      ; size
         ld      (xfr_sz), de
-        ; size > max -> error (unsigned compare)
         ld      l, (iy + 8)
         ld      h, (iy + 9)             ; max
         or      a
@@ -1836,7 +1854,6 @@ RTB_39:
         or      a
         sbc     hl, de
         jr      c, xfr_big
-        ; sector count in B
         ld      a, e
         or      a
         ld      a, d
@@ -1853,10 +1870,7 @@ xfr_nc:
 xfr_big:
         pop     de
         pop     de
-xfr_err:
-        ld      hl, -1
-        pop     iy
-        ret
+        jp      xsv_err
 xfr_rd:
         pop     bc
         ld      a, b
@@ -1870,7 +1884,7 @@ xfr_lp:
         pop     hl
         pop     de
         pop     bc
-        jr      c, xfr_err
+        jp      c, xsv_err
         inc     de
         inc     h
         djnz    xfr_lp
@@ -1879,37 +1893,24 @@ xfr_done:
         pop     iy
         ret
 xfr_sz: dw      0
-xfr_pad:
-        ld      de, 0e358h
-        ld      b, 10
-xfr_pl:
-        ld      a, (hl)
-        or      a
-        jr      z, xfr_ps
-        cp      'a'
-        jr      c, xfr_pk
-        cp      'z' + 1
-        jr      nc, xfr_pk
-        sub     32
-xfr_pk:
-        ld      (de), a
-        inc     hl
-        inc     de
-        djnz    xfr_pl
-        ret
-xfr_ps:
-        ld      a, ' '
-        ld      (de), a
-        inc     de
-        djnz    xfr_ps
-        ret
-xfr_reg:
-        ld      hl, 0d500h
-        ld      a, 4
-        ld      b, 19
-        jp      0e463h                  ; SHLSVC
-xfr_jp:
-        jp      (hl)
+
+; ---------------------------------------------------------------
+; 39: x_floadfile -- fload(name, addr, max): read the FD
+; file name whole into addr through SVC_FS_FIND plus
+; IOCS DREAD sector reads.  Returns the file size,
+; or -1 when the file is missing, larger than max,
+; or a read fails.  The companion of fsave for a
+; compiler written in SmallC: the source is read in
+; one shot, with no CFIO staging cap and no CFIO
+; resident module (2026-12-21, SCC self-build).
+; Named fread until 2026-12-24; renamed fload when
+; fread took the CC stdio form (id 42), so a source
+; using fopen/fread means the same in SCC and CC.
+; ---------------------------------------------------------------
+RTB_39:
+        ld      hl, 1                   ; fload marker
+        push    hl
+        jp      X_FSAVE                 ; common body (38)
 
 ; ---------------------------------------------------------------
 ; 40: x_rd -- rd(addr): word at addr (little-endian).
@@ -1944,6 +1945,73 @@ RTB_41:
         ld      (hl), b
         ld      h, b
         ld      l, c
+        ret
+
+; ---------------------------------------------------------------
+; 42: x_fread -- fread(ptr, size, n, fp): the CC stdio
+; form (2026-12-24, SCC only).  Reads up to n items of
+; size bytes from the single CFIO stream into ptr,
+; byte by byte through cf_getc, and returns the number
+; of complete items read (a partial final item is
+; stored but not counted, as in CC's lowio fread).
+; Returns 0 when size or n is 0, fp is 0, CFIO is not
+; loaded, or EOF/error comes before the first item
+; completes.  ptr at (IY+4), size at (IY+6), n at
+; (IY+8), fp at (IY+10); fp is the opaque FILE * from
+; fopen and is only checked for 0 (single stream).
+; ---------------------------------------------------------------
+RTB_42:
+        push    iy
+        ld      iy, 0
+        add     iy, sp
+        push    ix                      ; item counter
+        ld      ix, 0
+        ld      a, (iy + 10)
+        or      (iy + 11)
+        jr      z, xfr2_done            ; fp == 0
+        ld      l, (iy + 4)
+        ld      h, (iy + 5)             ; ptr
+        ld      c, (iy + 8)
+        ld      b, (iy + 9)             ; n items left
+xfr2_item:
+        ld      a, b
+        or      c
+        jr      z, xfr2_done
+        ld      e, (iy + 6)
+        ld      d, (iy + 7)             ; size bytes left
+        ld      a, d
+        or      e
+        jr      z, xfr2_done            ; size == 0
+xfr2_byte:
+        push    bc
+        push    de
+        push    hl
+        call    X_FGETC                 ; fgetc -> HL
+        ld      a, h
+        inc     a
+        jr      z, xfr2_eof             ; HL = -1: EOF
+        ld      a, l
+        pop     hl
+        ld      (hl), a
+        inc     hl
+        pop     de
+        pop     bc
+        dec     de
+        ld      a, d
+        or      e
+        jr      nz, xfr2_byte
+        inc     ix                      ; one complete item
+        dec     bc
+        jr      xfr2_item
+xfr2_eof:
+        pop     hl
+        pop     de
+        pop     bc
+xfr2_done:
+        push    ix
+        pop     hl                      ; complete items
+        pop     ix
+        pop     iy
         ret
 
 RTB_END:

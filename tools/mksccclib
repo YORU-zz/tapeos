@@ -39,7 +39,7 @@ NAMES = [
     "scmerr", "fopen", "fclose", "fgetc", "fputc",
     "_x_fload", "_x_poolload", "scmbind", "fflush",
     "gets", "fgets", "fputs", "signal", "raise",
-    "_revargs", "fsave", "fread", "rd", "wr",
+    "_revargs", "fsave", "fload", "rd", "wr", "fread",
 ]
 
 

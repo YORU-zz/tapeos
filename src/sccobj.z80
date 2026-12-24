@@ -714,9 +714,10 @@ clib_names:
         db      "raise", 0              ; 36
         db      "_revargs", 0           ; 37
         db      "fsave", 0              ; 38
-        db      "fread", 0              ; 39
+        db      "fload", 0              ; 39
         db      "rd", 0                 ; 40
         db      "wr", 0                 ; 41
+        db      "fread", 0              ; 42
 
 w_text:   dw    0
 w_ptr:    dw    0

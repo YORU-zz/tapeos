@@ -28,7 +28,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-NROUT = 42
+NROUT = 43
 
 
 def assemble(pasmo, src_text, org, workdir, tag):
@@ -104,16 +104,17 @@ def main():
     for rid, _pos, tgt in dumrefs:
         deps[rid] |= 1 << tgt
     # The dep mask in each libtab entry is 5 bytes (ids
-    # 0..39). Routines 40/41 (rd/wr) must stay dependency
-    # free and nothing may depend on id 40 or 41, or the
+    # 0..39). Routines 40/41/42 (rd/wr/fread) must stay
+    # free of dependencies on ids >= 40 and nothing may
+    # depend on id 40, 41 or 42, or the
     # mask would silently truncate.
     if any(dep >> 40 for dep in deps):
-        raise SystemExit("dependency on routine 40/41 does not fit the 5-byte dep mask")
+        raise SystemExit("dependency on routine 40/41/42 does not fit the 5-byte dep mask")
 
     # --- emit clibtab.inc (SCC, all routines) and
     # clibtab-sci.inc (SCI, 38 routines: the SCI binary
-    # has no room below gtab for the fsave/fread/rd/wr
-    # templates added 2026-12-21, so those four are
+    # has no room below gtab for the fsave/fload/rd/wr/
+    # fread templates (2026-12-21/24), so those five are
     # SCC-only; x_revargs (37, 2026-12-24) is in both
     # builds because every multi-argument call needs it;
     # see lang-smallc.md) ---
@@ -166,8 +167,8 @@ def main():
              "x_fputc", "x_fload", "x_poolload", "x_scmbind",
              "x_fflush", "x_gets", "x_fgets", "x_fputs",
              "x_signal", "x_raise", "x_revargs", "x_fsave",
-             "x_fread",
-             "x_rd", "x_wr"]
+             "x_floadfile",
+             "x_rd", "x_wr", "x_fread"]
     rep = [f"clib image: {len(img0)} bytes, {NROUT} routines"]
     for i in range(NROUT):
         rep.append(

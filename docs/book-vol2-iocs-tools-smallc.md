@@ -337,7 +337,7 @@ g 8000
   `locate`、`cls`、`inkey`、`stick`、`vsync`、
   `peek`/`poke`、`signal`/`raise`（SIGINT のみ。
   戻る前に `signal(SIGINT, SIG_DFL)` で解除）。
-  SCC のみ `fsave`/`fread`（像全体の保存・
+  SCC のみ `fsave`/`fload`（像全体の保存・
   ファイル全体の読込み）と `rd`/`wr`
   （ワード単位メモリ読み書き）があります。
 - `printf` の書式中の `\n` は LF のみで、行頭へ
@@ -358,13 +358,14 @@ TOSD ファイル `.CFIO` が必要で、プログラム開始時に
 
 | 関数 | 規約 |
 |---|---|
-| `int fopen(char *name, char *mode)` | mode は `"r"`/`"w"`。成功でハンドル1、失敗で0（`.CFIO` 無しも0） |
+| `int fopen(char *name, char *mode)` | mode は `"r"`/`"w"`。成功で `FILE *`（不透明ポインタ）、失敗で0（`.CFIO` 無しも0） |
 | `int fclose(int h)` | 成功0、失敗-1 |
 | `int fgetc(int h)` | 1バイト、EOF・エラーで-1 |
 | `int fputc(int c, int h)` | 書いたバイト、失敗で-1 |
 | `int fflush(int h)` | 閉じずに書き出し。成功0、失敗-1（CFIO 版5以降が必要） |
 | `char *fgets(char *buf, int n, int h)` | 最大 n-1 バイト、改行保持、EOF で NULL |
 | `int fputs(char *s, int h)` | 成功0、失敗-1（ISO C の「非負」とは異なります） |
+| `int fread(char *ptr, int size, int n, int fp)` | CC stdio 形。読み切れた項目数（SCC のみ） |
 
 TOSD/FS1 への書き込みは RAM に溜めて
 `fclose` で確定します。上限は2,048バイトで、
@@ -500,9 +501,10 @@ BOOK2 OK 18 BYTES
 
 読み方:
 
-- `fopen` の失敗は0、成功は1です。NULL チェックの
-  つもりで `if (!h)` と書いても同じですが、
-  本書では明示的に `h == 0` と書きます。
+- `fopen` の失敗は0、成功は `FILE *`（不透明
+  ポインタ）です。NULL チェックのつもりで
+  `if (!h)` と書いても同じですが、本書では
+  明示的に `h == 0` と書きます。
 - 書込みは `fclose` で確定します。閉じ忘れると
   ファイルは残りません。戻り値も確認してください。
 - ファイル中の改行は `\r\n` です。`\n` だけでは

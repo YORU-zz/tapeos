@@ -17,13 +17,13 @@
    the body plus heap must stay under 4096
    bytes; this program measures about 4.5KB, so
    it does not use fopen/fgetc at all.  Instead
-   fread reads the whole file into buf (at most
+   fload reads the whole file into buf (at most
    8192 bytes; a larger file is a silent error,
-   exit code 1).  fread takes a 10-character
+   exit code 1).  fload takes a 10-character
    TOSD name on the FD drive only, so FS2 paths
    and foreign disks are out of scope here (CWC
    handles them through .CFIO), and SCI cannot
-   run this source (fread is SCC-only).  printf
+   run this source (fload is SCC-only).  printf
    is not used either.  Build on the machine:
      r scc / g 4000   SRC: swc.c  OUT: SWC
      r SWC 4000 / g 4000 [-lwmcV] FILE...
@@ -85,7 +85,7 @@ int version()
 int count_file(char *name)
 {
     int n, i, c, inw, skip, last;
-    n = fread(name, buf, 8192);
+    n = fload(name, buf, 8192);
     if (n < 0)
         return 1;       /* silent: exit code only */
     cc[0] = cc[1] = cc[2] = 0;

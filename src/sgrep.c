@@ -14,14 +14,14 @@
    Size note: with .CFIO loaded at 0x9000 the
    body plus heap must stay under 4096 bytes;
    this program measures about 4.8KB, so it does
-   not use fopen/fgets at all.  Instead fread
+   not use fopen/fgets at all.  Instead fload
    reads the whole file into buf (at most 8192
    bytes; a larger file is a silent error, exit
-   code 2).  fread takes a 10-character TOSD
+   code 2).  fload takes a 10-character TOSD
    name on the FD drive only, so FS2 paths and
    foreign disks are out of scope here (CGREP
    handles them through .CFIO), and SCI cannot
-   run this source (fread is SCC-only).  In
+   run this source (fload is SCC-only).  In
    exchange a line may be as long as the file.
    printf is not used either.  Build on the
    machine:
@@ -105,7 +105,7 @@ void prefix(char *name, int nfiles)
 int grep_file(char *name, int nfiles)
 {
     int n, i, start, len, any;
-    n = fread(name, buf, 8192);
+    n = fload(name, buf, 8192);
     if (n < 0)
         return -1;      /* silent: exit code 2 */
     lineno = cnt = any = 0;
