@@ -40,7 +40,15 @@
 ;                              program, e.g. TSHELL)
 ;        NAME [args...]        load NAME (root or /BIN, drive 0)
 ;                              and run it with args
-;                              (resident loading)
+;                              (resident loading).  A token
+;                              containing '/' is a path on
+;                              drive 0 (/BIN/NAME, LIB/NAME;
+;                              a missing leading '/' means
+;                              relative to the root), so any
+;                              subdirectory can be named
+;                              explicitly (2026-12-24: the
+;                              root-only restriction is gone;
+;                              SHELL= accepts a path too)
 ;      The script is re-read on every continuation, so a
 ;      resident that overwrites this seat cannot lose it.
 ;   3. launch the selected shell. The standard shell is
@@ -96,7 +104,10 @@ lf_cap  equ     SCRIPTBUF + 539
 lp_entryov equ  SCRIPTBUF + 541 ; entry override saved
                                 ; across find_file (the FS
                                 ; services do not preserve ix)
-PATHBUF equ     SCRIPTBUF + 560 ; "/BIN/" + name scratch
+PATHBUF equ     SCRIPTBUF + 576 ; path scratch (128B: explicit
+                                ; INITRC path or "/BIN/" + name)
+SHELLPATH equ   SCRIPTBUF + 704 ; SHELL= path value (128B)
+PATHMODE equ    SCRIPTBUF + 832 ; 1 = PATHBUF holds the target
 GTLED_SEAT equ  0e180h
 GTLED_PTR equ   0ea0ch          ; engine base pointer cell (2026-12-23)
 
@@ -108,6 +119,8 @@ init_main:
         jp      z, launch_std_reentry ; 2: standard shell
         xor     a
         ld      (SHELLNM), a    ; default until SHELL= is seen
+        ld      (SHELLPATH), a
+        ld      (PATHMODE), a
         ld      a, (LINEIDX)
         or      a
         call    z, load_gtledit ; first entry only
@@ -139,12 +152,19 @@ parse_lp:
         call    match_b
         jr      nz, kw_no
         pop     bc              ; discard line start
-        call    set_namebuf     ; hl = name -> NAMEBUF
+        ld      de, SHELLPATH
+        call    copy_path       ; hl = rest, z = bare name
         jp      c, parse_next
-        ld      hl, NAMEBUF
+        jr      z, shell_bare
+        ld      a, '/'          ; marker (never TMSH/.SHELL)
+        ld      (SHELLNM), a
+        jp      parse_next
+shell_bare:
+        ld      hl, SHELLPATH + 1
         ld      de, SHELLNM
-        ld      bc, 10
-        ldir
+        call    name_from_path
+        xor     a
+        ld      (SHELLPATH), a
         jp      parse_next
 kw_no:
         pop     hl
@@ -177,9 +197,18 @@ kwp_run:
 prog_line:
         call    done_check
         jp      c, parse_next   ; already run in an earlier entry
-        ; program line: NAME [args...]
-        call    set_namebuf     ; NAMEBUF set, hl = rest
-        jp      c, parse_next
+        ; program line: NAME [args...] or PATH [args...]
+        ld      de, PATHBUF
+        call    copy_path       ; PATHBUF set, hl = rest,
+        jp      c, parse_next   ; z = bare (PATHMODE = 0)
+        jr      nz, prog_args   ; path (PATHMODE = 1)
+        push    hl
+        ld      hl, PATHBUF + 1
+        ld      de, NAMEBUF
+        call    name_from_path
+        pop     hl
+        jp      c, parse_next   ; bare name over 10 chars
+prog_args:
         call    skip_sp
         ld      (ARGSPTR), hl
         call    term_line       ; NUL at CR/LF, LINEPTR = next
@@ -218,24 +247,32 @@ finish_script:
         ld      a, (SHELLNM)
         or      a
         jr      z, std_first
-        ld      hl, name_tmsh
-        call    set_namebuf
         ld      hl, SHELLNM
-        ld      de, NAMEBUF
+        ld      de, name_tmsh
         call    name_eq
         jr      z, std_first
-        ld      hl, name_shell
-        call    set_namebuf
         ld      hl, SHELLNM
-        ld      de, NAMEBUF
+        ld      de, name_shell
         call    name_eq
         jr      z, std_first
         ld      a, 1
         ld      (PHASE), a
-        ld      hl, SHELLNM
-        ld      de, NAMEBUF
-        ld      bc, 10
+        ld      a, (SHELLPATH)
+        or      a
+        jr      z, shell_bare_launch
+        ld      hl, SHELLPATH
+        ld      de, PATHBUF
+        ld      bc, 128
         ldir
+        ld      a, 1
+        ld      (PATHMODE), a
+        jr      shell_load
+shell_bare_launch:
+        xor     a
+        ld      (PATHMODE), a
+        ld      hl, SHELLNM
+        call    set_name_const
+shell_load:
         ld      de, empty_args
         ld      ix, 0
         call    load_prog
@@ -256,8 +293,10 @@ launch_std:
         push    bc
         pop     ix              ; entry = front_start/reentry
         push    bc
+        xor     a
+        ld      (PATHMODE), a
         ld      hl, name_shell
-        call    set_namebuf
+        call    set_name_const
         ld      de, empty_args
         call    load_prog
         pop     hl              ; entry address
@@ -275,14 +314,13 @@ exec_hl:
 
 load_gtledit:
         ld      hl, name_gtledit
-        call    set_namebuf
+        call    set_name_const
         call    load_scriptbuf  ; hl = size (352 expected)
         ret     c
+        ld      de, -352
+        add     hl, de
         ld      a, h
-        dec     a
-        ret     nz
-        ld      a, l
-        cp      96
+        or      l
         ret     nz
         ld      hl, SCRIPTBUF
         ld      de, name_gtledit + 1    ; "GTLE"
@@ -303,6 +341,13 @@ load_gtledit:
 print_no:
         ld      hl, msg_init
         call    C_PRTMSG
+        ld      a, (PATHMODE)
+        or      a
+        jr      z, pn_name
+        ld      hl, PATHBUF
+        call    C_PRTMSG
+        jp      C_CRLF
+pn_name:
         ld      hl, NAMEBUF
 pn_lp:
         ld      a, (hl)
@@ -328,43 +373,145 @@ match_b:
         djnz    match_b
         ret
 
-; set_namebuf: hl = name text -> NAMEBUF (10, space
-; padded, uppercased), hl = rest. Carry = bad name.
-set_namebuf:
+; set_name_const: hl = 10-byte padded name -> NAMEBUF.
+set_name_const:
         ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        ret
+
+; name_from_path: hl = bare name text (NUL-terminated,
+; from copy_path past the supplied '/'), de = 10-byte
+; destination. Space-pads; carry = over 10 chars.
+name_from_path:
         ld      b, 10
-sn_lp:
+nfp_lp:
         ld      a, (hl)
-        cp      ' ' + 1
-        jr      c, sn_pad       ; terminator / control / space
-        cp      'a'
-        jr      c, sn_store
-        cp      'z' + 1
-        jr      nc, sn_store
-        sub     32
-sn_store:
+        or      a
+        jr      z, nfp_pad
         ld      (de), a
         inc     hl
         inc     de
-        djnz    sn_lp
-        ld      a, (hl)         ; 11th char must terminate
-        cp      ' ' + 1
-        jr      c, sn_ok
+        djnz    nfp_lp
+        ld      a, (hl)
+        or      a
+        ret     z
         scf
         ret
-sn_pad:
-        ld      a, b
-        cp      10
-        jr      z, sn_bad       ; empty name
+nfp_pad:
         ld      a, ' '
-sn_padlp:
         ld      (de), a
         inc     de
-        djnz    sn_padlp
-sn_ok:
+        djnz    nfp_pad
         or      a
         ret
-sn_bad:
+
+; copy_path: hl = name/path token, de = 128-byte
+; destination. Uppercased like bare names (INITRC has
+; always been case-insensitive; FS2 stores uppercase),
+; a missing leading '/' is supplied (root-relative),
+; NUL-terminated. PATHMODE records whether the token
+; itself contained '/'. -> hl = rest, carry = empty /
+; over 127 bytes, zero flag = bare name.
+copy_path:
+        ld      a, (hl)
+        cp      ' ' + 1
+        jr      c, cp_bad
+        xor     a
+        ld      (PATHMODE), a
+        ld      b, 127
+        ld      a, (hl)
+        cp      '/'
+        jr      z, cp_lp
+        ld      a, '/'
+        ld      (de), a
+        inc     de
+        dec     b
+cp_lp:
+        ld      a, (hl)
+        cp      ' ' + 1
+        jr      c, cp_done
+        cp      '/'
+        jr      nz, cp_up
+        ld      a, 1
+        ld      (PATHMODE), a
+        ld      a, '/'
+cp_up:
+        call    upcase_a
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    cp_lp
+        ld      a, (hl)         ; cap reached: must end here
+        cp      ' ' + 1
+        jr      nc, cp_bad
+cp_done:
+        xor     a
+        ld      (de), a
+        ld      a, (PATHMODE)
+        or      a               ; z = bare, carry clear
+        ret
+cp_bad:
+        scf
+        ret
+
+upcase_a:
+        cp      'a'
+        ret     c
+        cp      'z' + 1
+        ret     nc
+        sub     32
+        ret
+
+; ver1_gate: carry set unless drive 0 is FS1 ver.1
+; (the MINFO gate shared by load_initrc / find_file).
+ver1_gate:
+        xor     a               ; drive 0
+        ld      hl, DIRBUF
+        call    C_MINFO
+        ret     c
+        ld      a, (DIRBUF + 4)
+        cp      3
+        jr      nz, vg_bad
+        ld      a, (DIRBUF + 14)
+        and     2
+        ret     nz              ; carry clear (and)
+vg_bad:
+        scf
+        ret
+
+; fs2_path_hl: hl = path text -> FS2_PATH on drive 0.
+fs2_path_hl:
+        push    hl
+        ld      hl, FSMPB
+        ld      b, 64
+        xor     a
+fp_clr:
+        ld      (hl), a
+        inc     hl
+        djnz    fp_clr
+        pop     hl
+        ld      (FSMPB + 36), hl ; PB path pointer
+        rst     008h
+        db      059h            ; FS2_PATH
+        ret
+
+; fsmpb_file: validate an FS2_PATH result as a file.
+; -> de = start record, bc = size, hl = load address.
+fsmpb_file:
+        ld      a, (FSMPB + 1)
+        and     2
+        jr      nz, fm_bad      ; a directory
+        ld      hl, (FSMPB + 28)
+        ld      a, h
+        or      l
+        jr      nz, fm_bad      ; over 64 KB
+        ld      de, (FSMPB + 22)
+        ld      bc, (FSMPB + 26)
+        ld      hl, (FSMPB + 30)
+        or      a
+        ret
+fm_bad:
         scf
         ret
 
@@ -555,41 +702,17 @@ tramp_end:
 ; boot disk from provoking an FSMOD module load (and the
 ; EPOOL eviction that would come with it) for nothing.
 load_initrc:
-        xor     a                       ; drive 0
-        ld      hl, DIRBUF
-        call    C_MINFO
+        call    ver1_gate
         jr      c, li_root
-        ld      a, (DIRBUF + 4)
-        cp      3
-        jr      nz, li_root             ; not FS1 ver.1
-        ld      a, (DIRBUF + 14)
-        and     2
-        jr      z, li_root
-        ld      hl, FSMPB
-        ld      b, 64
-        xor     a
-li_clr:
-        ld      (hl), a
-        inc     hl
-        djnz    li_clr
         ld      hl, path_etc_initrc
-        ld      (FSMPB + 36), hl        ; PB path pointer
-        rst     008h
-        db      059h                    ; FS2_PATH
+        call    fs2_path_hl
         jr      c, li_root
-        ld      a, (FSMPB + 1)
-        and     2
-        jr      nz, li_root             ; a directory
-        ld      hl, (FSMPB + 28)
-        ld      a, h
-        or      l
-        jr      nz, li_root             ; over 64 KB
-        ld      bc, (FSMPB + 26)        ; size
+        call    fsmpb_file      ; de=start bc=size
+        jr      c, li_root
         ld      hl, 512
         or      a
         sbc     hl, bc
         jr      c, li_root              ; over the cap
-        ld      de, (FSMPB + 22)        ; start record
         ld      hl, SCRIPTBUF
         push    bc
         call    read_sectors
@@ -597,7 +720,7 @@ li_clr:
         ret
 li_root:
         ld      hl, name_initrc
-        call    set_namebuf
+        call    set_name_const
         jp      load_scriptbuf
 
 ; load_scriptbuf: NAMEBUF set -> SCRIPTBUF, cap 512.
@@ -608,26 +731,18 @@ load_scriptbuf:
 ; load_file: hl = dst, bc = cap. NAMEBUF set.
 ; -> hl = actual size, carry = failure / too big.
 load_file:
-        push    hl
-        push    bc
+        ld      (lf_dst), hl
+        ld      (lf_cap), bc
         call    find_file
-        pop     hl              ; cap
-        jr      c, lf_fail
+        ret     c
+        ld      hl, (lf_cap)
         or      a
         sbc     hl, bc
-        jr      c, lf_fail2
-        pop     hl              ; dst
+        ret     c               ; over the cap
+        ld      hl, (lf_dst)
         push    bc
         call    read_sectors
         pop     hl              ; size
-        ret
-lf_fail2:
-        pop     hl
-        scf
-        ret
-lf_fail:
-        pop     hl
-        scf
         ret
 
 ; find_file: FS_BEGIN + FS_FIND on drive 0 (RST 08H).
@@ -645,21 +760,18 @@ find_file:
         rst     008h
         db      042h            ; FS_BEGIN
         ret     c
+        ld      a, (PATHMODE)
+        or      a
+        jr      nz, ff_gate     ; explicit path: FS2_PATH only
         rst     008h
         db      047h            ; FS_FIND (NAMEBUF)
         jr      nc, ff_have
-        xor     a               ; drive 0
-        ld      hl, DIRBUF
-        call    C_MINFO
+ff_gate:
+        call    ver1_gate
         ret     c
-        ld      a, (DIRBUF + 4)
-        cp      3
-        scf
-        ret     nz              ; not FS1 ver.1
-        ld      a, (DIRBUF + 14)
-        and     2
-        scf
-        ret     z
+        ld      a, (PATHMODE)
+        or      a
+        jr      nz, ff_path     ; PATHBUF already holds the path
         ; build "/BIN/" + NAMEBUF (trimmed) in PATHBUF
         ld      hl, path_bin
         ld      de, PATHBUF
@@ -678,31 +790,11 @@ ff_name:
 ff_named:
         xor     a
         ld      (de), a
-        ld      hl, FSMPB
-        ld      b, 64
-ff_clr:
-        ld      (hl), a
-        inc     hl
-        djnz    ff_clr
+ff_path:
         ld      hl, PATHBUF
-        ld      (FSMPB + 36), hl ; PB path pointer
-        rst     008h
-        db      059h            ; FS2_PATH
+        call    fs2_path_hl
         ret     c
-        ld      a, (FSMPB + 1)
-        and     2
-        scf
-        ret     nz              ; a directory
-        ld      hl, (FSMPB + 28)
-        ld      a, h
-        or      l
-        scf
-        ret     nz              ; over 64 KB
-        ld      de, (FSMPB + 22) ; start record
-        ld      bc, (FSMPB + 26) ; size
-        ld      hl, (FSMPB + 30) ; load address
-        or      a
-        ret
+        jp      fsmpb_file
 ff_have:
         push    hl
         pop     ix
@@ -741,14 +833,14 @@ rs_go:
 
 kw_shell:       db      "SHELL="
 kw_pool:        db      "POOL"
-name_initrc:    db      "INITRC", 0
+name_initrc:    db      "INITRC    "
 path_etc_initrc:
         db      "/ETC/INITRC", 0
 path_bin:
         db      "/BIN/"
-name_shell:     db      ".SHELL", 0
-name_tmsh:      db      "TMSH", 0
-name_gtledit:   db      ".GTLEDIT", 0
+name_shell:     db      ".SHELL    "
+name_tmsh:      db      "TMSH      "
+name_gtledit:   db      ".GTLEDIT  "
 msg_init:       db      "INIT: ", 0
 empty_args      equ     msg_init + 6    ; the NUL above
 init_end:

@@ -162,7 +162,7 @@
 | `USELOOP` | ループデバイス LO0: の束縛（[個別文書](programs/useloop.md)） | [ddmap.d88](disk-overview.md#ddmap-d88):`USELOOP`、[root.d88](disk-overview.md#root-d88):`BIN/USELOOP` |
 | `VSHOOT` | 縦スクロールシューティング（原作第21話、GGDRV＋SEDRV消費者、2本目の展示ゲーム）（[個別文書](programs/vshoot.md)） | [fd.d88](disk-overview.md#fd-d88):`BIN/VSHOOT` |
 | `WAVTAPE` | テープ音声と WAV の往復（/DEV/AUX）（[個別文書](programs/wavtape.md)） | [uni2.d88](disk-overview.md#uni2-d88):`BIN/WAVTAPE` |
-| `WC` | 行数・文字数・バイト数カウント（[個別文書](programs/wc.md)） | [root.d88](disk-overview.md#root-d88):`BIN/WC`、[shell.d88](disk-overview.md#shell-d88):`BIN/WC`、[tools.d88](disk-overview.md#tools-d88):`BIN/WC`、[uni.d88](disk-overview.md#uni-d88):`BIN/WC` |
+| `WC` | 行数・文字数・バイト数カウント（[個別文書](programs/wc.md)） | [root.d88](disk-overview.md#root-d88):`BIN/WC`、[shell.d88](disk-overview.md#shell-d88):`BIN/WC`、[tools.d88](disk-overview.md#tools-d88):`BIN/WC` |
 | `WICS` | 整数インタープリタ互換サブセット（原作第14話）（[個別文書](programs/wics.md)） | [uni3.d88](disk-overview.md#uni3-d88):`BIN/WICS` |
 | `WICSC` | WICSコンパイラ互換サブセット（原作第14話）（[個別文書](programs/wicsc.md)） | [uni3.d88](disk-overview.md#uni3-d88):`BIN/WICSC` |
 | `WIDTH` | テキスト桁数の切替（40／80）（[個別文書](programs/width.md)） | [root.d88](disk-overview.md#root-d88):`BIN/WIDTH`、[shell.d88](disk-overview.md#shell-d88):`BIN/WIDTH`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/WIDTH` |

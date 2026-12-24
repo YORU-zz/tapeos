@@ -3129,7 +3129,6 @@ build/sced.bin /BIN/SCED 0x4000
 build/awk.bin /BIN/AWK 0x4000
 build/sed.bin /BIN/SED 0x4000
 build/grep.bin /BIN/GREP 0x4000
-build/wc.bin /BIN/WC 0x4000
 build/head.bin /BIN/HEAD 0x4000
 build/tail.bin /BIN/TAIL 0x4000
 build/sort.bin /BIN/SORT 0x4000
@@ -3150,6 +3149,10 @@ EOF
 # MORE came off disk 1 (2026-12-23, HD0: file layer:
 # .FS2WRT joins the module set and overflowed the cap;
 # MORE remains on shell.d88 / tools.d88).
+# WC came off disk 1 (2026-12-24, INIT subdirectory
+# paths grew .INIT by 1 record and overflowed the
+# cap; WC remains on shell.d88 / root.d88 /
+# tools.d88).
 # .SYSOVL addition overflowed disk 2, so MDV.CFG
 # came off disk 2 (still on
 # mdv.d88; MDV itself is on disk 1).  Combined with
