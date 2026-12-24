@@ -11,6 +11,12 @@
 ; then copied to the resident seat 0xC600 together
 ; with the collected recipes and jumped to, so recipe
 ; programs load at 0x4000 and return to the executor.
+; The seat swap-out module (src/tmswap.z80, also
+; embedded) is planted at 0xF700 at the same time;
+; the executor swaps its seat out through it before
+; every recipe launch, so a child that overwrites
+; the seat at runtime (CC's overlay seat) returns
+; and the next recipe runs (2026-12-24).
 ; The split exists because the old single body filled
 ; the seat (2,430 of 2,432 bytes); parsing no longer
 ; competes with the seat, and the recipe cap rose
@@ -98,22 +104,22 @@ NDECIDE         equ     8
 ; decide-phase work areas (dead once the executor is
 ; copied to the seat; the first recipe program loaded
 ; at 0x4000 overwrites all of this)
-cmdbuf          equ     07800h          ; 1024
-expbuf          equ     07c00h          ; 512
-slot_name       equ     07e00h          ; 12 x 32
-slot_stem       equ     07f80h          ; 12 x 32
-slot_hdr        equ     08100h          ; 12 x 256
-slot_dep        equ     08d00h          ; 12 x 32
-slot_first      equ     08e80h          ; 8 x 32
-slot_all        equ     08f80h          ; 8 x 256
-slot_newer      equ     09780h          ; 8 x 256
-var_table       equ     09f80h          ; 20 x 24
-var_pool        equ     0a160h          ; 1024
-argbufs         equ     0a560h          ; 4 x 3 x 160
-phonybuf        equ     0ace0h          ; 256
-candbuf         equ     0ade0h          ; 96
-tmpbuf          equ     0ae40h          ; 256
-tmpbuf2         equ     0af40h          ; 256
+cmdbuf          equ     07c00h          ; 1024
+expbuf          equ     08000h          ; 512
+slot_name       equ     08200h          ; 12 x 32
+slot_stem       equ     08380h          ; 12 x 32
+slot_hdr        equ     08500h          ; 12 x 256
+slot_dep        equ     09100h          ; 12 x 32
+slot_first      equ     09280h          ; 8 x 32
+slot_all        equ     09380h          ; 8 x 256
+slot_newer      equ     09b80h          ; 8 x 256
+var_table       equ     0a380h          ; 20 x 24
+var_pool        equ     0a560h          ; 1024
+argbufs         equ     0a960h          ; 4 x 3 x 160
+phonybuf        equ     0b0e0h          ; 256
+candbuf         equ     0b1e0h          ; 96
+tmpbuf          equ     0b240h          ; 256
+tmpbuf2         equ     0b340h          ; 256
 
         org     04000h
         jp      tm_main
@@ -362,6 +368,12 @@ tm_run_go:
         ld      (hl), 0ffh              ; record terminator
         inc     hl
         ld      (cmd_ptr), hl
+        ; plant the seat swap-out module at 0xF700
+        ; (see src/tmswap.z80)
+        ld      hl, swap_image
+        ld      de, 0f700h
+        ld      bc, swap_image_end - swap_image
+        ldir
         ; copy executor + recipes to the seat and go
         ld      hl, exec_image
         ld      de, 0c600h
@@ -371,6 +383,8 @@ tm_run_go:
         ld      (0c603h), a
         ld      a, (flag_k)
         ld      (0c604h), a
+        xor     a
+        ld      (0c605h), a             ; no outer save yet
         ld      hl, cmdbuf
         ld      de, 0c600h + (exec_image_end - exec_image)
         ld      bc, (cmd_ptr)
@@ -389,6 +403,36 @@ tm_run_go:
         ld      c, a
         inc     bc
         ldir
+        ; Outer seat stash live (launched from TISH,
+        ; TR_DEPTH = 1)?  The executor's swap plants
+        ; its own trampoline over the outer one, so
+        ; save the outer trampoline area after the
+        ; recipes in the seat; the executor exit path
+        ; copies it back before returning through it.
+        ; DE = seat address past the recipes here.
+        ld      a, (0ebf0h)             ; TR_DEPTH
+        cp      1
+        jr      nz, tm_run_go2
+        push    de
+        ld      hl, 192
+        add     hl, de
+        ld      de, 0cf80h              ; seat end
+        or      a
+        sbc     hl, de
+        pop     de
+        jr      c, tm_outer_ok
+        jr      z, tm_outer_ok
+        ld      hl, msg_nested
+        ld      de, 0
+        jp      tm_error
+tm_outer_ok:
+        ld      (0c606h), de            ; outer save ptr
+        ld      a, 1
+        ld      (0c605h), a
+        ld      hl, 0eb40h
+        ld      bc, 192
+        ldir
+tm_run_go2:
         ld      sp, (tm_sp)             ; shell stack:
         jp      0c600h                  ; executor RETs there
 
@@ -6149,6 +6193,7 @@ msg_func:       db      "UNKNOWN FUNCTION: ", 0
 msg_pool:       db      "VARIABLE POOL FULL", 0
 msg_vartab:     db      "TOO MANY VARIABLES", 0
 msg_cond:       db      "BAD CONDITIONAL", 0
+msg_nested:     db      "RECIPES TOO BIG FOR NESTED SWAP", 0
 msg_uptodate:   db      " UP TO DATE", 13, 10, 0
 
 mf_name:        dw      0
@@ -6343,14 +6388,17 @@ ar_flag:        db      0
 slot_kind:      ds      NSLOT
 slot_rec:       ds      NSLOT * 2
 slot_mtime:     ds      NDECIDE * 4
-        IF      $ > 07800h
-        .error  "tmake decide phase exceeds 0x7800"
+        IF      $ > 07c00h
+        .error  "tmake decide phase exceeds 0x7c00"
         ENDIF
 exec_image:
         incbin  "build/tmakeexec.bin"
 exec_image_end:
-        IF      exec_image_end > 07800h
-        .error  "tmake image exceeds 0x7800"
+swap_image:
+        incbin  "build/tmswap.bin"
+swap_image_end:
+        IF      swap_image_end > 07c00h
+        .error  "tmake image exceeds 0x7c00"
         ENDIF
         IF      (exec_image_end - exec_image) + CMDCAP > 0980h
         .error  "tmake executor + recipes exceed seat"

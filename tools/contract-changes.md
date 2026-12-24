@@ -184,3 +184,4 @@
 | 2026-12-24 00:02 JST | C | asa2yoru | 34 | HD0 file layer drive3 FS2 volume, FS2WRT write overlay split, FSMVEN seat cap 1632 to 1792, CFIO v12 buffer move, embedded SASI body |
 | 2026-12-24 00:50 JST | B | asa2yoru | 7 | KPROF kernel profiler variant + scroll/clr register-resident optimization; cursor-hook seat 0x3730->0x3703 (ledger/HOOKSV updated) |
 | 2026-12-24 00:51 JST | B | asa2yoru | 2 | IOCS template offsets after scroll shrink |
+| 2026-12-24 18:20 JST | B | asa2yoru | 5 | child-call seat swap-out q-20261224-125549-476: TMAKE executor seat swap via tmswap, directory scan cache, blank-medium and descriptor-read retries; cursor-hook seat 0x3703->0x370a, IOCS offsets +7 |

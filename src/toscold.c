@@ -207,9 +207,15 @@ static void set_namebuf(char *name10)
 static int is_fs2(int drv)
 {
     char buf[256];
-    if (__cc_minfo(drv, buf) != 0)
-        return 0;
-    return buf[4] == 3 && (buf[14] & 2) != 0;
+    int i;
+    for (i = 0; i < 16; i++) {
+        if (__cc_minfo(drv, buf) == 0 &&
+            buf[0] == 'T' && buf[1] == 'O' &&
+            buf[2] == 'S' && buf[3] == 'D')
+            return buf[4] == 3 &&
+                (buf[14] & 2) != 0;
+    }
+    return -1;
 }
 
 static void pb_clear(void)
@@ -252,7 +258,10 @@ int pf_read_open(char *name)
         return -1;
     if (spec_parse(name, &drv) < 0)
         return -1;
-    if (is_fs2(drv)) {
+    r = is_fs2(drv);
+    if (r < 0)
+        return -1;
+    if (r) {
         r = pb_path(name, drv);
         if (r != 0)
             return -1;
@@ -311,7 +320,10 @@ int pf_write_open(char *name)
         return -1;
     if (spec_parse(name, &drv) < 0)
         return -1;
-    if (is_fs2(drv)) {
+    r = is_fs2(drv);
+    if (r < 0)
+        return -1;
+    if (r) {
         r = pb_path(name, drv);
         if (r < 0)
             return -1;

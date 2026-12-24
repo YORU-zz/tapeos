@@ -874,19 +874,28 @@ fw_alloc_core:
 fw_opset:
         ld      (fw_op), a
         ENDIF
-        push    af                      ; fw_op aliases the
-        call    fs_begin                ; fr_load scratch:
-        pop     bc                      ; a module load in
-        ld      a, b                    ; the probe clobbers
-        ld      (fw_op), a              ; it (carry kept)
+        ld      c, a                    ; fw_op aliases the
+        ld      b, 8                    ; fr_load scratch: a
+fw_blank_lp:                            ; module load in the
+        push    bc                      ; probe clobbers it
+        call    fs_begin
+        pop     bc
+        ld      a, c
+        ld      (fw_op), a
         jr      nc, fw_have0
         ; MINFO failed: blank medium (no magic) -> format;
         ; a medium with the magic but a broken descriptor
-        ; must NOT be silently reformatted.
+        ; must NOT be silently reformatted.  Retry first:
+        ; a transient descriptor read failure after a
+        ; child overlay load must not format a live disk
+        ; (measured 2026-12-24, TMAKE CPP -> CC recipe).
+        push    bc
         call    dir_load0
+        pop     bc
         ret     c
         call    dir_magic_ok
         jp      nc, fw_fail            ; magic present: broken
+        djnz    fw_blank_lp
         call    dir_init                ; FS1 format, all blocks
         ret     c
 fw_have0:

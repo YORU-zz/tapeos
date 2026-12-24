@@ -14,7 +14,7 @@
    ]
   },
   {
-   "address": "0x3703",
+   "address": "0x370a",
    "listing": "build/tapeos-shell.lst",
    "machine": "X1",
    "name": "cursor-hook",

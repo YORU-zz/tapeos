@@ -249,17 +249,16 @@ static int spec_parse(char *name, int *drv)
 
 static int is_fs2(int drv)
 {
-    /* MINFO reads the whole 256-byte directory
-       sector into buf (spec 3.6, header +0..15
-       completed in place).  A 32-byte buffer
-       here let the sector overwrite 224 bytes
-       of stack frame and return addresses:
-       every file open crashed or looped, while
-       -V/usage (no open) worked (2026-12-23). */
     char buf[256];
-    if (__cc_minfo(drv, buf) != 0)
-        return 0;
-    return buf[4] == 3 && (buf[14] & 2) != 0;
+    int i;
+    for (i = 0; i < 16; i++) {
+        if (__cc_minfo(drv, buf) == 0 &&
+            buf[0] == 'T' && buf[1] == 'O' &&
+            buf[2] == 'S' && buf[3] == 'D')
+            return buf[4] == 3 &&
+                (buf[14] & 2) != 0;
+    }
+    return -1;
 }
 
 static void pb_clear(void)
@@ -386,7 +385,10 @@ int pf_read_open(char *name)
         return -1;
     if (spec_parse(name, &drv) < 0)
         return -1;
-    if (is_fs2(drv)) {
+    r = is_fs2(drv);
+    if (r < 0)
+        return -1;
+    if (r) {
         r = pb_path(name, drv);
         if (r != 0)
             return -1;
@@ -441,6 +443,8 @@ int pf_write_open(char *name)
     if (spec_parse(name, &drv) < 0)
         return -1;
     wr_fs2 = is_fs2(drv);
+    if (wr_fs2 < 0)
+        return -1;
     wr_spec = name;
     if (!wr_fs2) {
         drv = cur_drive();

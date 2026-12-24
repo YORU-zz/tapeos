@@ -205,7 +205,7 @@ pg_hooks:
         ld      hl, (0e353h)            ; POLLVEC
         call    pg_inpool
         ret     c
-        ld      hl, 03703h              ; cursor hook seat
+        ld      hl, 0370ah              ; cursor hook seat
         ld      a, (hl)
         cp      0c3h
         jr      z, pg_curhook

@@ -592,15 +592,23 @@ PYEOF3
 # seat 0xC600 (src/tmakeexec.z80, incbin), which it
 # copies to the seat with the collected recipes so
 # recipe programs load at 0x4000 and return there.
+# The seat swap-out module (src/tmswap.z80, assembled
+# at 0xF700) is embedded too; the decide phase plants
+# it and the executor swaps its seat out through it
+# before every recipe launch (2026-12-24), so CC
+# recipes return despite the overlay seat collision.
 "$PASMO" src/tmakeexec.z80 build/tmakeexec.bin build/tmakeexec.lst
+"$PASMO" src/tmswap.z80 build/tmswap.bin build/tmswap.lst
 "$PASMO" src/tmake.z80 build/tmake.bin build/tmake.lst
 python3 - <<'PYEOF3B'
 import os
 exec_size = os.path.getsize("build/tmakeexec.bin")
 assert exec_size + 1024 <= 0x980, f"tmake executor too big: {exec_size}"
+swap_size = os.path.getsize("build/tmswap.bin")
+assert swap_size <= 1024, f"tmswap module too big: {swap_size}"
 size = os.path.getsize("build/tmake.bin")
-assert size <= 0x3800, f"tmake too big: {size}"
-print(f"tmake.bin: {size} bytes (executor {exec_size} + recipes 1024 <= 2432 seat) PASS")
+assert size <= 0x3c00, f"tmake too big: {size}"
+print(f"tmake.bin: {size} bytes (executor {exec_size} + recipes 1024 <= 2432 seat, swap module {swap_size}) PASS")
 PYEOF3B
 # PATHRUN (spec 3.7.4): PATH/LIBPATH search loader.
 # Relocator stub at 0x4000 + body assembled at the

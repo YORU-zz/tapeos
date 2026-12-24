@@ -200,6 +200,7 @@ f2p_nocwd:
         db      059h                    ; FS2_PATH
         ret
 
+        IF      NOT DEFINED EXECUTOR
 ; cur_switch / cur_restore: point CUR_DRV at (rf_drv)
 ; for a ver.0 kernel lookup, then put it back.  The
 ; kernel layer state is re-established by every
@@ -255,6 +256,7 @@ sn_ok:
 sn_bad:
         scf
         ret
+        ENDIF
 
 ; read_sectors: de = start, bc = size, hl = dst,
 ; on drive (rf_drv).  Carry = read error.

@@ -27,10 +27,30 @@
 ;
 ; Exit code: 0, the first failing recipe's code (the
 ; build stops there unless '-' or -k), 127 when a
-; recipe program is not found.  Children that
-; overwrite the seat 0xC600-0xCF7F do not return (the
-; TISH limitation); a child image whose end would pass
-; the seat start is refused before loading.
+; recipe program is not found.  Before every launch
+; the seat (this code + the collected recipes) is
+; swapped out through the tmswap module the decide
+; phase planted at 0xF700 (src/tmswap.z80: EMM
+; reserved pages 57-60, GRAM tail fallback, the TISH
+; seat-stash arbitration), so a child that overwrites
+; the seat at runtime (CC's overlay seat 0xC000-
+; 0xD7FF covers it) returns through the restore
+; trampoline at 0xEB40 and the next recipe runs.
+; With no backing (depth full, GRAM held by another
+; owner, module magic destroyed by an earlier child)
+; the launch keeps the old behaviour: such a child
+; does not return.  A child image whose end would
+; pass the seat start is still refused before
+; loading, since the load itself would overwrite
+; this code before any swap could run.
+;
+; When the decide phase found an outer seat stash
+; live (TMAKE launched from TISH, TR_DEPTH = 1), it
+; saved the outer trampoline area 0xEB40-0xEBFF
+; after the recipes in the seat and set the header
+; flag at seat+5 / pointer at seat+6; the exit path
+; copies it back before returning, so the outer
+; trampoline restores the outer seat as before.
 ;
 ; Assemble from the tapeos/ directory.
 
@@ -46,12 +66,20 @@ SEATEND         equ     0cf80h
         jp      exec_main
 exec_flag_n:    db      0               ; seat+3: -n
 exec_flag_k:    db      0               ; seat+4: -k
-        ds      3                       ; header padding
+exec_outer:     db      0               ; seat+5: outer save
+exec_outer_ptr: dw      0               ; seat+6: its address
 
+EXECUTOR        equ     1
         include "src/tmake-common.inc"
 
 exec_main:
+        ld      hl, 0cf40h
+        ld      b, 34
         xor     a
+exec_cz:
+        ld      (hl), a
+        inc     hl
+        djnz    exec_cz
         ld      (exec_fail), a
         ld      hl, exec_cmdbuf
         ld      (exec_ptr), hl
@@ -59,7 +87,7 @@ exec_loop:
         ld      hl, (exec_ptr)
         ld      a, (hl)
         cp      0ffh
-        jr      z, exec_done
+        jp      z, exec_done
         ld      (exec_rflag), a
         inc     hl
         ld      (exec_text), hl
@@ -85,7 +113,7 @@ exec_run:
         ld      hl, (exec_text)
         call    exec_cmd                ; a = exit code
         or      a
-        jr      z, exec_next
+        jp      z, exec_next
         push    af
         ld      hl, msg_failed
         call    C_PRTMSG
@@ -99,10 +127,10 @@ exec_run:
 exec_fail_have:
         ld      a, (exec_rflag)
         and     2                       ; '-' ignores errors
-        jr      nz, exec_next
+        jp      nz, exec_next
         ld      a, (exec_flag_k)
         or      a
-        jr      nz, exec_next
+        jp      nz, exec_next
         ld      a, (exec_fail)
         jp      set_exit
 exec_next:
@@ -113,11 +141,11 @@ exec_skip:
         or      a
         jr      nz, exec_skip
         ld      (exec_ptr), hl
-        jr      exec_loop
+        jp      exec_loop
 exec_done:
         ld      a, (exec_fail)
         or      a
-        ret     z
+        jr      z, exec_exit
         jp      set_exit
 
 ; set_exit: a = code -> ARGBUF+63, return to shell
@@ -127,6 +155,17 @@ set_exit:
         ld      de, 63
         add     hl, de
         ld      (hl), b
+exec_exit:
+        ; restore a saved outer trampoline area (the
+        ; TISH launch shape) before returning through
+        ; it; no-op on a plain shell launch
+        ld      a, (exec_outer)
+        or      a
+        ret     z
+        ld      hl, (exec_outer_ptr)
+        ld      de, 0eb40h
+        ld      bc, 192
+        ldir
         ret
 
 ; ---------------------------------------------------------------
@@ -167,15 +206,70 @@ ec_copied:
         ; on return (a child that abandons its stack
         ; through __exit returns through the slot
         ; crt_start saved, which is on this stack).
+        ld      (child_addr), hl
         ld      (exec_sp), sp
+        ; Snapshot the executor stack fragment in the
+        ; seat (swapped out with it): the executor
+        ; runs on the shell stack, and a child with
+        ; its own stack at the shell top (CC, SP =
+        ; 0xDFFE) overwrites the return addresses
+        ; there even though the seat itself is
+        ; restored (measured 2026-12-24: TMAKE stopped
+        ; after the first CC recipe).  The fragment
+        ; from exec_sp up covers the exec_cmd return
+        ; and the shell return slot.
+        ld      hl, (exec_sp)
+        ld      de, stack_save
+        ld      bc, 8
+        ldir
         ld      sp, 0c600h
+        call    swap_try        ; a = 1 seat swapped out
+        or      a
+        jr      z, ec_plain
+        ld      hl, 0eb40h      ; child RET -> trampoline
+        push    hl
+        ld      hl, (child_addr)
+        jp      (hl)
+ec_plain:
+        ld      hl, (child_addr)
         call    call_hl
+ext_cont:
+        xor     a
+        ld      (0e6f0h), a
+        ld      (0e6f1h), a
+        ld      (0e6f2h), a
+        ld      (0e9ffh), a
+        ld      (0e10fh), a
+        ld      hl, stack_save
+        ld      de, (exec_sp)
+        ld      bc, 8
+        ldir
         ld      sp, (exec_sp)
         call    C_ARGADR
         ld      de, 63
         add     hl, de
         ld      a, (hl)
         ret
+; swap_try: swap the seat out through the tmswap
+; module at 0xF700 when its magic is intact (a child
+; that wrote 0xF700 destroys it; later
+; recipes then keep the no-swap path).  -> a = 1/0.
+swap_try:
+        ld      hl, 0f700h
+        ld      de, swap_magic
+        ld      b, 4
+sw_lp:  ld      a, (de)
+        cp      (hl)
+        jr      nz, sw_no
+        inc     hl
+        inc     de
+        djnz    sw_lp
+        ld      hl, ext_cont
+        jp      0f704h          ; module entry, tail call
+sw_no:
+        xor     a
+        ret
+swap_magic:     db      "TMSW"
 ec_noexec:
         ld      hl, msg_noexec
         call    C_PRTMSG
@@ -346,10 +440,11 @@ copy_z:
 ; bad range, read error, bad descriptor).
 load_prog:
         call    path_resolve            ; (rf_drv), hl = text
-        jr      c, lp_v0bad
+        jp      c, lp_v0bad
         ld      a, (rf_drv)
         call    f2_path
-        jr      c, lp_notfound
+        jp      c, lp_notfound
+lp_f2check:
         ld      a, (F2PB + 1)
         and     6                       ; directory / trailing /
         jr      nz, lp_bad
@@ -365,43 +460,19 @@ load_prog:
         ld      de, (F2PB + 22)         ; start record
         ld      bc, (F2PB + 26)         ; size
         ld      hl, (F2PB + 30)         ; load address
-        jr      lp_check
+        jp      lp_check
 lp_v0bad:
         or      a
         jr      nz, lp_notfound         ; bad desc / unreadable
-        call    set_namebuf             ; hl = stripped text
-        jr      c, lp_notfound          ; path / too long
-        call    cur_switch
-        rst     008h
-        db      042h                    ; FS_BEGIN
-        jr      c, lp_v0fail
-        rst     008h
-        db      047h                    ; FS_FIND
-        jr      c, lp_v0fail
-        ld      de, 10
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                  ; de = start record
-        inc     hl
-        ld      c, (hl)
-        inc     hl
-        ld      b, (hl)                  ; bc = size
-        inc     hl
-        push    bc
-        push    de
-        ld      c, (hl)
-        inc     hl
-        ld      b, (hl)
-        ld      h, b
-        ld      l, c                    ; hl = load address
-        pop     de
-        pop     bc
-        call    cur_restore             ; preserves de/bc/hl
+        ld      a, (0f700h)
+        cp      'T'
+        jr      nz, lp_notfound
+        ld      a, (DIRBUF + 5)
+        ld      b, a
+        ld      a, (rf_drv)
+        call    0f707h          ; dir_scan -> de/bc/hl
+        jr      c, lp_notfound
         jr      lp_check
-lp_v0fail:
-        call    cur_restore
-        jr      lp_notfound
 lp_check:
         ld      a, h
         cp      040h
@@ -517,6 +588,8 @@ msg_noexec:
 
 exec_ptr:       dw      0
 exec_sp:        dw      0
+child_addr:     dw      0
+stack_save:     ds      8
 exec_text:      dw      0
 ec_args:        dw      0
 se_ptr:         dw      0
