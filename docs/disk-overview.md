@@ -10,14 +10,14 @@
 |---|---|---|---|---:|---:|
 | [calc.d88](#calc-d88) | 表計算 CALC 専用盤 | FS0 | 可 | 13 | 1012 レコード |
 | [cc.d88](#cc-d88) | CC（フル K&R C）本体盤 | FS2 | 可 | 15 | 3 レコード |
-| [cc2.d88](#cc2-d88) | CC 相方盤 | FS2 | 可 | 29 | 14 レコード |
-| [cc3.d88](#cc3-d88) | CC 第3盤 | FS2 | 可 | 38 | 8 レコード |
+| [cc2.d88](#cc2-d88) | CC 相方盤 | FS2 | 可 | 29 | 8 レコード |
+| [cc3.d88](#cc3-d88) | CC 第3盤 | FS2 | 可 | 38 | 2 レコード |
 | [cdev.d88](#cdev-d88) | C 開発補助ツール盤 | FS0 | 可 | 47 | 25 レコード |
 | [ddmap.d88](#ddmap-d88) | dd-mmap 展示・実証盤 | FS0 | 可 | 33 | 737 レコード |
 | [disasm.d88](#disasm-d88) | DISASM 専用盤 | FS0 | 可 | 5 | 1119 レコード |
 | [edas.d88](#edas-d88) | EDAS 専用盤 | FS0 | 可 | 6 | 1086 レコード |
 | [ep56.d88](#ep56-d88) | 二層リモートデバッガ盤 | FS0 | 可 | 16 | 1002 レコード |
-| [fd.d88](#fd-d88) | FS2 システム・実証盤 | FS2 | 可 | 80 | 1 レコード |
+| [fd.d88](#fd-d88) | FS2 システム・実証盤 | FS2 | 可 | 78 | 7 レコード |
 | [font.d88](#font-d88) | 漢字フォント盤 | FS0 | 可 | 7 | 921 レコード |
 | [man.d88](#man-d88) | man ページ盤 1/4 | FS2 | 可 | 52 | 157 レコード |
 | [man2.d88](#man2-d88) | man ページ盤 2/4 | FS2 | 可 | 54 | 156 レコード |
@@ -38,7 +38,7 @@
 | [tiad.d88](#tiad-d88) | TIAD／TUPL 盤 | FS0 | 可 | 19 | 772 レコード |
 | [tinybasic.d88](#tinybasic-d88) | TinyBASIC 盤 | FS0 | 可 | 23 | 836 レコード |
 | [tjulia.d88](#tjulia-d88) | Tiny Julia 専用盤 | FS2 | 可 | 18 | 494 レコード |
-| [tools.d88](#tools-d88) | ツール盤（データ盤） | FS2 | 不可（データ盤） | 53 | 0 レコード |
+| [tools.d88](#tools-d88) | ツール盤（データ盤） | FS2 | 不可（データ盤） | 52 | 6 レコード |
 | [tos.d88](#tos-d88) | TOS 標準セット盤 | FS1 | 可 | 38 | 471 レコード |
 | [tperl.d88](#tperl-d88) | Tiny Perl 専用盤 | FS2 | 可 | 15 | 587 レコード |
 | [tpjs.d88](#tpjs-d88) | Tiny PocketJS 専用盤 | FS0 | 可 | 17 | 859 レコード |
@@ -138,7 +138,7 @@ CPP／CC、CC オーバーレイ、ランタイムと基本ライブラリ、TLI
 
 CLIB2.A／MATHLIB2.A／SCHEME.A、M4、SAR／TMAKE、サンプル等、cc.d88 に収まらない CC 周辺を収めた起動盤です。
 
-- 形式：FS2／ファイル数：29／空き：14 レコード（3584 バイト）
+- 形式：FS2／ファイル数：29／空き：8 レコード（2048 バイト）
 
 ### 起動・システム要素
 
@@ -163,7 +163,7 @@ CLIB2.A／MATHLIB2.A／SCHEME.A、M4、SAR／TMAKE、サンプル等、cc.d88 �
 | `BIN/COPY` | 9454 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
 | `BIN/DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `BIN/SAR` | 7699 | 0x4000 | オブジェクトアーカイブ（Small AR、TOSAR 1）（[個別文書](programs/sar.md)） |
-| `BIN/TLINK` | 8400 | 0x4000 | 機上リンカー（TOSOBJ 1／TOSAR 1 アーカイブ）（[個別文書](programs/tlink.md)） |
+| `BIN/TLINK` | 9900 | 0x4000 | 機上リンカー（TOSOBJ 1／TOSAR 1 アーカイブ）（[個別文書](programs/tlink.md)） |
 | `BIN/TMAKE` | 14838 | 0x4000 | Tiny Make（依存関係による再ビルド）（[個別文書](programs/tmake.md)） |
 
 ### ライブラリ（/LIB）
@@ -198,7 +198,7 @@ CLIB2.A／MATHLIB2.A／SCHEME.A、M4、SAR／TMAKE、サンプル等、cc.d88 �
 
 CLIB3.A／CLIB4.A、新規ヘッダ一式、自己検査サンプル、C版ツールを収めた起動盤です。
 
-- 形式：FS2／ファイル数：38／空き：8 レコード（2048 バイト）
+- 形式：FS2／ファイル数：38／空き：2 レコード（512 バイト）
 
 ### 起動・システム要素
 
@@ -226,7 +226,7 @@ CLIB3.A／CLIB4.A、新規ヘッダ一式、自己検査サンプル、C版ツ�
 | `BIN/CWC` | 24389 | 0x4000 | C版ツール CCAT／CWC／CGREP（[個別文書](programs/c-tools.md)） |
 | `BIN/DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `BIN/SAR` | 7699 | 0x4000 | オブジェクトアーカイブ（Small AR、TOSAR 1）（[個別文書](programs/sar.md)） |
-| `BIN/TLINK` | 8400 | 0x4000 | 機上リンカー（TOSOBJ 1／TOSAR 1 アーカイブ）（[個別文書](programs/tlink.md)） |
+| `BIN/TLINK` | 9900 | 0x4000 | 機上リンカー（TOSOBJ 1／TOSAR 1 アーカイブ）（[個別文書](programs/tlink.md)） |
 
 ### ライブラリ（/LIB）
 
@@ -474,7 +474,7 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 
 外来形式対応、テープ操作、常駐ドライバ群と実証プログラムを広く収めた FS2 起動盤です。
 
-- 形式：FS2／ファイル数：80／空き：1 レコード（256 バイト）
+- 形式：FS2／ファイル数：78／空き：7 レコード（1792 バイト）
 
 ### 起動・システム要素
 
@@ -528,7 +528,6 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 | `BIN/FS2TST` | 3384 | 0x4000 | FS2 の検証プログラム（破壊的スイート含む） |
 | `BIN/FSUTIL` | 6445 | 0x4000 | FS2 ディレクトリ／リンク操作（[個別文書](programs/fsutil.md)） |
 | `BIN/GGTST` | 1879 | 0x4000 | ゲーム専用グラフィックドライバ（PCGテキスト面ダブルバッファ＋差分描画＋表示リスト）と実証（[個別文書](programs/ggdrv.md)） |
-| `BIN/GRMTST` | 823 | 0x4000 | GRAM リソース管理層と実証（[個別文書](programs/gramsv.md)） |
 | `BIN/GWTST` | 1318 | 0x4000 | GRAM 窓ドライバと実証（[個別文書](programs/gwdrv.md)） |
 | `BIN/HDDTST` | 1776 | 0x4000 | SASI HDD ブロックドライバと実証（[個別文書](programs/hddrv.md)） |
 | `BIN/HDFTST` | 1584 | 0x4000 | 収録ファイル |
@@ -552,11 +551,10 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 | `BIN/SOSGST` | 207 | 0x8000 | SOSWRAP 検証用 S-OS ゲスト |
 | `BIN/SOSMTST` | 885 | 0x4000 | S-OS 外来形式の破壊的 FD 検証プログラム（スクラッチ像専用） |
 | `BIN/SOSTST` | 36 | 0x8000 | SOSFIL 検証対象サンプル |
-| `BIN/STDIOTST` | 1905 | 0x4000 | stdio ライブラリ実証（入出力切り替え） |
 | `BIN/TAR` | 14295 | 0x4000 | ustar アーカイバ（LZRC 圧縮対応）（[個別文書](programs/tar.md)） |
 | `BIN/TIME` | 680 | 0x4000 | 日時・カレンダー（[個別文書](programs/datetime.md)） |
 | `BIN/TISH` | 6562 | 0x4000 | 小さいシェル（[個別文書](programs/tshell.md)） |
-| `BIN/TLINK` | 8400 | 0x4000 | 機上リンカー（TOSOBJ 1／TOSAR 1 アーカイブ）（[個別文書](programs/tlink.md)） |
+| `BIN/TLINK` | 9900 | 0x4000 | 機上リンカー（TOSOBJ 1／TOSAR 1 アーカイブ）（[個別文書](programs/tlink.md)） |
 | `BIN/TOUCH` | 3618 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/TSHELL` | 6562 | 0x4000 | TISH（小さいシェル）の旧ファイル名 |
 | `BIN/TVI` | 7055 | 0x4000 | 小さい vi 風スクリーンエディタ（[個別文書](programs/tvi.md)） |
@@ -908,7 +906,7 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 | `MAN/STDIO.1` | 3763 | 0x0000 | man ページ |
 | `MAN/TAIL.1` | 3147 | 0x0000 | man ページ |
 | `MAN/TFORTH.1` | 610 | 0x0000 | man ページ |
-| `MAN/TLINK.1` | 11870 | 0x0000 | man ページ |
+| `MAN/TLINK.1` | 12001 | 0x0000 | man ページ |
 | `MAN/USE.1` | 7437 | 0x0000 | man ページ |
 | `MAN/WC.1` | 3489 | 0x0000 | man ページ |
 | `MAN/WICS-TOO.1` | 2298 | 0x0000 | man ページ |
@@ -1615,7 +1613,7 @@ TJULIA と HELLO.JL サンプルを収めた起動盤です。
 
 FS2 標準ディレクトリ配置のデータ盤です。単体では起動しません。起動盤で立ち上げてから FD0: へ交換し、PATH 経由で使います。詳細は tools-disk.md を参照してください。
 
-- 形式：FS2／ファイル数：53／空き：0 レコード（0 バイト）
+- 形式：FS2／ファイル数：52／空き：6 レコード（1536 バイト）
 
 ### 起動・システム要素
 
@@ -1654,11 +1652,10 @@ FS2 標準ディレクトリ配置のデータ盤です。単体では起動し�
 | `BIN/SORT` | 3751 | 0x4000 | 行の並べ替え（[個別文書](programs/sort.md)） |
 | `BIN/TAIL` | 2856 | 0x4000 | 末尾行・末尾バイトの表示（[個別文書](programs/tail.md)） |
 | `BIN/TISH` | 6562 | 0x4000 | 小さいシェル（[個別文書](programs/tshell.md)） |
-| `BIN/TLINK` | 8400 | 0x4000 | 機上リンカー（TOSOBJ 1／TOSAR 1 アーカイブ）（[個別文書](programs/tlink.md)） |
+| `BIN/TLINK` | 9900 | 0x4000 | 機上リンカー（TOSOBJ 1／TOSAR 1 アーカイブ）（[個別文書](programs/tlink.md)） |
 | `BIN/TOUCH` | 3618 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/TSCM` | 18459 | 0x4000 | 単体版 Tiny Scheme（[個別文書](programs/tscm.md)） |
 | `BIN/USE` | 4889 | 0x4000 | ドライバの組み込み／切り離し（[個別文書](programs/use.md)） |
-| `BIN/WAVTAPE` | 2863 | 0x4000 | テープ音声と WAV の往復（/DEV/AUX）（[個別文書](programs/wavtape.md)） |
 | `BIN/WC` | 2260 | 0x4000 | 行数・文字数・バイト数カウント（[個別文書](programs/wc.md)） |
 
 ### ライブラリ（/LIB）

@@ -115,7 +115,7 @@ tools-disk.md の既知の問題を参照）。
 | MKTAPE | MKTAPE（0x4000）。源ディスクの条件は MKTOSD と同じ | 同上。4800bps 版TMSHから書いたテープは IPL 起動不可 |
 | FS1T | FS1T（0x4000、fd.d88 のみ。shell.d88／UNI# セットは満杯） | テープ・ブロックデバイス（interface-spec §4.7）。単体で完結し、FS2 サービスに依存しない。put は実デッキ専用（エミュレータ不可） |
 | MT | MT（0x4000、fd.d88／uni2.d88＋tools.d88 `/BIN`。shell.d88 は満杯） | テープ操作（mt 相当、interface-spec §4.8）。単体で完結。wtest／rec はテープを消す操作（引数形式は Y 必須）。play／rec は /DEV/AUX の搬送担当 |
-| WAVTAPE | WAVTAPE（0x4000、uni2.d88＋tools.d88 `/BIN`）＋.CFIO（版10）＋.CFAUOVL（0xC600、fd.d88／uni2.d88／tools.d88 `/SHARE`） | テープ音声と WAV の往復（interface-spec §3.7.7／§4.8）。8000Hz 1ビット矩形波。rec 出力はカレントドライブのルート・10文字以内・8秒まで、play は Y 必須。X1 専用 |
+| WAVTAPE | WAVTAPE（0x4000、uni2.d88。2026-12-24に tools.d88 から外れた）＋.CFIO（版10）＋.CFAUOVL（0xC600、fd.d88／uni2.d88／tools.d88 `/SHARE`） | テープ音声と WAV の往復（interface-spec §3.7.7／§4.8）。8000Hz 1ビット矩形波。rec 出力はカレントドライブのルート・10文字以内・8秒まで、play は Y 必須。X1 専用 |
 | USELOOP / DD / LOTST | USELOOP（0x4000）＋DD（0x4000）＋LOTST（0x4000、検証）＋.CFIO（0x9000）＋.CFLOOVL（0xC600、CFIO LO ストリーム） | ループデバイス LO0:（interface-spec §3.7.7）。USELOOP で束縛した通常ファイルを生セクタデバイスとして扱い、DD でセクタコピーする。.CFLOOVL が無いと LO0: open／照会はエラー 1。ddmap.d88 に収録（.CFLOOVL のみ fd.d88／tools.d88 `/SHARE` にも。USELOOP／DD 本体は容量都合で ddmap.d88 のみ） |
 | TAR | TAR（0x4000）のみ。LZRC コーデック内蔵、CFIO 不要 | 付随ファイル依存なし。アーカイブと対象ファイルは同じドライブ（`-d1` で RAMDISK） |
 | COPY | COPY（0x4000）のみ。FS1 層内蔵、CFIO 不要 | 付随ファイル依存なし。コピー先は初期化済み TOSD 媒体が必要（RAMDISK は標準シェル `I` で初期化） |
@@ -171,7 +171,7 @@ tools-disk.md の既知の問題を参照）。
 | STDIOTST | STDIOTST（0x4000） | 付随ファイル依存なし。stdio ライブラリ自体は `src/stdiolib.inc` として使うプログラムへ組み込む形（要 `src/nmlib.inc`／`src/hooklib.inc` 先行インクルード）で、ディスク上の付随ファイルは要らない。HOOKSV 導入後なら管理者経路、無ければフォールバック経路で実証する |
 | SYSTST | SYSTST（0x4000） | 付随ファイル依存なし。番号形式のシステムコール層（ロードマップ247）を使うので新核必須。実行時にRAMDISKを64ブロックで再初期化・整形する。fd.d88 に収録（RESCTL 収録に伴い uni3.d88 から uni2.d88 へ、FILER 差分描画の増分で fd.d88 へ移動。TLINK のアーカイブ対応で shell.d88 が溢れたため shell.d88 からは外した経緯があります） |
 | GWDRV / GWTST | GWDRV（0x9000 プール席モジュール）/ GWTST（0x4000） | GWDRV は単体で完結（付随ファイル依存なし）。GWTST は GWDRV を先に読み込む必要がある。GWDRV は .SCMCORE / .CFIO / .EDIS と同席で排他。GWDRV は uni3.d88 と shell.d88 に収録（GWTST は 2026-12-17 に容量都合で uni3.d88／shell.d88 から外し、fd.d88 のみ） |
-| GRAMSV / GRMTST | GRAMSV（0x9000 プール席モジュール）/ GRMTST（0x4000） | GRAMSV は単体で完結。GRMTST は GRAMSV を先に読み込む必要がある。GWDRV / .SCMCORE / .CFIO / .EDIS と同席で排他（所有状態はワークページに残る）。fd.d88 に収録（2026-12-17 に uni3.d88 から移動）（shell.d88 は満杯のため未収録）。WICS版ツール WCAT.WIC／WWC.WIC／WGREP.WIC も fd.d88 に収録（2026-12-17 に uni3.d88 から移動） |
+| GRAMSV / GRMTST | GRAMSV（0x9000 プール席モジュール）/ GRMTST（0x4000） | GRAMSV は単体で完結。GRMTST は GRAMSV を先に読み込む必要がある。GWDRV / .SCMCORE / .CFIO / .EDIS と同席で排他（所有状態はワークページに残る）。GRMTST は2026-12-24に fd.d88 から外れ src/ から生成可能（GRAMSV は uni3.d88）（shell.d88 は満杯のため未収録）。WICS版ツール WCAT.WIC／WWC.WIC／WGREP.WIC も fd.d88 に収録（2026-12-17 に uni3.d88 から移動） |
 | RDGTST | RDGTST（0x4000） | GRAM 合成 RAMDISK の実証。先に `i g 100` が必要で、そのためドライブ 0 に GRAMSV / GWDRV が必要。対象ブロックを破壊するので実行後は `i g 100` で再フォーマットする。fd.d88 に収録（2026-12-17 に uni3.d88 から移動） |
 | GGTST | GGTST（0x4000） | GGDRV（`src/ggdrv.inc`、ゲーム取り込み型ライブラリ）の実証。付随ファイル依存なし（ダブルバッファは実行時に 0x6000 のワークRAMを使う）。fd.d88 に収録（uni3.d88 の空き 1 レコードに対し 8 レコード必要なため。実証プログラムの fd.d88 配置前例に倣う） |
 | SEDRV / SETST | SEDRV（0x4000 インストーラ、常駐体は MM プール3ブロック）/ SETST（0x4000） | SEDRV は単体で完結（プールは自動伸長）。SETST は SEDRV 導入後に実行し、BGM共存・CTC群には MMLDRV（fd.d88／uni3.d88）も要る（不在時は証拠フラグ2で縮退）。fd.d88 に収録（uni3.d88 の空き 1 レコードに対し 13 レコード必要なため）。名前参照サービスは .EPOOL 内にあるため、fd.d88 単独起動でも常駐インストーラ（SEDRV、RMM系）が働くよう .EPOOL（15レコード）も fd.d88 へ追加した |

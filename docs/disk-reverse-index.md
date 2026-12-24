@@ -2,7 +2,7 @@
 
 コマンドやシステム要素の名前から、それがどの盤のどのパスに入っているかを引くための目次です。実イメージ `build/*.d88` の走査で生成しています（`tools/mkdiskdocs`）。盤ごとの全体像は[盤毎概要](disk-overview.md) を参照してください。
 
-## コマンド・プログラム（163 件）
+## コマンド・プログラム（161 件）
 
 | 要素 | 説明 | 収録盤：パス |
 |---|---|---|
@@ -56,7 +56,6 @@
 | `GRAMON` | グラフィック面の表示切替（[個別文書](programs/gramon.md)） | [font.d88](disk-overview.md#font-d88):`GRAMON`、[shell.d88](disk-overview.md#shell-d88):`BIN/GRAMON`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/GRAMON` |
 | `GRAMSV` | GRAM リソース管理層（プール席モジュール） | [tos.d88](disk-overview.md#tos-d88):`GRAMSV`、[uni3.d88](disk-overview.md#uni3-d88):`GRAMSV` |
 | `GREP` | テキスト検索（[個別文書](programs/grep.md)） | [root.d88](disk-overview.md#root-d88):`BIN/GREP`、[shell.d88](disk-overview.md#shell-d88):`BIN/GREP`、[tools.d88](disk-overview.md#tools-d88):`BIN/GREP`、[uni.d88](disk-overview.md#uni-d88):`BIN/GREP` |
-| `GRMTST` | GRAM リソース管理層と実証（[個別文書](programs/gramsv.md)） | [fd.d88](disk-overview.md#fd-d88):`BIN/GRMTST` |
 | `GUESS` | 数当てゲーム・サンプル（YAHBI） | [yahbi.d88](disk-overview.md#yahbi-d88):`GUESS` |
 | `GWDRV` | GRAM 窓ドライバ（プール席モジュール） | [shell.d88](disk-overview.md#shell-d88):`GWDRV`、[tos.d88](disk-overview.md#tos-d88):`GWDRV`、[uni3.d88](disk-overview.md#uni3-d88):`GWDRV` |
 | `GWTST` | GRAM 窓ドライバと実証（[個別文書](programs/gwdrv.md)） | [fd.d88](disk-overview.md#fd-d88):`BIN/GWTST` |
@@ -132,7 +131,6 @@
 | `SOSMTST` | S-OS 外来形式の破壊的 FD 検証プログラム（スクラッチ像専用） | [fd.d88](disk-overview.md#fd-d88):`BIN/SOSMTST` |
 | `SOSTST` | SOSFIL 検証対象サンプル | [fd.d88](disk-overview.md#fd-d88):`BIN/SOSTST`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/SOSTST` |
 | `SOSWRAP` | TapeOS用S-OSラッパー（互換レイヤ＋ローダー）（[個別文書](programs/soswrap.md)） | [shell.d88](disk-overview.md#shell-d88):`BIN/SOSWRAP`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/SOSWRAP` |
-| `STDIOTST` | stdio ライブラリ実証（入出力切り替え） | [fd.d88](disk-overview.md#fd-d88):`BIN/STDIOTST` |
 | `TAIL` | 末尾行・末尾バイトの表示（[個別文書](programs/tail.md)） | [root.d88](disk-overview.md#root-d88):`BIN/TAIL`、[shell.d88](disk-overview.md#shell-d88):`BIN/TAIL`、[tools.d88](disk-overview.md#tools-d88):`BIN/TAIL`、[uni.d88](disk-overview.md#uni-d88):`BIN/TAIL` |
 | `TAR` | ustar アーカイバ（LZRC 圧縮対応）（[個別文書](programs/tar.md)） | [fd.d88](disk-overview.md#fd-d88):`BIN/TAR` |
 | `TASH` | Tiny ash（POSIX sh サブセット） | [tash.d88](disk-overview.md#tash-d88):`BIN/TASH` |
@@ -163,7 +161,7 @@
 | `USE` | ドライバの組み込み／切り離し（[個別文書](programs/use.md)） | [ddmap.d88](disk-overview.md#ddmap-d88):`USE`、[smallc.d88](disk-overview.md#smallc-d88):`USE`、[tools.d88](disk-overview.md#tools-d88):`BIN/USE`、[tos.d88](disk-overview.md#tos-d88):`USE` |
 | `USELOOP` | ループデバイス LO0: の束縛（[個別文書](programs/useloop.md)） | [ddmap.d88](disk-overview.md#ddmap-d88):`USELOOP`、[root.d88](disk-overview.md#root-d88):`BIN/USELOOP` |
 | `VSHOOT` | 縦スクロールシューティング（原作第21話、GGDRV＋SEDRV消費者、2本目の展示ゲーム）（[個別文書](programs/vshoot.md)） | [fd.d88](disk-overview.md#fd-d88):`BIN/VSHOOT` |
-| `WAVTAPE` | テープ音声と WAV の往復（/DEV/AUX）（[個別文書](programs/wavtape.md)） | [tools.d88](disk-overview.md#tools-d88):`BIN/WAVTAPE`、[uni2.d88](disk-overview.md#uni2-d88):`BIN/WAVTAPE` |
+| `WAVTAPE` | テープ音声と WAV の往復（/DEV/AUX）（[個別文書](programs/wavtape.md)） | [uni2.d88](disk-overview.md#uni2-d88):`BIN/WAVTAPE` |
 | `WC` | 行数・文字数・バイト数カウント（[個別文書](programs/wc.md)） | [root.d88](disk-overview.md#root-d88):`BIN/WC`、[shell.d88](disk-overview.md#shell-d88):`BIN/WC`、[tools.d88](disk-overview.md#tools-d88):`BIN/WC`、[uni.d88](disk-overview.md#uni-d88):`BIN/WC` |
 | `WICS` | 整数インタープリタ互換サブセット（原作第14話）（[個別文書](programs/wics.md)） | [uni3.d88](disk-overview.md#uni3-d88):`BIN/WICS` |
 | `WICSC` | WICSコンパイラ互換サブセット（原作第14話）（[個別文書](programs/wicsc.md)） | [uni3.d88](disk-overview.md#uni3-d88):`BIN/WICSC` |

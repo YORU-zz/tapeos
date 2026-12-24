@@ -213,7 +213,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | MKTAPE | 起動可能テープの作成（源ディスクから複写） | shell.d88、fd.d88 | [programs/mktape.md](programs/mktape.md) |
 | FS1T | テープ・ブロックデバイス（FS2 ボリュームのテープ保管・交換） | fd.d88 | [programs/fs1t.md](programs/fs1t.md) |
 | MT | テープ操作（mt 相当：巻き戻し／早送り／再生／録音／一覧／読み戻し確認／書込み確認） | fd.d88、uni2.d88、tools.d88 `/BIN` | [programs/mt.md](programs/mt.md) |
-| WAVTAPE | テープ音声と WAV の往復（/DEV/AUX、8000Hz 1ビット矩形波） | uni2.d88、tools.d88 `/BIN` | [programs/wavtape.md](programs/wavtape.md) |
+| WAVTAPE | テープ音声と WAV の往復（/DEV/AUX、8000Hz 1ビット矩形波） | uni2.d88 | [programs/wavtape.md](programs/wavtape.md) |
 | USELOOP | ループデバイス LO0: へのファイル束縛（一瞬のマウント） | ddmap.d88 | [programs/useloop.md](programs/useloop.md) |
 | USE | ドライバの組み込み／切り離し（INITRC 統一インターフェース） | tos.d88、ddmap.d88、tools.d88 `/BIN` | [programs/use.md](programs/use.md) |
 | DD | ブロックコピー（if=/of=/bs=/count=/skip=/seek=） | ddmap.d88 | [programs/dd.md](programs/dd.md) |

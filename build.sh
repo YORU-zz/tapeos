@@ -739,15 +739,15 @@ PYEOF
 # TLINK (roadmap 189, on-machine TOSOBJ 1 linker;
 # TOSAR 1 archive pull added with SAR, TOSR -r and
 # RELB records 2026-12-18): the binary must stay
-# below its DIRBUF seat at 0x6100 (load 0x4000, cap
-# 0x2100); the sector buffers, symbol tables and the
-# staged image share 0x6100..0xCFFF (see src/tlink.z80).
+# below its DIRBUF seat at 0x6800 (load 0x4000, cap
+# 0x2800); buffers/window/tables share 0x6800..0xCFFF
+# and large images stage in EMM (see src/tlink.z80).
 "$PASMO" src/tlink.z80 build/tlink.bin build/tlink.lst
 python3 - <<'PYEOF'
 import os
 n = os.path.getsize("build/tlink.bin")
-assert n <= 0x2100, f"tlink.bin too big: {n}"
-print(f"tlink.bin: {n} bytes (cap 8448) PASS")
+assert n <= 0x2800, f"tlink.bin too big: {n}"
+print(f"tlink.bin: {n} bytes (cap 10240) PASS")
 PYEOF
 # SAR (Small AR, TOSAR 1 object archiver): the binary
 # must stay below its DIRBUF seat at 0x6000 (load
@@ -2058,12 +2058,10 @@ build/gwtst.bin /BIN/GWTST 0x4000
 build/sedrv.bin /BIN/SEDRV 0x4000
 build/mmldrv.bin /BIN/MMLDRV 0x4000
 build/setst.bin /BIN/SETST 0x4000
-build/grmtst.bin /BIN/GRMTST 0x4000
 build/hooktst.bin /BIN/HOOKTST 0x4000
 build/hddtst.bin /BIN/HDDTST 0x4000
 build/hdftst.bin /BIN/HDFTST 0x4000
 build/mmltst.bin /BIN/MMLTST 0x4000
-build/stdiotst.bin /BIN/STDIOTST 0x4000
 build/sostst.bin /BIN/SOSTST 0x8000
 build/sosgst.bin /BIN/SOSGST 0x8000
 build/vshoot.bin /BIN/VSHOOT 0x4000
@@ -2073,6 +2071,9 @@ build/cfloovl.bin /SHARE/.CFLOOVL 0xc800
 build/cfauovl.bin /SHARE/.CFAUOVL 0xc800
 src/INITRC /ETC/INITRC 0
 EOF
+# GRMTST / STDIOTST came off fd.d88 on 2026-12-24
+# (TLINK span expansion grew TLINK by 6 records on a
+# full disk; both proofs remain buildable from src/).
 # SYSTST came off fd.d88 on 2026-12-23 (FSMVEN
 # restore-preserve growth on a full disk; the
 # proof remains buildable from src/).
@@ -3589,7 +3590,6 @@ src/filer.scm /FILER.SCM 0
 build/dir.bin /BIN/DIR 0x4000
 build/fsutil.bin /BIN/FSUTIL 0x4000
 build/mt.bin /BIN/MT 0x4000
-build/wavtape.bin /BIN/WAVTAPE 0x4000
 build/cat.bin /BIN/CAT 0x4000
 build/grep.bin /BIN/GREP 0x4000
 build/wc.bin /BIN/WC 0x4000
@@ -3622,6 +3622,9 @@ src/errno.h /LIB/ERRNO.H 0
 src/scheme.h /LIB/SCHEME.H 0
 src/scmlib.h /LIB/SCMLIB.H 0
 EOF
+# WAVTAPE came off tools.d88 on 2026-12-24 (TLINK
+# span expansion growth on a full disk; WAVTAPE
+# remains on uni2.d88).
 python3 tools/fs1v1 check build/tools.d88
 # FS1 (roadmap 68): the tape image carries a shell body
 # assembled at 0x1C00 (the two-stage boot's base), so a

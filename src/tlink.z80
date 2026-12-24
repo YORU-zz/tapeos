@@ -61,9 +61,9 @@
 ; drive, one module name per line (the first token of
 ; the line; blank lines and lines starting with '#'
 ; are skipped, the rest of a line is ignored), for up
-; to 12 modules.  @LIST must be the only input
+; to 32 modules.  @LIST must be the only input
 ; operand.  A missing list file is NOT FOUND; an
-; empty list, a bad name or a 13th module is a usage
+; empty list, a bad name or a 33rd module is a usage
 ; error.
 ; An input may also be a TOSAR 1 archive (the .a form,
 ; made by SAR; docs/programs/sar.md): only the members
@@ -71,7 +71,7 @@
 ; in (the UNIX ar rule, rescanned to fixpoint), placed
 ; at the archive's position in pull order.  Plain
 ; objects are always included whole.  The expanded
-; module count is still at most 12.
+; module count is still at most 32.
 ; Argument form follows the roadmap-82 convention:
 ; with arguments the run completes with no
 ; keystrokes.  With no arguments (or a malformed
@@ -103,36 +103,28 @@
 ; the inputs: the inputs are fully consumed before
 ; the output reserve is taken.
 ;
-; Limits (all reported, never silent): at most 12
+; Limits (all reported, never silent; expanded
+; 2026-12-24 for self-build stage 5): at most 32
 ; input modules (6 in the direct form, see above),
-; at most 320 PUB/ABS globals and 256 symbols in one
-; module (fixed 20-byte records, so the counts hold
-; for any name length up to the 18-character cap),
-; object lines at most 127 characters.  Memory map:
-; the program sits at 0x4000..0x60FF, the sector
-; buffers at 0x6100..0x63FF (the reader and writer
-; sectors share 0x6300; they are never live at the
-; same time), the global table at 0x6400, then the
-; per-module local table and the staged image, both
-; placed dynamically right after the actual globals.
-; The local table reserves only the largest module's
-; actual symbol count (counted in pass_globals, at
-; most 256 records), not the full 256.  The staged
-; image end stays below 0xD000 (the driver area; the
-; IOCS/work pages are untouched), so the span
-; allowance is whatever room the actual tables leave:
-; about 0x3D00 with the full 320 globals and a 256-symbol
-; module, growing as either count drops (the CC
-; sample, 176 globals and a 140-symbol module, fits
-; its 21,092-byte span).  IMGMAX is only the absolute
-; ceiling (0xD000 - 0x6400, no tables at all).
-; (Roadmap 045 moved the buffer seats up one page for
-; the path code, and the TOSR -r / RELB support moved
-; them up two more; the span allowance shrank by
-; the same amounts.  Display names are not tabled: the
-; verbose line prints the input path, or the archive
-; member name from the EXP_DISP scratch, which is
-; still intact at pass_place time.)
+; at most 1024 PUB/ABS globals and 768 symbols in
+; one module, object lines at most 127 characters.
+; Symbol records are variable length (name, NUL,
+; value16) with byte budgets (globals 14,336B,
+; archive-selection tables 7,680B each), so the
+; ~510-symbol CC resident modules fit; a table
+; that exceeds its budget is SYMBOL FULL.  Memory
+; map: the program at 0x4000, sector buffers at
+; 0x6800..0x6AFF, a 1KB staging window at 0x6B00,
+; the expanded-input scratch at 0x6F00, then the
+; symbol tables.  The staged image (body + TOSR
+; bitmap + trailer) sits in main memory after the
+; tables when it fits below 0xD000; otherwise it
+; is staged in an EMM pool extent (EPADR, the FEM
+; backing) behind the window cache, up to the
+; 48KB IMGMAX span ceiling.  Without a pool, an
+; image too large for main memory is the defined
+; IMAGE TOO BIG failure.  The extent and user slot
+; are released on success and on every error path.
 ; Numbers in the object file follow the host parser:
 ; 0x-prefixed is hex, bare is decimal, a leading '-'
 ; negates (addends).
@@ -146,37 +138,43 @@
 ; Assemble from the tapeos/ directory.
 
 IOCS_BASE       equ     0e400h
-MAXMOD          equ     12
-DIRBUF          equ     06100h
-IDXBUF          equ     06200h
-SECBUF          equ     06300h  ; reader sector
-WRSEC           equ     06300h  ; writer sector (shared:
+C_EPADR         equ     IOCS_BASE + 3 * 34
+MAXMOD          equ     32
+DIRBUF          equ     06800h
+IDXBUF          equ     06900h
+SECBUF          equ     06a00h  ; reader sector
+WRSEC           equ     06a00h  ; writer sector (shared:
                                 ; never live together)
-GTAB            equ     06400h  ; globals: GMAX x 20
-; archive selection scratch (before layout_image, so it
-; may sit in the future image area): DEF/UNDEF/OWN symbol
-; tables, then the expanded input list.
-DEFTAB          equ     GTAB
-UNDEFTAB        equ     GTAB + 320 * 20
-OWNTAB          equ     UNDEFTAB + 320 * 20
-EXP_NAMES       equ     OWNTAB + 256 * 20
+WINBUF          equ     06b00h  ; 1KB EMM staging window
+; Expanded input list scratch (EXP_DISP must survive
+; into pass_place, so the tables start after it).
+EXP_NAMES       equ     06f00h
 EXP_DISP        equ     EXP_NAMES + MAXMOD * 18
 EXP_OFF         equ     EXP_DISP + MAXMOD * 10
 EXP_LEN         equ     EXP_OFF + MAXMOD * 2
 EXP_SRC         equ     EXP_LEN + MAXMOD * 2
+EXP_END         equ     EXP_SRC + MAXMOD
+; Archive selection scratch (before layout_image):
+; DEF/UNDEF/OWN variable-length symbol tables, each
+; with a byte budget.  GTAB reuses the DEF area once
+; expansion is done.
+DEFTAB          equ     EXP_END
+UNDEFTAB        equ     DEFTAB + 7680
+OWNTAB          equ     UNDEFTAB + 7680
+GTAB            equ     EXP_END
 F2PB            equ     0e9c0h          ; FSMPB (spec 3.7.2)
-GMAX            equ     320
-LMAX            equ     256     ; locals per module; the
-                                ; table base is dynamic
-                                ; (ltab_base, after the
-                                ; actual globals)
-SYMREC          equ     20      ; name[18] + value16;
-                                ; ABS kind rides bit7 of
-                                ; name[0] (TOSR marks)
-IMGMAX          equ     06c00h  ; absolute span ceiling
-                                ; (IMGEND - GTAB); the
+GMAX            equ     1024    ; PUB/ABS globals
+LMAX            equ     768     ; symbols in one module
+GBUDGET         equ     14336   ; global table bytes
+SBUDGET         equ     7680    ; selection table bytes
+; Symbol records are variable length (2026-12-24):
+; name bytes, NUL, value16.  ABS kind rides bit7 of
+; name[0] (TOSR marks).  A 510-symbol CC module with
+; short names fits where 20-byte records did not.
+IMGMAX          equ     0c000h  ; absolute span ceiling
+                                ; (EMM staging); the
                                 ; real limit is layout
-IMGEND          equ     0d000h  ; image end stays below
+IMGEND          equ     0d000h  ; main-memory end below
 
         org     04000h
         jp      lk_main
@@ -187,6 +185,7 @@ IMGEND          equ     0d000h  ; image end stays below
 
 lk_main:
         ld      (err_sp), sp
+        call    emm_free                ; stale claim
         call    ver_check               ; -V/--version?
         ret     c                       ; banner only
         xor     a
@@ -204,6 +203,7 @@ lk_main:
         call    pass_modules            ; locals/DATA/REL
         call    build_trailer           ; TOSR trailer (-r)
         call    write_out
+        call    emm_free
         call    verb_ok
         ret     nc                      ; silent success
         ld      hl, msg_linked
@@ -363,7 +363,7 @@ rlst_lp:
         jr      z, rlst_lp              ; comment line
         ld      a, (in_count)
         cp      MAXMOD
-        jp      nc, fail_usage          ; 13th module
+        jp      nc, fail_usage          ; 33rd module
         ld      (cur_i), a
         call    cap_input               ; hl = token
         jp      c, fail_usage
@@ -728,6 +728,8 @@ pass_expand:
         ld      hl, 0
         ld      (def_count), hl
         ld      (undef_count), hl
+        ld      (def_bytes), hl
+        ld      (undef_bytes), hl
 pe_loop:
         ld      a, (orig_i)
         ld      hl, orig_count
@@ -978,6 +980,7 @@ reopen_scan:
 scan_module:
         ld      hl, 0
         ld      (own_count), hl
+        ld      (own_bytes), hl
         call    reopen_scan
 sm_a_lp:
         call    read_line
@@ -1072,6 +1075,10 @@ use_def:
         ld      (sym_cntptr), hl
         ld      hl, GMAX
         ld      (sym_max), hl
+        ld      hl, def_bytes
+        ld      (sym_bytptr), hl
+        ld      hl, SBUDGET
+        ld      (sym_budget), hl
         ret
 use_undef:
         ld      hl, UNDEFTAB
@@ -1080,6 +1087,10 @@ use_undef:
         ld      (sym_cntptr), hl
         ld      hl, GMAX
         ld      (sym_max), hl
+        ld      hl, undef_bytes
+        ld      (sym_bytptr), hl
+        ld      hl, SBUDGET
+        ld      (sym_budget), hl
         ret
 use_own:
         ld      hl, OWNTAB
@@ -1088,6 +1099,10 @@ use_own:
         ld      (sym_cntptr), hl
         ld      hl, LMAX
         ld      (sym_max), hl
+        ld      hl, own_bytes
+        ld      (sym_bytptr), hl
+        ld      hl, SBUDGET
+        ld      (sym_budget), hl
         ret
 
 ; sym_insert_dup: insert (sym_name) with value 0 into the
@@ -1528,6 +1543,7 @@ load_cur:
 pass_globals:
         ld      hl, 0
         ld      (g_count), hl
+        ld      (g_bytes), hl
         ld      (pg_symmax), hl
         xor     a
         ld      (cur_i), a
@@ -1648,87 +1664,363 @@ sym_resolved_val:
         ret
 
 ; ---------------------------------------------------------------
-; image staging
+; image staging (2026-12-24 expansion)
 ; ---------------------------------------------------------------
-; layout_image: place the local table right after the
-; actual globals and the staged image right after the
-; local table (reserved at the largest module's actual
-; symbol count, pg_symmax, not the full LMAX); the
-; image must end below IMGEND.  This room check is
-; the real span limit (pass_place only caps at the
-; absolute IMGMAX ceiling).
+; The local table sits right after the actual globals
+; (variable-length records).  The staged image (body
+; + TOSR bitmap + trailer = lk_outlen) goes in main
+; memory after a locals reserve when it fits below
+; IMGEND; otherwise it is staged in an EMM pool
+; extent (the FEM backing, EPADR services) behind a
+; 1KB window cache at WINBUF.  Span ceiling IMGMAX
+; (48KB) covers the stage-5 kits (largest 40,831B)
+; and the CC resident link.  Without a pool, an
+; image that does not fit main memory is the defined
+; IMAGE TOO BIG failure, as before.
 layout_image:
-        ld      hl, (g_count)
-        call    mul20
+        ld      hl, (g_bytes)
         ld      de, GTAB
         add     hl, de
         ld      (ltab_base), hl
+        ld      hl, IMGEND
+        or      a
+        sbc     hl, de                  ; locals room
+        ld      (l_budget), hl
+        ; locals reserve = pg_symmax * 21, cap 12288
         ld      hl, (pg_symmax)
-        call    mul20
+        ld      d, h
+        ld      e, l
+        add     hl, hl
+        add     hl, hl
+        ld      b, h
+        ld      c, l                    ; 4x
+        add     hl, hl
+        add     hl, hl                  ; 16x
+        add     hl, bc
+        add     hl, de                  ; 21x
+        ld      de, 12288
+        or      a
+        sbc     hl, de
+        jr      c, li_resok
+        ld      hl, 12288
+        jr      li_res
+li_resok:
+        add     hl, de
+li_res:
         ld      de, (ltab_base)
         add     hl, de
         ld      (img_base), hl
-        ex      de, hl                  ; de = img_base
+        ex      de, hl
         ld      hl, IMGEND
         or      a
-        sbc     hl, de                  ; hl = room
-        ld      de, (lk_span)
+        sbc     hl, de                  ; main room
+        jr      c, li_emm
+        ld      de, (lk_outlen)
         or      a
         sbc     hl, de
-        jp      c, fail_toobig          ; span + tables
-        ; TOSR bitmap placement (-r): right after the
-        ; staged image, then the trailer.  The span
-        ; allowance in -r mode therefore shrinks by
-        ; ceil(span/8)+16 (the bitmap cannot overlap
-        ; the live symbol tables during the link pass);
-        ; the host tlink has no such limit.
-        ld      a, (lk_reloc)
-        or      a
-        ret     z
-        ld      hl, (img_base)
-        ld      de, (lk_span)
-        add     hl, de
-        ld      (bmp_base), hl
-        ld      de, (lk_bmpsize)
-        add     hl, de
-        ld      de, 16
-        add     hl, de
-        ld      de, IMGEND
-        or      a
-        sbc     hl, de
-        jp      nc, fail_toobig         ; bitmap + trailer
+        jr      c, li_emm
+        xor     a
+        ld      (img_emm), a
         ret
+li_emm:
+        jp      emm_alloc               ; or fail_toobig
 
-; mul20: HL = HL * 20 (symbol record stride)
-mul20:
-        add     hl, hl
-        add     hl, hl                  ; 4c
-        ld      e, l
-        ld      d, h
-        add     hl, hl
-        add     hl, hl                  ; 16c
-        add     hl, de                  ; 20c
-        ret
-
-; zero_bitmap: clear the TOSR bitmap (-r only).
-zero_bitmap:
-        ld      a, (lk_reloc)
-        or      a
-        ret     z
-        ld      hl, (bmp_base)
-        ld      bc, (lk_bmpsize)
-        jr      zero_fill
-; zero_fill: HL = ptr, BC = count (>= 1)
-zero_fill:
-        ld      (hl), 0
-        ld      e, l
-        ld      d, h
-        inc     de
-        dec     bc
-        ld      a, b
-        or      c
-        ret     z
+; pool_svc: A = service index, (pool_aval) = A arg,
+; HL = HL arg -> HL/DE result, carry = pool error.
+; Clobbers A/BC.  EPADR is called every time: the
+; EPOOL seat is shared with the FS modules, so a
+; cached table pointer goes stale across file I/O.
+pool_svc:
+        ld      (pool_idx), a
+        ld      (pool_arg), hl
+        ; EPADR may reload EPOOL into the shared seat,
+        ; clobbering the FS parameter block; an ALLOC
+        ; pending state must survive (write_out), so
+        ; save/restore the PB around the whole call.
+        ld      hl, F2PB
+        ld      de, pb_save
+        ld      bc, 64
         ldir
+        call    C_EPADR
+        jr      c, ps_bad
+        ld      (pool_tbl), hl
+        ld      a, (hl)
+        cp      1
+        jr      nz, ps_bad
+        inc     hl
+        ld      a, (hl)
+        cp      13
+        jr      c, ps_bad
+        ld      hl, (pool_tbl)
+ps_have:
+        inc     hl
+        inc     hl                      ; entries
+        ld      a, (pool_idx)
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl                  ; hl = entry
+        ld      de, ps_ret
+        push    de
+        push    hl
+        ld      hl, (pool_arg)
+        ld      a, (pool_aval)
+        ld      c, 0
+        ret                             ; enter service
+ps_ret:
+        push    af
+        push    hl
+        push    de
+        ld      hl, pb_save
+        ld      de, F2PB
+        ld      bc, 64
+        ldir
+        pop     de
+        pop     hl
+        pop     af
+        ret
+ps_bad:
+        push    af
+        ld      hl, pb_save
+        ld      de, F2PB
+        ld      bc, 64
+        ldir
+        pop     af
+        scf
+        ret
+
+; emm_alloc: claim a pool extent for lk_outlen.
+emm_alloc:
+        ld      hl, emm_key
+        xor     a
+        ld      (pool_aval), a
+        ld      a, 4                    ; user start
+        call    pool_svc
+        jp      c, fail_toobig
+        ld      a, e                    ; slot in DE
+        inc     a
+        ld      (emm_slot), a
+        ; pages = (outlen + 16 + 4095) / 4096
+        ld      hl, (lk_outlen)
+        ld      de, 4111
+        add     hl, de
+        ld      a, h
+        srl     a
+        srl     a
+        srl     a
+        srl     a
+        inc     a                       ; ceil, outlen>0
+        ld      l, a
+        ld      h, 0
+        ld      a, (emm_slot)
+        ld      (pool_aval), a
+        ld      a, 6                    ; alloc extent
+        call    pool_svc
+        jp      c, emm_alloc_fail
+        ld      (emm_head), hl
+        call    verb_ok
+        jr      nc, ea_quiet
+        ld      hl, msg_emmhead
+        call    C_PRTMSG
+        ld      hl, (emm_head)
+        call    C_HEX16
+        call    C_CRLF
+ea_quiet:
+        ld      a, 1
+        ld      (img_emm), a
+        ld      hl, 0ffffh
+        ld      (win_off), hl
+        xor     a
+        ld      (win_dirty), a
+        ret
+emm_alloc_fail:
+        call    emm_free
+        jp      fail_toobig
+emm_key:        db      "TLK1"
+
+; emm_free: release extent + user slot.  Preserves
+; all registers; no-op when nothing is claimed.
+emm_free:
+        ld      a, (emm_slot)
+        or      a
+        ret     z
+        push    af
+        push    bc
+        push    de
+        push    hl
+        ld      hl, (emm_head)
+        ld      a, h
+        or      l
+        jr      z, ef_user
+        xor     a
+        ld      (pool_aval), a
+        ld      a, 7                    ; free extent
+        call    pool_svc
+ef_user:
+        ld      a, (emm_slot)
+        dec     a
+        ld      (pool_aval), a
+        ld      hl, 0
+        ld      a, 5                    ; user end
+        call    pool_svc
+        xor     a
+        ld      (emm_slot), a
+        ld      (img_emm), a
+        ld      hl, 0
+        ld      (emm_head), hl
+        pop     hl
+        pop     de
+        pop     bc
+        pop     af
+        ret
+
+; win_xfer: A = 8 read / 9 write the window page
+; (win_off) between WINBUF and the extent.
+; Preserves BC/DE/HL.
+win_xfer:
+        push    bc
+        push    de
+        push    hl
+        ld      (pool_idx), a
+        ld      hl, emm_desc
+        ld      de, (emm_head)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      (hl), 0                  ; len 1024
+        inc     hl
+        ld      (hl), 4
+        inc     hl
+        ld      de, WINBUF
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      a, (win_off)
+        add     a, a
+        add     a, a
+        ld      d, a
+        ld      e, 0                    ; page * 1024
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      b, 8
+        xor     a
+wx_zero:
+        ld      (hl), a
+        inc     hl
+        djnz    wx_zero
+        xor     a
+        ld      (pool_aval), a
+        ld      hl, emm_desc
+        ld      a, (pool_idx)
+        call    pool_svc
+        pop     hl
+        pop     de
+        pop     bc
+        jr      nc, wx_ok
+        push    af
+        ld      hl, msg_emmerr
+        call    C_PRTMSG
+        pop     af
+        ld      l, a
+        ld      h, 0
+        call    C_HEX16
+        ld      a, ' '
+        call    C_CONOUT
+        ld      hl, (win_off)
+        call    C_HEX16
+        ld      a, ' '
+        call    C_CONOUT
+        ld      a, (pool_idx)
+        ld      l, a
+        ld      h, 0
+        call    C_HEX16
+        call    C_CRLF
+        jp      fail_toobig
+wx_ok:
+        ret
+
+win_flush:
+        ld      a, (img_emm)
+        or      a
+        ret     z
+        ld      a, (win_dirty)
+        or      a
+        ret     z
+        ld      a, 9
+        call    win_xfer
+        xor     a
+        ld      (win_dirty), a
+        ret
+
+; img_ensure: HL = image offset -> HL = main-memory
+; pointer to that byte (direct, or via the window).
+; Preserves BC/DE.
+img_ensure:
+        ld      a, (img_emm)
+        or      a
+        jr      nz, ie_emm
+        ld      de, (img_base)
+        add     hl, de
+        ret
+ie_emm:
+        push    bc
+        push    de
+        push    hl
+        ld      a, h
+        srl     a
+        srl     a                       ; page = off/1024
+        ld      hl, win_off
+        cp      (hl)
+        jr      z, ie_hit
+        call    win_flush
+        pop     hl
+        push    hl
+        ld      a, h
+        srl     a
+        srl     a
+        ld      (win_off), a
+        xor     a
+        ld      (win_off + 1), a
+        ld      a, 8
+        call    win_xfer
+        xor     a
+        ld      (win_dirty), a
+ie_hit:
+        pop     hl
+        ld      a, h
+        and     3
+        ld      h, a
+        ld      de, WINBUF
+        add     hl, de
+        pop     de
+        pop     bc
+        ret
+
+; img_get: HL = offset -> A = byte.  Preserves BC/DE.
+img_get:
+        call    img_ensure
+        ld      a, (hl)
+        ret
+
+; img_put: HL = offset, A = byte.  Preserves BC/DE.
+img_put:
+        ld      (img_byte), a
+        call    img_ensure
+        ld      a, (img_byte)
+        ld      (hl), a
+        ld      a, (img_emm)
+        or      a
+        ret     z
+        ld      a, 1
+        ld      (win_dirty), a
         ret
 
 ; mark_bit: HL = image offset; set its bitmap bit
@@ -1747,22 +2039,25 @@ mb_shift:
         srl     a
         djnz    mb_shift
 mb_have:
-        ld      c, a                    ; bit mask
+        ld      (img_byte), a           ; bit mask
         srl     h
         rr      l
         srl     h
         rr      l
         srl     h
         rr      l                       ; hl = offset/8
-        ld      de, (bmp_base)
-        add     hl, de
-        ld      a, (hl)
-        or      c
-        ld      (hl), a
+        ld      de, (lk_span)
+        add     hl, de                  ; bitmap offset
+        push    hl
+        call    img_get
+        ld      hl, img_byte
+        or      (hl)
+        pop     hl
+        call    img_put
         pop     de
         ret
 
-; mark_rel: mark the byte at module offset DE (+A)
+; mark_rel: mark the byte at module offset DE
 ; when the just-resolved symbol is image-relative.
 mark_rel:
         ld      a, (rel_flag)
@@ -1778,21 +2073,63 @@ mark_rel:
         jp      mark_bit
 
 zero_image:
-        call    zero_bitmap
+        ld      a, (img_emm)
+        or      a
+        jr      nz, zi_emm
         ld      hl, (img_base)
-        ld      bc, (lk_span)
-        jp      zero_fill
+        ld      bc, (lk_outlen)
+        ld      (hl), 0
+        ld      e, l
+        ld      d, h
+        inc     de
+        dec     bc
+        ld      a, b
+        or      c
+        ret     z
+        ldir
+        ret
+zi_emm:
+        ; zero WINBUF once, flush it to every page
+        ld      hl, WINBUF
+        ld      bc, 1024
+        ld      (hl), 0
+        ld      e, l
+        ld      d, h
+        inc     de
+        dec     bc
+        ldir
+        ld      hl, 0
+        ld      (img_cur), hl
+zi_lp:
+        ld      hl, (img_cur)
+        ld      de, (lk_outlen)
+        or      a
+        sbc     hl, de
+        ret     nc
+        ld      hl, (img_cur)
+        ld      a, h
+        srl     a
+        srl     a
+        ld      (win_off), a
+        xor     a
+        ld      (win_off + 1), a
+        ld      a, 1
+        ld      (win_dirty), a
+        call    win_flush
+        ld      hl, (img_cur)
+        ld      de, 1024
+        add     hl, de
+        ld      (img_cur), hl
+        jr      zi_lp
 
-; img_ptr_of: HL = IMAGE + (cur_placed - lk_lo) + DE
+; img_off_of: HL = (cur_placed - lk_lo) + DE
 ; (DE = offset within the module)
-img_ptr_of:
+img_off_of:
         push    de
         ld      hl, (cur_placed)
         ld      de, (lk_lo)
         or      a
         sbc     hl, de
-        ld      de, (img_base)
-        add     hl, de
         pop     de
         add     hl, de
         ret
@@ -1819,6 +2156,7 @@ pm_mod:
 mod_locals:
         ld      hl, 0
         ld      (l_count), hl
+        ld      (l_bytes), hl
         call    open_cur
 ml_line:
         call    read_line
@@ -1843,8 +2181,8 @@ mod_data:
         ld      hl, 0
         ld      (data_off), hl
         ld      de, 0
-        call    img_ptr_of
-        ld      (img_ptr), hl
+        call    img_off_of
+        ld      (img_cur), hl
         call    open_cur
 md_line:
         call    read_line
@@ -1891,10 +2229,11 @@ md_pair:
         sbc     hl, de
         jp      nc, fail_badobj         ; DATA over SIZE
         ld      a, (data_byte)
-        ld      hl, (img_ptr)
-        ld      (hl), a
+        ld      hl, (img_cur)
+        call    img_put
+        ld      hl, (img_cur)
         inc     hl
-        ld      (img_ptr), hl
+        ld      (img_cur), hl
         ld      hl, (data_off)
         inc     hl
         ld      (data_off), hl
@@ -1955,8 +2294,8 @@ mr_rel:
         sbc     hl, de
         jp      nc, fail_badobj
         ld      de, (rel_off)
-        call    img_ptr_of
-        ld      (img_ptr), hl
+        call    img_off_of
+        ld      (img_cur), hl
         ld      hl, (rel_type)
         ld      (tok_cur), hl
         ld      de, kw_a16
@@ -1976,20 +2315,21 @@ mr_a16:
         or      a
         sbc     hl, de
         jp      nc, fail_badobj         ; A16 past end
-        ld      hl, (rel_val)
-        ld      de, (img_ptr)
-        ex      de, hl                  ; hl = ptr, de = V
-        ld      (hl), e
+        ld      a, (rel_val)
+        ld      hl, (img_cur)
+        call    img_put
+        ld      a, (rel_val + 1)
+        ld      hl, (img_cur)
         inc     hl
-        ld      (hl), d
+        call    img_put
         ld      de, (rel_off)
         inc     de
         call    mark_rel
         jp      mr_line
 mr_h8:
         ld      a, (rel_val + 1)
-        ld      hl, (img_ptr)
-        ld      (hl), a
+        ld      hl, (img_cur)
+        call    img_put
         ld      de, (rel_off)
         call    mark_rel
         jp      mr_line
@@ -2065,17 +2405,25 @@ mr_bbit:
         jp      nc, fail_badobj         ; mark past end
         ld      de, (relb_off)
         dec     de
-        call    img_ptr_of              ; HL = word ptr
-        ld      e, (hl)
+        call    img_off_of              ; HL = word offset
+        ld      (img_cur), hl
+        call    img_get
+        ld      e, a
+        ld      hl, (img_cur)
         inc     hl
-        ld      d, (hl)
-        ex      de, hl                  ; HL = value, DE = hi ptr
+        call    img_get
+        ld      d, a
+        ex      de, hl                  ; HL = value
         ld      bc, (relb_delta)
         add     hl, bc
-        ex      de, hl                  ; HL = hi ptr, DE = new
-        ld      (hl), d
-        dec     hl
-        ld      (hl), e
+        ld      (rel_val), hl
+        ld      a, l
+        ld      hl, (img_cur)
+        call    img_put
+        ld      a, (rel_val + 1)
+        ld      hl, (img_cur)
+        inc     hl
+        call    img_put
         ld      a, 1
         ld      (rel_flag), a
         ld      de, (relb_off)
@@ -2089,8 +2437,8 @@ mr_bnext:
         jp      mr_bpair
 mr_l8:
         ld      a, (rel_val)
-        ld      hl, (img_ptr)
-        ld      (hl), a
+        ld      hl, (img_cur)
+        call    img_put
         jp      mr_line
 
 ; resolve_sym: (sym_name) -> HL = value.
@@ -2139,6 +2487,10 @@ use_globals:
         ld      (sym_cntptr), hl
         ld      hl, GMAX
         ld      (sym_max), hl
+        ld      hl, g_bytes
+        ld      (sym_bytptr), hl
+        ld      hl, GBUDGET
+        ld      (sym_budget), hl
         ret
 use_locals:
         ld      hl, (ltab_base)
@@ -2147,6 +2499,10 @@ use_locals:
         ld      (sym_cntptr), hl
         ld      hl, LMAX
         ld      (sym_max), hl
+        ld      hl, l_bytes
+        ld      (sym_bytptr), hl
+        ld      hl, (l_budget)
+        ld      (sym_budget), hl
         ret
 
 ; sym_name_len: (sym_name) length -> A; > 18 fatal
@@ -2170,6 +2526,9 @@ snl_done:
 
 ; sym_find: (sym_name) in current table ->
 ; carry clear + HL = value, or carry set.
+; sym_find: (sym_name) in current table ->
+; carry clear + HL = value, or carry set.
+; Records are name,NUL,value16 (variable length).
 sym_find:
         call    sym_name_len
         ld      hl, (sym_cntptr)
@@ -2185,8 +2544,6 @@ sym_find:
 sf_lp:
         ld      hl, (sf_ptr)            ; entry
         ld      de, (sym_name)
-        ld      b, 18
-sf_cmp:
         ld      a, (hl)
         and     07fh                    ; mask ABS kind bit
         ld      c, a
@@ -2194,15 +2551,51 @@ sf_cmp:
         cp      c
         jr      nz, sf_next
         or      a
-        jr      z, sf_hit               ; both NUL: match
+        jr      z, sf_hit               ; empty name match
+sf_cmp:
         inc     hl
         inc     de
-        djnz    sf_cmp
-        jr      sf_hit                  ; 18 chars equal
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, sf_next
+        or      a
+        jr      nz, sf_cmp
+sf_hit:
+        ld      hl, (sf_ptr)
+        ld      (sym_entry), hl
+        ; value ptr = entry + strlen + 1
+        ld      de, (sym_name)
+        xor     a
+        ld      b, a
+sf_len:
+        ld      a, (de)
+        or      a
+        jr      z, sf_vp
+        inc     de
+        inc     b
+        jr      sf_len
+sf_vp:
+        ld      a, b
+        inc     a
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      (sym_vptr), hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        or      a
+        ret
 sf_next:
         ld      hl, (sf_ptr)
-        ld      de, SYMREC
-        add     hl, de
+sf_skip:
+        ld      a, (hl)
+        inc     hl
+        or      a
+        jr      nz, sf_skip
+        inc     hl
+        inc     hl                      ; past value16
         ld      (sf_ptr), hl
         ld      hl, (sf_left)
         dec     hl
@@ -2212,17 +2605,6 @@ sf_next:
         jr      nz, sf_lp
 sf_none:
         scf
-        ret
-sf_hit:
-        ld      hl, (sf_ptr)
-        ld      (sym_entry), hl
-        ld      de, 18
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
-        ex      de, hl
-        or      a
         ret
 
 ; si_kind: set/clear the ABS kind bit (bit7 of
@@ -2252,9 +2634,7 @@ sym_insert:
         ld      hl, (sym_name)
         jp      fail_dup
 si_over:
-        ld      hl, (sym_entry)
-        ld      de, 18
-        add     hl, de
+        ld      hl, (sym_vptr)
         ld      de, (sym_val)
         ld      (hl), e
         inc     hl
@@ -2270,39 +2650,59 @@ si_new:
         sbc     hl, de                  ; max - count
         jp      c, fail_symfull
         jp      z, fail_symfull
-        ; entry = base + count*20
-        ex      de, hl                  ; hl = count
-        call    mul20
-        ld      de, (sym_base)
+        call    sym_name_len            ; a = len
+        add     a, 3                    ; NUL + value16
+        ld      e, a
+        ld      d, 0
+        ld      (sf_left), de           ; record size
+        ld      hl, (sym_bytptr)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                  ; de = bytes used
+        ld      hl, (sf_left)
+        add     hl, de
+        ld      de, (sym_budget)
+        or      a
+        sbc     hl, de
+        jp      c, si_fits
+        jp      nz, fail_symfull        ; over byte budget
+si_fits:
+        ld      hl, (sym_bytptr)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      hl, (sym_base)
         add     hl, de
         ld      (sym_entry), hl
-        ; zero the name field, copy the token
-        push    hl
-        ld      b, 18
-        xor     a
-si_zero:
-        ld      (hl), a
-        inc     hl
-        djnz    si_zero
-        pop     de                      ; de = entry
+        ex      de, hl                  ; de = entry
         ld      hl, (sym_name)
 si_copy:
         ld      a, (hl)
-        or      a
-        jr      z, si_val
         ld      (de), a
         inc     hl
         inc     de
-        jr      si_copy
-si_val:
-        ld      hl, (sym_entry)
-        ld      de, 18
-        add     hl, de
-        ld      de, (sym_val)
+        or      a
+        jr      nz, si_copy
+        ld      (sym_vptr), de
+        ld      hl, (sym_val)
+        ex      de, hl
         ld      (hl), e
         inc     hl
         ld      (hl), d
         call    si_kind
+        ; bytes += record size; count++
+        ld      hl, (sym_bytptr)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        push    hl
+        ld      hl, (sf_left)
+        add     hl, de
+        ex      de, hl
+        pop     hl
+        ld      (hl), d
+        dec     hl
+        ld      (hl), e
         ld      hl, (sym_cntptr)
         inc     (hl)
         ret     nz
@@ -2310,7 +2710,6 @@ si_val:
         inc     (hl)
         ret
 
-; ---------------------------------------------------------------
 ; line reader + tokenizer + numbers
 ; ---------------------------------------------------------------
 ; read_line: -> linebuf (NUL terminated, CR stripped),
@@ -2683,93 +3082,102 @@ rd_filepos:
         ret
 
 ; ---------------------------------------------------------------
-; build_trailer: TOSR trailer (-r) into the 16 bytes
-; after the bitmap; checksum over body+bitmap+head.
-; ---------------------------------------------------------------
 build_trailer:
         ld      a, (lk_reloc)
         or      a
         ret     z
-        ld      hl, (bmp_base)
+        ld      hl, (lk_span)
         ld      de, (lk_bmpsize)
         add     hl, de
-        ld      (img_ptr), hl
-        ld      (hl), 'T'
-        inc     hl
-        ld      (hl), 'R'
-        inc     hl
-        ld      (hl), 1                 ; version
-        inc     hl
-        ld      (hl), 4                 ; entry valid
-        inc     hl
+        ld      (img_cur), hl           ; trailer offset
+        ld      a, 'T'
+        call    bt_put
+        ld      a, 'R'
+        call    bt_put
+        ld      a, 1                    ; version
+        call    bt_put
+        ld      a, 4                    ; entry valid
+        call    bt_put
         ld      a, (lk_lo + 1)
-        ld      (hl), a                 ; origin page
-        inc     hl
+        call    bt_put                  ; origin page
         xor     a
-        ld      b, 3                    ; entry 0, heap 0
-bt_zero:
-        ld      (hl), a
-        inc     hl
-        djnz    bt_zero
-        ld      de, (lk_span)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        inc     hl
-        ld      de, (lk_bmpsize)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        inc     hl
+        call    bt_put                  ; entry 0, heap 0
+        xor     a
+        call    bt_put
+        xor     a
+        call    bt_put
+        ld      a, (lk_span)
+        call    bt_put
+        ld      a, (lk_span + 1)
+        call    bt_put
+        ld      a, (lk_bmpsize)
+        call    bt_put
+        ld      a, (lk_bmpsize + 1)
+        call    bt_put
         xor     a                       ; ext size 0
-        ld      (hl), a
-        inc     hl
-        ld      (hl), a
+        call    bt_put
+        xor     a
+        call    bt_put
         ; checksum: body + bitmap + trailer[0..13]
         ld      hl, 0
         ld      (rel_val), hl
-        ld      hl, (img_base)
-        ld      bc, (lk_outlen)
+        ld      (img_cur), hl
+        ld      hl, (lk_outlen)
         ld      de, 16
-        ld      a, c
-        sub     e
-        ld      c, a
-        ld      a, b
-        sbc     a, d
-        ld      b, a                    ; bc = outlen-16
+        or      a
+        sbc     hl, de
+        ld      (wr_left), hl           ; outlen - 16
         call    sum_bytes
-        ld      hl, (img_ptr)
-        ld      bc, 14
+        ld      hl, (lk_span)
+        ld      de, (lk_bmpsize)
+        add     hl, de
+        ld      (img_cur), hl
+        ld      hl, 14
+        ld      (wr_left), hl
         call    sum_bytes
-        ld      hl, (img_ptr)
+        ld      hl, (lk_span)
+        ld      de, (lk_bmpsize)
+        add     hl, de
         ld      de, 14
         add     hl, de
-        ld      de, (rel_val)
-        ld      (hl), e
+        ld      (img_cur), hl
+        ld      a, (rel_val)
+        call    bt_put
+        ld      a, (rel_val + 1)
+        jp      bt_put
+
+; bt_put: A = byte at (img_cur), cursor++
+bt_put:
+        ld      hl, (img_cur)
+        call    img_put
+        ld      hl, (img_cur)
         inc     hl
-        ld      (hl), d
+        ld      (img_cur), hl
         ret
 
-; sum_bytes: HL = ptr, BC = count; add into (rel_val)
+; sum_bytes: sum (wr_left) bytes from (img_cur)
+; into (rel_val), cursor advances.
 sum_bytes:
-        ld      a, b
-        or      c
+        ld      hl, (wr_left)
+        ld      a, h
+        or      l
         ret     z
-        ld      de, (rel_val)
-sb_lp:
-        ld      a, (hl)
-        add     a, e
-        ld      e, a
+        ld      hl, (img_cur)
+        call    img_get
+        ld      hl, rel_val
+        add     a, (hl)
+        ld      (hl), a
         jr      nc, sb_next
-        inc     d
-sb_next:
         inc     hl
-        dec     bc
-        ld      a, b
-        or      c
-        jr      nz, sb_lp
-        ld      (rel_val), de
-        ret
+        inc     (hl)
+sb_next:
+        ld      hl, (img_cur)
+        inc     hl
+        ld      (img_cur), hl
+        ld      hl, (wr_left)
+        dec     hl
+        ld      (wr_left), hl
+        jr      sum_bytes
 
 ; ---------------------------------------------------------------
 ; output write: stream the staged image through the
@@ -2780,8 +3188,9 @@ write_out:
         ld      de, (lk_lo)             ; load address
         call    wr_begin
         jp      c, fail_write
-        ld      hl, (img_base)
-        ld      (img_ptr), hl
+        call    win_flush
+        ld      hl, 0
+        ld      (img_cur), hl
         ld      hl, (lk_outlen)
         ld      (wr_left), hl
 wo_lp:
@@ -2789,10 +3198,11 @@ wo_lp:
         ld      a, h
         or      l
         jr      z, wo_commit
-        ld      hl, (img_ptr)
-        ld      a, (hl)
+        ld      hl, (img_cur)
+        call    img_get
+        ld      hl, (img_cur)
         inc     hl
-        ld      (img_ptr), hl
+        ld      (img_cur), hl
         call    wr_putc
         ld      hl, (wr_left)
         dec     hl
@@ -3314,6 +3724,7 @@ pnm_lp:
 ; ---------------------------------------------------------------
 fail_usage:
         ld      sp, (err_sp)
+        call    emm_free
         ld      hl, msg_banner
         call    C_PRTMSG
         ld      hl, msg_usage
@@ -3321,18 +3732,21 @@ fail_usage:
         ret
 fail_nofile:                            ; HL = path text
         ld      sp, (err_sp)
+        call    emm_free
         call    print_str
         ld      hl, msg_notfound
         call    C_PRTMSG
         ret
 fail_badname:                           ; HL = path text
         ld      sp, (err_sp)
+        call    emm_free
         call    print_str
         ld      hl, msg_badname
         call    C_PRTMSG
         ret
 fail_badobj:
         ld      sp, (err_sp)
+        call    emm_free
         ld      hl, (cur_path)
         call    print_str
         ld      hl, msg_badobj
@@ -3340,6 +3754,7 @@ fail_badobj:
         ret
 fail_overlap:
         ld      sp, (err_sp)
+        call    emm_free
         ld      hl, (cur_path)
         call    print_str
         ld      hl, msg_overlap
@@ -3347,6 +3762,7 @@ fail_overlap:
         ret
 fail_undef:                             ; HL = symbol
         ld      sp, (err_sp)
+        call    emm_free
         push    hl
         ld      hl, msg_undef
         call    C_PRTMSG
@@ -3355,6 +3771,7 @@ fail_undef:                             ; HL = symbol
         jp      C_CRLF
 fail_dup:                               ; HL = symbol
         ld      sp, (err_sp)
+        call    emm_free
         push    hl
         ld      hl, msg_dup
         call    C_PRTMSG
@@ -3363,6 +3780,7 @@ fail_dup:                               ; HL = symbol
         jp      C_CRLF
 fail_symlong:                           ; HL = symbol
         ld      sp, (err_sp)
+        call    emm_free
         push    hl
         ld      hl, msg_symlong
         call    C_PRTMSG
@@ -3371,11 +3789,13 @@ fail_symlong:                           ; HL = symbol
         jp      C_CRLF
 fail_symfull:
         ld      sp, (err_sp)
+        call    emm_free
         ld      hl, msg_symfull
         call    C_PRTMSG
         ret
 fail_toobig:
         ld      sp, (err_sp)
+        call    emm_free
         ld      hl, msg_toobig
         call    C_PRTMSG
         ret
@@ -3386,25 +3806,30 @@ fail_orgalign:
         ld      hl, msg_orgalign
 fail_tosr:
         ld      sp, (err_sp)
+        call    emm_free
         call    C_PRTMSG
         ret
 fail_toomany:
         ld      sp, (err_sp)
+        call    emm_free
         ld      hl, msg_toomany
         call    C_PRTMSG
         ret
 fail_empty:
         ld      sp, (err_sp)
+        call    emm_free
         ld      hl, msg_empty
         call    C_PRTMSG
         ret
 fail_ioerr:
         ld      sp, (err_sp)
+        call    emm_free
         ld      hl, msg_ioerr
         call    C_PRTMSG
         ret
 fail_write:
         ld      sp, (err_sp)
+        call    emm_free
         ld      a, (wr_err)
         cp      1
         jr      z, fw_notosd
@@ -3449,6 +3874,8 @@ msg_usage:      db      "G 4000 [-v][-r][-dN] OUT BASE IN1 [IN2...]", 13, 10
                 db      "G 4000 [-v][-r][-dN] OUT BASE @LIST", 13, 10
                 db      "BASE=HEX", 13, 10, 0
 msg_linked:     db      "LINKED ", 0
+msg_emmhead:    db      "EMM HEAD ", 0
+msg_emmerr:     db      "EMM ERR ", 0
 msg_notfound:   db      " NOT FOUND", 13, 10, 0
 msg_badname:    db      " BAD NAME", 13, 10, 0
 msg_badobj:     db      " BAD OBJECT", 13, 10, 0
@@ -3547,6 +3974,12 @@ sym_val:        dw      0
 sym_base:       dw      0
 sym_cntptr:     dw      0
 sym_max:        dw      0
+sym_bytptr:     dw      0
+sym_budget:     dw      0
+sym_vptr:       dw      0
+g_bytes:        dw      0
+l_bytes:        dw      0
+l_budget:       dw      0
 g_count:        dw      0
 l_count:        dw      0
 pg_symcnt:      dw      0
@@ -3554,6 +3987,19 @@ pg_symmax:      dw      0
 sf_left:        dw      0
 ltab_base:      dw      0
 img_base:       dw      0
+img_emm:        db      0       ; 1 = EMM staging
+emm_head:       dw      0
+emm_slot:       db      0       ; user slot + 1
+win_off:        dw      0ffffh  ; window offset/1024
+win_dirty:      db      0
+img_cur:        dw      0       ; sequential cursor
+pool_tbl:       dw      0
+pool_arg:       dw      0
+pool_idx:       db      0
+pool_aval:      db      0
+img_byte:       db      0
+emm_desc:       ds      16
+pb_save:        ds      64
 sym_entry:      dw      0
 sf_ptr:         dw      0
 data_off:       dw      0
@@ -3590,6 +4036,9 @@ mem_len:        dw      0
 def_count:      dw      0
 undef_count:    dw      0
 own_count:      dw      0
+def_bytes:      dw      0
+undef_bytes:    dw      0
+own_bytes:      dw      0
 rd_rec:         dw      0
 rd_remain:      dw      0
 rd_pos:         dw      0
