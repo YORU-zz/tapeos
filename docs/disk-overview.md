@@ -834,7 +834,7 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 | `MAN/SHELL-L.1` | 2640 | 0x0000 | man ページ |
 | `MAN/SHELL-M.1` | 1077 | 0x0000 | man ページ |
 | `MAN/SHELL-T.1` | 1807 | 0x0000 | man ページ |
-| `MAN/SMALLC.1` | 15269 | 0x0000 | man ページ |
+| `MAN/SMALLC.1` | 15349 | 0x0000 | man ページ |
 | `MAN/SORT.1` | 3199 | 0x0000 | man ページ |
 | `MAN/SOSWRAP.1` | 2158 | 0x0000 | man ページ |
 | `MAN/STDIO.1` | 3763 | 0x0000 | man ページ |
