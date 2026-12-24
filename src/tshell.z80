@@ -5,7 +5,10 @@
 ; resident seat 0xC600 (see tshellboot.z80) so child
 ; programs can load at 0x4000 and return here.
 ;
-; Seat stash: before an external launch the whole seat
+; Seat stash: through the PM exec service
+; (SYS_PM_EXEC stash-only form, src/pmovl.z80) when
+; the PM resident is installed, else the private
+; stash below.  Before an external launch the whole seat
 ; 0xc600-0xdf7f is copied aside (EMM reserved slot, or
 ; GRAM tail token 'T' when there is no EMM; spec 2.4 /
 ; 13.4) and restored by a trampoline on the child's
@@ -1223,6 +1226,14 @@ ext_launch_plain:
         ld      hl, (child_addr)
         call    call_hl
 ext_cont:
+        ld      a, (pm_outer)
+        or      a
+        jr      z, ext_cont2
+        ld      hl, capbuf
+        ld      de, TRAMP
+        ld      bc, TR_DEPTH - TRAMP
+        ldir
+ext_cont2:
         call    rmm_restore
         call    C_ARGADR
         ld      de, 63
@@ -1266,9 +1277,28 @@ call_hl:
 seat_stash:
         xor     a
         ld      (stash_flag), a
+        ld      (pm_outer), a
         ld      a, (hook_active)
         or      a
         ret     nz
+        ; PM first (shell -> PM -> kernel): stash-only
+        ; form, continuation ext_cont, outer trampoline
+        ; saved into capbuf when nested.
+        ld      a, (TR_DEPTH)
+        or      a
+        jr      z, ss_pm
+        ld      a, 1
+        ld      (pm_outer), a
+ss_pm:  ld      hl, pm_pb
+        rst     008h
+        db      0a0h            ; SYS_PM_EXEC
+        jr      c, ss_private
+        ld      a, 1
+        ld      (stash_flag), a
+        ret
+ss_private:
+        xor     a
+        ld      (pm_outer), a
         ld      a, (TR_DEPTH)
         cp      2
         ret     nc
@@ -1337,6 +1367,10 @@ stash_addr:
         inc     c
         ld      a, (TR_DEPTH)
         add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a            ; depth * 20h (slot stride)
         add     a, 090h         ; M: 90h / b0h
         out     (c), a
         inc     c
@@ -1680,6 +1714,10 @@ gram_port:
         ld      bc, 0e680h
         ret
 stash_flag:     db 0
+pm_outer:       db 0
+pm_pb:          dw SEATSTART, SEATEND, 0, 0
+                db 3            ; allow no-swap + stash only
+                dw capbuf, ext_cont
 ; Trampoline template, copied to TRAMP (must fit below
 ; TR_DEPTH: 0xeb40..0xebef). Internal jumps are relative;
 ; entry is the child's RET. Decrements depth, restores
@@ -1706,11 +1744,14 @@ tramp_tmpl:
         jr      nz, tr_gram
         ; EMM restore
         ld      bc, 00d00h
-        xor     a
-        out     (c), a
+        db      0edh, 071h      ; out (c),0
         inc     c
         ld      a, (TR_DEPTH)
         add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a            ; depth * 20h (slot stride)
         add     a, 090h
         out     (c), a
         inc     c
@@ -1718,7 +1759,7 @@ tramp_tmpl:
         out     (c), a
         ld      hl, SEATSTART
         ld      de, SEATEND - SEATSTART
-        ld      bc, 00d03h
+        inc     c               ; bc = 00d03h
 tr_rd:  in      a, (c)
         ld      (hl), a
         inc     hl
@@ -1787,9 +1828,12 @@ tr_gbad:
         ld      hl, GRAMST + 1
         dec     (hl)
         jr      nz, tr_hide
+        dec     hl
         xor     a
-        ld      (GRAMST), a
-        ld      (GRAMST + 2), a
+        ld      (hl), a
+        inc     hl
+        inc     hl
+        ld      (hl), a
 tr_hide:
         ; Hide by direct palette writes (spec 2.11),
         ; not DISP_GRAM: an RST call here would push
@@ -3261,17 +3305,16 @@ msg_cont:       db "> ", 0
 name_tshrc:     db ".TSHRC", 0
 msg_prompt:
         db      "ts> ", 0
-msg_redir:      db "REDIR: NO PATHRUN", 0
-msg_tmpdir:     db "TMPDIR: FD0:/ RD0:/ /", 0
-msg_spoolerr:   db "PIPE: TMP FULL", 0
+msg_redir:      db "REDIR: NO PR", 0
+msg_tmpdir:     db "TMPDIR: FD0:/ RD0:/", 0
+msg_spoolerr:   db "PIPE FULL", 0
 msg_notmp:      db "REDIR: NO TMPDIR", 0
 name_tmpdir:    db "TMPDIR", 0
 msg_d0c:        db "D0:", 0
 msg_noexec:
         db      "NO EXEC NAME", 0
 msg_help:
-        db      "echo set drv cd pwd exit help true false goto break", 13, 10
-        db      "while loop { } ; && || | > >> < $VAR $?", 13, 10, 0
+        db      "echo set drv cd pwd exit help ; && || | > < $?", 13, 10, 0
 cmd_echo:       db "echo", 0
 cmd_set:        db "set", 0
 cmd_exit:       db "exit", 0

@@ -164,7 +164,7 @@ t_query:
         rst     008h
         db      SYS_SYSVER
         jp      c, fail
-        cp      11                       ; SYS_GRAM_EVICT (B3)
+        cp      12                       ; PM layer
         jp      nz, fail
         call    chk_regs
         jp      c, fail
@@ -935,9 +935,9 @@ cap_yes:        db      002h, 023h, 040h, 042h, 052h, 060h, 061h, 062h
                 db      063h                    ; GRAM_EVICT (B3)
                 db      053h, 055h, 05bh, 05ch, 05eh, 05fh ; FS2 + ENV
                 db      070h, 071h, 080h, 081h, 082h, 090h, 091h
-                db      0f0h, 0f1h, 0ffh
+                db      0a0h, 0a1h, 0f0h, 0f1h, 0ffh
 cap_unk:        db      024h, 03fh, 064h, 06fh, 072h, 07fh
-                db      083h, 08fh, 092h, 09fh
+                db      083h, 08fh, 092h, 09fh, 0a2h, 0afh
                 db      0efh, 0f2h, 0feh, 0ffh
 fname:          db      "SYSDAT    "
 sname:          db      "SYSTST    "

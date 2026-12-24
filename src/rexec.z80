@@ -456,6 +456,33 @@ rx_svc_done:
         pop     ix
         ret
 
+; __rx_pm(pb) -> A, or 256 + A on carry: the PM
+; exec service (RST 08H A0h, HL = parameter block).
+; IX/IY are saved on the caller stack; with the
+; stack inside the stashed seat range the seat
+; restore brings the saved pair back for the pops
+; after the child returns.
+__rx_pm:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        ld      l, (ix + 4)
+        ld      h, (ix + 5)     ; parameter block
+        push    ix
+        push    iy
+        rst     008h
+        db      0a0h            ; SYS_PM_EXEC
+        pop     iy
+        pop     ix
+        ld      l, a
+        ld      h, 0
+        jr      nc, rx_pm_done
+        inc     h               ; 256 + A
+rx_pm_done:
+        ld      sp, ix
+        pop     ix
+        ret
+
 ; __rx_minfo(drv, buf) -> 0 / -1: MINFO descriptor
 ; sector into buf (256 bytes).
 __rx_minfo:

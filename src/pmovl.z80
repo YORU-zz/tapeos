@@ -1,0 +1,948 @@
+; ===============================================================
+; pmovl.z80 - PM (process manager) exec overlay (.PMOVL).
+; 2026-12-24 user direction: the child-call seat
+; swap-out that TISH (tshell.z80) and the TMAKE
+; executor (tmswap.z80) each implemented privately
+; is a process-manager job, so it becomes a system
+; service: shell -> PM -> kernel.  The nucleus keeps
+; only the RST 08H stubs (SYS_PM_EXEC 0xA0 /
+; SYS_PM_INFO 0xA1, shellsvc.inc); the body lives
+; here, demand-loaded into the 0xEFA0 overlay seat
+; (1632 bytes, mutually evicting with .DBGOVL /
+; .FSMVEN / .SYSOVL / .SEROVL, all reload on
+; demand) through the shared ovl_tramp loader,
+; current drive then FD.  X1 classic only; other
+; machines answer the defined failure in the stub.
+;
+; SYS_PM_EXEC: HL = parameter block
+;   +0  seat_start  dw  caller range to swap out
+;   +2  seat_end    dw  exclusive; length 1..6528
+;   +4  child_addr  dw  entry to launch
+;   +6  argtext     dw  argument text, or 0 when
+;                       ARGBUF is already built
+;   +8  flags       db  bit0: allow no-swap launch
+;                           when no backing (depth
+;                           0 only, see below)
+;   +9  tramp_save  dw  176-byte area receiving the
+;                       outer trampoline image
+;                       when nested (depth > 0);
+;                       0 = refuse nesting
+;   +11 cont        dw  continuation for the
+;                       stash-only form (flags
+;                       bit1); 0 = caller return
+; The seat range is copied to the depth's backing
+; slot (EMM reserved pages 57-60, GRAM tail token
+; 'T' fallback - the same arbitration cells and
+; slots TISH/TMAKE already share, spec 2.4), a
+; restore trampoline is planted at 0xEB40, ARGBUF
+; is built from argtext when given, and the child
+; is launched with its RET landing on the
+; trampoline.  The trampoline restores the seat,
+; the caller's SP and jumps to the caller's return
+; address with A = exit code (ARGBUF+63) and carry
+; clear.  The code itself is not swapped (the
+; trampoline lives in the debug-stub stack area,
+; the PM body reloads on the next call); a child
+; that writes 0xEB40..0xEBEF destroys the return
+; path, the same empty cell the private forms had.
+; Failure before launch (carry set, child NOT run,
+; caller intact): A = 0 .PMOVL absent (the
+; ovl_tramp contract), 1 no backing / depth full,
+; 2 bad parameter block, 3 nested without a
+; tramp_save area.  With flags bit0 and depth 0, a
+; no-backing failure instead launches without the
+; swap through a minimal exit trampoline (the old
+; TISH/TMAKE behaviour); nested no-swap is refused
+; because planting would destroy the outer
+; trampoline.  When nested with a tramp_save area,
+; the outer trampoline image is copied there
+; before planting; the caller restores it before
+; returning through it (the TMAKE executor shape).
+; The caller's stack fragment is the caller's
+; business (TMAKE snapshots its own): PM restores
+; SP, not stack contents outside the seat range.
+;
+; SYS_PM_INFO: A = current swap depth (0..2),
+; carry clear; PM absent = carry set, A = 0.
+; Entry C = 2 is the TMAKE directory scan moved
+; here from tmswap (see dir_scan below); C = 3 is
+; install (no-op success).
+; ===============================================================
+
+TARGET_X1       equ     1
+FRONT_SEPARATE  equ     1
+
+        include "src/machine_x1.inc"
+        include "src/common.inc"
+
+TRAMP   equ     0eb40h
+TR_DEPTH equ    0ebf0h
+TR_SP   equ     0ebf2h          ; saved SP, 2 slots x 2B
+TR_SLOT equ     0ebf6h          ; per-depth slot, 4B:
+                                ; GRAM port lo/hi (hi = 0
+                                ; means EMM), checksum
+GRAMST  equ     0e6f0h
+SEATMAX equ     6528
+
+        org     0f700h
+        jr      pm_install              ; direct exec
+        db      ".PMO", 1, 0, 0         ; magic + ABI 1
+        jp      pm_entry                ; +9 entry, C = op
+pm_install:
+        xor     a
+        ret
+pm_entry:
+        ld      a, c
+        or      a
+        jr      z, pm_exec
+        dec     a
+        jr      z, pm_info
+        dec     a
+        jp      z, dir_scan
+        xor     a                       ; install
+        jr      pm_ret
+pm_info:
+        ld      a, (TR_DEPTH)
+        or      a
+        jr      pm_ret
+; pm_ret: failure/info return through the kernel
+; stub frame (caller HL/BC pushed there).
+pm_ret:
+        pop     hl
+        pop     bc
+        ret
+
+; pm_exec: stack on entry (kernel stub shape):
+;   [caller HL][caller BC][caller return]
+; caller HL = parameter block.  Extract the block
+; pointer and the continuation, then work from
+; cells; failure returns through pm_ret.
+pm_exec:
+        pop     hl              ; caller HL = pb
+        pop     bc              ; caller BC (discarded)
+        ld      (pm_pb), hl
+        ld      hl, 0
+        add     hl, sp
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)         ; de = caller return
+        ld      (pm_cont), de
+        inc     hl
+        ld      (pm_sp), hl     ; caller SP after return
+        ; copy the parameter block to cells (the
+        ; block may live inside the seat range)
+        ld      hl, (pm_pb)
+        ld      de, pm_seat
+        ld      bc, 13
+        ldir
+        ld      hl, (pm_cont_pb)
+        ld      a, h
+        or      l
+        jr      z, pm_cont_ok
+        ld      (pm_cont), hl
+        ; explicit continuation replaces the caller
+        ; return: consume its stack slot too, so the
+        ; continuation RETs to the caller's caller
+        ; (the TISH seat_stash shape)
+        ld      hl, (pm_sp)
+        inc     hl
+        inc     hl
+        ld      (pm_sp), hl
+pm_cont_ok:
+        ; validate: 1 <= len <= SEATMAX, seat below
+        ; the work page, child nonzero
+        ld      hl, (pm_seat_end)
+        ld      de, (pm_seat)
+        or      a
+        sbc     hl, de
+        jp      z, pm_bad
+        jp      c, pm_bad
+        ld      (pm_len), hl
+        ld      de, SEATMAX + 1
+        or      a
+        sbc     hl, de
+        jp      nc, pm_bad
+        ld      a, (pm_seat + 1)
+        cp      0e0h
+        jp      nc, pm_bad      ; seat in work page
+        ld      a, (pm_flags)
+        and     2
+        jr      nz, pm_child_ok ; stash-only: no child
+        ld      hl, (pm_child)
+        ld      a, h
+        or      l
+        jp      z, pm_bad
+pm_child_ok:
+        ld      a, (TR_DEPTH)
+        cp      2
+        jp      nc, pm_noback
+        or      a
+        jr      z, pm_stash
+        ; nested: need a tramp_save area
+        ld      hl, (pm_tsave)
+        ld      a, h
+        or      l
+        jr      z, pm_nested
+        ; Repeated nested launch from the same caller
+        ; (TMAKE recipes): the current trampoline is
+        ; already this caller's, not the outer one;
+        ; copying it would destroy the saved outer
+        ; image in tramp_save.  Skip when the
+        ; trampoline continuation equals ours.
+        ld      hl, (TRAMP + tr_exit + 5 - tramp_tmpl)
+        ld      de, (pm_cont)
+        or      a
+        sbc     hl, de
+        jr      z, pm_stash
+        ld      de, (pm_tsave)
+        ld      hl, TRAMP
+        ld      bc, TR_DEPTH - TRAMP
+        ldir
+pm_stash:
+        call    seat_stash      ; a = 1 stashed / 0 no
+        or      a
+        jr      nz, pm_launch
+        ; no backing
+        ld      a, (TR_DEPTH)
+        or      a
+        jr      nz, pm_noback   ; nested: never stomp
+        ld      a, (pm_flags)
+        and     1
+        jr      z, pm_noback
+        ; no-swap launch through the exit trampoline
+        call    plant_tramp
+        ld      a, (pm_flags)
+        and     2
+        jr      z, pm_go
+        xor     a               ; no-swap stash-only
+        ret
+pm_launch:
+        call    plant_tramp
+        ld      a, (pm_flags)
+        and     2
+        jr      z, pm_go
+        ld      a, (TR_DEPTH)   ; stash-only success
+        or      a
+        ret
+pm_go:
+        ; build ARGBUF when argtext given
+        ld      hl, (pm_argtext)
+        ld      a, h
+        or      l
+        jr      z, pm_jump
+        call    arg_build
+pm_jump:
+        ld      sp, (pm_sp)
+        ld      hl, TRAMP
+        push    hl
+        ld      hl, (pm_child)
+        jp      (hl)
+pm_bad:
+        ld      a, 2
+        scf
+        ret
+pm_noback:
+        ld      a, 1
+        scf
+        ret
+pm_nested:
+        ld      a, 3
+        scf
+        ret
+
+; plant_tramp: copy the trampoline template to
+; TRAMP and patch its operands (seat start, seat
+; length, continuation).  The template reads the
+; depth/slot cells itself, so the same image serves
+; the stashed and the no-swap form: with no stash
+; outstanding at this depth the slot kind byte is
+; forced to the no-restore marker 0FFh.
+plant_tramp:
+        ld      hl, tramp_tmpl
+        ld      de, TRAMP
+        ld      bc, tramp_end - tramp_tmpl
+        push    bc
+        ldir
+        pop     bc
+        ; patch operands: template tail is
+        ; jp cont / seat / len / SP / slot (11B)
+        ld      hl, TRAMP - 10
+        add     hl, bc          ; jp operand
+        ld      de, (pm_cont)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (pm_seat)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (pm_len)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      de, (pm_sp)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ld      a, (TR_DEPTH)
+        or      a
+        jr      z, pt_slot0
+        dec     a
+pt_slot0:
+        add     a, a
+        add     a, a
+        add     a, 0f6h
+        ld      (hl), a
+        inc     hl
+        ld      (hl), 0ebh
+        ret
+
+; seat_stash: copy pm_seat..+pm_len to this depth's
+; backing slot; a = 1 stashed (depth incremented,
+; SP saved) / 0 no backing.  The TISH/TMAKE shape,
+; generalised over the range.
+seat_stash:
+        ; save SP for this depth
+        ld      a, (TR_DEPTH)
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, TR_SP
+        add     hl, de
+        ld      de, (pm_sp)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ; stash kind = EMM until GRAM proves otherwise
+        call    slot_ptr
+        inc     hl
+        ld      (hl), 0
+        call    stash_addr
+        ld      hl, (pm_seat)
+        ld      de, (pm_len)
+        ld      bc, 00d03h
+ss_wr:  ld      a, (hl)
+        out     (c), a
+        inc     hl
+        dec     de
+        ld      a, d
+        or      e
+        jr      nz, ss_wr
+        call    stash_addr
+        ld      hl, (pm_seat)
+        ld      e, 4
+        ld      bc, 00d03h
+ss_vf:  in      a, (c)
+        cp      (hl)
+        jr      nz, gram_stash
+        inc     hl
+        dec     e
+        jr      nz, ss_vf
+ss_ok:
+        ld      a, (TR_DEPTH)
+        inc     a
+        ld      (TR_DEPTH), a
+        ld      a, 1
+        ret
+ss_no:
+        ; mark the slot no-restore for the trampoline
+        call    slot_ptr
+        inc     hl
+        ld      (hl), 0ffh
+        xor     a
+        ret
+stash_addr:
+        ld      bc, 00d00h
+        xor     a
+        out     (c), a
+        inc     c
+        ld      a, (TR_DEPTH)
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a            ; depth * 20h (slot stride)
+        add     a, 090h         ; M: 90h / b0h
+        out     (c), a
+        inc     c
+        ld      a, 3            ; H
+        out     (c), a
+        ret
+
+; GRAM fallback stash (no EMM), token 'T'.
+gram_stash:
+        call    gr_cells
+        ld      a, (GRAMST)
+        or      a
+        jr      z, gs_take
+        cp      'T'
+        jr      nz, ss_no
+        ld      hl, GRAMST + 1
+        inc     (hl)
+        jr      gs_have
+gs_take:
+        ld      hl, GRAMST
+        ld      (hl), 'T'
+        inc     hl
+        ld      (hl), 1
+        inc     hl
+        ld      (hl), 0
+gs_have:
+        xor     a
+        rst     008h
+        db      SYS_DISP_GRAM   ; hide
+        ld      bc, 01fd0h
+        in      a, (c)
+        cp      0ffh
+        jr      z, gs_bank
+        and     0efh
+        out     (c), a
+gs_bank:
+        ld      hl, (pm_seat)
+        ld      bc, (pm_len)
+        ld      de, 0
+gs_ck:  ld      a, (hl)
+        inc     hl
+        add     a, e
+        ld      e, a
+        jr      nc, gs_ckn
+        inc     d
+gs_ckn: dec     bc
+        ld      a, b
+        or      c
+        jr      nz, gs_ck
+        call    gram_port
+        push    bc
+        call    slot_ptr
+        pop     bc
+        ld      (hl), c
+        inc     hl
+        ld      (hl), b
+        inc     hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      hl, (pm_seat)
+        ld      de, (pm_len)
+gs_wr:  ld      a, (hl)
+        out     (c), a
+        inc     hl
+        inc     bc
+        dec     de
+        ld      a, d
+        or      e
+        jr      nz, gs_wr
+        call    gram_port
+        ld      hl, (pm_seat)
+        ld      e, 0
+gs_vf:  in      a, (c)
+        cp      (hl)
+        jr      nz, gs_fail
+        inc     hl
+        inc     bc
+        dec     e
+        jr      nz, gs_vf
+        jp      ss_ok
+gs_fail:
+        call    gr_rel
+        jp      ss_no
+gr_cells:
+        ld      hl, GRAMST + 3
+        ld      a, (hl)
+        cp      'G'
+        jr      nz, grc_init
+        inc     hl
+        ld      a, (hl)
+        cp      'R'
+        ret     z
+grc_init:
+        xor     a
+        ld      hl, GRAMST
+        ld      b, 3
+grc_z:  ld      (hl), a
+        inc     hl
+        djnz    grc_z
+        ld      (hl), 'G'
+        inc     hl
+        ld      (hl), 'R'
+        ret
+gr_rel:
+        ld      hl, GRAMST
+        ld      a, (hl)
+        cp      'T'
+        ret     nz
+        inc     hl
+        dec     (hl)
+        ret     nz
+        dec     hl
+        xor     a
+        ld      (hl), a
+        inc     hl
+        inc     hl
+        ld      (hl), a
+        rst     008h
+        db      SYS_DISP_GRAM
+        ret
+slot_ptr:
+        ld      a, (TR_DEPTH)
+        add     a, a
+        add     a, a
+        add     a, 0f6h
+        ld      l, a
+        ld      h, 0ebh
+        ret
+gram_port:
+        ld      a, (TR_DEPTH)
+        or      a
+        ld      bc, 0cd00h
+        ret     z
+        ld      bc, 0e680h
+        ret
+
+; arg_build: hl = argument text -> ARGBUF (the
+; kernel arg_build shape, shellsvc.inc; the overlay
+; cannot call the nucleus copy).
+arg_build:
+        xor     a
+        ld      (ARGBUF + 63), a
+        ld      de, ARGBUF + 1 + 2 * ARG_MAX
+        ld      bc, ARGBUF + 1
+ab_skip:
+        ld      a, (hl)
+        cp      ' '
+        jr      nz, ab_tok
+        inc     hl
+        jr      ab_skip
+ab_tok:
+        ld      a, (hl)
+        or      a
+        jr      z, ab_done
+        ld      a, c
+        cp      (ARGBUF + 1 + 2 * ARG_MAX) & 0ffh
+        jr      z, ab_done
+        ld      a, e
+        ld      (bc), a
+        inc     bc
+        ld      a, d
+        ld      (bc), a
+        inc     bc
+ab_copy:
+        ld      a, (hl)
+        or      a
+        jr      z, ab_end
+        cp      ' '
+        jr      z, ab_end
+        ld      (de), a
+        inc     hl
+        inc     de
+        jr      ab_copy
+ab_end:
+        xor     a
+        ld      (de), a
+        inc     de
+        jr      ab_skip
+ab_done:
+        ld      a, c
+        sub     (ARGBUF + 1) & 0ffh
+        srl     a
+        ld      (ARGBUF), a
+        ret
+
+pm_pb:          dw      0
+pm_cont:        dw      0
+pm_sp:          dw      0
+pm_len:         dw      0
+pm_seat:        dw      0
+pm_seat_end:    dw      0
+pm_child:       dw      0
+pm_argtext:     dw      0
+pm_flags:       db      0
+pm_tsave:       dw      0
+pm_cont_pb:     dw      0
+
+; dir_scan: ver.0 root directory scan for the
+; executor's load_prog, bypassing FS_BEGIN/FS_FIND.
+; After a child evicted the FSMOD module seat (CC's
+; overlay), the FS_BEGIN module-probe reload leaves
+; fsm_loading set and FS_FIND fails in the executor
+; context (measured 2026-12-24: CPP -> CC -> CPP
+; recipe reported NO EXEC, while the same load from
+; the shell prompt worked); the resident-layer scan
+; also fails there.  Reading the directory blocks
+; directly needs no module and no FS state.
+;   in:  a = drive (0 FD, 1/2 RAMDISK), b = directory
+;        blocks (descriptor +5, 0 means 1), hl = name
+;        text past any drive descriptor, optional
+;        leading '/' for the root form
+;   out: carry clear, de = start record, bc = size,
+;        hl = load address; carry set = not found /
+;        bad name / read error
+; Directory buffer is the kernel DIRBUF 0x8E00.
+; A two-entry cache of the last found programs
+; (name/drive/start/size/load) backs the scan: a
+; child write can leave the root directory entries
+; unreadable until the shell prompt repairs them
+; (measured 2026-12-24: CC writing HELLO.OBJ, then
+; the next CPP recipe found no directory entries,
+; descriptor intact), while the program data
+; sectors stay readable, so a cached toolchain
+; program still loads.  The scan runs first, so a
+; program an earlier recipe rebuilt is found fresh
+; and re-cached; the cache only answers when the
+; scan itself fails.
+dir_scan:
+        ld      (ds_drv), a
+        ld      a, b
+        or      a
+        jr      nz, ds_nb
+        inc     a
+ds_nb:  ld      (ds_nblk), a
+        ld      a, (hl)
+        cp      '/'
+        jr      nz, ds_name
+        inc     hl
+ds_name:
+        ld      de, ds_namebuf
+        ld      b, 10
+ds_cp:  ld      a, (hl)
+        cp      021h
+        jr      c, ds_pad
+        cp      '/'
+        jp      z, ds_bad
+        cp      ':'
+        jp      z, ds_bad
+        cp      'a'
+        jr      c, ds_st
+        cp      'z' + 1
+        jr      nc, ds_st
+        sub     32
+ds_st:  ld      (de), a
+        inc     hl
+        inc     de
+        djnz    ds_cp
+        ld      a, (hl)
+        cp      021h
+        jp      nc, ds_bad
+        jr      ds_go
+ds_pad: ld      a, b
+        cp      10
+        jp      z, ds_bad
+ds_pl:  ld      a, ' '
+        ld      (de), a
+        inc     de
+        djnz    ds_pl
+ds_go:  xor     a
+        ld      (ds_blk), a
+ds_loop:
+        ld      a, (ds_blk)
+        ld      e, a
+        ld      d, 0
+        ld      a, (ds_drv)
+        or      a
+        jr      nz, ds_rd
+        ld      hl, 32
+        add     hl, de
+        ex      de, hl
+        ld      hl, 08e00h
+        call    0e42dh          ; DREAD
+        jr      ds_got
+ds_rd:  ld      hl, 08e00h
+        call    0e448h          ; RREAD
+ds_got: jp      c, ds_bad
+ds_entries:
+        ld      hl, 08e00h
+        ld      b, 16
+        ld      a, (ds_blk)
+        or      a
+        jr      nz, ds_scan
+        ld      hl, 08e10h
+        ld      b, 15
+ds_scan:
+        push    bc
+        push    hl
+        ld      de, ds_namebuf
+        ld      b, 10
+ds_cmp: ld      a, (de)
+        cp      (hl)
+        jr      nz, ds_dif
+        inc     hl
+        inc     de
+        djnz    ds_cmp
+        pop     hl
+        pop     bc
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)
+        inc     hl
+        push    bc
+        push    de
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)
+        ld      h, b
+        ld      l, c
+        pop     de
+        pop     bc
+        jp      ds_found
+ds_dif: pop     hl
+        pop     bc
+        ld      de, 16
+        add     hl, de
+        djnz    ds_scan
+        ld      a, (ds_blk)
+        inc     a
+        ld      (ds_blk), a
+        ld      hl, ds_nblk
+        cp      (hl)
+        jp      c, ds_loop
+ds_found:
+        ld      a, h
+        cp      040h
+        jp      c, ds_bad
+        cp      0c6h
+        jp      nc, ds_bad
+        ld      a, b
+        or      c
+        jp      z, ds_bad
+        ld      a, d
+        or      a
+        jr      nz, ds_valid
+        ld      a, e
+        cp      48
+        jp      c, ds_bad
+ds_valid:
+        push    hl
+        push    bc
+        push    de
+        ld      hl, ds_cache
+        ld      de, ds_cache + 17
+        ld      bc, 17
+        ldir
+        ld      hl, ds_namebuf
+        ld      de, ds_cache
+        ld      bc, 10
+        ldir
+        ld      a, (ds_drv)
+        ld      (de), a
+        inc     de
+        pop     bc
+        ex      de, hl
+        ld      (hl), c
+        inc     hl
+        ld      (hl), b
+        inc     hl
+        pop     bc
+        ld      (hl), c
+        inc     hl
+        ld      (hl), b
+        inc     hl
+        pop     bc
+        ld      (hl), c
+        inc     hl
+        ld      (hl), b
+        jr      ds_hit0
+ds_bad:
+        ld      hl, ds_cache
+        ld      b, 2
+ds_look:
+        push    bc
+        push    hl
+        ld      de, ds_namebuf
+        ld      b, 10
+ds_lcmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, ds_lno
+        inc     hl
+        inc     de
+        djnz    ds_lcmp
+        ld      a, (ds_drv)
+        cp      (hl)
+        jr      nz, ds_lno
+        pop     hl
+        pop     bc
+        jr      ds_hit
+ds_lno:
+        pop     hl
+        pop     bc
+        ld      de, 17
+        add     hl, de
+        djnz    ds_look
+        scf
+        ret
+ds_hit0:
+        ld      hl, ds_cache
+ds_hit:
+        ld      de, 11
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)
+        inc     hl
+        push    bc
+        push    de
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)
+        ld      h, b
+        ld      l, c
+        pop     de
+        pop     bc
+        or      a
+        ret
+ds_cache        equ     0cf40h
+ds_drv: db      0
+ds_nblk: db     0
+ds_blk: db      0
+ds_namebuf: ds  10
+
+; Trampoline template, copied to TRAMP.  Internal
+; jumps relative; entry is the child's RET; the
+; last 6 bytes are patched operands (seat start,
+; seat length, continuation) read by the code
+; through absolute TRAMP-relative addresses patched
+; at plant time by position, so the template loads
+; them from its own tail.  Decrements depth when a
+; stash is outstanding, restores the seat from EMM
+; or GRAM (checksum-gated), releases one 'T'
+; reference on the GRAM path, restores SP, sets
+; A = exit code (ARGBUF+63), carry clear, and jumps
+; to the continuation.  Depth 0 at entry is the
+; no-swap form: seat/SP restore is skipped (SP
+; still comes from the patched operand).
+tramp_tmpl:
+        ld      sp, 0ec00h
+        ld      hl, TR_DEPTH
+        ld      a, (hl)
+        or      a
+        jp      z, tr_sp
+        dec     (hl)
+        ld      hl, (TRAMP + tr_slot - tramp_tmpl)
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      nz, tr_gram
+        ; EMM restore
+        ld      bc, 00d00h
+        db      0edh, 071h      ; out (c),0
+        inc     c
+        ld      a, (TR_DEPTH)
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a            ; depth * 20h (slot stride)
+        add     a, 090h
+        out     (c), a
+        inc     c
+        ld      a, 3
+        out     (c), a
+        ld      hl, (TRAMP + tr_seat - tramp_tmpl)
+        ld      de, (TRAMP + tr_len - tramp_tmpl)
+        inc     c               ; bc = 00d03h
+tr_rd:  in      a, (c)
+        ld      (hl), a
+        inc     hl
+        dec     de
+        ld      a, d
+        or      e
+        jr      nz, tr_rd
+        jr      tr_sp
+tr_gram:
+        ld      bc, 01fd0h
+        in      a, (c)
+        cp      0ffh
+        jr      z, tr_gb
+        and     0efh
+        out     (c), a
+tr_gb:  ld      b, (hl)
+        dec     hl
+        ld      c, (hl)
+        push    hl
+        ld      hl, (TRAMP + tr_len - tramp_tmpl)
+        ld      de, 0
+tr_gck: in      a, (c)
+        inc     bc
+        add     a, e
+        ld      e, a
+        jr      nc, tr_gn
+        inc     d
+tr_gn:  dec     hl
+        ld      a, h
+        or      l
+        jr      nz, tr_gck
+        pop     hl
+        inc     hl
+        inc     hl
+        ld      a, (hl)
+        cp      e
+        jr      nz, tr_gbad
+        inc     hl
+        ld      a, (hl)
+        cp      d
+        jr      nz, tr_gbad
+        dec     hl
+        dec     hl
+        dec     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)
+        ld      hl, (TRAMP + tr_seat - tramp_tmpl)
+        ld      de, (TRAMP + tr_len - tramp_tmpl)
+tr_grd: in      a, (c)
+        ld      (hl), a
+        inc     hl
+        inc     bc
+        dec     de
+        ld      a, d
+        or      e
+        jr      nz, tr_grd
+tr_gbad:
+        ld      hl, GRAMST + 1
+        dec     (hl)
+        jr      nz, tr_hide
+        dec     hl
+        xor     a
+        ld      (hl), a
+        inc     hl
+        inc     hl
+        ld      (hl), a
+tr_hide:
+        xor     a
+        ld      bc, 01000h
+        out     (c), a
+        inc     b
+        out     (c), a
+        inc     b
+        out     (c), a
+tr_sp:
+        ld      sp, (TRAMP + tr_spsave - tramp_tmpl)
+tr_exit:
+        ld      a, (ARGBUF + 63)
+        or      a               ; carry clear
+        jp      0               ; operand patched
+tr_seat:        dw      0
+tr_len:         dw      0
+tr_spsave:      dw      0
+tr_slot:        dw      0
+tramp_end:
+        IF      tramp_end - tramp_tmpl > TR_DEPTH - TRAMP
+        .error  "trampoline exceeds stub stack area"
+        ENDIF
+        IF      $ > 0f700h + 2048
+        .error  "pmovl exceeds the resident budget"
+        ENDIF

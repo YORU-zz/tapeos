@@ -594,23 +594,23 @@ PYEOF3
 # seat 0xC600 (src/tmakeexec.z80, incbin), which it
 # copies to the seat with the collected recipes so
 # recipe programs load at 0x4000 and return there.
-# The seat swap-out module (src/tmswap.z80, assembled
+# The PM resident module (src/pmovl.z80, assembled
 # at 0xF700) is embedded too; the decide phase plants
-# it and the executor swaps its seat out through it
-# before every recipe launch (2026-12-24), so CC
-# recipes return despite the overlay seat collision.
+# it and the executor launches recipes through
+# SYS_PM_EXEC (2026-12-24), so CC recipes return
+# despite the overlay seat collision.
 "$PASMO" src/tmakeexec.z80 build/tmakeexec.bin build/tmakeexec.lst
-"$PASMO" src/tmswap.z80 build/tmswap.bin build/tmswap.lst
+"$PASMO" -I src src/pmovl.z80 build/pmovl.bin build/pmovl.lst
 "$PASMO" src/tmake.z80 build/tmake.bin build/tmake.lst
 python3 - <<'PYEOF3B'
 import os
 exec_size = os.path.getsize("build/tmakeexec.bin")
 assert exec_size + 1024 <= 0x980, f"tmake executor too big: {exec_size}"
-swap_size = os.path.getsize("build/tmswap.bin")
-assert swap_size <= 1024, f"tmswap module too big: {swap_size}"
+swap_size = os.path.getsize("build/pmovl.bin")
+assert swap_size <= 2048, f"pmovl module too big: {swap_size}"
 size = os.path.getsize("build/tmake.bin")
 assert size <= 0x3c00, f"tmake too big: {size}"
-print(f"tmake.bin: {size} bytes (executor {exec_size} + recipes 1024 <= 2432 seat, swap module {swap_size}) PASS")
+print(f"tmake.bin: {size} bytes (executor {exec_size} + recipes 1024 <= 2432 seat, PM module {swap_size}) PASS")
 PYEOF3B
 # PATHRUN (spec 3.7.4): PATH/LIBPATH search loader.
 # Relocator stub at 0x4000 + body assembled at the
@@ -1880,6 +1880,7 @@ build/histmod.bin /.HISTMOD 0x9000
 build/gtledit-x1.bin /.GTLEDIT 0xe180
 build/dbgovl.bin /.DBGOVL 0xefa0
 build/sysovl.bin /.SYSOVL 0xefa0
+build/pmovl.bin /.PMOVL 0xf700
 build/serovl.bin /.SEROVL 0xefa0
 build/schovl.bin /.SCHOVL 0xefa0
 src/shbody.scm /.SHBODY 0
@@ -2147,6 +2148,7 @@ build/cfddovl.bin /.CFDDOVL 0xc800
 build/cfio.bin /SHARE/.CFIO 0x9000
 build/cfddovl.bin /SHARE/.CFDDOVL 0xc800
 build/sysovl.bin /.SYSOVL 0xefa0
+build/pmovl.bin /.PMOVL 0xf700
 build/serovl.bin /.SEROVL 0xefa0
 build/schovl.bin /.SCHOVL 0xefa0
 build/dbgovl.bin /.DBGOVL 0xefa0
@@ -2462,7 +2464,6 @@ src/scheme.h /LIB/SCHEME.H 0
 src/scmlib.h /LIB/SCMLIB.H 0
 src/rexec.h /LIB/REXEC.H 0
 build/scmcore.bin /SHARE/.SCMCORE 0x9000
-src/mathsample.c /SAMPLE/MATHSAMP.C 0
 src/mathsample2.c /SAMPLE/MATHSMP2.C 0
 src/scmsamp.c /SAMPLE/SCMSAMP.C 0
 src/SAMPLEPAD /SAMPLE/SAMPLEPAD 0

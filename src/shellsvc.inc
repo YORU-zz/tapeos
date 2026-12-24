@@ -365,6 +365,8 @@ msg_svcbad:
 ; front never calls arg_build directly.)
 ; ---------------------------------------------------------------
 arg_build:
+        xor     a
+        ld      (ARGBUF + 63), a        ; exit code cleared
         ld      de, ARGBUF + 1 + 2 * ARG_MAX   ; string area
         ld      bc, ARGBUF + 1          ; argv table pointer
 ab_skip:
@@ -438,7 +440,7 @@ i_argadr:
 ;     defined in this version, carry clear (0 = defined
 ;     but its backing absent occurs only on the MZ-80K
 ;     ROM form). BC/DE/HL preserved; Z reflects A == 0.
-;   0xF1 SYSVER: -> A = 11, carry clear. BC/DE/HL kept.
+;   0xF1 SYSVER: -> A = 12, carry clear. BC/DE/HL kept.
 ;   (10: RD1 second RAMDISK unit + EMM cap lift, spec 2.4;
 ;    11: SYS_GRAM_EVICT 0x63, inventory B3)
 ;   else: unimplemented - carry set, A and BC/DE/HL kept,
@@ -506,7 +508,7 @@ sys_cap_entry:
 ; carry clear; carry set = not in table. Destroys b, hl.
 sys_tab_scan:
         ld      hl, sys_tab
-        ld      b, 13
+        ld      b, 15
 sys_tab_lp:
         cp      (hl)
         ret     z
@@ -525,7 +527,7 @@ sys_cap_yes:
         or      a
         ret
 sys_ver_entry:
-        ld      a, 11                   ; SYSVER: version 11
+        ld      a, 12                   ; SYSVER: version 12
         or      a                       ; carry clear
         ret
 sys_tab:
@@ -555,6 +557,10 @@ sys_tab:
         dw      sys_cap_entry
         db      SYS_SYSVER
         dw      sys_ver_entry
+        db      SYS_PM_EXEC
+        dw      pm_exec_stub
+        db      SYS_PM_INFO
+        dw      pm_info_stub
 sys_iocs:
         ld      hl, IOCS_BASE
         ld      e, a
@@ -580,6 +586,51 @@ sys_go:
         pop     de
         ex      (sp), hl                ; hl restored, target stacked
         ret                             ; jump to the target
+
+; pm_exec_stub / pm_info_stub: PM layer entries
+; (0xA0/0xA1).  The body is resident at 0xF700
+; (.PMOVL, src/pmovl.z80) when installed; the stub
+; checks the magic and jumps there with C = op and
+; the caller's HL/BC pushed (the PM frame).  Absent
+; = carry set, A = 0.  X1 only; elsewhere the
+; defined failure with A kept.
+pm_exec_stub:
+        IF      DEFINED TARGET_X1
+        ld      c, 0
+        jr      pm_stub
+pm_info_stub:
+        ld      c, 1
+pm_stub:
+        push    hl
+        ld      hl, 0f702h
+        ld      a, (hl)
+        cp      '.'
+        jr      nz, pm_absent
+        inc     hl
+        ld      a, (hl)
+        cp      'P'
+        jr      nz, pm_absent
+        inc     hl
+        ld      a, (hl)
+        cp      'M'
+        jr      nz, pm_absent
+        pop     hl
+        push    bc
+        push    hl
+        jp      0f709h
+pm_absent:
+        pop     hl
+        xor     a
+        scf
+        ret
+        ELSE
+        scf
+        ret
+pm_info_stub:
+        scf
+        ret
+        ENDIF
+
 
 ; ---------------------------------------------------------------
 ; Display / graphic layers (roadmap 248, spec 13). The

@@ -342,6 +342,33 @@ SYS_GRAM_EVICT  equ     063h            ; evacuate the dd-mmap
                                         ; overlay absent):
                                         ; carry set, A = 'D'.
                                         ; BC/DE/HL/IX preserved
+; PM layer (2026-12-24): process-manager exec, the
+; system form of the TISH/TMAKE seat swap-out.
+; 0xA0-0xAF is the PM layer; unlisted numbers are
+; reserved for it (spawn/wait/kill territory) and
+; answer SYSCAP 2 until implemented.  SYSVER is 12
+; from this layer.  The body is the .PMOVL overlay
+; (src/pmovl.z80); X1 classic only, other machines
+; answer the defined failure (carry set, A kept -
+; PM_EXEC failure A codes are in pmovl.z80).
+; ---------------------------------------------------------------
+SYS_PM_EXEC     equ     0a0h            ; HL = parameter
+                                        ; block (seat range,
+                                        ; child, argtext,
+                                        ; flags, tramp_save);
+                                        ; returns A = exit
+                                        ; code, carry clear;
+                                        ; failure before
+                                        ; launch: carry set,
+                                        ; A = 0 absent /
+                                        ; 1 no backing /
+                                        ; 2 bad block /
+                                        ; 3 nested w/o save
+SYS_PM_INFO     equ     0a1h            ; -> A = swap depth
+                                        ; 0..2, carry clear;
+                                        ; absent: carry set,
+                                        ; A = 0
+
 SYS_GRF_CLEAR   equ     070h            ; clear graphics plane;
                                         ; carry = no plane.
                                         ; BC/DE/HL destroyed

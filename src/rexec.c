@@ -29,6 +29,7 @@ int __rx_minfo(int drv, char *buf);
 int __rx_locate(int x, int y);
 int __rx_clrscr(void);
 int __rx_cols(void);
+int __rx_pm(int pb);
 
 #define K_CURDRV 0xE904
 static char frontcells[33];
@@ -96,6 +97,48 @@ void rx_clrscr(void)
 int rx_cols(void)
 {
     return __rx_cols();
+}
+
+/* PM exec (SYS_PM_EXEC): swap the caller seat
+ * range out, launch the child at child_addr with
+ * the argument text, restore the seat and return
+ * the exit code; -1 when PM refused before launch
+ * (absent resident, no backing, bad range).  The
+ * seat range (at most 6528 bytes) must cover the
+ * caller code, data and stack that the child may
+ * overwrite; tramp_save is a 176-byte area inside
+ * the seat for the nested form (or NULL at depth
+ * 0, where a nested call then refuses).  This is
+ * the small-seat form beside rexec_run's whole-
+ * image snapshot: no EMM pool or PATHRUN needed,
+ * GRAM fallback included, but the child is an
+ * already-loaded entry, not a name. */
+static char pm_pb[13];
+int pm_exec(int seat_start, int seat_end,
+            int child_addr, char *args,
+            char *tramp_save)
+{
+    int r;
+    *(int *)(pm_pb + 0) = seat_start;
+    *(int *)(pm_pb + 2) = seat_end;
+    *(int *)(pm_pb + 4) = child_addr;
+    *(int *)(pm_pb + 6) = (int)args;
+    pm_pb[8] = 1;       /* flags: allow no-swap */
+    *(int *)(pm_pb + 9) = (int)tramp_save;
+    *(int *)(pm_pb + 11) = 0;
+    r = __rx_pm((int)pm_pb);
+    if (r >= 256)
+        return -1;
+    return r;
+}
+
+int pm_info(void)
+{
+    int r;
+    r = rx_svc(0xa1);
+    if (r >= 256)
+        return -1;
+    return r;
 }
 
 static int s_len(char *s)

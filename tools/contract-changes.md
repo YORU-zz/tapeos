@@ -186,3 +186,4 @@
 | 2026-12-24 00:51 JST | B | asa2yoru | 2 | IOCS template offsets after scroll shrink |
 | 2026-12-24 18:20 JST | B | asa2yoru | 5 | child-call seat swap-out q-20261224-125549-476: TMAKE executor seat swap via tmswap, directory scan cache, blank-medium and descriptor-read retries; cursor-hook seat 0x3703->0x370a, IOCS offsets +7 |
 | 2026-12-24 19:32 JST | B | Muse | 2 | OVLA migration stage 1 q-20261222-165420-479: ENV v4 self-path, PATHRUN producer, OVLA v2 variable slots, CC-family OVLA, cursor seat 0x370a->0x370e. Real hardware unverified. |
+| 2026-12-24 JST | B | asa2yoru | 4 | PM exec service (SYS_PM_EXEC/INFO 0xA0/0xA1, SYSVER 12): nucleus magic-check stubs shift IOCS template JP targets (hash refresh, offsets unchanged); tshell.bin HASH (PM stash-only consumer, help text shortened, EMM slot stride fix); systst.bin HASH (SYSVER 12, SYSCAP PM numbers). Surgical four-line refresh; full --generate not run. |

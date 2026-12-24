@@ -29,8 +29,10 @@
 ; build stops there unless '-' or -k), 127 when a
 ; recipe program is not found.  Before every launch
 ; the seat (this code + the collected recipes) is
-; swapped out through the tmswap module the decide
-; phase planted at 0xF700 (src/tmswap.z80: EMM
+; swapped out through the PM exec service
+; (SYS_PM_EXEC, src/pmovl.z80 resident at 0xF700,
+; planted by the decide phase from its embedded
+; copy: EMM
 ; reserved pages 57-60, GRAM tail fallback, the TISH
 ; seat-stash arbitration), so a child that overwrites
 ; the seat at runtime (CC's overlay seat 0xC000-
@@ -223,13 +225,28 @@ ec_copied:
         ld      bc, 8
         ldir
         ld      sp, 0c600h
-        call    swap_try        ; a = 1 seat swapped out
-        or      a
-        jr      z, ec_plain
-        ld      hl, 0eb40h      ; child RET -> trampoline
-        push    hl
+        ; PM exec: seat 0xc600-0xcf80 swapped out by
+        ; the process manager, child launched, seat
+        ; restored, A = exit code (ext_cont re-reads
+        ; ARGBUF+63 after the stack fragment restore).
         ld      hl, (child_addr)
-        jp      (hl)
+        ld      (pm_pb + 4), hl
+        ld      hl, 0
+        ld      (pm_pb + 6), hl ; ARGBUF already built
+        ld      (pm_pb + 11), hl
+        ld      a, (exec_outer)
+        or      a
+        jr      z, ec_pm_go
+        ld      hl, (exec_outer_ptr)
+        ld      (pm_pb + 9), hl
+ec_pm_go:
+        ld      hl, pm_pb
+        rst     008h
+        db      0a0h            ; SYS_PM_EXEC
+        jr      nc, ext_cont
+        ; PM refused before launch (absent/destroyed
+        ; resident, nested without save): old plain
+        ; launch, a seat-stomping child may not return
 ec_plain:
         ld      hl, (child_addr)
         call    call_hl
@@ -250,26 +267,6 @@ ext_cont:
         add     hl, de
         ld      a, (hl)
         ret
-; swap_try: swap the seat out through the tmswap
-; module at 0xF700 when its magic is intact (a child
-; that wrote 0xF700 destroys it; later
-; recipes then keep the no-swap path).  -> a = 1/0.
-swap_try:
-        ld      hl, 0f700h
-        ld      de, swap_magic
-        ld      b, 4
-sw_lp:  ld      a, (de)
-        cp      (hl)
-        jr      nz, sw_no
-        inc     hl
-        inc     de
-        djnz    sw_lp
-        ld      hl, ext_cont
-        jp      0f704h          ; module entry, tail call
-sw_no:
-        xor     a
-        ret
-swap_magic:     db      "TMSW"
 ec_noexec:
         ld      hl, msg_noexec
         call    C_PRTMSG
@@ -464,13 +461,14 @@ lp_f2check:
 lp_v0bad:
         or      a
         jr      nz, lp_notfound         ; bad desc / unreadable
-        ld      a, (0f700h)
-        cp      'T'
+        ld      a, (0f702h)
+        cp      '.'
         jr      nz, lp_notfound
         ld      a, (DIRBUF + 5)
         ld      b, a
         ld      a, (rf_drv)
-        call    0f707h          ; dir_scan -> de/bc/hl
+        ld      c, 2            ; PM dir_scan entry
+        call    0f709h          ; -> de/bc/hl
         jr      c, lp_notfound
         jr      lp_check
 lp_check:
@@ -590,6 +588,9 @@ exec_ptr:       dw      0
 exec_sp:        dw      0
 child_addr:     dw      0
 stack_save:     ds      8
+pm_pb:          dw      0c600h, 0cf80h, 0, 0
+                db      1               ; allow no-swap
+                dw      0, 0
 exec_text:      dw      0
 ec_args:        dw      0
 se_ptr:         dw      0

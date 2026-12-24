@@ -368,8 +368,8 @@ tm_run_go:
         ld      (hl), 0ffh              ; record terminator
         inc     hl
         ld      (cmd_ptr), hl
-        ; plant the seat swap-out module at 0xF700
-        ; (see src/tmswap.z80)
+        ; plant the PM resident module at 0xF700
+        ; (see src/pmovl.z80)
         ld      hl, swap_image
         ld      de, 0f700h
         ld      bc, swap_image_end - swap_image
@@ -6395,7 +6395,7 @@ exec_image:
         incbin  "build/tmakeexec.bin"
 exec_image_end:
 swap_image:
-        incbin  "build/tmswap.bin"
+        incbin  "build/pmovl.bin"
 swap_image_end:
         IF      swap_image_end > 07c00h
         .error  "tmake image exceeds 0x7c00"

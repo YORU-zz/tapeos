@@ -67,6 +67,13 @@ int rexec_available(void);
 void rexec_front_save(void);
 void rexec_front_restore(void);
 int rexec_run(char *key, char *name, char *args);
+/* PM exec: seat-range swap-out launch of an
+ * already-loaded child entry (SYS_PM_EXEC);
+ * pm_info returns the swap depth or -1. */
+int pm_exec(int seat_start, int seat_end,
+            int child_addr, char *args,
+            char *tramp_save);
+int pm_info(void);
 int exec2(char *name, char *args);
 int system2(char *cmd);
 

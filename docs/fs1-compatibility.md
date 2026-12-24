@@ -18,8 +18,8 @@
 | C FS2のみ | 4 | ver.0 に対応物なし。非v1 は明示拒否 |
 | D ver.0のみ・安全 | 10 | FS2 では拒否/空/意図的整形。無言破壊なし |
 | M 混在 | 6 | 副機能ごとに A/B/D が割れる |
-| E FS操作なし | 54 | 表示・ドライバ・診断・テープ・メモリのみ |
-| 合計 | 150 | docs/programs の文書単位（1文書に複数コマンドを含む場合がある） |
+| E FS操作なし | 55 | 表示・ドライバ・診断・テープ・メモリのみ |
+| 合計 | 151 | docs/programs の文書単位（1文書に複数コマンドを含む場合がある） |
 
 ## A 両対応・階層（42）
 
@@ -152,7 +152,7 @@ FS2 では拒否/空/意図的整形。無言破壊なし。
 | [tscm](programs/tscm.md) | dir-list/delete/rename/copy は階層、load 等はルート |
 | [tscmsh](programs/tscmsh.md) | 外部実行は階層、スクリプト/リダイレクトはルート |
 
-## E FS操作なし（54）
+## E FS操作なし（55）
 
 表示・ドライバ・診断・テープ・メモリのみ。
 
@@ -182,6 +182,7 @@ FS2 では拒否/空/意図的整形。無言破壊なし。
 | [mon](programs/mon.md) |  |
 | [mt](programs/mt.md) | テープ装置 |
 | [ovlmgr](programs/ovlmgr.md) | オーバーレイ読込はローダー任せ |
+| [pm](programs/pm.md) | プロセス管理サービス |
 | [procmgr](programs/procmgr.md) | プロセス像は dd-mmap 経由 |
 | [raydemo](programs/raydemo.md) |  |
 | [rdbg](programs/rdbg.md) |  |

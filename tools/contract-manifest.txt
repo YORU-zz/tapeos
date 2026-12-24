@@ -16,8 +16,8 @@
 # --- IOCS jump-table templates (36 entries x JP = 108 bytes) in the
 # canonical X1 monitor builds. Offset = iocs_template address -
 # LOADADDR, taken from each build's pasmo listing.
-IOCS build/tapeos-shell.bin 6116 466e233f6e7583e6df0126b15a9373a0deaeb938eb9eeb05d02436019a73d002 72
-IOCS build/tapeos-4800.bin 8012 03b7c99d6f4e728620d11667d81e61b66f1e9df17c46f41c670f3da811e713c8 72
+IOCS build/tapeos-shell.bin 6116 e5f6a8971d8b8e8117e4ac1b3f43169266c7f7fdbe31ae4027a07594c23d4ba7 72
+IOCS build/tapeos-4800.bin 8012 533d4fd7301a0d4778c74fd14e18a6ea3a0b3797aeb5ca2d23e6bfea99009625 72
 
 # --- Interface constants (equates). Values in decimal.
 EQU src/common.inc I_INKEY 0
@@ -170,7 +170,7 @@ HASH 53461207774eab677fc613cf8ea3d93c78a8196de2dad15295ce1cd4df68c21b build/more
 HASH ba454bdef52dcd7a4f43bfd0e37e6a3056a9f4445e90a5a28e61d3634991fbc0 build/less.bin
 HASH e99286147ed61f8f2122b2e993722a87f105ad32bc3fc654b6be9b58445e4c14 build/tvi.bin
 HASH 1b3fea754b537cf10ca30473989aa63d90522f2d4445b339674e5ce3bc6fb9c3 build/dir.bin
-HASH bcab4b04c214623b4bad8de95aa356319cb475945ee225ad77a26a244a0bcb68 build/tshell.bin
+HASH c30b4b8266c8600a203dce56c24aa30889cc89f15f0ae0c32b7ec6f4f5b96af3 build/tshell.bin
 HASH 594b384fb027596fce2bc3221f7cc3fa044875fe89a77103e9fd7ea09558ad75 build/date.bin
 HASH a92d059ed64acfeb6dc78a8bfe69f1a2eebe24787a19a8e324fa5dfdc026c370 build/time.bin
 HASH f947edd732ae93b4ddbac7c14f6ac3b436288ac334cb2c79b8509120fbbe2b4d build/cal.bin
@@ -181,7 +181,7 @@ HASH 3094ba233aa9c3067931da13dcda545766d55de704e7f46aac508e74260cb2d0 build/stdi
 HASH 06a345d75730d6c7f734271987623e3ecf2f0460315c2fa2bc5d9690356f17a3 build/dbgovl.bin
 HASH bd8254f42d4edd42fa425226a31626c226dc3d216dae912ce493e157a004a75f build/ime.bin
 HASH 6fff3778ba30b2f5b4d8438e9aa3cb19bc1b88b7b5ea18c20ef570e6c2cde3ce build/imetest.bin
-HASH 99d5c61076934a7fb4bfc726c9561bd6154508bb024d8cca3bc07282dac60da4 build/systst.bin
+HASH 77e87b902893e8aa03d5c6a7369c8abe43e4b88cbfa963f4e3d8a0abc49b6989 build/systst.bin
 HASH 1f3256ddf6b369a85ad2f539b0cbfa7a96953d536866a78884452d054f08db63 build/width.bin
 SIZE build/init.bin 1226 1226
 HASH 47f19476f3e11e9b080833e0a16a4415deedbdd35fe0a8f0bfc86d950daec2a2 build/init.bin
