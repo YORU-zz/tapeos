@@ -38,7 +38,13 @@ C_DREAD         equ     0e42dh
 C_RREAD         equ     0e448h
 C_EPADR         equ     0e466h
 OVL_SEAT        equ     @SEAT@
-OVL_DEPTH       equ     128
+OVL_DEPTH       equ     48      ; cross-overlay call
+                                ; depth cap (was 128;
+                                ; lowered 2026-12-24 to
+                                ; fund __ovl_try_ovla in
+                                ; the resident manager:
+                                ; TASH resident must end
+                                ; below the 0x9000 seat)
 
 __ovl_call:
         ld      (ovl_save_bc), bc
@@ -570,7 +576,293 @@ __ovl_loads:    dw      0
 __ovl_minsp:    dw      0ffffh
 __ovl_emm:      dw      0
 __ovl_emm_addr: ds      48
-ovl_ret_stack:  ds      256
-ovl_id_stack:   ds      128
-ovl_bc_stack:   ds      256
+ovl_ret_stack:  ds      OVL_DEPTH * 2
+ovl_id_stack:   ds      OVL_DEPTH
+ovl_bc_stack:   ds      OVL_DEPTH * 2
 ovl_bounce:     ds      256
+
+; __ovl_try_ovla(drv): OVLA single-file locate
+; (2026-12-24 OVLA migration).  0 with the
+; __ovl_rec/__ovl_size tables pointing into the
+; program's own OVLA file, -1 = fall back to the
+; separate .XXn.OVL files.  Self-file: the
+; loader-passed ENV self-path (0E080h, PATHRUN -x;
+; basename + FD0:/RD0: drive: PATH launch, rename
+; and RD0 copy reopen the file that ran), else
+; fixed name @SELF@ on the launch drive (empty
+; self-path = TMSH r/g, tape, other loaders;
+; kern_return clears it, never stale).  HD0:
+; self-paths are an empty cell (FD/RD block read
+; only).  Header scratch is the overlay seat (no
+; module loaded yet).  Asm because the C form cost
+; ~1.2KB resident and broke CC/TPERL caps.
+__ovl_try_ovla:
+        push    ix
+        push    iy
+        ld      ix, 0
+        add     ix, sp
+        ld      a, (ix + 6)
+        ld      (ovl_oa_drv), a
+        ld      (ovl_oa_sdrv), a
+        ld      hl, 0e080h
+        ld      a, (hl)
+        or      a
+        jr      z, ovl_oa_fixed
+        cp      'R'
+        jr      nz, ovl_oa_nrd
+        ld      a, 1
+        ld      (ovl_oa_sdrv), a
+        jr      ovl_oa_scan0
+ovl_oa_nrd:
+        cp      'H'
+        jr      z, ovl_oa_fixed
+ovl_oa_scan0:
+        ld      de, 0e080h
+        ld      b, 127
+ovl_oa_scan:
+        ld      a, (hl)
+        or      a
+        jr      z, ovl_oa_mkname
+        inc     hl
+        cp      '/'
+        jr      nz, ovl_oa_scan1
+        ld      d, h
+        ld      e, l
+ovl_oa_scan1:
+        djnz    ovl_oa_scan
+ovl_oa_mkname:
+        ex      de, hl
+        ld      de, ovl_oa_name
+        ld      b, 10
+ovl_oa_nm:
+        ld      a, (hl)
+        or      a
+        jr      z, ovl_oa_pad
+        cp      '/'
+        jr      z, ovl_oa_pad
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    ovl_oa_nm
+        jr      ovl_oa_try
+ovl_oa_pad:
+        ld      a, ' '
+        ld      (de), a
+        inc     de
+        djnz    ovl_oa_pad
+ovl_oa_try:
+        ld      hl, 0e080h
+        call    ovl_oa_path     ; FS2_PATH full path
+        jr      nc, ovl_oa_have_rec
+        call    ovl_oa_find
+        jr      nc, ovl_oa_have
+ovl_oa_fixed:
+        ld      a, (ovl_oa_drv)
+        ld      (ovl_oa_sdrv), a
+        ld      hl, ovl_oa_self
+        ld      de, ovl_oa_name
+        ld      bc, 10
+        ldir
+        ld      a, (ovl_oa_sdrv)
+        or      a
+        jr      z, ovl_oa_binfd
+        ld      a, 'R'
+        ld      (ovl_oa_binpath), a
+ovl_oa_binfd:
+        ld      hl, ovl_oa_binpath
+        call    ovl_oa_path     ; FD0:/BIN/SELF
+        jr      nc, ovl_oa_have_rec
+        call    ovl_oa_find
+        jp      c, ovl_oa_fail
+ovl_oa_have:
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (ovl_oa_rec), de
+ovl_oa_have_rec:
+        ld      de, (ovl_oa_rec)
+        ld      hl, OVL_SEAT
+        call    ovl_oa_read
+        jp      c, ovl_oa_fail
+        ld      hl, (OVL_SEAT)
+        ld      de, 'O' + 'V' * 256
+        or      a
+        sbc     hl, de
+        jp      nz, ovl_oa_fail
+        ld      hl, (OVL_SEAT + 2)
+        ld      de, 'L' + 'A' * 256
+        or      a
+        sbc     hl, de
+        jp      nz, ovl_oa_fail  ; plain body: separate
+        ld      a, (OVL_SEAT + 4)
+        cp      3
+        jp      nc, ovl_oa_fail
+        or      a
+        jp      z, ovl_oa_fail
+        ld      a, (OVL_SEAT + 11)
+        ld      hl, __ovl_n
+        cp      (hl)
+        jp      nz, ovl_oa_fail
+        ld      a, (OVL_SEAT + 7)
+        cp      3
+        jp      nc, ovl_oa_fail
+        ld      (ovl_oa_hblk), a
+        cp      2
+        jr      nz, ovl_oa_base2
+        ld      de, (ovl_oa_rec)
+        inc     de
+        ld      hl, OVL_SEAT + 256
+        call    ovl_oa_read
+        jp      c, ovl_oa_fail
+ovl_oa_base2:
+        ld      hl, (ovl_oa_rec)
+        ld      a, (ovl_oa_hblk)
+        add     a, l
+        ld      l, a
+        jr      nc, ovl_oa_base3
+        inc     h
+ovl_oa_base3:
+        ld      de, (OVL_SEAT + 40)
+        add     hl, de
+        ld      (ovl_oa_brec), hl
+        ld      a, (ovl_oa_sdrv)
+        ld      (__ovl_drv), a
+        xor     a
+        ld      (__ovl_drv + 1), a
+        ld      hl, (OVL_SEAT + 12)
+        ld      de, OVL_SEAT
+        add     hl, de
+        push    hl
+        pop     iy              ; iy = table entry
+        ld      b, 0            ; b = module id
+ovl_oa_loop:
+        ld      a, (__ovl_n)
+        cp      b
+        jr      z, ovl_oa_ok
+        push    bc
+        ld      e, (iy + 10)
+        ld      d, (iy + 11)    ; de = module size
+        ld      (ovl_oa_size), de
+        ld      a, b
+        add     a, a
+        ld      c, a
+        ld      b, 0
+        ld      hl, __ovl_size
+        add     hl, bc
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      hl, __ovl_rec
+        add     hl, bc
+        ld      de, (ovl_oa_brec)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      a, (OVL_SEAT + 14)
+        and     16
+        jr      z, ovl_oa_fslot
+        ld      hl, (ovl_oa_size)
+        ld      a, l
+        or      a
+        ld      a, h
+        jr      z, ovl_oa_slot
+        inc     a
+        jr      ovl_oa_slot
+ovl_oa_fslot:
+        ld      a, (OVL_SEAT + 10)
+ovl_oa_slot:
+        ld      c, a
+        ld      b, 0
+        ld      hl, (ovl_oa_brec)
+        add     hl, bc
+        ld      (ovl_oa_brec), hl
+        ld      de, 16
+        add     iy, de
+        pop     bc
+        inc     b
+        jr      ovl_oa_loop
+ovl_oa_ok:
+        ld      hl, 0
+        jr      ovl_oa_ret
+ovl_oa_fail:
+        ld      hl, 0ffffh
+ovl_oa_ret:
+        pop     iy
+        pop     ix
+        ret
+; ovl_oa_path: hl = path text -> ovl_oa_rec set,
+; carry = not found / not a ver.1 volume.  FS_FIND
+; is root-only, so a /BIN program on a ver.1 disk
+; needs FS2_PATH (PB at 0E9C0h, spec 3.7.2).
+ovl_oa_path:
+        ld      (ovl_oa_pptr), hl
+        ld      hl, 0e9c0h
+        ld      b, 64
+        xor     a
+ovl_oa_pclr:
+        ld      (hl), a
+        inc     hl
+        djnz    ovl_oa_pclr
+        ld      a, (ovl_oa_sdrv)
+        ld      (0e9c0h), a
+        ld      hl, (ovl_oa_pptr)
+        ld      (0e9c0h + 36), hl
+        rst     008h
+        db      059h            ; FS2_PATH
+        ret     c
+        ld      a, (0e9c0h + 1)
+        and     2
+        jr      nz, ovl_oa_pno  ; a directory
+        ld      hl, (0e9c0h + 22)
+        ld      (ovl_oa_rec), hl
+        or      a
+        ret
+ovl_oa_pno:
+        scf
+        ret
+ovl_oa_find:
+        ld      hl, ovl_oa_name
+        ld      de, 0e358h
+        ld      bc, 10
+        ldir
+        ld      a, (0e904h)
+        ld      (ovl_oa_old), a
+        ld      a, (ovl_oa_sdrv)
+        ld      (0e904h), a
+        rst     008h
+        db      042h
+        jr      c, ovl_oa_fno
+        rst     008h
+        db      047h
+        jr      c, ovl_oa_fno
+        push    hl
+        ld      a, (ovl_oa_old)
+        ld      (0e904h), a
+        pop     hl
+        or      a
+        ret
+ovl_oa_fno:
+        ld      a, (ovl_oa_old)
+        ld      (0e904h), a
+        scf
+        ret
+ovl_oa_read:                    ; de=rec hl=dst
+        ld      a, (ovl_oa_sdrv)
+        or      a
+        jr      nz, ovl_oa_rd
+        jp      C_DREAD
+ovl_oa_rd:
+        jp      C_RREAD
+ovl_oa_self:    db      "@SELF@"
+ovl_oa_binpath: db      "FD0:/BIN/@SELFTRIM@", 0
+ovl_oa_name:    ds      10
+ovl_oa_drv:     db      0
+ovl_oa_sdrv:    db      0
+ovl_oa_old:     db      0
+ovl_oa_hblk:    db      0
+ovl_oa_rec:     dw      0
+ovl_oa_brec:    dw      0
+ovl_oa_size:    dw      0
+ovl_oa_pptr:    dw      0

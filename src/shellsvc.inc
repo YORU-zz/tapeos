@@ -1816,9 +1816,11 @@ fsm_save_name   equ     FSMSCR + 24
 ; SEQBUF): +0 "EV", +2 version (ENV_VER), +3 flags,
 ; +4 cwd drive 0 LE32 (0 = root), +8 cwd drive 1 LE32.
 ; The PATH/LIBPATH strings live in the ENV_PATH_CELL /
-; ENV_LIB_CELL cells (common.inc: ENVEXT 128-byte cells,
-; 127 chars, on X1/MZ-80B; the version-1 in-header
-; 32-byte cells, 31 chars, on PC-8801).  Lazily
+; ENV_LIB_CELL cells (common.inc: ENVEXT PATH 80B /
+; LIBPATH 48B / self-path 128B since ENV v4,
+; 2026-12-24; the version-1 in-header 32-byte cells,
+; 31 chars, on PC-8801, which has no self-path cell).
+; Lazily
 ; initialised on first use (magic + version check; a
 ; stale version re-defaults), so no boot code and a
 ; reset simply re-defaults.
@@ -1828,10 +1830,23 @@ fsm_save_name   equ     FSMSCR + 24
 ;   A = 4: B = drive (0/1) -> HL = cwd LE32 cell.
 ;   A = 5: B = drive, HL = LE32 source (0 = root).
 ;   A = 6: reset to defaults (cwd root both drives).
-; Carry set = bad function/drive.  Register contract:
-; the get paths (0/2/4) preserve BC/DE and return HL;
-; the set paths (1/3/5) and reset (6, returns HL =
-; PATH string) destroy A/BC/DE/HL.
+;   A = 7: HL = self-path string, B = generation;
+;     carry set when empty (no loader set it, or it
+;     was cleared: the caller falls back to a
+;     fixed-name search).  A = 8: set self-path from
+;     HL text (truncated to 127 chars), generation++.
+;     A = 9: clear self-path, generation++.
+;     The loader that resolved the program file sets
+;     it before exec (PATHRUN -x); a returning-exec
+;     caller that survives the child saves/restores
+;     it around the child, and the shell prompt
+;     clears it, so a stale value is never read as
+;     current: empty is the defined no-path state.
+; Carry set = bad function/drive (and A=7 empty).
+; Register contract: the get paths (0/2/4) preserve
+; BC/DE and return HL (7 returns B = generation);
+; the set paths (1/3/5/8/9) and reset (6, returns
+; HL = PATH string) destroy A/BC/DE/HL.
 ; ---------------------------------------------------------------
         IF      NOT DEFINED TARGET_MZ80K
 svc_env:
@@ -1875,12 +1890,16 @@ env_clr:
         ld      bc, 40          ; 39 chars + NUL
         ENDIF
         ldir
+        IF      NOT DEFINED TARGET_PC88
+        xor     a
+        ld      (ENV_SELF_CELL), a ; self-path empty
+        ENDIF
 env_ready:
         pop     af
         pop     hl
         pop     de
         pop     bc
-        cp      7
+        cp      10
         jr      nc, env_bad
         or      a
         jr      z, env_get_path
@@ -1894,11 +1913,55 @@ env_ready:
         jr      z, env_get_cwd
         dec     a
         jr      z, env_set_cwd
+        dec     a
+        jr      z, env_reset
+        dec     a
+        jr      z, env_get_self
+        dec     a
+        jr      z, env_set_self
+        ; 9: clear self-path
+        IF      DEFINED TARGET_PC88
+        jr      env_bad
+        ELSE
+        xor     a
+        ld      (ENV_SELF_CELL), a
+        jr      env_self_gen
+        ENDIF
+env_reset:
         ; 6: reset defaults (force re-init next call by
         ; clearing the magic, then fall into a fresh call)
         xor     a
         ld      (ENVST), a
         jr      svc_env                 ; A = 0: get PATH
+env_get_self:
+        IF      DEFINED TARGET_PC88
+        jr      env_bad
+        ELSE
+        ld      a, (ENV_SELF_CELL)
+        or      a
+        jr      z, env_bad             ; empty: fallback
+        ld      a, (ENVST + 3)
+        ld      b, a                   ; generation
+        ld      hl, ENV_SELF_CELL
+        or      a
+        ret
+        ENDIF
+env_set_self:
+        IF      DEFINED TARGET_PC88
+        jr      env_bad
+        ELSE
+        ld      de, ENV_SELF_CELL
+        ld      b, ENV_SELF_CAP
+        call    env_set_str
+env_self_gen:                          ; generation++ (skip 0)
+        ld      hl, ENVST + 3
+        inc     (hl)
+        jr      nz, env_sg_ok
+        inc     (hl)
+env_sg_ok:
+        or      a
+        ret
+        ENDIF
 env_bad:
         scf
         ret
@@ -1912,11 +1975,12 @@ env_get_ret:
         ret
 env_set_path:
         ld      de, ENV_PATH_CELL
+        ld      b, ENV_CAP
         jr      env_set_str
 env_set_lib:
         ld      de, ENV_LIB_CELL
-env_set_str:                            ; hl = text, de = cell
-        ld      b, ENV_CAP
+        ld      b, ENV_LIB_CAP
+env_set_str:                            ; hl = text, de = cell, b = cap
 env_ss_lp:
         ld      a, (hl)
         ld      (de), a

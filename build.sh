@@ -155,7 +155,9 @@
 #                     (TOSD program, load 0x4000; built by
 #                     tools/ccbuild.py, see docs/programs/cc.md)
 #   cc/CC1.OVL..CCD.OVL  CC overlay files (13, seat 0xC000,
-#                     cap 6144 bytes each)
+#                     cap 6144 bytes each; fallback form,
+#                     disks carry the OVLA single file
+#                     cc/CC.ovla since 2026-12-24)
 #   cc/CPP            CPP standalone C preprocessor
 #                     (TOSD program, load 0x4000; the
 #                     preprocessor split out of CC
@@ -1734,6 +1736,55 @@ python3 tools/mkovl pack build/ccovls.ovl --load 0xc000 \
 for c in ddovl fs2ovl fatovl sosovl mnxovl cpovl tscovl ccovls; do
     python3 tools/mkovl verify build/$c.ovl
 done
+# OVLA migration (2026-12-24): the CC-family
+# overlay programs ship as single OVLA files
+# (variable slots, v2) on their disks; the
+# separate .XXn.OVL files stay in build/cc as
+# the bootstrap/fallback form the resident
+# manager still accepts on old disks.  Module
+# order is the overlay id order (1..9, A..).
+python3 tools/mkovl attach build/cc/CC.ovla build/cc/CC \
+    --variable --load 0xc000 \
+    build/cc/CC1.OVL build/cc/CC2.OVL build/cc/CC3.OVL \
+    build/cc/CC4.OVL build/cc/CC5.OVL build/cc/CC6.OVL \
+    build/cc/CC7.OVL build/cc/CC8.OVL build/cc/CC9.OVL \
+    build/cc/CCA.OVL build/cc/CCB.OVL build/cc/CCC.OVL \
+    build/cc/CCD.OVL
+python3 tools/mkovl attach build/cc/TPERL.ovla build/cc/TPERL \
+    --variable --load 0xc000 \
+    build/cc/.TP1.OVL build/cc/.TP2.OVL build/cc/.TP3.OVL \
+    build/cc/.TP4.OVL build/cc/.TP5.OVL build/cc/.TP6.OVL \
+    build/cc/.TP7.OVL build/cc/.TP8.OVL build/cc/.TP9.OVL \
+    build/cc/.TPA.OVL build/cc/.TPB.OVL build/cc/.TPC.OVL \
+    build/cc/.TPD.OVL build/cc/.TPE.OVL build/cc/.TPF.OVL \
+    build/cc/.TPG.OVL build/cc/.TPH.OVL build/cc/.TPI.OVL \
+    build/cc/.TPJ.OVL build/cc/.TPK.OVL build/cc/.TPL.OVL
+python3 tools/mkovl attach build/cc/TPROLOG.ovla build/cc/TPROLOG \
+    --variable --load 0xc000 \
+    build/cc/.TQ1.OVL build/cc/.TQ2.OVL build/cc/.TQ3.OVL \
+    build/cc/.TQ4.OVL build/cc/.TQ5.OVL build/cc/.TQ6.OVL \
+    build/cc/.TQ7.OVL build/cc/.TQ8.OVL
+python3 tools/mkovl attach build/cc/TJULIA.ovla build/cc/TJULIA \
+    --variable --load 0xc000 \
+    build/cc/.TJ1.OVL build/cc/.TJ2.OVL build/cc/.TJ3.OVL \
+    build/cc/.TJ4.OVL build/cc/.TJ5.OVL build/cc/.TJ6.OVL \
+    build/cc/.TJ7.OVL build/cc/.TJ8.OVL build/cc/.TJ9.OVL \
+    build/cc/.TJA.OVL build/cc/.TJB.OVL build/cc/.TJC.OVL \
+    build/cc/.TJD.OVL build/cc/.TJE.OVL build/cc/.TJF.OVL \
+    build/cc/.TJG.OVL build/cc/.TJH.OVL build/cc/.TJI.OVL \
+    build/cc/.TJJ.OVL build/cc/.TJK.OVL build/cc/.TJL.OVL \
+    build/cc/.TJM.OVL build/cc/.TJN.OVL build/cc/.TJO.OVL \
+    build/cc/.TJP.OVL build/cc/.TJQ.OVL build/cc/.TJR.OVL \
+    build/cc/.TJS.OVL build/cc/.TJT.OVL build/cc/.TJU.OVL \
+    build/cc/.TJV.OVL
+python3 tools/mkovl attach build/cc/TASH.ovla build/cc/TASH \
+    --variable --load 0xc000 \
+    build/cc/.TA1.OVL build/cc/.TA2.OVL build/cc/.TA3.OVL \
+    build/cc/.TA4.OVL build/cc/.TA5.OVL build/cc/.TA6.OVL \
+    build/cc/.TA7.OVL build/cc/.TA8.OVL
+for c in CC TPERL TPROLOG TJULIA TASH; do
+    python3 tools/mkovl verify build/cc/$c.ovla
+done
 
 echo "== disk / tape images =="
 python3 tools/mkd88 build/tapeos.bin build/tapeos.d88
@@ -2281,8 +2332,8 @@ python3 tools/putfiles build/smallc.d88 --fs0 \
 # HOOKSV (signal) and the shell .HISTMOD/.DBGOVL modules
 # moved off this disk to cc2.d88 (all already there);
 # LINK.LST names RD0:CLIB2.A for the sample link.  CC
-# and .CC1.OVL...CCD.OVL must sit on the shell current
-# drive at launch.  The set is over 90KB for CC alone,
+# is one OVLA single file (2026-12-24); the resident
+# manager reopens it by launch path / fixed name.  The set is over 90KB for CC alone,
 # so it gets its own disk instead of uni3.d88.
 python3 tools/mkd88 build/bootstub.bin build/cc.d88 0x2000 0x2000 full tp=1c
 SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/cc.d88 --label=CC --force
@@ -2303,21 +2354,8 @@ build/epool.bin /.EPOOL 0xd000
 build/pathrun.bin /PATHRUN 0x4000
 build/cc/LINK.LST /LINK.LST 0
 build/cc/CPP /BIN/CPP 0x4000
-build/cc/CC /BIN/CC 0x4000
+build/cc/CC.ovla /BIN/CC 0x4000
 build/cfio.bin /SHARE/.CFIO 0x9000
-build/cc/CC1.OVL /SHARE/.CC1.OVL 0xc000
-build/cc/CC2.OVL /SHARE/.CC2.OVL 0xc000
-build/cc/CC3.OVL /SHARE/.CC3.OVL 0xc000
-build/cc/CC4.OVL /SHARE/.CC4.OVL 0xc000
-build/cc/CC5.OVL /SHARE/.CC5.OVL 0xc000
-build/cc/CC6.OVL /SHARE/.CC6.OVL 0xc000
-build/cc/CC7.OVL /SHARE/.CC7.OVL 0xc000
-build/cc/CC8.OVL /SHARE/.CC8.OVL 0xc000
-build/cc/CC9.OVL /SHARE/.CC9.OVL 0xc000
-build/cc/CCA.OVL /SHARE/.CCA.OVL 0xc000
-build/cc/CCB.OVL /SHARE/.CCB.OVL 0xc000
-build/cc/CCC.OVL /SHARE/.CCC.OVL 0xc000
-build/cc/CCD.OVL /SHARE/.CCD.OVL 0xc000
 build/cc/CCRT.OBJ /LIB/CCRT.OBJ 0
 build/cc/CLIB.A /LIB/CLIB.A 0
 build/cc/MATHLIB.A /LIB/MATHLIB.A 0
@@ -2520,45 +2558,34 @@ EOF
 # and the HELLO.PL sample with its GREET.PM
 # module (LIBPATH default FD0:/SHARE;FD0:/LIB;
 # RD0:/SHARE;RD0:/LIB).
-# TPERL and .TP1.OVL...TPL.OVL must sit on the
-# shell current drive root at launch.
+# TPERL is one OVLA single file (2026-12-24).
 python3 tools/mkd88 build/bootstub.bin build/tperl.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles build/tperl.d88 --fs0 \
-    build/tapeos-x1.tosr .TOSBODY 0x2000 \
-    build/shell-front.bin .SHELL 0x4000 \
-    build/gtledit-x1.bin .GTLEDIT 0xe180 \
-    build/dbgovl.bin .DBGOVL 0xefa0 \
-    build/fsmven.bin .FSMVEN 0xefa0 \
-    build/fs2mod.bin .FS2MOD 0xd000 \
-    build/fs2wrt.bin .FS2WRT 0xd000 \
-    build/fs2utl.bin .FS2UTL 0xd000 \
-    build/epool.bin .EPOOL 0xd000 \
-    build/histmod.bin .HISTMOD 0x9000 \
-    build/cfio.bin .CFIO 0x9000 \
-    build/cc/TPERL TPERL 0x4000 \
-    build/cc/.TP1.OVL .TP1.OVL 0xc000 \
-    build/cc/.TP2.OVL .TP2.OVL 0xc000 \
-    build/cc/.TP3.OVL .TP3.OVL 0xc000 \
-    build/cc/.TP4.OVL .TP4.OVL 0xc000 \
-    build/cc/.TP5.OVL .TP5.OVL 0xc000 \
-    build/cc/.TP6.OVL .TP6.OVL 0xc000 \
-    build/cc/.TP7.OVL .TP7.OVL 0xc000 \
-    build/cc/.TP8.OVL .TP8.OVL 0xc000 \
-    build/cc/.TP9.OVL .TP9.OVL 0xc000 \
-    build/cc/.TPA.OVL .TPA.OVL 0xc000 \
-    build/cc/.TPB.OVL .TPB.OVL 0xc000 \
-    build/cc/.TPC.OVL .TPC.OVL 0xc000 \
-    build/cc/.TPD.OVL .TPD.OVL 0xc000 \
-    build/cc/.TPE.OVL .TPE.OVL 0xc000 \
-    build/cc/.TPF.OVL .TPF.OVL 0xc000 \
-    build/cc/.TPG.OVL .TPG.OVL 0xc000 \
-    build/cc/.TPH.OVL .TPH.OVL 0xc000 \
-    build/cc/.TPI.OVL .TPI.OVL 0xc000 \
-    build/cc/.TPJ.OVL .TPJ.OVL 0xc000 \
-    build/cc/.TPK.OVL .TPK.OVL 0xc000 \
-    build/cc/.TPL.OVL .TPL.OVL 0xc000 \
-    src/HELLO.PL HELLO.PL 0 \
-    src/GREET.PM GREET.PM 0
+# FS1 ver.1 since 2026-12-24: the OVLA single
+# file exceeds the FS0 64KB file-size limit.
+SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/tperl.d88 --label=TPERL --force
+for d in BIN LIB SHARE; do
+    SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 mkdir build/tperl.d88 /$d
+done
+while read -r host dest load; do
+    SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 put build/tperl.d88 \
+        "$host" "$dest" --load="$load" >/dev/null
+done <<'EOF'
+build/tapeos-x1.tosr /.TOSBODY 0x2000
+build/shell-front.bin /.SHELL 0x4000
+build/gtledit-x1.bin /.GTLEDIT 0xe180
+build/dbgovl.bin /.DBGOVL 0xefa0
+build/fsmven.bin /.FSMVEN 0xefa0
+build/fs2mod.bin /.FS2MOD 0xd000
+build/fs2wrt.bin /.FS2WRT 0xd000
+build/fs2utl.bin /.FS2UTL 0xd000
+build/epool.bin /.EPOOL 0xd000
+build/pathrun.bin /PATHRUN 0x4000
+build/histmod.bin /.HISTMOD 0x9000
+build/cfio.bin /.CFIO 0x9000
+build/cc/TPERL.ovla /BIN/TPERL 0x4000
+src/HELLO.PL /HELLO.PL 0
+src/GREET.PM /GREET.PM 0
+EOF
 # TPYTHON disk: shell + TPYTHON + HELLO.PY sample.
 # Script reading uses the legacy FS services, so
 # no .CFIO is needed for TPYTHON itself; the shell
@@ -2589,32 +2616,35 @@ python3 tools/putfiles build/tpython.d88 --fs0 \
 # itself; overlays load from the launch drive
 # like TASH.  The shell set matches tpython.d88.
 python3 tools/mkd88 build/bootstub.bin build/tprolog.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles build/tprolog.d88 --fs0 \
-    build/tapeos-x1.tosr .TOSBODY 0x2000 \
-    build/shell-front.bin .SHELL 0x4000 \
-    build/gtledit-x1.bin .GTLEDIT 0xe180 \
-    build/dbgovl.bin .DBGOVL 0xefa0 \
-    build/fsmven.bin .FSMVEN 0xefa0 \
-    build/fs2mod.bin .FS2MOD 0xd000 \
-    build/fs2wrt.bin .FS2WRT 0xd000 \
-    build/fs2utl.bin .FS2UTL 0xd000 \
-    build/epool.bin .EPOOL 0xd000 \
-    build/histmod.bin .HISTMOD 0x9000 \
-    build/cfio.bin .CFIO 0x9000 \
-    build/cc/TPROLOG TPROLOG 0x4000 \
-    build/cc/.TQ1.OVL .TQ1.OVL 0xc000 \
-    build/cc/.TQ2.OVL .TQ2.OVL 0xc000 \
-    build/cc/.TQ3.OVL .TQ3.OVL 0xc000 \
-    build/cc/.TQ4.OVL .TQ4.OVL 0xc000 \
-    build/cc/.TQ5.OVL .TQ5.OVL 0xc000 \
-    build/cc/.TQ6.OVL .TQ6.OVL 0xc000 \
-    build/cc/.TQ7.OVL .TQ7.OVL 0xc000 \
-    build/cc/.TQ8.OVL .TQ8.OVL 0xc000 \
-    src/FAMILY.PRO FAMILY.PRO 0 \
-    build/dir.bin DIR 0x4000 \
-    build/echo.bin ECHO 0x4000 \
-    build/true.bin TRUE 0x4000 \
-    build/false.bin FALSE 0x4000
+# FS1 ver.1 since 2026-12-24: the OVLA single
+# file exceeds the FS0 64KB file-size limit.
+SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/tprolog.d88 --label=TPROLOG --force
+for d in BIN LIB SHARE; do
+    SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 mkdir build/tprolog.d88 /$d
+done
+while read -r host dest load; do
+    SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 put build/tprolog.d88 \
+        "$host" "$dest" --load="$load" >/dev/null
+done <<'EOF'
+build/tapeos-x1.tosr /.TOSBODY 0x2000
+build/shell-front.bin /.SHELL 0x4000
+build/gtledit-x1.bin /.GTLEDIT 0xe180
+build/dbgovl.bin /.DBGOVL 0xefa0
+build/fsmven.bin /.FSMVEN 0xefa0
+build/fs2mod.bin /.FS2MOD 0xd000
+build/fs2wrt.bin /.FS2WRT 0xd000
+build/fs2utl.bin /.FS2UTL 0xd000
+build/epool.bin /.EPOOL 0xd000
+build/pathrun.bin /PATHRUN 0x4000
+build/histmod.bin /.HISTMOD 0x9000
+build/cfio.bin /.CFIO 0x9000
+build/cc/TPROLOG.ovla /BIN/TPROLOG 0x4000
+src/FAMILY.PRO /FAMILY.PRO 0
+build/dir.bin /BIN/DIR 0x4000
+build/echo.bin /BIN/ECHO 0x4000
+build/true.bin /BIN/TRUE 0x4000
+build/false.bin /BIN/FALSE 0x4000
+EOF
 # TFORTH disk: shell + TFORTH + HELLO.FTH
 # sample.  Script reading uses the legacy FS
 # services, so no .CFIO is needed for TFORTH
@@ -2668,55 +2698,35 @@ python3 tools/putfiles build/thsp.d88 --fs0 \
 # like TPROLOG.  The shell set matches
 # tpython.d88.
 python3 tools/mkd88 build/bootstub.bin build/tjulia.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles build/tjulia.d88 --fs0 \
-    build/tapeos-x1.tosr .TOSBODY 0x2000 \
-    build/shell-front.bin .SHELL 0x4000 \
-    build/gtledit-x1.bin .GTLEDIT 0xe180 \
-    build/dbgovl.bin .DBGOVL 0xefa0 \
-    build/fsmven.bin .FSMVEN 0xefa0 \
-    build/fs2mod.bin .FS2MOD 0xd000 \
-    build/fs2wrt.bin .FS2WRT 0xd000 \
-    build/fs2utl.bin .FS2UTL 0xd000 \
-    build/epool.bin .EPOOL 0xd000 \
-    build/histmod.bin .HISTMOD 0x9000 \
-    build/cfio.bin .CFIO 0x9000 \
-    build/cc/TJULIA TJULIA 0x4000 \
-    build/cc/.TJ1.OVL .TJ1.OVL 0xc000 \
-    build/cc/.TJ2.OVL .TJ2.OVL 0xc000 \
-    build/cc/.TJ3.OVL .TJ3.OVL 0xc000 \
-    build/cc/.TJ4.OVL .TJ4.OVL 0xc000 \
-    build/cc/.TJ5.OVL .TJ5.OVL 0xc000 \
-    build/cc/.TJ6.OVL .TJ6.OVL 0xc000 \
-    build/cc/.TJ7.OVL .TJ7.OVL 0xc000 \
-    build/cc/.TJ8.OVL .TJ8.OVL 0xc000 \
-    build/cc/.TJ9.OVL .TJ9.OVL 0xc000 \
-    build/cc/.TJA.OVL .TJA.OVL 0xc000 \
-    build/cc/.TJB.OVL .TJB.OVL 0xc000 \
-    build/cc/.TJC.OVL .TJC.OVL 0xc000 \
-    build/cc/.TJD.OVL .TJD.OVL 0xc000 \
-    build/cc/.TJE.OVL .TJE.OVL 0xc000 \
-    build/cc/.TJF.OVL .TJF.OVL 0xc000 \
-    build/cc/.TJG.OVL .TJG.OVL 0xc000 \
-    build/cc/.TJH.OVL .TJH.OVL 0xc000 \
-    build/cc/.TJI.OVL .TJI.OVL 0xc000 \
-    build/cc/.TJJ.OVL .TJJ.OVL 0xc000 \
-    build/cc/.TJK.OVL .TJK.OVL 0xc000 \
-    build/cc/.TJL.OVL .TJL.OVL 0xc000 \
-    build/cc/.TJM.OVL .TJM.OVL 0xc000 \
-    build/cc/.TJN.OVL .TJN.OVL 0xc000 \
-    build/cc/.TJO.OVL .TJO.OVL 0xc000 \
-    build/cc/.TJP.OVL .TJP.OVL 0xc000 \
-    build/cc/.TJQ.OVL .TJQ.OVL 0xc000 \
-    build/cc/.TJR.OVL .TJR.OVL 0xc000 \
-    build/cc/.TJS.OVL .TJS.OVL 0xc000 \
-    build/cc/.TJT.OVL .TJT.OVL 0xc000 \
-    build/cc/.TJU.OVL .TJU.OVL 0xc000 \
-    build/cc/.TJV.OVL .TJV.OVL 0xc000 \
-    src/HELLO.JL HELLO.JL 0 \
-    build/dir.bin DIR 0x4000 \
-    build/echo.bin ECHO 0x4000 \
-    build/true.bin TRUE 0x4000 \
-    build/false.bin FALSE 0x4000
+# FS1 ver.1 since 2026-12-24: the OVLA single
+# file exceeds the FS0 64KB file-size limit.
+SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/tjulia.d88 --label=TJULIA --force
+for d in BIN LIB SHARE; do
+    SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 mkdir build/tjulia.d88 /$d
+done
+while read -r host dest load; do
+    SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 put build/tjulia.d88 \
+        "$host" "$dest" --load="$load" >/dev/null
+done <<'EOF'
+build/tapeos-x1.tosr /.TOSBODY 0x2000
+build/shell-front.bin /.SHELL 0x4000
+build/gtledit-x1.bin /.GTLEDIT 0xe180
+build/dbgovl.bin /.DBGOVL 0xefa0
+build/fsmven.bin /.FSMVEN 0xefa0
+build/fs2mod.bin /.FS2MOD 0xd000
+build/fs2wrt.bin /.FS2WRT 0xd000
+build/fs2utl.bin /.FS2UTL 0xd000
+build/epool.bin /.EPOOL 0xd000
+build/pathrun.bin /PATHRUN 0x4000
+build/histmod.bin /.HISTMOD 0x9000
+build/cfio.bin /.CFIO 0x9000
+build/cc/TJULIA.ovla /BIN/TJULIA 0x4000
+src/HELLO.JL /HELLO.JL 0
+build/dir.bin /BIN/DIR 0x4000
+build/echo.bin /BIN/ECHO 0x4000
+build/true.bin /BIN/TRUE 0x4000
+build/false.bin /BIN/FALSE 0x4000
+EOF
 # CDEV disk: shell + LINT/FMT/PROF/SDBG (C development
 # aids, 2026-12-19) + samples.  The tools call the
 # CFIO entries directly like M4, so .CFIO is on
@@ -2835,34 +2845,36 @@ python3 tools/putfiles build/tpjs.d88 --fs0 \
 # snapshot extent); DDHELLO is the TOSR-origin
 # sample for external execution.
 python3 tools/mkd88 build/bootstub.bin build/tash.d88 0x2000 0x2000 full tp=1c
-python3 tools/putfiles build/tash.d88 --fs0 \
-    build/tapeos-x1.tosr .TOSBODY 0x2000 \
-    build/shell-front.bin .SHELL 0x4000 \
-    build/gtledit-x1.bin .GTLEDIT 0xe180 \
-    build/dbgovl.bin .DBGOVL 0xefa0 \
-    build/fsmven.bin .FSMVEN 0xefa0 \
-    build/fs2mod.bin .FS2MOD 0xd000 \
-    build/fs2wrt.bin .FS2WRT 0xd000 \
-    build/fs2utl.bin .FS2UTL 0xd000 \
-    build/epool.bin .EPOOL 0xd000 \
-    build/histmod.bin .HISTMOD 0x9000 \
-    build/cfio.bin .CFIO 0x9000 \
-    build/cc/TASH TASH 0x4000 \
-    build/cc/.TA1.OVL .TA1.OVL 0xc000 \
-    build/cc/.TA2.OVL .TA2.OVL 0xc000 \
-    build/cc/.TA3.OVL .TA3.OVL 0xc000 \
-    build/cc/.TA4.OVL .TA4.OVL 0xc000 \
-    build/cc/.TA5.OVL .TA5.OVL 0xc000 \
-    build/cc/.TA6.OVL .TA6.OVL 0xc000 \
-    build/cc/.TA7.OVL .TA7.OVL 0xc000 \
-    build/cc/.TA8.OVL .TA8.OVL 0xc000 \
-    src/HELLO.SH HELLO.SH 0 \
-    build/pathrun.bin PATHRUN 0x4000 \
-    build/ddhello.tosr DDHELLO 0xbc00 \
-    build/dir.bin DIR 0x4000 \
-    build/echo.bin ECHO 0x4000 \
-    build/true.bin TRUE 0x4000 \
-    build/false.bin FALSE 0x4000
+# FS1 ver.1 since 2026-12-24: the OVLA single
+# file exceeds the FS0 64KB file-size limit.
+SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/tash.d88 --label=TASH --force
+for d in BIN LIB SHARE; do
+    SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 mkdir build/tash.d88 /$d
+done
+while read -r host dest load; do
+    SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 put build/tash.d88 \
+        "$host" "$dest" --load="$load" >/dev/null
+done <<'EOF'
+build/tapeos-x1.tosr /.TOSBODY 0x2000
+build/shell-front.bin /.SHELL 0x4000
+build/gtledit-x1.bin /.GTLEDIT 0xe180
+build/dbgovl.bin /.DBGOVL 0xefa0
+build/fsmven.bin /.FSMVEN 0xefa0
+build/fs2mod.bin /.FS2MOD 0xd000
+build/fs2wrt.bin /.FS2WRT 0xd000
+build/fs2utl.bin /.FS2UTL 0xd000
+build/epool.bin /.EPOOL 0xd000
+build/histmod.bin /.HISTMOD 0x9000
+build/cfio.bin /.CFIO 0x9000
+build/cc/TASH.ovla /BIN/TASH 0x4000
+src/HELLO.SH /HELLO.SH 0
+build/pathrun.bin /PATHRUN 0x4000
+build/ddhello.tosr /DDHELLO 0xbc00
+build/dir.bin /BIN/DIR 0x4000
+build/echo.bin /BIN/ECHO 0x4000
+build/true.bin /BIN/TRUE 0x4000
+build/false.bin /BIN/FALSE 0x4000
+EOF
 # TCLAS disk: shell + TCOBOL/TFORT/TPASCAL
 # (Tiny classical languages, shared core)
 # + HELLO.COB/HELLO.FOR/HELLO.PAS samples.

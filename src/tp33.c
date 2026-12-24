@@ -149,12 +149,12 @@ void module_use(int is_use)
 char *libpath_str(void)
 {
 #ifdef __CC__
-    /* ENVEXT LIBPATH cell at 0xE080 when ENV
+    /* ENVEXT LIBPATH cell at 0xE050 (ENV v4, 2026-12-24) when ENV
      * magic present; else default */
     char *magic = (char *)0xE4B0;
     if (magic[0] == 'E' && magic[1] == 'V' &&
-        magic[2] >= 2)
-        return (char *)0xE080;
+        magic[2] >= 4)
+        return (char *)0xE050;
     return "FD0:/SHARE;FD0:/LIB;RD0:/SHARE;RD0:/LIB";
 #else
     char *e = getenv("LIBPATH");
@@ -167,7 +167,7 @@ char *path_str(void)
 #ifdef __CC__
     char *magic = (char *)0xE4B0;
     if (magic[0] == 'E' && magic[1] == 'V' &&
-        magic[2] >= 2)
+        magic[2] >= 4)
         return (char *)0xE000;
     return "FD0:/BIN;RD0:/BIN";
 #else

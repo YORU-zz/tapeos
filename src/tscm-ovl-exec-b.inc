@@ -336,7 +336,14 @@ p_envset:
         ld      (exec_code), a
         ld      hl, (op_b)
         ld      de, SCRBUF
-        call    copy127         ; PATH/LIBPATH cap (3.7.4)
+        ld      a, (exec_code)  ; PATH cap 79 / LIBPATH
+        cp      1               ; cap 47 (ENV v4, 3.7.4):
+        ld      b, 79           ; over-cap is #f, not a
+        jr      z, p_envset_cp  ; silent truncation
+        ld      b, 47
+p_envset_cp:
+        call    need_str
+        call    str_copy
         jp      c, ret_false
         ld      a, (exec_code)
         ld      hl, SCRBUF
@@ -372,10 +379,6 @@ env_fn_no:
 copy63:                                 ; hl STR, de dest
         call    need_str
         ld      b, 63
-        jp      str_copy
-copy127:                                ; hl STR, de dest
-        call    need_str
-        ld      b, 127
         jp      str_copy
 ; (chdir "PATH") -> #t / #f: set the named drive's
 ; cwd (spec 3.7.4).  "" / "/" = current drive root.

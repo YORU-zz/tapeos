@@ -36,12 +36,12 @@
 | `DEL` | ファイルの削除（[個別文書](programs/del.md)） | [root.d88](disk-overview.md#root-d88):`BIN/DEL`、[tools.d88](disk-overview.md#tools-d88):`BIN/DEL`、[tos.d88](disk-overview.md#tos-d88):`DEL` |
 | `DELDIR` | 空ディレクトリ削除（[個別文書](programs/deldir.md)） | [tos.d88](disk-overview.md#tos-d88):`DELDIR` |
 | `DIFF` | 差分作成と適用（unified diff）（[個別文書](programs/diffpatch.md)） | [fd.d88](disk-overview.md#fd-d88):`BIN/DIFF`、[tools.d88](disk-overview.md#tools-d88):`BIN/DIFF`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/DIFF` |
-| `DIR` | TOSD ディスクの一覧（[個別文書](programs/dir.md)） | [cc2.d88](disk-overview.md#cc2-d88):`BIN/DIR`、[cc3.d88](disk-overview.md#cc3-d88):`BIN/DIR`、[cdev.d88](disk-overview.md#cdev-d88):`DIR`、[root.d88](disk-overview.md#root-d88):`BIN/DIR`、[tash.d88](disk-overview.md#tash-d88):`DIR`、[tclas.d88](disk-overview.md#tclas-d88):`DIR`、[tforth.d88](disk-overview.md#tforth-d88):`DIR`、[thsp.d88](disk-overview.md#thsp-d88):`DIR`、[tiad.d88](disk-overview.md#tiad-d88):`DIR`、[tjulia.d88](disk-overview.md#tjulia-d88):`DIR`、[tools.d88](disk-overview.md#tools-d88):`BIN/DIR`、[tos.d88](disk-overview.md#tos-d88):`DIR`、[tpjs.d88](disk-overview.md#tpjs-d88):`DIR`、[tprolog.d88](disk-overview.md#tprolog-d88):`DIR`、[tpython.d88](disk-overview.md#tpython-d88):`DIR` |
+| `DIR` | TOSD ディスクの一覧（[個別文書](programs/dir.md)） | [cc2.d88](disk-overview.md#cc2-d88):`BIN/DIR`、[cc3.d88](disk-overview.md#cc3-d88):`BIN/DIR`、[cdev.d88](disk-overview.md#cdev-d88):`DIR`、[root.d88](disk-overview.md#root-d88):`BIN/DIR`、[tash.d88](disk-overview.md#tash-d88):`BIN/DIR`、[tclas.d88](disk-overview.md#tclas-d88):`DIR`、[tforth.d88](disk-overview.md#tforth-d88):`DIR`、[thsp.d88](disk-overview.md#thsp-d88):`DIR`、[tiad.d88](disk-overview.md#tiad-d88):`DIR`、[tjulia.d88](disk-overview.md#tjulia-d88):`BIN/DIR`、[tools.d88](disk-overview.md#tools-d88):`BIN/DIR`、[tos.d88](disk-overview.md#tos-d88):`DIR`、[tpjs.d88](disk-overview.md#tpjs-d88):`DIR`、[tprolog.d88](disk-overview.md#tprolog-d88):`BIN/DIR`、[tpython.d88](disk-overview.md#tpython-d88):`DIR` |
 | `DISASM` | 逆アセンブラ（[個別文書](programs/disasm.md)） | [disasm.d88](disk-overview.md#disasm-d88):`DISASM`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/DISASM` |
-| `ECHO` | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） | [cdev.d88](disk-overview.md#cdev-d88):`ECHO`、[tash.d88](disk-overview.md#tash-d88):`ECHO`、[tclas.d88](disk-overview.md#tclas-d88):`ECHO`、[tforth.d88](disk-overview.md#tforth-d88):`ECHO`、[thsp.d88](disk-overview.md#thsp-d88):`ECHO`、[tiad.d88](disk-overview.md#tiad-d88):`ECHO`、[tjulia.d88](disk-overview.md#tjulia-d88):`ECHO`、[tpjs.d88](disk-overview.md#tpjs-d88):`ECHO`、[tprolog.d88](disk-overview.md#tprolog-d88):`ECHO`、[tpython.d88](disk-overview.md#tpython-d88):`ECHO`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/ECHO` |
+| `ECHO` | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） | [cdev.d88](disk-overview.md#cdev-d88):`ECHO`、[tash.d88](disk-overview.md#tash-d88):`BIN/ECHO`、[tclas.d88](disk-overview.md#tclas-d88):`ECHO`、[tforth.d88](disk-overview.md#tforth-d88):`ECHO`、[thsp.d88](disk-overview.md#thsp-d88):`ECHO`、[tiad.d88](disk-overview.md#tiad-d88):`ECHO`、[tjulia.d88](disk-overview.md#tjulia-d88):`BIN/ECHO`、[tpjs.d88](disk-overview.md#tpjs-d88):`ECHO`、[tprolog.d88](disk-overview.md#tprolog-d88):`BIN/ECHO`、[tpython.d88](disk-overview.md#tpython-d88):`ECHO`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/ECHO` |
 | `EDAS` | 行エディタ＋アセンブラ（[個別文書](programs/edas.md)） | [edas.d88](disk-overview.md#edas-d88):`EDAS`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/EDAS` |
 | `EP56TEST` | IOCS 診断テスト（[個別文書](programs/ep56test.md)） | [ep56.d88](disk-overview.md#ep56-d88):`EP56TEST` |
-| `FALSE` | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） | [cdev.d88](disk-overview.md#cdev-d88):`FALSE`、[root.d88](disk-overview.md#root-d88):`BIN/FALSE`、[tash.d88](disk-overview.md#tash-d88):`FALSE`、[tclas.d88](disk-overview.md#tclas-d88):`FALSE`、[tforth.d88](disk-overview.md#tforth-d88):`FALSE`、[thsp.d88](disk-overview.md#thsp-d88):`FALSE`、[tiad.d88](disk-overview.md#tiad-d88):`FALSE`、[tjulia.d88](disk-overview.md#tjulia-d88):`FALSE`、[tpjs.d88](disk-overview.md#tpjs-d88):`FALSE`、[tprolog.d88](disk-overview.md#tprolog-d88):`FALSE`、[tpython.d88](disk-overview.md#tpython-d88):`FALSE` |
+| `FALSE` | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） | [cdev.d88](disk-overview.md#cdev-d88):`FALSE`、[root.d88](disk-overview.md#root-d88):`BIN/FALSE`、[tash.d88](disk-overview.md#tash-d88):`BIN/FALSE`、[tclas.d88](disk-overview.md#tclas-d88):`FALSE`、[tforth.d88](disk-overview.md#tforth-d88):`FALSE`、[thsp.d88](disk-overview.md#thsp-d88):`FALSE`、[tiad.d88](disk-overview.md#tiad-d88):`FALSE`、[tjulia.d88](disk-overview.md#tjulia-d88):`BIN/FALSE`、[tpjs.d88](disk-overview.md#tpjs-d88):`FALSE`、[tprolog.d88](disk-overview.md#tprolog-d88):`BIN/FALSE`、[tpython.d88](disk-overview.md#tpython-d88):`FALSE` |
 | `FATTST` | DOS-FAT16 外来形式の破壊的 FD 検証プログラム（スクラッチ像専用） | [fd.d88](disk-overview.md#fd-d88):`BIN/FATTST` |
 | `FCOPY` | 外来形式⇔TOSD のファイル複写（[個別文書](programs/fcopy.md)） | [fd.d88](disk-overview.md#fd-d88):`BIN/FCOPY`、[root.d88](disk-overview.md#root-d88):`BIN/FCOPY`、[tos.d88](disk-overview.md#tos-d88):`FCOPY`、[uni.d88](disk-overview.md#uni-d88):`BIN/FCOPY` |
 | `FDIR` | 外来形式ディスクの一覧（[個別文書](programs/fdir.md)） | [fd.d88](disk-overview.md#fd-d88):`BIN/FDIR`、[root.d88](disk-overview.md#root-d88):`BIN/FDIR`、[tos.d88](disk-overview.md#tos-d88):`FDIR`、[uni.d88](disk-overview.md#uni-d88):`BIN/FDIR` |
@@ -135,7 +135,7 @@
 | `STDIOTST` | stdio ライブラリ実証（入出力切り替え） | [fd.d88](disk-overview.md#fd-d88):`BIN/STDIOTST` |
 | `TAIL` | 末尾行・末尾バイトの表示（[個別文書](programs/tail.md)） | [root.d88](disk-overview.md#root-d88):`BIN/TAIL`、[shell.d88](disk-overview.md#shell-d88):`BIN/TAIL`、[tools.d88](disk-overview.md#tools-d88):`BIN/TAIL`、[uni.d88](disk-overview.md#uni-d88):`BIN/TAIL` |
 | `TAR` | ustar アーカイバ（LZRC 圧縮対応）（[個別文書](programs/tar.md)） | [fd.d88](disk-overview.md#fd-d88):`BIN/TAR` |
-| `TASH` | Tiny ash（POSIX sh サブセット） | [tash.d88](disk-overview.md#tash-d88):`TASH` |
+| `TASH` | Tiny ash（POSIX sh サブセット） | [tash.d88](disk-overview.md#tash-d88):`BIN/TASH` |
 | `TBC` | TinyBASIC コンパイラ | [tinybasic.d88](disk-overview.md#tinybasic-d88):`TBC`、[uni2.d88](disk-overview.md#uni2-d88):`BIN/TBC` |
 | `TBI` | TinyBASIC インタープリタ | [ep56.d88](disk-overview.md#ep56-d88):`TBI`、[tinybasic.d88](disk-overview.md#tinybasic-d88):`TBI`、[uni2.d88](disk-overview.md#uni2-d88):`BIN/TBI` |
 | `TCOBOL` | Tiny古典言語（[個別文書](programs/tclas.md)） | [tclas.d88](disk-overview.md#tclas-d88):`TCOBOL` |
@@ -145,16 +145,16 @@
 | `TIAD` | Tiny Intelligent Action Pad（テキストモードのパッドGUI）（[個別文書](programs/tiad.md)） | [tiad.d88](disk-overview.md#tiad-d88):`TIAD` |
 | `TIME` | 日時・カレンダー（[個別文書](programs/datetime.md)） | [fd.d88](disk-overview.md#fd-d88):`BIN/TIME`、[root.d88](disk-overview.md#root-d88):`BIN/TIME`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/TIME` |
 | `TISH` | 小さいシェル（[個別文書](programs/tshell.md)） | [fd.d88](disk-overview.md#fd-d88):`BIN/TISH`、[root.d88](disk-overview.md#root-d88):`BIN/TISH`、[shell.d88](disk-overview.md#shell-d88):`BIN/TISH`、[tools.d88](disk-overview.md#tools-d88):`BIN/TISH`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/TISH` |
-| `TJULIA` | Tiny Julia（多重ディスパッチ・構造体・内包表記）（[個別文書](programs/tjulia.md)） | [tjulia.d88](disk-overview.md#tjulia-d88):`TJULIA` |
+| `TJULIA` | Tiny Julia（多重ディスパッチ・構造体・内包表記）（[個別文書](programs/tjulia.md)） | [tjulia.d88](disk-overview.md#tjulia-d88):`BIN/TJULIA` |
 | `TLINK` | 機上リンカー（TOSOBJ 1／TOSAR 1 アーカイブ）（[個別文書](programs/tlink.md)） | [cc2.d88](disk-overview.md#cc2-d88):`BIN/TLINK`、[cc3.d88](disk-overview.md#cc3-d88):`BIN/TLINK`、[fd.d88](disk-overview.md#fd-d88):`BIN/TLINK`、[tools.d88](disk-overview.md#tools-d88):`BIN/TLINK` |
 | `TMAKE` | Tiny Make（依存関係による再ビルド）（[個別文書](programs/tmake.md)） | [cc2.d88](disk-overview.md#cc2-d88):`BIN/TMAKE`、[cdev.d88](disk-overview.md#cdev-d88):`TMAKE` |
 | `TOUCH` | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） | [fd.d88](disk-overview.md#fd-d88):`BIN/TOUCH`、[root.d88](disk-overview.md#root-d88):`BIN/TOUCH`、[tools.d88](disk-overview.md#tools-d88):`BIN/TOUCH`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/TOUCH` |
 | `TPASCAL` | Tiny古典言語（[個別文書](programs/tclas.md)） | [tclas.d88](disk-overview.md#tclas-d88):`TPASCAL` |
-| `TPERL` | Tiny Perl（正規表現・モジュール機構付き）（[個別文書](programs/tperl.md)） | [tperl.d88](disk-overview.md#tperl-d88):`TPERL` |
+| `TPERL` | Tiny Perl（正規表現・モジュール機構付き）（[個別文書](programs/tperl.md)） | [tperl.d88](disk-overview.md#tperl-d88):`BIN/TPERL` |
 | `TPJS` | Tiny PocketJS（関数・配列・console.log）（[個別文書](programs/tpjs.md)） | [tpjs.d88](disk-overview.md#tpjs-d88):`TPJS` |
-| `TPROLOG` | Tiny Prolog（単一化・バックトラッキング・カット）（[個別文書](programs/tprolog.md)） | [tprolog.d88](disk-overview.md#tprolog-d88):`TPROLOG` |
+| `TPROLOG` | Tiny Prolog（単一化・バックトラッキング・カット）（[個別文書](programs/tprolog.md)） | [tprolog.d88](disk-overview.md#tprolog-d88):`BIN/TPROLOG` |
 | `TPYTHON` | Tiny Python（関数・リスト・インデントブロック）（[個別文書](programs/tpython.md)） | [tpython.d88](disk-overview.md#tpython-d88):`TPYTHON` |
-| `TRUE` | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） | [cdev.d88](disk-overview.md#cdev-d88):`TRUE`、[root.d88](disk-overview.md#root-d88):`BIN/TRUE`、[tash.d88](disk-overview.md#tash-d88):`TRUE`、[tclas.d88](disk-overview.md#tclas-d88):`TRUE`、[tforth.d88](disk-overview.md#tforth-d88):`TRUE`、[thsp.d88](disk-overview.md#thsp-d88):`TRUE`、[tiad.d88](disk-overview.md#tiad-d88):`TRUE`、[tjulia.d88](disk-overview.md#tjulia-d88):`TRUE`、[tpjs.d88](disk-overview.md#tpjs-d88):`TRUE`、[tprolog.d88](disk-overview.md#tprolog-d88):`TRUE`、[tpython.d88](disk-overview.md#tpython-d88):`TRUE` |
+| `TRUE` | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） | [cdev.d88](disk-overview.md#cdev-d88):`TRUE`、[root.d88](disk-overview.md#root-d88):`BIN/TRUE`、[tash.d88](disk-overview.md#tash-d88):`BIN/TRUE`、[tclas.d88](disk-overview.md#tclas-d88):`TRUE`、[tforth.d88](disk-overview.md#tforth-d88):`TRUE`、[thsp.d88](disk-overview.md#thsp-d88):`TRUE`、[tiad.d88](disk-overview.md#tiad-d88):`TRUE`、[tjulia.d88](disk-overview.md#tjulia-d88):`BIN/TRUE`、[tpjs.d88](disk-overview.md#tpjs-d88):`TRUE`、[tprolog.d88](disk-overview.md#tprolog-d88):`BIN/TRUE`、[tpython.d88](disk-overview.md#tpython-d88):`TRUE` |
 | `TSCM` | 単体版 Tiny Scheme（[個別文書](programs/tscm.md)） | [root.d88](disk-overview.md#root-d88):`BIN/TSCM`、[shell.d88](disk-overview.md#shell-d88):`BIN/TSCM`、[tools.d88](disk-overview.md#tools-d88):`BIN/TSCM`、[uni.d88](disk-overview.md#uni-d88):`BIN/TSCM`、[uni2.d88](disk-overview.md#uni2-d88):`BIN/TSCM` |
 | `TSCMSH` | 拡張シェル（TSCMSH＋.SHBODY）（[個別文書](programs/tscmsh.md)） | [root.d88](disk-overview.md#root-d88):`BIN/TSCMSH`、[shell.d88](disk-overview.md#shell-d88):`BIN/TSCMSH`、[uni.d88](disk-overview.md#uni-d88):`BIN/TSCMSH` |
 | `TSHELL` | TISH（小さいシェル）の旧ファイル名 | [fd.d88](disk-overview.md#fd-d88):`BIN/TSHELL` |
@@ -170,23 +170,10 @@
 | `WIDTH` | テキスト桁数の切替（40／80）（[個別文書](programs/width.md)） | [root.d88](disk-overview.md#root-d88):`BIN/WIDTH`、[shell.d88](disk-overview.md#shell-d88):`BIN/WIDTH`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/WIDTH` |
 | `YAHBI` | Hu-BASIC 互換インタープリタ（[個別文書](programs/yahbi.md)） | [uni2.d88](disk-overview.md#uni2-d88):`BIN/YAHBI`、[yahbi.d88](disk-overview.md#yahbi-d88):`YAHBI` |
 
-## 起動・システム要素／ライブラリ／共有モジュール（182 件）
+## 起動・システム要素／ライブラリ／共有モジュール（101 件）
 
 | 要素 | 説明 | 収録盤：パス |
 |---|---|---|
-| `.CC1.OVL` | CC オーバーレイ | [cc.d88](disk-overview.md#cc-d88):`SHARE/.CC1.OVL` |
-| `.CC2.OVL` | CC オーバーレイ | [cc.d88](disk-overview.md#cc-d88):`SHARE/.CC2.OVL` |
-| `.CC3.OVL` | CC オーバーレイ | [cc.d88](disk-overview.md#cc-d88):`SHARE/.CC3.OVL` |
-| `.CC4.OVL` | CC オーバーレイ | [cc.d88](disk-overview.md#cc-d88):`SHARE/.CC4.OVL` |
-| `.CC5.OVL` | CC オーバーレイ | [cc.d88](disk-overview.md#cc-d88):`SHARE/.CC5.OVL` |
-| `.CC6.OVL` | CC オーバーレイ | [cc.d88](disk-overview.md#cc-d88):`SHARE/.CC6.OVL` |
-| `.CC7.OVL` | CC オーバーレイ | [cc.d88](disk-overview.md#cc-d88):`SHARE/.CC7.OVL` |
-| `.CC8.OVL` | CC オーバーレイ | [cc.d88](disk-overview.md#cc-d88):`SHARE/.CC8.OVL` |
-| `.CC9.OVL` | CC オーバーレイ | [cc.d88](disk-overview.md#cc-d88):`SHARE/.CC9.OVL` |
-| `.CCA.OVL` | CC オーバーレイ | [cc.d88](disk-overview.md#cc-d88):`SHARE/.CCA.OVL` |
-| `.CCB.OVL` | CC オーバーレイ | [cc.d88](disk-overview.md#cc-d88):`SHARE/.CCB.OVL` |
-| `.CCC.OVL` | CC オーバーレイ | [cc.d88](disk-overview.md#cc-d88):`SHARE/.CCC.OVL` |
-| `.CCD.OVL` | CC オーバーレイ | [cc.d88](disk-overview.md#cc-d88):`SHARE/.CCD.OVL` |
 | `.CFAUOVL` | CFIO の /DEV/AUX 音声ストリーム・オーバーレイ | [fd.d88](disk-overview.md#fd-d88):`SHARE/.CFAUOVL`、[tools.d88](disk-overview.md#tools-d88):`SHARE/.CFAUOVL`、[uni2.d88](disk-overview.md#uni2-d88):`SHARE/.CFAUOVL` |
 | `.CFDDOVL` | CFIO の dd: ストリーム・オーバーレイ | [ddmap.d88](disk-overview.md#ddmap-d88):`.CFDDOVL`、[pagebin.d88](disk-overview.md#pagebin-d88):`.CFDDOVL`、[pagebin.d88](disk-overview.md#pagebin-d88):`SHARE/.CFDDOVL`、[root.d88](disk-overview.md#root-d88):`SHARE/.CFDDOVL`、[tools.d88](disk-overview.md#tools-d88):`SHARE/.CFDDOVL` |
 | `.CFHDOVL` | CFIO の HD 系ストリーム・オーバーレイ | [ddmap.d88](disk-overview.md#ddmap-d88):`.CFHDOVL`、[tools.d88](disk-overview.md#tools-d88):`SHARE/.CFHDOVL` |
@@ -241,79 +228,11 @@
 | `.SOSMOD` | S-OS／Hu-BASIC 外来形式主モジュール | [fd.d88](disk-overview.md#fd-d88):`.SOSMOD`、[shell.d88](disk-overview.md#shell-d88):`.SOSMOD`、[uni3.d88](disk-overview.md#uni3-d88):`.SOSMOD` |
 | `.SOSUTL` | S-OS／Hu-BASIC ユーティリティ・オーバーレイ | [fd.d88](disk-overview.md#fd-d88):`.SOSUTL`、[shell.d88](disk-overview.md#shell-d88):`.SOSUTL`、[uni3.d88](disk-overview.md#uni3-d88):`.SOSUTL` |
 | `.SYSOVL` | 核サービス用オーバーレイ（PCG ライタ等） | [fd.d88](disk-overview.md#fd-d88):`.SYSOVL`、[pagebin.d88](disk-overview.md#pagebin-d88):`.SYSOVL`、[root.d88](disk-overview.md#root-d88):`.SYSOVL`、[shell.d88](disk-overview.md#shell-d88):`.SYSOVL`、[uni.d88](disk-overview.md#uni-d88):`.SYSOVL`、[uni2.d88](disk-overview.md#uni2-d88):`.SYSOVL`、[uni3.d88](disk-overview.md#uni3-d88):`.SYSOVL` |
-| `.TA1.OVL` | TASH オーバーレイ | [tash.d88](disk-overview.md#tash-d88):`.TA1.OVL` |
-| `.TA2.OVL` | TASH オーバーレイ | [tash.d88](disk-overview.md#tash-d88):`.TA2.OVL` |
-| `.TA3.OVL` | TASH オーバーレイ | [tash.d88](disk-overview.md#tash-d88):`.TA3.OVL` |
-| `.TA4.OVL` | TASH オーバーレイ | [tash.d88](disk-overview.md#tash-d88):`.TA4.OVL` |
-| `.TA5.OVL` | TASH オーバーレイ | [tash.d88](disk-overview.md#tash-d88):`.TA5.OVL` |
-| `.TA6.OVL` | TASH オーバーレイ | [tash.d88](disk-overview.md#tash-d88):`.TA6.OVL` |
-| `.TA7.OVL` | TASH オーバーレイ | [tash.d88](disk-overview.md#tash-d88):`.TA7.OVL` |
-| `.TA8.OVL` | TASH オーバーレイ | [tash.d88](disk-overview.md#tash-d88):`.TA8.OVL` |
 | `.TBIOVL` | TBI 対話基盤／Scheme フロントエンド用オーバーレイ | [tinybasic.d88](disk-overview.md#tinybasic-d88):`.TBIOVL`、[uni2.d88](disk-overview.md#uni2-d88):`SHARE/.TBIOVL` |
 | `.TBIOVL2` | TBI 対話基盤／Scheme フロントエンド用オーバーレイ | [tinybasic.d88](disk-overview.md#tinybasic-d88):`.TBIOVL2`、[uni2.d88](disk-overview.md#uni2-d88):`SHARE/.TBIOVL2` |
 | `.TBIOVL3` | TBI 対話基盤／Scheme フロントエンド用オーバーレイ | [tinybasic.d88](disk-overview.md#tinybasic-d88):`.TBIOVL3` |
 | `.TBIOVL4` | TBI 対話基盤／Scheme フロントエンド用オーバーレイ | [tinybasic.d88](disk-overview.md#tinybasic-d88):`.TBIOVL4` |
-| `.TJ1.OVL` | TJULIA オーバーレイ | [tjulia.d88](disk-overview.md#tjulia-d88):`.TJ1.OVL` |
-| `.TJ2.OVL` | TJULIA オーバーレイ | [tjulia.d88](disk-overview.md#tjulia-d88):`.TJ2.OVL` |
-| `.TJ3.OVL` | TJULIA オーバーレイ | [tjulia.d88](disk-overview.md#tjulia-d88):`.TJ3.OVL` |
-| `.TJ4.OVL` | TJULIA オーバーレイ | [tjulia.d88](disk-overview.md#tjulia-d88):`.TJ4.OVL` |
-| `.TJ5.OVL` | TJULIA オーバーレイ | [tjulia.d88](disk-overview.md#tjulia-d88):`.TJ5.OVL` |
-| `.TJ6.OVL` | TJULIA オーバーレイ | [tjulia.d88](disk-overview.md#tjulia-d88):`.TJ6.OVL` |
-| `.TJ7.OVL` | TJULIA オーバーレイ | [tjulia.d88](disk-overview.md#tjulia-d88):`.TJ7.OVL` |
-| `.TJ8.OVL` | TJULIA オーバーレイ | [tjulia.d88](disk-overview.md#tjulia-d88):`.TJ8.OVL` |
-| `.TJ9.OVL` | TJULIA オーバーレイ | [tjulia.d88](disk-overview.md#tjulia-d88):`.TJ9.OVL` |
-| `.TJA.OVL` | TJULIA オーバーレイ | [tjulia.d88](disk-overview.md#tjulia-d88):`.TJA.OVL` |
-| `.TJB.OVL` | TJULIA オーバーレイ | [tjulia.d88](disk-overview.md#tjulia-d88):`.TJB.OVL` |
-| `.TJC.OVL` | TJULIA オーバーレイ | [tjulia.d88](disk-overview.md#tjulia-d88):`.TJC.OVL` |
-| `.TJD.OVL` | TJULIA オーバーレイ | [tjulia.d88](disk-overview.md#tjulia-d88):`.TJD.OVL` |
-| `.TJE.OVL` | TJULIA オーバーレイ | [tjulia.d88](disk-overview.md#tjulia-d88):`.TJE.OVL` |
-| `.TJF.OVL` | TJULIA オーバーレイ | [tjulia.d88](disk-overview.md#tjulia-d88):`.TJF.OVL` |
-| `.TJG.OVL` | TJULIA オーバーレイ | [tjulia.d88](disk-overview.md#tjulia-d88):`.TJG.OVL` |
-| `.TJH.OVL` | TJULIA オーバーレイ | [tjulia.d88](disk-overview.md#tjulia-d88):`.TJH.OVL` |
-| `.TJI.OVL` | TJULIA オーバーレイ | [tjulia.d88](disk-overview.md#tjulia-d88):`.TJI.OVL` |
-| `.TJJ.OVL` | TJULIA オーバーレイ | [tjulia.d88](disk-overview.md#tjulia-d88):`.TJJ.OVL` |
-| `.TJK.OVL` | TJULIA オーバーレイ | [tjulia.d88](disk-overview.md#tjulia-d88):`.TJK.OVL` |
-| `.TJL.OVL` | TJULIA オーバーレイ | [tjulia.d88](disk-overview.md#tjulia-d88):`.TJL.OVL` |
-| `.TJM.OVL` | TJULIA オーバーレイ | [tjulia.d88](disk-overview.md#tjulia-d88):`.TJM.OVL` |
-| `.TJN.OVL` | TJULIA オーバーレイ | [tjulia.d88](disk-overview.md#tjulia-d88):`.TJN.OVL` |
-| `.TJO.OVL` | TJULIA オーバーレイ | [tjulia.d88](disk-overview.md#tjulia-d88):`.TJO.OVL` |
-| `.TJP.OVL` | TJULIA オーバーレイ | [tjulia.d88](disk-overview.md#tjulia-d88):`.TJP.OVL` |
-| `.TJQ.OVL` | TJULIA オーバーレイ | [tjulia.d88](disk-overview.md#tjulia-d88):`.TJQ.OVL` |
-| `.TJR.OVL` | TJULIA オーバーレイ | [tjulia.d88](disk-overview.md#tjulia-d88):`.TJR.OVL` |
-| `.TJS.OVL` | TJULIA オーバーレイ | [tjulia.d88](disk-overview.md#tjulia-d88):`.TJS.OVL` |
-| `.TJT.OVL` | TJULIA オーバーレイ | [tjulia.d88](disk-overview.md#tjulia-d88):`.TJT.OVL` |
-| `.TJU.OVL` | TJULIA オーバーレイ | [tjulia.d88](disk-overview.md#tjulia-d88):`.TJU.OVL` |
-| `.TJV.OVL` | TJULIA オーバーレイ | [tjulia.d88](disk-overview.md#tjulia-d88):`.TJV.OVL` |
 | `.TOSBODY` | TMSH 核（TapeOS Kernel）の TOSR イメージ | [calc.d88](disk-overview.md#calc-d88):`.TOSBODY`、[cc.d88](disk-overview.md#cc-d88):`.TOSBODY`、[cc2.d88](disk-overview.md#cc2-d88):`.TOSBODY`、[cc3.d88](disk-overview.md#cc3-d88):`.TOSBODY`、[cdev.d88](disk-overview.md#cdev-d88):`.TOSBODY`、[ddmap.d88](disk-overview.md#ddmap-d88):`.TOSBODY`、[disasm.d88](disk-overview.md#disasm-d88):`.TOSBODY`、[edas.d88](disk-overview.md#edas-d88):`.TOSBODY`、[ep56.d88](disk-overview.md#ep56-d88):`.TOSBODY`、[fd.d88](disk-overview.md#fd-d88):`.TOSBODY`、[man.d88](disk-overview.md#man-d88):`.TOSBODY`、[man2.d88](disk-overview.md#man2-d88):`.TOSBODY`、[man3.d88](disk-overview.md#man3-d88):`.TOSBODY`、[man4.d88](disk-overview.md#man4-d88):`.TOSBODY`、[mced.d88](disk-overview.md#mced-d88):`.TOSBODY`、[mdv.d88](disk-overview.md#mdv-d88):`.TOSBODY`、[pagebin.d88](disk-overview.md#pagebin-d88):`.TOSBODY`、[prt.d88](disk-overview.md#prt-d88):`.TOSBODY`、[rdbg.d88](disk-overview.md#rdbg-d88):`.TOSBODY`、[root.d88](disk-overview.md#root-d88):`.TOSBODY`、[shell.d88](disk-overview.md#shell-d88):`.TOSBODY`、[smallc.d88](disk-overview.md#smallc-d88):`.TOSBODY`、[tash.d88](disk-overview.md#tash-d88):`.TOSBODY`、[tclas.d88](disk-overview.md#tclas-d88):`.TOSBODY`、[tforth.d88](disk-overview.md#tforth-d88):`.TOSBODY`、[thsp.d88](disk-overview.md#thsp-d88):`.TOSBODY`、[tiad.d88](disk-overview.md#tiad-d88):`.TOSBODY`、[tinybasic.d88](disk-overview.md#tinybasic-d88):`.TOSBODY`、[tjulia.d88](disk-overview.md#tjulia-d88):`.TOSBODY`、[tos.d88](disk-overview.md#tos-d88):`.TOSBODY`、[tperl.d88](disk-overview.md#tperl-d88):`.TOSBODY`、[tpjs.d88](disk-overview.md#tpjs-d88):`.TOSBODY`、[tprolog.d88](disk-overview.md#tprolog-d88):`.TOSBODY`、[tpython.d88](disk-overview.md#tpython-d88):`.TOSBODY`、[uni.d88](disk-overview.md#uni-d88):`.TOSBODY`、[uni2.d88](disk-overview.md#uni2-d88):`.TOSBODY`、[uni3.d88](disk-overview.md#uni3-d88):`.TOSBODY`、[yahbi.d88](disk-overview.md#yahbi-d88):`.TOSBODY` |
-| `.TP1.OVL` | TPERL オーバーレイ | [tperl.d88](disk-overview.md#tperl-d88):`.TP1.OVL` |
-| `.TP2.OVL` | TPERL オーバーレイ | [tperl.d88](disk-overview.md#tperl-d88):`.TP2.OVL` |
-| `.TP3.OVL` | TPERL オーバーレイ | [tperl.d88](disk-overview.md#tperl-d88):`.TP3.OVL` |
-| `.TP4.OVL` | TPERL オーバーレイ | [tperl.d88](disk-overview.md#tperl-d88):`.TP4.OVL` |
-| `.TP5.OVL` | TPERL オーバーレイ | [tperl.d88](disk-overview.md#tperl-d88):`.TP5.OVL` |
-| `.TP6.OVL` | TPERL オーバーレイ | [tperl.d88](disk-overview.md#tperl-d88):`.TP6.OVL` |
-| `.TP7.OVL` | TPERL オーバーレイ | [tperl.d88](disk-overview.md#tperl-d88):`.TP7.OVL` |
-| `.TP8.OVL` | TPERL オーバーレイ | [tperl.d88](disk-overview.md#tperl-d88):`.TP8.OVL` |
-| `.TP9.OVL` | TPERL オーバーレイ | [tperl.d88](disk-overview.md#tperl-d88):`.TP9.OVL` |
-| `.TPA.OVL` | TPERL オーバーレイ | [tperl.d88](disk-overview.md#tperl-d88):`.TPA.OVL` |
-| `.TPB.OVL` | TPERL オーバーレイ | [tperl.d88](disk-overview.md#tperl-d88):`.TPB.OVL` |
-| `.TPC.OVL` | TPERL オーバーレイ | [tperl.d88](disk-overview.md#tperl-d88):`.TPC.OVL` |
-| `.TPD.OVL` | TPERL オーバーレイ | [tperl.d88](disk-overview.md#tperl-d88):`.TPD.OVL` |
-| `.TPE.OVL` | TPERL オーバーレイ | [tperl.d88](disk-overview.md#tperl-d88):`.TPE.OVL` |
-| `.TPF.OVL` | TPERL オーバーレイ | [tperl.d88](disk-overview.md#tperl-d88):`.TPF.OVL` |
-| `.TPG.OVL` | TPERL オーバーレイ | [tperl.d88](disk-overview.md#tperl-d88):`.TPG.OVL` |
-| `.TPH.OVL` | TPERL オーバーレイ | [tperl.d88](disk-overview.md#tperl-d88):`.TPH.OVL` |
-| `.TPI.OVL` | TPERL オーバーレイ | [tperl.d88](disk-overview.md#tperl-d88):`.TPI.OVL` |
-| `.TPJ.OVL` | TPERL オーバーレイ | [tperl.d88](disk-overview.md#tperl-d88):`.TPJ.OVL` |
-| `.TPK.OVL` | TPERL オーバーレイ | [tperl.d88](disk-overview.md#tperl-d88):`.TPK.OVL` |
-| `.TPL.OVL` | TPERL オーバーレイ | [tperl.d88](disk-overview.md#tperl-d88):`.TPL.OVL` |
-| `.TQ1.OVL` | TPROLOG オーバーレイ | [tprolog.d88](disk-overview.md#tprolog-d88):`.TQ1.OVL` |
-| `.TQ2.OVL` | TPROLOG オーバーレイ | [tprolog.d88](disk-overview.md#tprolog-d88):`.TQ2.OVL` |
-| `.TQ3.OVL` | TPROLOG オーバーレイ | [tprolog.d88](disk-overview.md#tprolog-d88):`.TQ3.OVL` |
-| `.TQ4.OVL` | TPROLOG オーバーレイ | [tprolog.d88](disk-overview.md#tprolog-d88):`.TQ4.OVL` |
-| `.TQ5.OVL` | TPROLOG オーバーレイ | [tprolog.d88](disk-overview.md#tprolog-d88):`.TQ5.OVL` |
-| `.TQ6.OVL` | TPROLOG オーバーレイ | [tprolog.d88](disk-overview.md#tprolog-d88):`.TQ6.OVL` |
-| `.TQ7.OVL` | TPROLOG オーバーレイ | [tprolog.d88](disk-overview.md#tprolog-d88):`.TQ7.OVL` |
-| `.TQ8.OVL` | TPROLOG オーバーレイ | [tprolog.d88](disk-overview.md#tprolog-d88):`.TQ8.OVL` |
 | `.TSCMOVL` | TSCM オーバーレイ原始手続き群 | [root.d88](disk-overview.md#root-d88):`SHARE/.TSCMOVL`、[shell.d88](disk-overview.md#shell-d88):`SHARE/.TSCMOVL`、[tools.d88](disk-overview.md#tools-d88):`SHARE/.TSCMOVL`、[uni.d88](disk-overview.md#uni-d88):`SHARE/.TSCMOVL`、[uni2.d88](disk-overview.md#uni2-d88):`SHARE/.TSCMOVL` |
 | `ASSERT.H` | C ヘッダファイル | [cc3.d88](disk-overview.md#cc3-d88):`LIB/ASSERT.H` |
 | `CCRT.OBJ` | CC ランタイム・オブジェクト | [cc.d88](disk-overview.md#cc-d88):`LIB/CCRT.OBJ` |
@@ -338,7 +257,7 @@
 | `MATHLIB2.A` | CC 数学関数ライブラリ | [cc2.d88](disk-overview.md#cc2-d88):`LIB/MATHLIB2.A` |
 | `MDV.CFG` | MDV チェーン先エディタ設定 | [mdv.d88](disk-overview.md#mdv-d88):`MDV.CFG` |
 | `MISAKI8` | 美咲フォント由来の漢字グリフ（ドット無し旧名） | [font.d88](disk-overview.md#font-d88):`MISAKI8` |
-| `PATHRUN` | PATH／LIBPATH 検索ローダー | [cc.d88](disk-overview.md#cc-d88):`PATHRUN`、[cc2.d88](disk-overview.md#cc2-d88):`PATHRUN`、[cc3.d88](disk-overview.md#cc3-d88):`PATHRUN`、[cdev.d88](disk-overview.md#cdev-d88):`PATHRUN`、[ddmap.d88](disk-overview.md#ddmap-d88):`PATHRUN`、[fd.d88](disk-overview.md#fd-d88):`PATHRUN`、[pagebin.d88](disk-overview.md#pagebin-d88):`PATHRUN`、[root.d88](disk-overview.md#root-d88):`PATHRUN`、[shell.d88](disk-overview.md#shell-d88):`PATHRUN`、[tash.d88](disk-overview.md#tash-d88):`PATHRUN`、[tools.d88](disk-overview.md#tools-d88):`PATHRUN`、[uni.d88](disk-overview.md#uni-d88):`PATHRUN`、[uni2.d88](disk-overview.md#uni2-d88):`PATHRUN`、[uni3.d88](disk-overview.md#uni3-d88):`PATHRUN` |
+| `PATHRUN` | PATH／LIBPATH 検索ローダー | [cc.d88](disk-overview.md#cc-d88):`PATHRUN`、[cc2.d88](disk-overview.md#cc2-d88):`PATHRUN`、[cc3.d88](disk-overview.md#cc3-d88):`PATHRUN`、[cdev.d88](disk-overview.md#cdev-d88):`PATHRUN`、[ddmap.d88](disk-overview.md#ddmap-d88):`PATHRUN`、[fd.d88](disk-overview.md#fd-d88):`PATHRUN`、[pagebin.d88](disk-overview.md#pagebin-d88):`PATHRUN`、[root.d88](disk-overview.md#root-d88):`PATHRUN`、[shell.d88](disk-overview.md#shell-d88):`PATHRUN`、[tash.d88](disk-overview.md#tash-d88):`PATHRUN`、[tjulia.d88](disk-overview.md#tjulia-d88):`PATHRUN`、[tools.d88](disk-overview.md#tools-d88):`PATHRUN`、[tperl.d88](disk-overview.md#tperl-d88):`PATHRUN`、[tprolog.d88](disk-overview.md#tprolog-d88):`PATHRUN`、[uni.d88](disk-overview.md#uni-d88):`PATHRUN`、[uni2.d88](disk-overview.md#uni2-d88):`PATHRUN`、[uni3.d88](disk-overview.md#uni3-d88):`PATHRUN` |
 | `REXEC.H` | C ヘッダファイル | [cc2.d88](disk-overview.md#cc2-d88):`LIB/REXEC.H` |
 | `SCCLIB.A` | オブジェクト・アーカイブ（ライブラリ） | [smallc.d88](disk-overview.md#smallc-d88):`SCCLIB.A` |
 | `SCCRT.OBJ` | 収録ファイル | [smallc.d88](disk-overview.md#smallc-d88):`SCCRT.OBJ` |

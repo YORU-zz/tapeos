@@ -103,6 +103,36 @@ class MkovlTest(unittest.TestCase):
         r = run("verify", out)
         self.assertNotEqual(r.returncode, 0)
 
+    def test_attach_variable_slots(self):
+        # OVLA v2 variable slots (2026-12-24): modules
+        # keep own block-padded slots; extract/detach
+        # round-trip byte-identical, verify passes.
+        out = self.path("var.ovla")
+        r = run("attach", out, self.body,
+                f"MODA={self.mod_a}", f"MODB={self.mod_b}",
+                "--variable")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        data = open(out, "rb").read()
+        self.assertEqual(data[4], 2)        # version
+        self.assertTrue(data[14] & 16)      # variable flag
+        r = run("verify", out)
+        self.assertIn("OVLA verify PASS", r.stdout)
+        r = run("list", out)
+        self.assertIn("MODB", r.stdout)
+        ext = self.path("var-ext.bin")
+        r = run("extract", out, "MODB", ext)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(open(ext, "rb").read(),
+                         open(self.mod_b, "rb").read())
+        body_out = self.path("var-body.bin")
+        cont_out = self.path("var.ovl")
+        r = run("detach", out, body_out, cont_out)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(open(body_out, "rb").read(),
+                         bytes(range(56)))
+        r = run("verify", cont_out)
+        self.assertIn("OVLS verify PASS", r.stdout)
+
     def test_detach_rejects_ovls(self):
         out = self.path("plain.ovl")
         run("pack", out, f"MODA={self.mod_a}")

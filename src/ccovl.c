@@ -40,6 +40,7 @@ int __cc_blk_read(int drv, int rec, char *buf);
 
 #define K_NAMEBUF 0xE358
 #define K_CURDRV 0xE904
+int __ovl_try_ovla(int drv);
 
 static void ovl_puts(char *s)
 {
@@ -64,6 +65,8 @@ int ovl_init(void)
     drv = __cc_peek(K_CURDRV) == 1 ? 1 : 0;
     __ovl_drv = drv;
     __ovl_cur = 0;
+    if (__ovl_try_ovla(drv) == 0)
+        goto ovl_epool_gate;
     id = 1;
     while (id <= __ovl_n) {
         old = __cc_peek(K_CURDRV);
@@ -92,6 +95,7 @@ int ovl_init(void)
         __ovl_size[id - 1] = __cc_peek16(ent + 12);
         id++;
     }
+ovl_epool_gate:
     /* EMM preload gate: without a .EPOOL file on
        the launch drive, skip the preload (FD
        overlay loads and GRAM buffers remain

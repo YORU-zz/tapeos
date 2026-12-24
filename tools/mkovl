@@ -57,10 +57,23 @@ Layout: header (padded) [body (padded, OVLA only)]
 module slots.  Module i sits at
 header_bytes + body_padded + i * module_size.
 
+Version 2 (2026-12-24, OVLA migration): --variable
+packs each module in its own block-padded slot
+(flags bit4) instead of same-size slots, so a
+15-module CC file wastes ~2KB of padding instead
+of ~14KB and fits its disk.  Module i sits at
+header + body_padded + sum of the padded sizes of
+modules before it; the header module-size field
+keeps the largest slot (seat class basis).  Old
+readers refuse version 2 with a defined failure;
+new readers keep reading version 1 unchanged.
+
 Usage:
   mkovl pack OUT.ovl NAME=FILE... [--module-size N]
         [--load PAGE] [--kind flat|tosr|rrel] [--entry N]
+        [--variable]
   mkovl attach OUT BODY NAME=FILE... [--module-size N]
+        [--variable]
         [--load PAGE] [--kind flat|tosr|rrel] [--entry N]
         [--body-load ADDR] [--body-entry N]
         [--body-kind flat|tosr|rrel]
@@ -109,7 +122,7 @@ def parse(path):
         raise SystemExit(f"{path}: not an OVLS/OVLA container")
     fmt = data[:4].decode("ascii")
     ver, shift = data[4], data[5]
-    if ver != 1:
+    if ver not in (1, 2):
         raise SystemExit(f"{path}: {fmt} version {ver} unsupported")
     if shift != 8:
         raise SystemExit(f"{path}: block shift {shift} unsupported")
@@ -152,30 +165,42 @@ def parse(path):
         raise SystemExit(f"{path}: OVLS table offset {toff} < 32")
     if toff + 16 * count > hbytes:
         raise SystemExit(f"{path}: table overruns header")
-    if len(data) < hbytes + body_padded + count * msize:
-        raise SystemExit(f"{path}: truncated")
+    variable = bool(flags & 16)
+    if variable and ver < 2:
+        raise SystemExit(f"{path}: variable slots need v2")
     mods = []
+    off = hbytes + body_padded
     for i in range(count):
         e = data[toff + i * 16: toff + (i + 1) * 16]
+        msz = int.from_bytes(e[10:12], "little")
+        slot = ((msz + BLOCK - 1) // BLOCK * BLOCK
+                if variable else msize)
+        if msz > slot or off + slot > len(data):
+            raise SystemExit(f"{path}: truncated")
         mods.append({
             "index": i,
             "name": e[:10].decode("ascii", "replace").strip(),
-            "size": int.from_bytes(e[10:12], "little"),
+            "size": msz,
             "entry": int.from_bytes(e[12:14], "little"),
             "kind": e[14],
             "cksum": e[15],
-            "off": hbytes + body_padded + i * msize,
+            "off": off,
+            "slot": slot,
         })
+        off += slot
+    total = off
     return {
         "data": data, "fmt": fmt, "hbytes": hbytes,
         "msize": msize, "mblocks": mblocks, "count": count,
         "flags": flags, "sclass": sclass, "load": load,
         "cname": cname, "mods": mods, "body": body,
         "body_padded": body_padded, "toff": toff,
+        "ver": ver, "variable": variable, "total": total,
     }
 
 
-def build(out, mods, msize, load, cname, body=None):
+def build(out, mods, msize, load, cname, body=None,
+          variable=False):
     """mods: [(name, bytes, kind, entry)]; body: dict or
     None.  Returns the file bytes."""
     need = max(len(b) for _, b, _, _ in mods)
@@ -201,9 +226,11 @@ def build(out, mods, msize, load, cname, body=None):
             flags |= 4
         if body["kind"] == 2:
             flags |= 8
+    if variable:
+        flags |= 16
     hdr = bytearray(hbytes)
     hdr[0:4] = b"OVLA" if body is not None else b"OVLS"
-    hdr[4] = 1
+    hdr[4] = 2 if variable else 1
     hdr[5] = 8
     hdr[6:8] = hbytes.to_bytes(2, "little")
     hdr[8:10] = msize.to_bytes(2, "little")
@@ -236,8 +263,10 @@ def build(out, mods, msize, load, cname, body=None):
         out_bytes += body["data"]
         out_bytes += b"\0" * (bblocks * BLOCK - len(body["data"]))
     for _, mbody, _, _ in mods:
+        slot = ((len(mbody) + BLOCK - 1) // BLOCK * BLOCK
+                if variable else msize)
         out_bytes += mbody
-        out_bytes += b"\0" * (msize - len(mbody))
+        out_bytes += b"\0" * (slot - len(mbody))
     return bytes(out_bytes), msize, sclass
 
 
@@ -248,7 +277,7 @@ def read_specs(specs, kind, entry):
             name, path = spec.split("=", 1)
         else:
             path = spec
-            name = os.path.basename(path).split(".")[0]
+            name = os.path.basename(path).lstrip(".").split(".")[0]
         mbody = open(path, "rb").read()
         k = kind if kind is not None else detect_kind(mbody)
         mods.append((name.upper(), mbody, k, entry))
@@ -261,7 +290,9 @@ def parse_opts(argv, allowed):
     i = 0
     while i < len(argv):
         a = argv[i]
-        if a in allowed:
+        if a == "--variable" and a in allowed:
+            opts[a] = "1"
+        elif a in allowed:
             i += 1
             if i >= len(argv):
                 raise SystemExit(f"{a}: missing value")
@@ -291,7 +322,8 @@ def opt_load_page(opts):
 
 def cmd_pack(argv):
     pos, opts = parse_opts(argv, ("--module-size", "--load",
-                                  "--kind", "--entry"))
+                                  "--kind", "--entry",
+                                  "--variable"))
     if len(pos) < 2:
         raise SystemExit(__doc__)
     out, specs = pos[0], pos[1:]
@@ -300,7 +332,8 @@ def cmd_pack(argv):
     cname = os.path.basename(out).split(".")[0].upper()
     data, msize, sclass = build(
         out, mods, opt_int(opts, "--module-size"),
-        opt_load_page(opts), cname)
+        opt_load_page(opts), cname,
+        variable="--variable" in opts)
     open(out, "wb").write(data)
     print(f"{out}: {len(mods)} modules x {msize}B "
           f"(seat class {sclass} blocks) PASS")
@@ -310,7 +343,7 @@ def cmd_attach(argv):
     pos, opts = parse_opts(argv, ("--module-size", "--load",
                                   "--kind", "--entry",
                                   "--body-load", "--body-entry",
-                                  "--body-kind"))
+                                  "--body-kind", "--variable"))
     if len(pos) < 3:
         raise SystemExit(__doc__)
     out, bodypath, specs = pos[0], pos[1], pos[2:]
@@ -346,7 +379,8 @@ def cmd_attach(argv):
     cname = os.path.basename(out).split(".")[0].upper()
     data, msize, sclass = build(
         out, mods, opt_int(opts, "--module-size"),
-        opt_load_page(opts), cname, body=body)
+        opt_load_page(opts), cname, body=body,
+        variable="--variable" in opts)
     open(out, "wb").write(data)
     print(f"{out}: body {len(bdata)}B load {bload:04X} "
           f"kind {bkind} + {len(mods)} modules x {msize}B "
@@ -374,7 +408,8 @@ def cmd_detach(argv):
                 raise SystemExit(f"{m['name']}: checksum mismatch")
             mods.append((m["name"], mbody, m["kind"], m["entry"]))
         data, msize, sclass = build(
-            argv[2], mods, c["msize"], c["load"], c["cname"])
+            argv[2], mods, c["msize"], c["load"], c["cname"],
+            variable=c["variable"])
         open(argv[2], "wb").write(data)
         print(f"{argv[2]}: {len(mods)} modules x {msize}B "
               f"(seat class {sclass} blocks) PASS")
@@ -382,7 +417,7 @@ def cmd_detach(argv):
 
 def cmd_list(path):
     c = parse(path)
-    print(f"{c['cname']} {c['fmt']} v1: {c['count']} modules x "
+    print(f"{c['cname']} {c['fmt']} v{c['ver']}: {c['count']} modules x "
           f"{c['msize']}B, seat class {c['sclass']} blocks, "
           f"load page {c['load']:02X}")
     if c["body"] is not None:
@@ -441,11 +476,10 @@ def cmd_verify(path):
         if sum(mbody) & 0xFF != m["cksum"]:
             raise SystemExit(f"{m['name']}: checksum mismatch")
         pad = c["data"][m["off"] + m["size"]:
-                        m["off"] + c["msize"]]
+                        m["off"] + m["slot"]]
         if any(pad):
             raise SystemExit(f"{m['name']}: padding not zero")
-    extra = len(c["data"]) - (c["hbytes"] + c["body_padded"] +
-                              c["count"] * c["msize"])
+    extra = len(c["data"]) - c["total"]
     if extra:
         raise SystemExit(f"{path}: {extra} trailing bytes")
     print(f"{path}: {c['fmt']} verify PASS "

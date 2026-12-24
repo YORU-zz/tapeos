@@ -574,7 +574,10 @@ crt_main_call:
         kept.append(line)
     open(path, "w").writelines(kept)
     # ccrt_tp: cut the setjmp/RTC tail (TPERL
-    # resident must end below its 0x8700 arena;
+    # resident must end below its 0x8900 arena
+    # (raised from 0x8700 2026-12-24: the OVLA
+    # manager locate ate 469B of resident; the
+    # value heap 0x8900..0x8FFF shrinks by 512B);
     # the full ccrt tail is library-only).
     cut = next(i for i, l in enumerate(lines)
                if "setjmp/longjmp + RTC" in l)
@@ -665,7 +668,8 @@ crt_main_call:
     def assemble_manager(org, seat):
         src = tmpl.replace("@ORG@", "0%04xh" % org) \
                   .replace("@SEAT@", "0%04xh" % seat) \
-                  .replace("@NOVL@", str(len(GROUPS)))
+                  .replace("@NOVL@", str(len(GROUPS))) \
+                  .replace("@SELF@", "CC        ").replace("@SELFTRIM@", "CC")
         open(f"{OUT}/ccovl_gen.z80", "w").write(src)
         run([PASMO, f"{OUT}/ccovl_gen.z80",
              f"{OUT}/ccovl_gen.bin",
@@ -688,7 +692,7 @@ crt_main_call:
                      "__ovl_emm", "__ovl_emm_addr",
                      "__ovl_emm_alloc",
                      "__ovl_load_c",
-                     "__ovl_emm_put", "__ovl_big_get",
+                     "__ovl_emm_put", "__ovl_try_ovla", "__ovl_big_get",
                      "__ovl_big_put"]
     mkobj(f"{OUT}/ccovl_gen.bin", f"{OUT}/ccovl_gen.lst",
           f"{OBJ}/ccovl_mgr.obj", "ccovl_mgr",
@@ -1185,7 +1189,8 @@ crt_main_call:
     tp_gen = tp_tmpl.replace(
         "@ORG@", "0%04xh" % tp_manager_org).replace(
         "@SEAT@", "0%04xh" % SEAT).replace(
-        "@NOVL@", str(len(tp_groups)))
+"@NOVL@", str(len(tp_groups))).replace(
+        "@SELF@", "TPERL     ").replace("@SELFTRIM@", "TPERL")
     # manager tables hold 16 overlays; TPERL needs
     # room for up to 32
     tp_gen = tp_gen.replace(
@@ -1211,8 +1216,8 @@ crt_main_call:
     tp_stub_org = tp_manager_org + tp_mgr_size
     tp_stub_size = 8 * len(tp_cross)
     tp_resident_end = tp_stub_org + tp_stub_size
-    assert tp_resident_end <= 0x8700, \
-        "TPERL resident 0x%04x over arena 0x8700" % \
+    assert tp_resident_end <= 0x8900, \
+        "TPERL resident 0x%04x over arena 0x8900" % \
         tp_resident_end
     mkobj(f"{OUT}/tpovl_gen.bin",
           f"{OUT}/tpovl_gen.lst",
@@ -1415,7 +1420,8 @@ crt_main_call:
     ta_gen = ta_tmpl.replace(
         "@ORG@", "0%04xh" % ta_manager_org).replace(
         "@SEAT@", "0%04xh" % SEAT).replace(
-        "@NOVL@", str(len(ta_groups)))
+"@NOVL@", str(len(ta_groups))).replace(
+        "@SELF@", "TASH      ").replace("@SELFTRIM@", "TASH")
     # manager tables hold 16 overlays; TPERL needs
     # room for up to 32
     ta_gen = ta_gen.replace(
@@ -1595,16 +1601,17 @@ crt_main_call:
     tq_gen = tq_tmpl.replace(
         "@ORG@", "0%04xh" % tq_manager_org).replace(
         "@SEAT@", "0%04xh" % SEAT).replace(
-        "@NOVL@", str(len(tq_groups)))
+"@NOVL@", str(len(tq_groups))).replace(
+        "@SELF@", "TPROLOG   ").replace("@SELFTRIM@", "TPROLOG")
     tq_gen = tq_gen.replace(
         "__ovl_rec:      ds      32",
-        "__ovl_rec:      ds      64")
+        "__ovl_rec:      ds      16")
     tq_gen = tq_gen.replace(
         "__ovl_size:     ds      32",
-        "__ovl_size:     ds      64")
+        "__ovl_size:     ds      16")
     tq_gen = tq_gen.replace(
         "__ovl_emm_addr: ds      48",
-        "__ovl_emm_addr: ds      96")
+        "__ovl_emm_addr: ds      24")
     tq_gen = tq_gen.replace('db      "CCOV"',
                             'db      "TQOV"')
     tq_gen = tq_gen.replace(
@@ -1816,7 +1823,8 @@ crt_main_call:
     tj_gen = tj_tmpl.replace(
         "@ORG@", "0%04xh" % tj_manager_org).replace(
         "@SEAT@", "0%04xh" % SEAT).replace(
-        "@NOVL@", str(len(tj_groups)))
+"@NOVL@", str(len(tj_groups))).replace(
+        "@SELF@", "TJULIA    ").replace("@SELFTRIM@", "TJULIA")
     tj_gen = tj_gen.replace(
         "__ovl_rec:      ds      32",
         "__ovl_rec:      ds      64")

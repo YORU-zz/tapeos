@@ -204,7 +204,7 @@ ov_lc_sizeok:
         ld      hl, BUF
         call    ov_read_sec
         jp      c, ov_lc_io
-        ; magic OVLS or OVLA, version 1, shift 8
+        ; magic OVLS or OVLA, version 1/2, shift 8
         xor     a
         ld      (ov_is_ovla), a
         ld      hl, BUF
@@ -226,8 +226,19 @@ ov_lc_sig:
         ld      (ov_is_ovla), a
 ov_lc_magic_ok:
         ld      a, (BUF + 4)
-        cp      1
-        jp      nz, ov_lc_bad
+        cp      3                       ; v2: variable
+        jp      nc, ov_lc_bad           ; module slots
+        or      a                       ; (2026-12-24)
+        jp      z, ov_lc_bad
+        ld      (ov_ver), a
+        ld      a, (BUF + 14)           ; flags bit4
+        and     16
+        ld      (ov_var), a
+        jr      z, ov_lc_ver_ok
+        ld      a, (ov_ver)
+        cp      2
+        jp      c, ov_lc_bad            ; variable needs v2
+ov_lc_ver_ok:
         ld      a, (BUF + 5)
         cp      8
         jp      nz, ov_lc_bad
@@ -332,46 +343,82 @@ ov_lc_cksum:
         or      a
         sbc     hl, de
         jp      nz, ov_lc_bad
-        ; file must hold header + body (OVLA) + count
-        ; modules (32-bit total: CCOVLS alone is 80KB)
+        ; file must hold header + body (OVLA) + all
+        ; module slots, in 256B blocks (CC OVLA is
+        ; over 64KB, so bytes would overflow 16 bits;
+        ; blocks stay small).  hl = needed blocks.
+        ld      a, (ov_hbytes + 1)
+        ld      l, a
+        ld      h, 0
+        ld      de, (ov_bodyblocks)
+        add     hl, de
+        ld      a, (ov_var)
+        or      a
+        jr      nz, ov_lc_len_var
         ld      a, (ov_count)
         ld      b, a
-        ld      hl, (ov_hbytes)
-        ld      de, 0
-        ld      a, (ov_bodyblocks)
-        add     a, h
-        ld      h, a
-        jr      nc, ov_lc_len_body
-        inc     de
-ov_lc_len_body:
-        ld      a, (ov_bodyblocks + 1)
-        add     a, e
+        ld      a, (ov_mblocks)
         ld      e, a
-        jr      nc, ov_lc_len
-        inc     d
-ov_lc_len:
+        ld      d, 0
+ov_lc_len_lp:
+        add     hl, de
+        djnz    ov_lc_len_lp
+        jr      ov_lc_len_cmp
+ov_lc_len_var:                         ; sum padded
+        push    hl                     ; actual sizes
+        ld      hl, BUF                ; from the table
+        ld      de, (ov_toff)
+        add     hl, de
+        ld      de, 10
+        add     hl, de                 ; first size field
+        ex      de, hl                 ; de = table ptr
+        pop     hl                     ; hl = blocks so far
+        ld      a, (ov_count)
+        ld      b, a
+ov_lc_lv_lp:
         push    bc
-        ld      bc, (ov_msize)
+        push    de
+        ex      de, hl                 ; hl = ptr, de = total
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)                 ; bc = actual size
+        ld      a, c
+        or      a
+        jr      z, ov_lc_lv_pad
+        inc     b                       ; padded blocks
+ov_lc_lv_pad:
+        ld      c, b
+        ld      b, 0                   ; bc = slot blocks
+        ex      de, hl                 ; hl = total
         add     hl, bc
-        jr      nc, ov_lc_len_nc
-        inc     de
-ov_lc_len_nc:
+        pop     de
+        push    hl
+        ld      hl, 16
+        add     hl, de
+        ex      de, hl                 ; de = next entry
+        pop     hl
         pop     bc
-        djnz    ov_lc_len
+        djnz    ov_lc_lv_lp
+ov_lc_len_cmp:
+        ; file blocks = ceil(pl_f_size / 256), LE32:
+        ; any byte above +2 means far more than needed
         ld      a, (pl_f_size + 3)
-        cp      d
-        jr      c, ov_lc_bad             ; file shorter
+        or      a
         jr      nz, ov_lc_ok
         ld      a, (pl_f_size + 2)
-        cp      e
-        jr      c, ov_lc_bad
-        jr      nz, ov_lc_ok
-        ld      bc, (pl_f_size)
+        ld      d, a
+        ld      a, (pl_f_size + 1)
+        ld      e, a                   ; de = size >> 8
+        ld      a, (pl_f_size)
         or      a
-        sbc     hl, bc
+        jr      z, ov_lc_cmp2
+        inc     de                     ; ceil
+ov_lc_cmp2:
+        or      a
+        sbc     hl, de                 ; needed - have
         jr      c, ov_lc_ok
         jr      z, ov_lc_ok
-        jp      ov_lc_bad
+        jp      ov_lc_bad              ; file shorter
 ov_lc_ok:
         or      a
         ret
@@ -756,6 +803,9 @@ ov_sw_have:
         ld      de, (ov_modbase)
         add     hl, de
         ld      (ov_modrec), hl
+        ld      a, (ov_var)
+        or      a
+        jr      nz, ov_sw_rec_var
         ld      a, (ov_idx)
         or      a
         jr      z, ov_sw_rec_done
@@ -768,6 +818,43 @@ ov_sw_rec_lp:
         add     hl, de
         ld      (ov_modrec), hl
         djnz    ov_sw_rec_lp
+        jr      ov_sw_rec_done
+ov_sw_rec_var:                         ; sum padded sizes
+        ld      a, (ov_idx)            ; of modules before
+        or      a                      ; the selected one
+        jr      z, ov_sw_rec_done
+        ld      b, a
+        push    bc
+        ld      hl, BUF
+        ld      de, (ov_toff)
+        add     hl, de
+        ld      de, 10
+        add     hl, de
+        ex      de, hl                 ; de = table ptr
+        pop     bc
+ov_sw_rv_lp:
+        push    bc
+        push    de
+        ex      de, hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)
+        ld      a, c
+        or      a
+        jr      z, ov_sw_rv_pad
+        inc     b
+ov_sw_rv_pad:
+        ld      c, b
+        ld      b, 0
+        ld      hl, (ov_modrec)
+        add     hl, bc
+        ld      (ov_modrec), hl
+        pop     de
+        ld      hl, 16
+        add     hl, de
+        ex      de, hl
+        pop     bc
+        djnz    ov_sw_rv_lp
 ov_sw_rec_done:
         ; module checksum, streamed through the
         ; bounce sector before the seat is touched
@@ -1392,6 +1479,8 @@ ov_ptr:         dw      0
 ov_bptr:      dw      0
 ov_left:        dw      0
 ov_is_ovla:     db      0
+ov_ver:         db      0
+ov_var:         db      0
 ov_bodykind:    db      0
 ov_toff:        dw      32
 ov_modbase:     dw      0

@@ -22,6 +22,7 @@ int __cc_fs_find(void);
 int tprolog_main(int argc, char **argv);
 #define K_NAMEBUF 0xE358
 #define K_CURDRV 0xE904
+int __ovl_try_ovla(int drv);
 static void ovl_puts(char *s)
 {
     int i;
@@ -81,6 +82,10 @@ static int ovl_init(void)
     drv = __cc_peek(K_CURDRV) == 1 ? 1 : 0;
     __ovl_drv = drv;
     __ovl_cur = 0;
+    if (__ovl_try_ovla(drv) == 0) {
+        ovl_emm_preload();
+        return 0;
+    }
     id = 1;
     while (id <= __ovl_n) {
         name10[0] = '.';

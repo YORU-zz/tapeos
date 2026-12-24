@@ -283,6 +283,13 @@ frs_out:
 ; ---------------------------------------------------------------
 kern_return:
         ld      sp, STACKTOP
+        xor     a
+        ld      (0e080h), a     ; ENV self-path clear
+                                ; (2026-12-24): no stale
+                                ; value reaches the prompt;
+                                ; nested returning exec
+                                ; restores it from the
+                                ; caller's snapshot instead
         ld      a, (fe_prog)
         or      a
         ; A program resident at FRONT_BASE (it overwrote the

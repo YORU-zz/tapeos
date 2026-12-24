@@ -64,6 +64,19 @@
 ; Current drive for the search is the shared cur_drv
 ; cell.  Argument form only (82 convention); no
 ; arguments prints usage and exits 1.
+; Self-path (2026-12-24, OVLA migration): on -x exec
+; the resolved candidate path (pl_f_path) is set into
+; the ENV self-path cell (A=8) before the child runs,
+; so an OVLA body can reopen its own file; the prior
+; child returns: this body may be overwritten by the
+; child (CFIO seat), so restore is the surviving
+; caller's job -- TASH/rexec snapshots cover the
+; ENVEXT page and restore it with the parent image,
+; and kern_return clears the cell when the outermost
+; program returns to the shell, so no stale value
+; survives to the prompt.  Load mode and failures do
+; not touch it.  Shebang dispatch sets the resolved
+; interpreter path (the script travels in argv).
 IOCS_BASE       equ     0e400h
 DIRBUF          equ     06800h
 C_CONOUT        equ     IOCS_BASE + 3 * 2
@@ -329,6 +342,7 @@ pr_exec_entry:
         add     hl, de
         ld      (pr_entry), hl
 pr_exec_go:
+        call    pr_self_set
         call    pr_lp_record
         ; exec: child argv = argv[idx..] (name dropped).
         ; The child runs on the caller's stack, below
@@ -541,6 +555,9 @@ pr_tiname_rd:   db      "RD0:/TISH", 0
 pr_tsname_fd:   db      "FD0:/TSHELL", 0
 pr_tsname_rd:   db      "RD0:/TSHELL", 0
 pr_ok:
+        call    pr_self_set     ; load mode too: the
+                                ; G segment runs the body
+                                ; with its launch path
         call    pr_lp_record
         ld      a, (pr_verb)
         or      a
@@ -621,6 +638,16 @@ pr_exit:
         or      a                       ; when TISH resident
         ret     z
         jp      pr_restore_body
+; pr_self_set: ENV self-path = resolved candidate
+; path (pl_f_path, 64B buffer in pathlib).  A kernel
+; without ENV A=8 answers carry; ignore it (the
+; program falls back to fixed-name search).
+pr_self_set:
+        ld      hl, pl_f_path
+        ld      a, 8
+        rst     008h
+        db      05fh                    ; ENV set self
+        ret
 ; pr_lp_record: LASTPROG record for TMSH G 4000
 ; consecutive execution (spec 2.2). Clears the record
 ; unless the entry is exactly 04000h, this is not a
@@ -636,9 +663,19 @@ LASTPROG        equ     0e4c9h
 pr_lp_record:
         xor     a
         ld      (LASTPROG), a           ; clear first
-        ld      a, (pr_ovla)            ; OVLA: front R
-        or      a                       ; cannot rerun it
-        ret     nz
+        ld      a, (pr_ovla)            ; OVLA: record only
+        or      a                       ; when the resolved
+        jr      z, pr_lp_sh             ; path is hierarchical
+        ld      hl, pl_f_path           ; (front R then goes
+pr_lp_slash:                            ; through PATHRUN
+        ld      a, (hl)                 ; again and loads the
+        or      a                       ; body only; a root
+        ret     z                       ; OVLA would be loaded
+        cp      '/'                     ; header-first by the
+        jr      z, pr_lp_sh             ; front direct R)
+        inc     hl
+        jr      pr_lp_slash
+pr_lp_sh:
         ld      a, (pr_sh_pend)         ; shebang dispatch
         or      a
         ret     nz
@@ -1116,9 +1153,11 @@ pr_ov_chk:
         ld      a, (hl)
         cp      'A'
         jp      nz, pr_ov_no
-        ld      a, (DIRBUF + 4)         ; version
-        cp      1
-        jp      nz, pr_ov_bad
+        ld      a, (DIRBUF + 4)         ; version 1/2
+        cp      3                       ; (v2 = variable
+        jp      nc, pr_ov_bad           ; module slots)
+        or      a
+        jp      z, pr_ov_bad
         ld      a, (DIRBUF + 5)         ; block shift
         cp      8
         jp      nz, pr_ov_bad

@@ -19,7 +19,7 @@ TLINK が行います。言語仕様は [../lang-cc.md](../lang-cc.md)
 70,419 バイト、合計 100KB 超）が
 UNI# DISK 3枚目（`images/uni3.d88`）の空きに収まらないため、
 標準シェル起動可能な専用イメージとして切り出しています。
-cc.d88 には CPP、CC と `.CC1.OVL`〜`.CCD.OVL`、ランタイム
+cc.d88 には CPP、CC（2026-12-24 に OVLA 単一ファイルへ移行し、常駐部とオーバーレイ13本は `/BIN/CC` 1ファイルに内包。自己同定は ENV 起動パス、フォールバックは `/BIN/CC`→ルート固定名→旧形式の `.CC1.OVL`〜`.CCD.OVL` 別ファイルで旧盤互換）、ランタイム
 `CCRT.OBJ` とライブラリアーカイブ `CLIB.A`
 （`STDIO.OBJ`／`PRINTF.OBJ`／`STRING.OBJ`／
 `STDLIB.OBJ` のメンバー）と `MATHLIB.A`

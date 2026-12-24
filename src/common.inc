@@ -73,27 +73,39 @@ ENV_VER         equ     1
 ENV_PATH_CELL   equ     ENVST + 12
 ENV_LIB_CELL    equ     ENVST + 44
 ENV_CAP         equ     31              ; max chars, excl. NUL
+ENV_LIB_CAP     equ     31
+ENV_SELF_CAP    equ     0               ; no self cell
 ENV_CLR         equ     76              ; init clear span
         ELSE
 ; ENVEXT: the first 256 bytes of the work page
-; (X1 0E000h, MZ 0C000h).  Everywhere else that span is
+; (X1 0E000h, MZ 0C000h): PATH 80B, LIBPATH 48B,
+; self-path 128B (2026-12-24).  Elsewhere that span is
 ; only a ceiling - STACKTOP / HIMEM / OUTMAX sit at its
 ; base and the stack and heaps grow down from there,
 ; SIGADDR / LASTCMD start at +256 - so it was the one
 ; unallocated 256-byte span common to X1 and MZ-80B.
-; PATH cell 128 bytes, LIBPATH cell 128 bytes: device
+; PATH cell 80 bytes, LIBPATH cell 48 bytes: device
 ; descriptors (FD0:/BIN form) at ~9-12 chars an entry
-; plus ';' fit about ten entries, against three at the
-; old 31-char cap.  Consumers reach the strings only
+; plus ';' fit about seven PATH entries, against three
+; at the old 31-char cap.  Consumers reach the strings only
 ; through the ENV service pointer, so the move is
 ; invisible to them; a version-1 state block found at
 ; lazy init is re-defaulted (the kernel is only ever
 ; replaced across a reboot, which re-defaults anyway).
+; Repartitioned 2026-12-24 (OVLA migration): the
+; self-path cell (ENV A=7/8/9, spec 3.7.4) takes
+; the second half, PATH/LIBPATH shrink.  Breaking:
+; PATH cap 127 -> 79, LIBPATH cap 127 -> 47 (the
+; defaults are 17/39 chars); a longer value set
+; through ENV is truncated, as before at the cap.
 ENVEXT          equ     IOCS_BASE - 0400h
-ENV_VER         equ     3
+ENV_VER         equ     4
 ENV_PATH_CELL   equ     ENVEXT
-ENV_LIB_CELL    equ     ENVEXT + 128
-ENV_CAP         equ     127             ; max chars, excl. NUL
+ENV_LIB_CELL    equ     ENVEXT + 80
+ENV_SELF_CELL   equ     ENVEXT + 128
+ENV_CAP         equ     79              ; PATH max chars
+ENV_LIB_CAP     equ     47              ; LIBPATH max
+ENV_SELF_CAP    equ     127             ; self-path max
 ENV_CLR         equ     16              ; header+cwd clear span
                                         ; (3 drives: +4/+8/+12)
         ENDIF
@@ -222,12 +234,14 @@ SVC_FS2_FORMAT  equ     SVCTBL + 3 + 3 * 27 ; FS1 ver.1 format (explicit)
 SVC_FS2_ENUM    equ     SVCTBL + 3 + 3 * 28 ; FS2 enumerate directory
 SVC_FS2_RENAME  equ     SVCTBL + 3 + 3 * 29 ; FS2 rename / move file
 SVC_FS2_REBUILD equ     SVCTBL + 3 + 3 * 30 ; FS2 rebuild free index
-SVC_ENV         equ     SVCTBL + 3 + 3 * 31 ; PATH/LIBPATH/cwd state
+SVC_ENV         equ     SVCTBL + 3 + 3 * 31 ; PATH/LIBPATH/cwd/self
                                         ; (spec 3.7.4): A = function
                                         ; 0/1 get/set PATH, 2/3
                                         ; get/set LIBPATH, 4/5
                                         ; get/set cwd (B = drive),
-                                        ; 6 reset defaults
+                                        ; 6 reset defaults,
+                                        ; 7/8/9 get/set/clear
+                                        ; self-path (2026-12-24)
 
 
 ; ---------------------------------------------------------------
