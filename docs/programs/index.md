@@ -168,6 +168,7 @@
 | [tiny-scheme.md](tiny-scheme.md) | Tiny Scheme（TSCM） |
 | [tash.md](tash.md) | TASH：Tiny ash（POSIX sh サブセット） |
 | [yahbi.md](yahbi.md) | YAHBI：Hu-BASIC 互換インタープリタ |
+| [yahbc.md](yahbc.md) | YAHBC：TinyBASIC コンパイラ（スクリプト形） |
 | [calc.md](calc.md) | CALC：表計算 |
 | [calccfg.md](calccfg.md) | CALCCFG：CALC 設定プログラム |
 | [excalc.md](excalc.md) | EXCALC：CALC 拡張オーバーレイ |

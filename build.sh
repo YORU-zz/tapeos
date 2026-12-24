@@ -44,6 +44,7 @@
 #   exclay.bin        EXCLAY layout setting module (roadmap 211)
 #   prt.bin           PRT printer driver (TOSD program)
 #   tbc.bin           TBC TinyBASIC compiler (TOSD program)
+#   yahbc.bin         YAHBC TinyBASIC compiler, script form
 #   tbi.bin           TBI TinyBASIC interpreter (JIT, TOSD program)
 #   tbiovl.bin        TBIOVL interactive overlay for TBI (load 0xC800)
 #   tbiovl2.bin       TBIOVL2 front-end overlay for TBI (load 0x7000)
@@ -210,7 +211,7 @@
 #                     (EMM module swap, roadmap 240), the EXCALC
 #                     EXCSFX and EXCLAY modules, and samples
 #   prt.d88           bootable shell disk with PRT and samples
-#   tinybasic.d88     bootable shell disk with TBC/TBI and samples
+#   tinybasic.d88     bootable shell disk with TBC/YAHBC/TBI and samples
 #   smallc.d88        bootable shell disk with SCC/SCI and samples
 #   cc.d88            bootable shell disk with CPP + CC +
 #                     overlays, CCRT.OBJ/CLIB.A/MATHLIB.A/
@@ -1283,6 +1284,7 @@ PY
 python3 tools/mklibtab src/tblib.z80 "$PASMO" build
 python3 tools/genstub tools/stub-template.bin build/stub.inc
 "$PASMO" -I src -I build src/tbc.z80 build/tbc.bin build/tbc.lst
+"$PASMO" --equ YAHBC_BUILD=1 -I src -I build src/tbc.z80 build/yahbc.bin build/yahbc.lst
 "$PASMO" -I src -I build src/tbi.z80 build/tbi.bin build/tbi.lst
 python3 tools/mkovlbase --tbi build/tbi.lst build/ovlbase.inc
 "$PASMO" -I src -I build src/tbiovl.z80 build/tbiovl.bin build/tbiovl.lst
@@ -2248,6 +2250,7 @@ python3 tools/putfiles build/tinybasic.d88 --fs0 \
     build/gtledit-x1.bin .GTLEDIT 0xe180 \
     build/dbgovl.bin .DBGOVL 0xefa0 \
     build/tbc.bin TBC 0x4000 \
+    build/yahbc.bin YAHBC 0x4000 \
     build/tbi.bin TBI 0x4000 \
     build/tbiovl.bin .TBIOVL 0xC800 \
     build/tbiovl2.bin .TBIOVL2 0x7000 \
