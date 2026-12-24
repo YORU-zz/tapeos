@@ -797,6 +797,14 @@ crt_main_call:
                 os.path.join(OUT, "CCRT.OBJ"))
     shutil.copy(f"{OBJ}/sccrt.obj",
                 os.path.join(OUT, "SCCRT.OBJ"))
+    # CCRTCC.OBJ: the truncated own-stack crt the
+    # stage-5 self-build kits (src/*.LST) link
+    # TUPL/TPYTHON/TPJS/TFORTH/THSP/TIAD/TCOBOL/
+    # TFORT/TPASCAL with on-machine.
+    shutil.copy(f"{OBJ}/ccrt_cc.obj",
+                os.path.join(OUT, "CCRTCC.OBJ"))
+    shutil.copy(f"{OBJ}/ccrt_cpp.obj",
+                os.path.join(OUT, "CCRTCPP.OBJ"))
     # Archives by domain, each under the 64 KB file
     # limit: CLIB.A (stdio console core + stdio
     # file half + printf/string),
@@ -1027,7 +1035,7 @@ crt_main_call:
             # crashed mes 1+2 on xmil, 2026-12-21).
             assert tool_sizes[name] < 0x9800, \
                 name + " leaves under 2KB of stack"
-        if tu in ("m4", "rgedit"):
+        if tu in ("m4", "rgedit", "cobase"):
             # The image must end below the CFIO
             # pool seat: loading .CFIO at 0x9000
             # would overwrite anything past it.
