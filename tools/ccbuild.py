@@ -475,8 +475,57 @@ crt_main_call:
     old = ("        ld      (crt_sp), sp    ; shell return slot,\n"
            "                                ; for __exit\n")
     assert cc_lines.count(old) == 1
+    # Stack room: the shell stack top 0xDFFE leaves
+    # only 2 KB above the overlay seat, and CC
+    # compiling a struct-heavy TU (tpython.c
+    # val_str: else-if chain + nested call args)
+    # overruns it into the seat and crashes
+    # (measured 2026-12-25, STOP B with SP in the
+    # seat).  The low free zone 0x0700-0x19FF
+    # (spec 3.7.8) gives 4.8 KB: use SP=0x1A00
+    # unless the dd-mmap ledger shows a
+    # non-reservation entry overlapping the zone
+    # (a ledger resident such as RMM/BLINK sits
+    # there), in which case keep 0xDFFE.
+    cc_stack = (
+        "        ld      a, (01a00h)     ; own stack (ccrt_cc)\n"
+        "        cp      'D'             ; dd-mmap meta?\n"
+        "        jr      nz, crt_cc_low\n"
+        "        ld      a, (01a04h)\n"
+        "        cp      3\n"
+        "        jr      nz, crt_cc_low\n"
+        "        ld      hl, 01a00h + 96 + 10\n"
+        "        ld      c, 20           ; directory entries\n"
+        "crt_cc_scan:\n"
+        "        push    hl\n"
+        "        ld      de, 4           ; start -> flags\n"
+        "        add     hl, de\n"
+        "        ld      a, (hl)\n"
+        "        pop     hl\n"
+        "        and     16              ; reservation: skip\n"
+        "        jr      nz, crt_cc_next\n"
+        "        ld      a, (hl)         ; start block\n"
+        "        cp      01ah\n"
+        "        jr      nc, crt_cc_next ; above the zone\n"
+        "        push    hl\n"
+        "        inc     hl\n"
+        "        inc     hl              ; size low\n"
+        "        add     a, (hl)         ; end block (approx:\n"
+        "        pop     hl              ; size high ignored,\n"
+        "        cp      8               ; entries here are\n"
+        "        jr      c, crt_cc_next  ; small residents)\n"
+        "        ld      sp, 0dffeh      ; occupied: shell top\n"
+        "        jr      crt_cc_sp\n"
+        "crt_cc_next:\n"
+        "        ld      de, 20\n"
+        "        add     hl, de\n"
+        "        dec     c\n"
+        "        jr      nz, crt_cc_scan\n"
+        "crt_cc_low:\n"
+        "        ld      sp, 01a00h      ; low free zone top\n"
+        "crt_cc_sp:\n")
     cc_lines = cc_lines.replace(
-        old, old + "        ld      sp, 0dffeh      ; own stack (ccrt_cc)\n")
+        old, old + cc_stack)
     old = ("        ld      (hl), a         ; exit code cell\n"
            "        ret\n")
     assert cc_lines.count(old) == 1
@@ -1212,9 +1261,6 @@ crt_main_call:
         "__ovl_emm_addr: ds      96")
     tp_gen = tp_gen.replace('db      "CCOV"',
                             'db      "TPOV"')
-    tp_gen = tp_gen.replace(
-        'db      "CC: OVL LOAD FAIL"',
-        'db      "TPERL: OVL LOAD FAIL"')
     open(f"{OUT}/tpovl_gen.z80", "w").write(tp_gen)
     run([PASMO, f"{OUT}/tpovl_gen.z80",
          f"{OUT}/tpovl_gen.bin",
@@ -1443,9 +1489,6 @@ crt_main_call:
         "__ovl_emm_addr: ds      96")
     ta_gen = ta_gen.replace('db      "CCOV"',
                             'db      "TAOV"')
-    ta_gen = ta_gen.replace(
-        'db      "CC: OVL LOAD FAIL"',
-        'db      "TASH: OVL LOAD FAIL"')
     open(f"{OUT}/tashovl_gen.z80", "w").write(ta_gen)
     run([PASMO, f"{OUT}/tashovl_gen.z80",
          f"{OUT}/tashovl_gen.bin",
@@ -1620,11 +1663,11 @@ crt_main_call:
     tq_gen = tq_gen.replace(
         "__ovl_emm_addr: ds      48",
         "__ovl_emm_addr: ds      24")
+    tq_gen = tq_gen.replace(
+        "OVL_DEPTH       equ     128",
+        "OVL_DEPTH       equ     96")
     tq_gen = tq_gen.replace('db      "CCOV"',
                             'db      "TQOV"')
-    tq_gen = tq_gen.replace(
-        'db      "CC: OVL LOAD FAIL"',
-        'db      "TPROLOG: OVL LOAD FAIL"')
     open(f"{OUT}/tqovl_gen.z80", "w").write(tq_gen)
     run([PASMO, f"{OUT}/tqovl_gen.z80",
          f"{OUT}/tqovl_gen.bin",
@@ -1846,21 +1889,9 @@ crt_main_call:
     # calls; deepen the manager return stack
     tj_gen = tj_gen.replace(
         "OVL_DEPTH       equ     128",
-        "OVL_DEPTH       equ     255")
-    tj_gen = tj_gen.replace(
-        "ovl_ret_stack:  ds      256",
-        "ovl_ret_stack:  ds      512")
-    tj_gen = tj_gen.replace(
-        "ovl_id_stack:   ds      128",
-        "ovl_id_stack:   ds      256")
-    tj_gen = tj_gen.replace(
-        "ovl_bc_stack:   ds      256",
-        "ovl_bc_stack:   ds      512")
+        "OVL_DEPTH       equ     192")
     tj_gen = tj_gen.replace('db      "CCOV"',
                             'db      "TJOV"')
-    tj_gen = tj_gen.replace(
-        'db      "CC: OVL LOAD FAIL"',
-        'db      "TJULIA: OVL LOAD FAIL"')
     open(f"{OUT}/tjovl_gen.z80", "w").write(tj_gen)
     run([PASMO, f"{OUT}/tjovl_gen.z80",
          f"{OUT}/tjovl_gen.bin",

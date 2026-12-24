@@ -345,7 +345,7 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 
 ### CPP：C プリプロセッサ
 
-- `r cpp` → `g 4000 [-v] [-DNAME[=VALUE]] [-UNAME] [-IPREFIX] SRC.C [OUT.I]`（`-V` でバナーのみ）。CC の内蔵プリプロセッサを分離した別コマンドで、`#include`（入れ子深さ4、`-I` 探索付き）／`#define`（関数形式・`#` 文字列化・`##` 連結）／条件分岐（`defined()` 含む）／`#error`／`#line` を処理し、前処理済みテキストを出します。出力ファイル省略時は標準出力がデータそのもの（フィルター無言原則、`-v` は出力ファイル指定時のみ）。入力 `-` は GETLIN 行入力（空行で終了）。定義済みマクロは `__CC__`／`__CPP__`。本体 30,932 バイト、付随ファイルなし、GRAM／EMM 不要。収録は `images/cc.d88` のみです。
+- `r cpp` → `g 4000 [-v] [-DNAME[=VALUE]] [-UNAME] [-IPREFIX] SRC.C [OUT.I]`（`-V` でバナーのみ）。CC の内蔵プリプロセッサを分離した別コマンドで、`#include`（入れ子深さ4、`-I` 探索付き）／`#define`（関数形式・`#` 文字列化・`##` 連結）／条件分岐（`defined()` 含む）／`#error`／`#line` を処理し、前処理済みテキストを出します。出力ファイル省略時は標準出力がデータそのもの（フィルター無言原則、`-v` は出力ファイル指定時のみ）。入力 `-` は GETLIN 行入力（空行で終了）。定義済みマクロは `__CC__`／`__CPP__`。本体 31,206 バイト、付随ファイルなし、GRAM／EMM 不要。収録は `images/cc.d88` のみです。
 - 詳細：[programs/cpp.md](programs/cpp.md)
 
 ### CC：フル K&R C コンパイラ
@@ -390,7 +390,7 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 
 ### TASH：Tiny ash
 
-- `r tash` → `g 4000 SCRIPT.SH [ARGS...]`（`-V` でバナーのみ、`-c CODE [NAME [ARGS...]]` 一行実行、引数なし対話形式）。POSIX sh（ash 系）の互換サブセットで、クォート・変数／算術／コマンド置換・パイプ・リダイレクト・ヒアドキュメント・if/while/until/for/case・関数・test・組み込み（echo/printf/read/eval/./set/export/shift 等）を持ちます。関数・組み込みに当たらない名前は外部コマンドとして PATHRUN `-x` 経由で実行して戻ります（平坦／平坦ラップ／TOSR／RREL／`#!`、要 EMM と PATHRUN。キャプチャ・リダイレクト下では 126 で拒否。グロブは空きセル。理由は言語仕様のマトリクス）。引数形式ではスクリプトの出力以外は表示しません。常駐 20,140 バイト＋オーバーレイ `.TA1.OVL`〜`.TA8.OVL`（席 0xC000）が起動ドライブのルートに必要です。スクリプト上限 1,024 バイト。収録は専用盤 `images/tash.d88`（サンプル HELLO.SH、PATHRUN、DDHELLO 入り）です。
+- `r tash` → `g 4000 SCRIPT.SH [ARGS...]`（`-V` でバナーのみ、`-c CODE [NAME [ARGS...]]` 一行実行、引数なし対話形式）。POSIX sh（ash 系）の互換サブセットで、クォート・変数／算術／コマンド置換・パイプ・リダイレクト・ヒアドキュメント・if/while/until/for/case・関数・test・組み込み（echo/printf/read/eval/./set/export/shift 等）を持ちます。関数・組み込みに当たらない名前は外部コマンドとして PATHRUN `-x` 経由で実行して戻ります（平坦／平坦ラップ／TOSR／RREL／`#!`、要 EMM と PATHRUN。キャプチャ・リダイレクト下では 126 で拒否。グロブは空きセル。理由は言語仕様のマトリクス）。引数形式ではスクリプトの出力以外は表示しません。常駐 20,477 バイト＋オーバーレイ `.TA1.OVL`〜`.TA8.OVL`（席 0xC000）が起動ドライブのルートに必要です。スクリプト上限 1,024 バイト。収録は専用盤 `images/tash.d88`（サンプル HELLO.SH、PATHRUN、DDHELLO 入り）です。
 - 詳細：[programs/tash.md](programs/tash.md)、言語仕様：[lang-tash.md](lang-tash.md)
 
 ### TCOBOL / TFORT / TPASCAL：Tiny古典言語

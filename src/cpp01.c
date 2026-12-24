@@ -3,7 +3,7 @@
 
 /* defined in other TUs (or below) */
 int pool_eq(int off, char *s);
-void pool_copy(int off, char *dst);
+void pool_copy_lim(int off, char *dst, int lim);
 int is_alpha(int c);
 int is_alnum(int c);
 int find_macro(char *name);
@@ -50,8 +50,17 @@ void expand_into(char *out, int *outlen, char *s, int depth)
     int done;
     char id[64];
     char pid[64];
-    char body[512];
-    char subst[768];
+    /* Frame diet (2026-12-25): body/subst were
+       512/768, a 1.4 KB frame; two nested
+       expand_into frames plus the preprocess
+       chain overran the 0xC600 own-stack room
+       below the CPP image end (macro use hung
+       or rebooted on-machine, found by the
+       stage-5 CPP/TPYTHON xmil proof).  Macro
+       bodies over 255 bytes and substitutions
+       over 383 bytes are truncated. */
+    char body[256];
+    char subst[384];
     i = 0;
     while (s[i]) {
         if (s[i] == 34 || s[i] == 39) {
@@ -71,7 +80,7 @@ void expand_into(char *out, int *outlen, char *s, int depth)
             m = find_macro(id);
             if (m >= 0 && depth < 8) {
                 if (macro_nparam[m] < 0) {
-                    pool_copy(macro_body[m], body);
+                    pool_copy_lim(macro_body[m], body, 255);
                     expand_into(out, outlen, body, depth + 1);
                     continue;
                 }
@@ -109,7 +118,7 @@ void expand_into(char *out, int *outlen, char *s, int depth)
                     nargs++;
                     i = j;
                     {
-                        pool_copy(macro_body[m], body);
+                        pool_copy_lim(macro_body[m], body, 255);
                         bi = 0;
                         si = 0;
                         while (body[bi]) {
@@ -126,17 +135,19 @@ void expand_into(char *out, int *outlen, char *s, int depth)
                                 bi++;
                                 bi = skip_ws(body, bi);
                                 bi = read_id(body, bi, pid);
-                                subst[si++] = 34;
+                                if (si < 383) subst[si++] = 34;
                                 p = 0;
                                 while (p < macro_nparam[m]) {
                                     if (pool_eq(macro_param[m * 4 + p], pid)) {
                                         a = skip_ws(arg_buf[p], 0);
-                                        while (arg_buf[p][a])
-                                            subst[si++] = arg_buf[p][a++];
+                                        while (arg_buf[p][a]) {
+                                            if (si < 383) subst[si++] = arg_buf[p][a];
+                                            a++;
+                                        }
                                     }
                                     p++;
                                 }
-                                subst[si++] = 34;
+                                if (si < 383) subst[si++] = 34;
                                 continue;
                             }
                             if (is_alpha(body[bi] & 255)) {
@@ -153,20 +164,24 @@ void expand_into(char *out, int *outlen, char *s, int depth)
                                             (arg_buf[p][e - 1] == 32 ||
                                             arg_buf[p][e - 1] == 9))
                                             e--;
-                                        while (a < e)
-                                            subst[si++] = arg_buf[p][a++];
+                                        while (a < e) {
+                                            if (si < 383) subst[si++] = arg_buf[p][a];
+                                            a++;
+                                        }
                                         done = 1;
                                     }
                                     p++;
                                 }
                                 if (!done) {
                                     a = 0;
-                                    while (pid[a])
-                                        subst[si++] = pid[a++];
+                                    while (pid[a]) {
+                                        if (si < 383) subst[si++] = pid[a];
+                                        a++;
+                                    }
                                 }
                                 continue;
                             }
-                            subst[si++] = body[bi++];
+                            if (si < 383) subst[si++] = body[bi]; bi++;
                         }
                         subst[si] = 0;
                         expand_into(out, outlen, subst, depth + 1);

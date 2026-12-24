@@ -38,13 +38,20 @@ C_DREAD         equ     0e42dh
 C_RREAD         equ     0e448h
 C_EPADR         equ     0e466h
 OVL_SEAT        equ     @SEAT@
-OVL_DEPTH       equ     48      ; cross-overlay call
+OVL_DEPTH       equ     128      ; cross-overlay call
                                 ; depth cap (was 128;
-                                ; lowered 2026-12-24 to
-                                ; fund __ovl_try_ovla in
-                                ; the resident manager:
-                                ; TASH resident must end
-                                ; below the 0x9000 seat)
+                                ; lowered to 48 on
+                                ; 2026-12-24 to fund
+                                ; __ovl_try_ovla, which
+                                ; broke CC struct/large
+                                ; TU compiles the same
+                                ; day: the depth-overflow
+                                ; path prints OVL FAIL.
+                                ; Restored to 128 funded
+                                ; by dropping the sector
+                                ; bounce buffer below;
+                                ; TPROLOG alone stays at
+                                ; 96, its resident cap)
 
 __ovl_call:
         ld      (ovl_save_bc), bc
@@ -182,7 +189,7 @@ ovl_ld_loop:
         or      l
         jr      z, ovl_ld_done
         ld      de, (ovl_ld_rec)
-        ld      hl, ovl_bounce
+        ld      hl, (ovl_ld_dst)
         ld      a, (__ovl_drv)
         or      a
         jr      nz, ovl_ld_rd
@@ -192,27 +199,16 @@ ovl_ld_rd:
         call    C_RREAD
 ovl_ld_chk:
         jp      c, ovl_fail
-        ld      hl, (ovl_ld_left)
-        ld      de, 256
-        or      a
-        sbc     hl, de
-        jr      c, ovl_ld_part
-        ld      bc, 256
-        jr      ovl_ld_copy
-ovl_ld_part:
-        ld      bc, (ovl_ld_left)
-ovl_ld_copy:
-        ld      hl, ovl_bounce
-        ld      de, (ovl_ld_dst)
-        push    bc
-        ldir
-        pop     bc
         ld      hl, (ovl_ld_dst)
-        add     hl, bc
+        ld      de, 256
+        add     hl, de
         ld      (ovl_ld_dst), hl
         ld      hl, (ovl_ld_left)
         or      a
-        sbc     hl, bc
+        sbc     hl, de
+        jr      nc, ovl_ld_sub
+        ld      hl, 0
+ovl_ld_sub:
         ld      (ovl_ld_left), hl
         ld      hl, (ovl_ld_rec)
         inc     hl
@@ -541,20 +537,43 @@ ovl_seat_gen:
 
 ovl_fail:
         ld      hl, ovl_msg
-ovl_fail_lp:
-        ld      a, (hl)
-        or      a
-        jr      z, ovl_halt
-        push    hl
+        call    ovl_fail_str
+        ld      a, (ovl_ld_id)
+        call    ovl_fail_hex
+        ld      a, 13
         call    C_CONOUT
-        pop     hl
-        inc     hl
-        jr      ovl_fail_lp
+        ld      a, 10
+        call    C_CONOUT
 ovl_halt:
         di
         halt
         jr      ovl_halt
-ovl_msg:        db      "CC: OVL LOAD FAIL", 13, 10, 0
+ovl_fail_str:
+        ld      a, (hl)
+        or      a
+        ret     z
+        push    hl
+        call    C_CONOUT
+        pop     hl
+        inc     hl
+        jr      ovl_fail_str
+ovl_fail_hex:
+        push    af
+        rrca
+        rrca
+        rrca
+        rrca
+        call    ovl_fh_nib
+        pop     af
+ovl_fh_nib:
+        and     15
+        add     a, '0'
+        cp      '9' + 1
+        jr      c, ovl_fh_out
+        add     a, 7
+ovl_fh_out:
+        jp      C_CONOUT
+ovl_msg:        db      "OVL FAIL id=", 0
 
 ovl_tgt_id:     db      0
 ovl_tgt_addr:   dw      0
@@ -579,7 +598,6 @@ __ovl_emm_addr: ds      48
 ovl_ret_stack:  ds      OVL_DEPTH * 2
 ovl_id_stack:   ds      OVL_DEPTH
 ovl_bc_stack:   ds      OVL_DEPTH * 2
-ovl_bounce:     ds      256
 
 ; __ovl_try_ovla(drv): OVLA single-file locate
 ; (2026-12-24 OVLA migration).  0 with the

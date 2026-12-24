@@ -160,11 +160,11 @@ int pool_eq(int off, char *s)
     return pool[off + i] == 0;
 }
 
-void pool_copy(int off, char *dst)
+void pool_copy_lim(int off, char *dst, int lim)
 {
     int i;
     i = 0;
-    while (pool[off + i] != 0) {
+    while (pool[off + i] != 0 && i < lim) {
         dst[i] = pool[off + i];
         i++;
     }

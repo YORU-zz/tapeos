@@ -568,7 +568,8 @@ int cc_main(int argc, char **argv)
         } else if (str_eq(argv[i], "-O1")) {
             opt_level = 1;
             opt_size = 0;
-        } else if (str_eq(argv[i], "-Os")) {
+        } else if (str_eq(argv[i], "-Os") ||
+            str_eq(argv[i], "-OS")) {
             opt_level = 1;
             opt_size = 1;
         } else if (str_eq(argv[i], "-O2") ||
