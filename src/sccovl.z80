@@ -2604,8 +2604,10 @@ lay_nomain2:
         ld      a, E_NOMAIN
         jp      err
 
-; lay_sweep: for each used routine, OR its dependency
-; mask into used_mask.
+; lay_sweep: for each used routine, mark every
+; libdum target used (the dependency closure; the
+; dep mask was dropped 2026-12-24, the dummy list
+; already names exactly the dependencies).
 lay_sweep:
         xor     a
         ld      (lay_id), a
@@ -2617,17 +2619,19 @@ lsw_lp:
         jr      z, lsw_nx
         ld      a, (lay_id)
         call    lib_ptr
-        ld      de, 10
-        add     hl, de                  ; HL = &dep
-        ld      de, used_mask
-        ld      b, 5
-lsw_or:
-        ld      a, (de)
-        or      (hl)
-        ld      (de), a
-        inc     hl
-        inc     de
-        djnz    lsw_or
+        ld      (el_tab), hl
+        ld      a, 7
+        ld      hl, libdum
+        call    el_prep
+        jr      z, lsw_nx
+lsw_df:
+        call    el_pair                 ; C = target id
+        ld      a, c
+        call    mark_used
+        ld      a, (el_cnt)
+        dec     a
+        ld      (el_cnt), a
+        jr      nz, lsw_df
 lsw_nx:
         ld      a, (lay_id)
         inc     a

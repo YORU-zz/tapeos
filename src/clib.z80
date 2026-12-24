@@ -65,9 +65,10 @@
 ;  40 x_rd     41 x_wr     (2026-12-21: word peek/poke,
 ;   the 16-bit counterparts of peek/poke; SCC only,
 ;   like fsave/fload, for the same capacity reason)
-;  42 x_fread  (2026-12-24: CC stdio fread form, SCC
-;   only like fsave/fload; SCI keeps the fopen family
-;   without fread, an empty cell)
+;  42 x_fread  43 x_fwrite  (2026-12-24: CC stdio
+;   fread/fwrite forms, shared body; in both SCC and
+;   SCI -- SCI maps them to ids 38/39 in its table,
+;   see tools/mkclibtab)
 ;  31 x_fflush (2026-12-18: the CC stdio fflush
 ;   counterpart; CFIO version 5 ctl flush)
 ;   (roadmap 118: the CFIO file-service gate; 24 also
@@ -129,6 +130,7 @@ X_REVARGS       equ     0c06fh
 X_FSAVE         equ     0c072h
 X_FLOADFILE     equ     0c075h
 X_FREAD         equ     0c07eh
+X_FWRITE        equ     0c081h
 
         org     __ORG__
 
@@ -1948,19 +1950,36 @@ RTB_41:
         ret
 
 ; ---------------------------------------------------------------
-; 42: x_fread -- fread(ptr, size, n, fp): the CC stdio
-; form (2026-12-24, SCC only).  Reads up to n items of
-; size bytes from the single CFIO stream into ptr,
-; byte by byte through cf_getc, and returns the number
-; of complete items read (a partial final item is
-; stored but not counted, as in CC's lowio fread).
-; Returns 0 when size or n is 0, fp is 0, CFIO is not
-; loaded, or EOF/error comes before the first item
-; completes.  ptr at (IY+4), size at (IY+6), n at
-; (IY+8), fp at (IY+10); fp is the opaque FILE * from
-; fopen and is only checked for 0 (single stream).
+; 42: x_fread -- fread(ptr, size, n, fp) and
+; 43: x_fwrite -- fwrite(ptr, size, n, fp): the CC
+; stdio forms (2026-12-24), one shared body in the
+; fsave/fload marker shape: fwrite pushes a marker
+; word 1 and jumps here; a direct entry pops the
+; return address instead (never 1).  Byte by byte
+; through cf_getc/cf_putc (via x_fgetc/x_fputc),
+; returning the number of complete items (a partial
+; final item is stored/written but not counted, as
+; in CC's lowio fread/fwrite).  Returns 0 when size
+; or n is 0, fp is 0, CFIO is not loaded, or
+; EOF/error comes before the first item completes.
+; ptr at (IY+4), size at (IY+6), n at (IY+8), fp at
+; (IY+10); fp is the opaque FILE * from fopen and is
+; only checked for 0 (single stream).
 ; ---------------------------------------------------------------
 RTB_42:
+        pop     hl                      ; marker or return
+        ld      a, l
+        dec     a
+        or      h
+        jr      nz, xfr2_direct         ; HL = return: fread
+        pop     hl                      ; real return: fwrite
+        ld      a, 1
+        jr      xfr2_mode_set
+xfr2_direct:
+        xor     a
+xfr2_mode_set:
+        push    hl
+        ld      (xfr2_mode), a          ; self-ref (diff)
         push    iy
         ld      iy, 0
         add     iy, sp
@@ -1986,6 +2005,9 @@ xfr2_byte:
         push    bc
         push    de
         push    hl
+        ld      a, (xfr2_mode)          ; self-ref (diff)
+        or      a
+        jr      nz, xfr2_write
         call    X_FGETC                 ; fgetc -> HL
         ld      a, h
         inc     a
@@ -1994,6 +2016,25 @@ xfr2_byte:
         pop     hl
         ld      (hl), a
         inc     hl
+        push    hl
+        jr      xfr2_cont
+xfr2_write:
+        pop     hl
+        ld      a, (hl)
+        inc     hl
+        push    hl
+        ld      e, a
+        ld      d, 0
+        push    de                      ; h (ignored)
+        push    de                      ; c (arg1 lowest)
+        call    X_FPUTC                 ; fputc -> HL
+        pop     de
+        pop     de
+        ld      a, h
+        inc     a
+        jr      z, xfr2_eof             ; HL = -1: error
+xfr2_cont:
+        pop     hl
         pop     de
         pop     bc
         dec     de
@@ -2013,6 +2054,16 @@ xfr2_done:
         pop     ix
         pop     iy
         ret
+xfr2_mode: db   0
+
+; ---------------------------------------------------------------
+; 43: x_fwrite -- fwrite(ptr, size, n, fp): marker
+; entry into the shared body above (42).
+; ---------------------------------------------------------------
+RTB_43:
+        ld      hl, 1                   ; fwrite marker
+        push    hl
+        jp      X_FREAD                 ; common body (42)
 
 RTB_END:
         end

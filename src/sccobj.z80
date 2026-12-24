@@ -718,6 +718,7 @@ clib_names:
         db      "rd", 0                 ; 40
         db      "wr", 0                 ; 41
         db      "fread", 0              ; 42
+        db      "fwrite", 0             ; 43
 
 w_text:   dw    0
 w_ptr:    dw    0

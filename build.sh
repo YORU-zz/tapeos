@@ -2230,6 +2230,8 @@ python3 tools/putfiles build/smallc.d88 --fs0 \
     build/sccobj.bin .SCCOBJ 0xB2C0 \
     build/sccclib.a SCCLIB.A 0 \
     build/cc/SCCRT.OBJ SCCRT.OBJ 0 \
+    build/use.bin USE 0x4000 \
+    build/hooksv.bin HOOKSV 0x4000 \
     build/epool.bin .EPOOL 0xd000 \
     build/histmod.bin .HISTMOD 0x9000 \
     build/scmcore.bin .SCMCORE 0x9000 \
@@ -2249,6 +2251,7 @@ python3 tools/putfiles build/smallc.d88 --fs0 \
     src/game.c GAME.C 0x8000 \
     src/scm.c SCM.C 0x8000 \
     src/fio.c FIO.C 0x8000 \
+    src/sig.c SIG.C 0x8000 \
     src/lit.c LIT.C 0x8000 \
     src/scdrv.c SCDRV.C 0x8000 \
     src/ccsample.c SAMPLE.C 0 \

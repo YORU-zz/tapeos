@@ -451,6 +451,8 @@ TMAKE／COPY／DIR 併録）に移しました。数学関数を
 - `SIGNAL.H`：`signal`／`raise` と信号番号。
   配送できるのは `SIGINT`（キー入力時のみ）と
   `raise(SIGABRT)` のみで、他は正直に失敗します。
+  `raise(SIGINT)` は `SIG_IGN` 登録時は何もせず 0 を
+  返します（SCC clib 版と同意味論、2026-12-24）。
 - `SETJMP.H`：`setjmp`／`longjmp`（CCRT.OBJ 内蔵）。
   戻りアドレス・SP・IX・IY を保存します。
 - `TIME.H`（CLIB4.A）：`time`／`clock`／`difftime`／

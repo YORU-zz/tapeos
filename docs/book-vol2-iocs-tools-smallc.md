@@ -365,7 +365,8 @@ TOSD ファイル `.CFIO` が必要で、プログラム開始時に
 | `int fflush(int h)` | 閉じずに書き出し。成功0、失敗-1（CFIO 版5以降が必要） |
 | `char *fgets(char *buf, int n, int h)` | 最大 n-1 バイト、改行保持、EOF で NULL |
 | `int fputs(char *s, int h)` | 成功0、失敗-1（ISO C の「非負」とは異なります） |
-| `int fread(char *ptr, int size, int n, int fp)` | CC stdio 形。読み切れた項目数（SCC のみ） |
+| `int fread(char *ptr, int size, int n, int fp)` | CC stdio 形。読み切れた項目数（SCC／SCI 共通） |
+| `int fwrite(char *ptr, int size, int n, int fp)` | CC stdio 形。書き切れた項目数（SCC／SCI 共通） |
 
 TOSD/FS1 への書き込みは RAM に溜めて
 `fclose` で確定します。上限は2,048バイトで、

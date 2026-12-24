@@ -65,7 +65,7 @@
 | `HDFTST` | 収録ファイル | [fd.d88](disk-overview.md#fd-d88):`BIN/HDFTST` |
 | `HEAD` | 先頭行・先頭バイトの表示（[個別文書](programs/head.md)） | [root.d88](disk-overview.md#root-d88):`BIN/HEAD`、[shell.d88](disk-overview.md#shell-d88):`BIN/HEAD`、[tools.d88](disk-overview.md#tools-d88):`BIN/HEAD`、[uni.d88](disk-overview.md#uni-d88):`BIN/HEAD` |
 | `HELP` | 詳細ヘルプ（[個別文書](programs/help.md)） | [ep56.d88](disk-overview.md#ep56-d88):`HELP`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/HELP` |
-| `HOOKSV` | フック管理者（KEYIN／CONOUT チェーン＋GETLIN 単一所有）と実証（[個別文書](programs/hooksv.md)） | [uni3.d88](disk-overview.md#uni3-d88):`BIN/HOOKSV` |
+| `HOOKSV` | フック管理者（KEYIN／CONOUT チェーン＋GETLIN 単一所有）と実証（[個別文書](programs/hooksv.md)） | [smallc.d88](disk-overview.md#smallc-d88):`HOOKSV`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/HOOKSV` |
 | `HOOKTST` | フック管理者（KEYIN／CONOUT チェーン＋GETLIN 単一所有）と実証（[個別文書](programs/hooksv.md)） | [fd.d88](disk-overview.md#fd-d88):`BIN/HOOKTST` |
 | `IME` | ローマ字→半角カタカナ入力（[個別文書](programs/ime.md)） | [shell.d88](disk-overview.md#shell-d88):`BIN/IME`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/IME` |
 | `JCON` | 日本語コンソールドライバ（全角2セル表示＋SKK変換）と実証（[個別文書](programs/jcon.md)） | [uni3.d88](disk-overview.md#uni3-d88):`BIN/JCON` |
@@ -160,7 +160,7 @@
 | `TSHELL` | TISH（小さいシェル）の旧ファイル名 | [fd.d88](disk-overview.md#fd-d88):`BIN/TSHELL` |
 | `TUPL` | Tiny Update Propagation Language（スロット伝播、旧TIAD）（[個別文書](programs/tupl.md)） | [tiad.d88](disk-overview.md#tiad-d88):`TUPL` |
 | `TVI` | 小さい vi 風スクリーンエディタ（[個別文書](programs/tvi.md)） | [fd.d88](disk-overview.md#fd-d88):`BIN/TVI`、[root.d88](disk-overview.md#root-d88):`BIN/TVI`、[shell.d88](disk-overview.md#shell-d88):`BIN/TVI`、[tos.d88](disk-overview.md#tos-d88):`TVI`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/TVI` |
-| `USE` | ドライバの組み込み／切り離し（[個別文書](programs/use.md)） | [ddmap.d88](disk-overview.md#ddmap-d88):`USE`、[tools.d88](disk-overview.md#tools-d88):`BIN/USE`、[tos.d88](disk-overview.md#tos-d88):`USE` |
+| `USE` | ドライバの組み込み／切り離し（[個別文書](programs/use.md)） | [ddmap.d88](disk-overview.md#ddmap-d88):`USE`、[smallc.d88](disk-overview.md#smallc-d88):`USE`、[tools.d88](disk-overview.md#tools-d88):`BIN/USE`、[tos.d88](disk-overview.md#tos-d88):`USE` |
 | `USELOOP` | ループデバイス LO0: の束縛（[個別文書](programs/useloop.md)） | [ddmap.d88](disk-overview.md#ddmap-d88):`USELOOP`、[root.d88](disk-overview.md#root-d88):`BIN/USELOOP` |
 | `VSHOOT` | 縦スクロールシューティング（原作第21話、GGDRV＋SEDRV消費者、2本目の展示ゲーム）（[個別文書](programs/vshoot.md)） | [fd.d88](disk-overview.md#fd-d88):`BIN/VSHOOT` |
 | `WAVTAPE` | テープ音声と WAV の往復（/DEV/AUX）（[個別文書](programs/wavtape.md)） | [tools.d88](disk-overview.md#tools-d88):`BIN/WAVTAPE`、[uni2.d88](disk-overview.md#uni2-d88):`BIN/WAVTAPE` |
@@ -357,7 +357,7 @@
 | `TOSBODY` | TMSH 核の旧形式イメージ（ドット無し旧名） | [font.d88](disk-overview.md#font-d88):`TOSBODY` |
 | `UNISTD.H` | C ヘッダファイル | [cc3.d88](disk-overview.md#cc3-d88):`LIB/UNISTD.H`、[tools.d88](disk-overview.md#tools-d88):`LIB/UNISTD.H` |
 
-## サンプル・文書・設定・データ・man ページ（264 件）
+## サンプル・文書・設定・データ・man ページ（265 件）
 
 | 要素 | 説明 | 収録盤：パス |
 |---|---|---|
@@ -574,6 +574,7 @@
 | `SHELL-V.1` | man ページ | [man.d88](disk-overview.md#man-d88):`MAN/SHELL-V.1` |
 | `SHELL-W.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/SHELL-W.1` |
 | `SHELL-X.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/SHELL-X.1` |
+| `SIG.C` | サンプル／付随ファイル | [smallc.d88](disk-overview.md#smallc-d88):`SIG.C` |
 | `SMALLC.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/SMALLC.1` |
 | `SORT.1` | man ページ | [man3.d88](disk-overview.md#man3-d88):`MAN/SORT.1` |
 | `SOSCRN.1` | man ページ | [man2.d88](disk-overview.md#man2-d88):`MAN/SOSCRN.1` |

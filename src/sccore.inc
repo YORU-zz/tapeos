@@ -163,9 +163,9 @@ pnames          equ     0d8c0h          ; pass-1 K&R names (8 x 16)
 toksav          equ     0d940h          ; pending-token save (104)
 exp_seg         equ     0d9a8h          ; 24 bytes
 IF DEFINED SCI_BUILD
-libaddr         equ     0d9c0h          ; LIB_NROUT words (38: to 0da0bh)
+libaddr         equ     0d9c0h          ; LIB_NROUT words (40: to 0da0fh)
 ELSE
-libaddr         equ     0dd50h          ; SCC: 42 words above labtab2
+libaddr         equ     0dd50h          ; SCC: 44 words above labtab2
                                         ; (0d9c0h would cross fdef)
 ENDIF
 fdef            equ     0da10h          ; FMAX bytes (24)
@@ -2502,21 +2502,19 @@ copy_name:
 
 ; ---------------------------------------------------------------
 ; Library table access (clibtab.inc, generated from
-; clib.z80). Entry = 15 bytes: off, len, selfidx,
-; nself(1), dumidx, ndum(1), dep(5).  (37 routines
-; outgrew the old 32-bit dependency mask.)
+; clib.z80). Entry = 10 bytes: off, len, selfidx,
+; nself(1), dumidx, ndum(1).  (The dep mask was
+; dropped 2026-12-24; lay_sweep walks libdum.)
 ; ---------------------------------------------------------------
 lib_ptr:                                ; A = id -> HL
         ld      l, a
         ld      h, 0
-        ld      e, a
-        ld      d, 0
-        add     hl, hl
-        add     hl, hl
-        add     hl, hl
-        add     hl, hl                  ; *16
-        or      a
-        sbc     hl, de                  ; *15
+        add     hl, hl                  ; *2
+        ld      e, l
+        ld      d, h
+        add     hl, hl                  ; *4
+        add     hl, hl                  ; *8
+        add     hl, de                  ; *10 (entry size)
         ld      de, libtab
         add     hl, de
         ret
@@ -6113,10 +6111,16 @@ exttab:
         db      34, 2, 0, "fputs", 0
         db      35, 2, 0, "signal", 0
         db      36, 1, 0, "raise", 0
-IF NOT DEFINED SCI_BUILD
+IF DEFINED SCI_BUILD
+        ; SCI table ids 38/39 are fread/fwrite (the
+        ; templates are mapped there by mkclibtab)
+        db      38, 4, 0, "fread", 0
+        db      39, 4, 0, "fwrite", 0
+ELSE
         db      38, 4, 0, "fsave", 0
         db      39, 3, 0, "fload", 0
         db      42, 4, 0, "fread", 0
+        db      43, 4, 0, "fwrite", 0
         db      40, 1, 0, "rd", 0
         db      41, 2, 0, "wr", 0
 ENDIF

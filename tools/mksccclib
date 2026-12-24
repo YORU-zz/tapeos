@@ -40,6 +40,7 @@ NAMES = [
     "_x_fload", "_x_poolload", "scmbind", "fflush",
     "gets", "fgets", "fputs", "signal", "raise",
     "_revargs", "fsave", "fload", "rd", "wr", "fread",
+    "fwrite",
 ]
 
 
@@ -86,7 +87,7 @@ def parse_clibtab(path):
             "mksccclib: LIB_NROUT %r, expected %d "
             "(NAMES table out of date)" % (nrout, len(NAMES)))
     # libtab entry stream: dw off, dw len, dw selfidx,
-    # db nself, dw dumidx, db ndum + 5 dep bytes.
+    # db nself, dw dumidx, db ndum (10 bytes).
     routines = []
     stream = words["libtab"]
     i = 0
@@ -97,7 +98,7 @@ def parse_clibtab(path):
         ndum = stream[i + 5][1]
         routines.append((off, length, selfidx, nself,
                          dumidx, ndum))
-        i += 11
+        i += 6
     libself = [(words["libself"][j], words["libself"][j + 1])
                for j in range(0, len(words["libself"]), 2)]
     libdum = []

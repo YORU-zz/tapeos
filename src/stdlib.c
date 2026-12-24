@@ -112,7 +112,15 @@ int raise(int sig)
         return 0;
     }
     if (sig == SIGINT && sig_installed &&
-        sig_prev != SIG_IGN && sig_prev != SIG_DFL) {
+        sig_prev == SIG_IGN) {
+        /* Ignored: a successful no-op, matching the
+           SCC clib raise (2026-12-24 alignment, so a
+           source behaves the same whichever library
+           wins the name). */
+        return 0;
+    }
+    if (sig == SIGINT && sig_installed &&
+        sig_prev != SIG_DFL) {
         sig_prev(SIGINT);
         return 0;
     }

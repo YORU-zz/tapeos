@@ -30,7 +30,7 @@
 | [rdbg.d88](#rdbg-d88) | RDBG 専用盤 | FS0 | 可 | 5 | 1107 レコード |
 | [root.d88](#root-d88) | ルート盤 | FS2 | 可 | 58 | 2 レコード |
 | [shell.d88](#shell-d88) | 標準シェル盤 | FS2 | 可 | 68 | 8 レコード |
-| [smallc.d88](#smallc-d88) | SmallC 盤 | FS0 | 可 | 47 | 326 レコード |
+| [smallc.d88](#smallc-d88) | SmallC 盤 | FS0 | 可 | 50 | 285 レコード |
 | [tash.d88](#tash-d88) | TASH 専用盤 | FS0 | 可 | 27 | 766 レコード |
 | [tclas.d88](#tclas-d88) | Tiny 古典言語盤 | FS0 | 可 | 21 | 656 レコード |
 | [tforth.d88](#tforth-d88) | Tiny Forth 専用盤 | FS0 | 可 | 17 | 846 レコード |
@@ -183,7 +183,7 @@ CLIB2.A／MATHLIB2.A／SCHEME.A、M4、SAR／TMAKE、サンプル等、cc.d88 �
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `LIB/CLIB2.A` | 60457 | 0x0000 | CC ライブラリ第2アーカイブ（stdlib／malloc 等） |
+| `LIB/CLIB2.A` | 60582 | 0x0000 | CC ライブラリ第2アーカイブ（stdlib／malloc 等） |
 | `LIB/MATH.H` | 2062 | 0x0000 | C ヘッダファイル |
 | `LIB/MATHLIB2.A` | 63754 | 0x0000 | CC 数学関数ライブラリ |
 | `LIB/REXEC.H` | 3206 | 0x0000 | C ヘッダファイル |
@@ -757,7 +757,7 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 | `MAN/SHELL-H.1` | 1278 | 0x0000 | man ページ |
 | `MAN/SHELL-W.1` | 2303 | 0x0000 | man ページ |
 | `MAN/SHELL-X.1` | 3936 | 0x0000 | man ページ |
-| `MAN/SMALLC.1` | 15757 | 0x0000 | man ページ |
+| `MAN/SMALLC.1` | 15854 | 0x0000 | man ページ |
 | `MAN/SOSCRN.1` | 5735 | 0x0000 | man ページ |
 | `MAN/TAR.1` | 5987 | 0x0000 | man ページ |
 | `MAN/TASH.1` | 3432 | 0x0000 | man ページ |
@@ -1269,7 +1269,7 @@ TMSH 標準シェルを中心に、TSCM／TSCMSH、フィルター系、外来�
 
 SCC／SCI とサンプル、Scheme フロントエンド一式を収めた起動盤です。
 
-- 形式：FS0／ファイル数：47／空き：326 レコード（83456 バイト）
+- 形式：FS0／ファイル数：50／空き：285 レコード（72960 バイト）
 
 ### 起動・システム要素
 
@@ -1280,14 +1280,14 @@ SCC／SCI とサンプル、Scheme フロントエンド一式を収めた起動
 | `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 556 | 0x9000 | コマンドライン履歴モジュール |
-| `.SCCOBJ` | 1536 | 0xB2C0 | システム用モジュール（ドット名） |
-| `.SCCOVL` | 5741 | 0xB2C0 | システム用モジュール（ドット名） |
+| `.SCCOBJ` | 1543 | 0xB2C0 | システム用モジュール（ドット名） |
+| `.SCCOVL` | 5754 | 0xB2C0 | システム用モジュール（ドット名） |
 | `.SCIOVL` | 1787 | 0xC800 | SCI 対話モード／Scheme フロントエンド用オーバーレイ |
 | `.SCIOVL2` | 1774 | 0xC800 | SCI 対話モード／Scheme フロントエンド用オーバーレイ |
 | `.SCIOVL3` | 1761 | 0xC800 | SCI 対話モード／Scheme フロントエンド用オーバーレイ |
 | `.SCIOVL4` | 1692 | 0xC800 | SCI 対話モード／Scheme フロントエンド用オーバーレイ |
 | `.SCIOVL5` | 730 | 0xD000 | SCI 対話モード／Scheme フロントエンド用オーバーレイ |
-| `.SCIOVL6` | 5480 | 0xB280 | SCI 対話モード／Scheme フロントエンド用オーバーレイ |
+| `.SCIOVL6` | 5493 | 0xB280 | SCI 対話モード／Scheme フロントエンド用オーバーレイ |
 | `.SCMCORE` | 11583 | 0x9000 | Scheme エンジン ABI（SCMCORE） |
 | `.SCMCORE2` | 2004 | 0xC800 | SCMCORE 数値塔モジュール |
 | `.SHELL` | 9252 | 0x4000 | 標準シェル TMSH の CLI 前面 |
@@ -1297,14 +1297,16 @@ SCC／SCI とサンプル、Scheme フロントエンド一式を収めた起動
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `SCC` | 14431 | 0x4000 | SmallC コンパイラ |
-| `SCI` | 14305 | 0x4000 | SmallC インタープリタ |
+| `HOOKSV` | 3962 | 0x4000 | フック管理者（KEYIN／CONOUT チェーン＋GETLIN 単一所有）と実証（[個別文書](programs/hooksv.md)） |
+| `SCC` | 14300 | 0x4000 | SmallC コンパイラ |
+| `SCI` | 14307 | 0x4000 | SmallC インタープリタ |
+| `USE` | 4889 | 0x4000 | ドライバの組み込み／切り離し（[個別文書](programs/use.md)） |
 
 ### ライブラリ（/LIB）
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `SCCLIB.A` | 23376 | 0x0000 | オブジェクト・アーカイブ（ライブラリ） |
+| `SCCLIB.A` | 23674 | 0x0000 | オブジェクト・アーカイブ（ライブラリ） |
 | `SCCRT.OBJ` | 16962 | 0x0000 | 収録ファイル |
 
 ### サンプル・文書・設定
@@ -1335,6 +1337,7 @@ SCC／SCI とサンプル、Scheme フロントエンド一式を収めた起動
 | `SCDRV.C` | 786 | 0x8000 | サンプル／付随ファイル |
 | `SCM.C` | 3101 | 0x8000 | サンプル／付随ファイル |
 | `SGREP.C` | 5013 | 0x0000 | サンプル／付随ファイル |
+| `SIG.C` | 981 | 0x8000 | サンプル／付随ファイル |
 | `STRUCT.C` | 1855 | 0x8000 | サンプル／付随ファイル |
 | `SWC.C` | 4600 | 0x0000 | サンプル／付随ファイル |
 
@@ -2068,8 +2071,8 @@ TPYTHON と HELLO.PY サンプルを収めた起動盤です。
 | `BIN/KSCED` | 10239 | 0x4000 | 漢字表示対応 SCED（[個別文書](programs/ksced.md)） |
 | `BIN/MCED` | 10238 | 0x4000 | モードレス Emacs 風エディタ（[個別文書](programs/mced.md)） |
 | `BIN/MT` | 2454 | 0x4000 | テープ操作（mt 相当）（[個別文書](programs/mt.md)） |
-| `BIN/SCC` | 14431 | 0x4000 | SmallC コンパイラ |
-| `BIN/SCI` | 14305 | 0x4000 | SmallC インタープリタ |
+| `BIN/SCC` | 14300 | 0x4000 | SmallC コンパイラ |
+| `BIN/SCI` | 14307 | 0x4000 | SmallC インタープリタ |
 | `BIN/TBC` | 10538 | 0x4000 | TinyBASIC コンパイラ |
 | `BIN/TBI` | 10741 | 0x4000 | TinyBASIC インタープリタ |
 | `BIN/TSCM` | 18459 | 0x4000 | 単体版 Tiny Scheme（[個別文書](programs/tscm.md)） |
@@ -2086,12 +2089,12 @@ TPYTHON と HELLO.PY サンプルを収めた起動盤です。
 | `SHARE/.EXCSFX` | 1533 | 0x0000 | CALC 副作用系特殊形式モジュール |
 | `SHARE/.KJDICT` | 43149 | 0x0000 | SKK かな漢字変換辞書 |
 | `SHARE/.KJOVL` | 7399 | 0x8000 | KSCED 漢字表示・SKK 変換オーバーレイ |
-| `SHARE/.SCCOBJ` | 1536 | 0xB2C0 | システム用モジュール（ドット名） |
-| `SHARE/.SCCOVL` | 5741 | 0xB2C0 | システム用モジュール（ドット名） |
+| `SHARE/.SCCOBJ` | 1543 | 0xB2C0 | システム用モジュール（ドット名） |
+| `SHARE/.SCCOVL` | 5754 | 0xB2C0 | システム用モジュール（ドット名） |
 | `SHARE/.SCIOVL` | 1787 | 0xC800 | SCI 対話モード／Scheme フロントエンド用オーバーレイ |
 | `SHARE/.SCIOVL2` | 1774 | 0xC800 | SCI 対話モード／Scheme フロントエンド用オーバーレイ |
 | `SHARE/.SCIOVL3` | 1761 | 0xC800 | SCI 対話モード／Scheme フロントエンド用オーバーレイ |
-| `SHARE/.SCIOVL6` | 5480 | 0xB280 | SCI 対話モード／Scheme フロントエンド用オーバーレイ |
+| `SHARE/.SCIOVL6` | 5493 | 0xB280 | SCI 対話モード／Scheme フロントエンド用オーバーレイ |
 | `SHARE/.SCMCORE` | 11583 | 0x9000 | Scheme エンジン ABI（SCMCORE） |
 | `SHARE/.TBIOVL` | 3316 | 0xC800 | TBI 対話基盤／Scheme フロントエンド用オーバーレイ |
 | `SHARE/.TBIOVL2` | 1077 | 0x7000 | TBI 対話基盤／Scheme フロントエンド用オーバーレイ |
