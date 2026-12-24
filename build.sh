@@ -1467,14 +1467,15 @@ python3 tools/mkfemsclib "$PASMO" src/femsc.z80 build/sccclib.a
 "$PASMO" -I src -I build src/sci.z80 build/sci.bin build/sci.lst
 python3 tools/mkovlbase build/sci.lst build/ovlbase.inc
 # struct/preprocessor overlay (2026-12-21): one source,
-# two images against the SCC / SCI bases, loaded at
-# 0b2c0h by ovl2_ensure in sccore.inc (seat lowered
-# 2026-12-22 for static/extern growth and 2026-12-23
-# for typedef growth; SCC cap 0x1640 to the bitmap at
-# 0xc900, SCI cap 0x1540 to the
-# interactive overlay seat at 0xc800).  The TOSOBJ
-# writer overlay (.SCCOBJ) reuses the same seat after
-# the emit pass, cap 0x0a00.
+# two images against the SCC / SCI bases, loaded by
+# ovl2_ensure in sccore.inc (seat lowered 2026-12-22
+# for static/extern growth and 2026-12-23 for typedef
+# growth; the CC calling-convention work 2026-12-24
+# grew SCC's seat to cap 0x1680, bitmap moved to
+# 0xc940, and dropped SCI's seat to 0b280h, cap
+# 0x1580 to the interactive overlay seat at 0xc800).
+# The TOSOBJ writer overlay (.SCCOBJ) reuses the SCC
+# seat after the emit pass, cap 0x0a00.
 python3 tools/mkovlbase --sccovl build/scc.lst build/sccovlbase.inc
 python3 tools/mkovlbase --sciovl6 build/sci.lst build/sciovl6base.inc
 python3 tools/mkovlbase --sccobj build/scc.lst build/sccobjbase.inc
@@ -1483,7 +1484,7 @@ python3 tools/mkovlbase --sccobj build/scc.lst build/sccobjbase.inc
 "$PASMO" -I src -I build src/sccobj.z80 build/sccobj.bin build/sccobj.lst
 python3 - <<'PYEOF2'
 import os
-for name, cap in (("sccovl", 0x1640), ("sciovl6", 0x1540),
+for name, cap in (("sccovl", 0x1680), ("sciovl6", 0x1580),
                   ("sccobj", 0x0a00)):
     n = os.path.getsize(f"build/{name}.bin")
     assert n <= cap, f"{name}.bin too big: {n} (cap {cap})"
@@ -2217,7 +2218,7 @@ python3 tools/putfiles build/smallc.d88 --fs0 \
     build/sciovl4.bin .SCIOVL4 0xC800 \
     build/sciovl5.bin .SCIOVL5 0xD000 \
     build/sccovl.bin .SCCOVL 0xB2C0 \
-    build/sciovl6.bin .SCIOVL6 0xB2C0 \
+    build/sciovl6.bin .SCIOVL6 0xB280 \
     build/sccobj.bin .SCCOBJ 0xB2C0 \
     build/sccclib.a SCCLIB.A 0 \
     build/epool.bin .EPOOL 0xd000 \
@@ -3197,7 +3198,7 @@ build/sciovl.bin /SHARE/.SCIOVL 0xC800
 build/sciovl2.bin /SHARE/.SCIOVL2 0xC800
 build/sciovl3.bin /SHARE/.SCIOVL3 0xC800
 build/sccovl.bin /SHARE/.SCCOVL 0xB2C0
-build/sciovl6.bin /SHARE/.SCIOVL6 0xB2C0
+build/sciovl6.bin /SHARE/.SCIOVL6 0xB280
 build/sccobj.bin /SHARE/.SCCOBJ 0xB2C0
 build/tbiovl.bin /SHARE/.TBIOVL 0xC800
 build/tbiovl2.bin /SHARE/.TBIOVL2 0x7000

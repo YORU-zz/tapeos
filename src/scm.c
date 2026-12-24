@@ -7,11 +7,11 @@
    Writes the result signature ("SCRS", tag 1) at
    0xE680: words at +8 are:
      scmeval("(+ 40 2)")     = 42
-     scmcall("fact", 7)      = 5040  (fact defined below)
-     scmcall("sq", 12)       = 144   (sq defined below)
+     scmcall("fact", 1, 7)   = 5040  (fact defined below)
+     scmcall("sq", 1, 12)    = 144   (sq defined below)
      scmerr() after (/ 1 0)  = 9     (E_DIV0)
-     scmcall("nosuch", 1)    = 0, scmerr() = 1 (E_UNBOUND)
-     scmerr() after scmcall("fact", 20000) = 252 (E_RANGE)
+     scmcall("nosuch", 1, 1) = 0, scmerr() = 1 (E_UNBOUND)
+     scmerr() after scmcall("fact", 1, 20000) = 252 (E_RANGE)
      scmerr() after scmeval("(cons 1 2)")  = 253 (E_RESULT)
    Roadmap 149 (host-service binding): a hand-assembled
    host service is registered with scmbind and called
@@ -38,13 +38,13 @@ int main()
     scmeval("(begin (define (fact n) (if (= n 0) 1 (* n (fact (- n 1))))) 0)");
     scmeval("(begin (define (sq x) (* x x)) 0)");
     sig[4] = scmeval("(+ 40 2)");
-    sig[5] = scmcall("fact", 7);
-    sig[6] = scmcall("sq", 12);
+    sig[5] = scmcall("fact", 1, 7);
+    sig[6] = scmcall("sq", 1, 12);
     scmeval("(quotient 1 0)");
     sig[7] = scmerr();
-    sig[8] = scmcall("nosuch", 1);
+    sig[8] = scmcall("nosuch", 1, 1);
     sig[9] = scmerr();
-    scmcall("fact", 20000);
+    scmcall("fact", 1, 20000);
     sig[10] = scmerr();
     scmeval("(cons 1 2)");
     sig[11] = scmerr();

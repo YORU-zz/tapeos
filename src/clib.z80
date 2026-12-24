@@ -13,17 +13,21 @@
 ;   - runtime (register convention): inputs in DE and HL,
 ;     result in HL, clobber AF and DE (BC preserved). Called
 ;     directly by generated code.
-;   - external (stack convention, same as user functions):
-;     the caller pushes 16-bit argument slots in source
-;     order (arg1 first, argN last) and CALLs; the routine
-;     builds an IY frame (argN at (IY+4), arg1 at
-;     (IY + 4 + 2*(nargs-1))), returns the result in HL,
-;     and the caller cleans the stack.
+;   - external (stack convention, same as user functions;
+;     unified with CC 2026-12-24): the argument slots lie
+;     in source order at ascending addresses -- arg1 at
+;     (IY+4), arg2 at (IY+6), ... -- exactly where a CC
+;     callee finds them at (IX+4), (IX+6), ...; the routine
+;     builds an IY frame, returns the result in HL, and
+;     the caller cleans the stack.  The caller evaluates
+;     arguments left to right and pushes each, then calls
+;     x_revargs (id 37) to reverse the slots into this
+;     layout before the CALL (see sccore.inc parse_call).
 ;     IX (the heap base of the running program) is preserved.
-;   x_printf is the one exception: it is variadic, so the
-;   caller additionally loads A = (number of arguments after
-;   the format), and printf walks the argument slots itself
-;   without building a frame (IX and IY preserved).
+;   x_printf / x_scmcall are variadic in the CC form:
+;   printf(fmt, ...) walks the slots upward from arg1
+;   with no count register, and scmcall(name, argc, ...)
+;   carries its count as arg2, as CC's does.
 ;
 ; Routines refer to each other ONLY through the X_ dummy
 ; equates below (0C000h + 3*id). The compiler detects those
@@ -49,10 +53,12 @@
 ;  35 x_signal 36 x_raise  (2026-12-21: struct/union
 ;   item; gets via GETLIN, signal via the HOOKSV
 ;   KEYIN stage, SIGINT only, as in CC)
-;  37 x_fsave  38 x_fread  (2026-12-21: whole-image
+;  37 x_revargs (2026-12-24: reverse the caller's
+;   argument slots into CC layout; in both builds)
+;  38 x_fsave  39 x_fread  (2026-12-21: whole-image
 ;   save / whole-file read through the shell FS
 ;   services, for the SCC self-build compiler)
-;  39 x_rd     40 x_wr     (2026-12-21: word peek/poke,
+;  40 x_rd     41 x_wr     (2026-12-21: word peek/poke,
 ;   the 16-bit counterparts of peek/poke; SCC only,
 ;   like fsave/fread, for the same capacity reason)
 ;  31 x_fflush (2026-12-18: the CC stdio fflush
@@ -112,8 +118,9 @@ X_FGETS         equ     0c063h
 X_FPUTS         equ     0c066h
 X_SIGNAL        equ     0c069h
 X_RAISE         equ     0c06ch
-X_FSAVE         equ     0c06fh
-X_FREAD         equ     0c072h
+X_REVARGS       equ     0c06fh
+X_FSAVE         equ     0c072h
+X_FREAD         equ     0c075h
 
         org     __ORG__
 
@@ -222,15 +229,16 @@ RTB_05:
 
 ; ---------------------------------------------------------------
 ; 6: x_printf -- printf(fmt, ...): minimal C printf.
-; Convention (NOT the framed one): the caller pushed the
-; arguments in source order (fmt first) and loaded
-; A = (number of arguments after fmt) before the CALL;
+; Convention (NOT the framed one; the CC variadic form
+; since 2026-12-24): the slots lie in source order at
+; ascending addresses and no count register is loaded;
 ; the caller cleans the stack afterwards. printf walks
 ; the slots itself: after PUSH IX / LD IX,0 / ADD IX,SP,
-; the return address is at (IX+2), argN at (IX+4) and
-; arg1 (fmt) at (IX + 4 + 2*A). Conversions: %d (signed),
-; %u (unsigned), %c, %s, %%. Any other %-sequence prints
-; the character after '%' as-is. Returns 0. IX/IY kept.
+; the return address is at (IX+2), arg1 (fmt) at (IX+4)
+; and each conversion takes the next slot upward.
+; Conversions: %d (signed), %u (unsigned), %c, %s, %%.
+; Any other %-sequence prints the character after '%'
+; as-is. Returns 0. IX/IY kept.
 ; (Roadmap 123 fixed two old defects here: the arg2 slot
 ; was one byte high, so the first conversion read a mix
 ; of the value and the fmt pointer; and %d/%u destroyed
@@ -242,21 +250,12 @@ RTB_06:
         push    ix
         ld      ix, 0
         add     ix, sp
-        ; HL = &arg1 slot = IX + 4 + 2*A
-        ld      l, a
-        ld      h, 0
-        add     hl, hl
-        ld      de, 4
-        add     hl, de
+        ld      e, (ix + 4)
+        ld      d, (ix + 5)             ; DE = fmt pointer
         push    ix
-        pop     de
-        add     hl, de                  ; HL = &fmt slot
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                 ; DE = fmt pointer
-        dec     hl
-        dec     hl
-        dec     hl                      ; HL = &arg2 slot
+        pop     hl
+        ld      bc, 6
+        add     hl, bc                  ; HL = &arg2 slot
         ld      (xpf_vp), hl            ; self-ref (diff)
 xpf_lp:
         ld      a, (de)
@@ -293,15 +292,13 @@ xpf_pct:
         call    C_CONOUT
         jr      xpf_lp
 ; xpf_arg: fetch the next value slot into BC and advance
-; (xpf_vp) down by 2. Clobbers HL only.
+; (xpf_vp) up by 2. Clobbers HL only.
 xpf_arg:
         ld      hl, (xpf_vp)            ; self-ref (diff)
         ld      c, (hl)
         inc     hl
         ld      b, (hl)
-        dec     hl
-        dec     hl
-        dec     hl
+        inc     hl
         ld      (xpf_vp), hl            ; self-ref (diff)
         ret
 xpf_chr:
@@ -503,15 +500,14 @@ xin_buf:
 
 ; ---------------------------------------------------------------
 ; 9: x_locate -- locate(x, y): IOCS LOCATE (H = x, L = y).
-; With 2 args pushed in source order, y is at (IY+4) and
-; x at (IY+6).
+; x is at (IY+4) and y at (IY+6) (CC layout).
 ; ---------------------------------------------------------------
 RTB_09:
         push    iy
         ld      iy, 0
         add     iy, sp
-        ld      h, (iy + 6)             ; x (low byte)
-        ld      l, (iy + 4)             ; y (low byte)
+        ld      h, (iy + 4)             ; x (low byte)
+        ld      l, (iy + 6)             ; y (low byte)
         call    C_LOCATE
         ld      hl, 0
         pop     iy
@@ -637,15 +633,15 @@ RTB_14:
 
 ; ---------------------------------------------------------------
 ; 15: x_poke -- poke(addr, value): store a byte.
-; addr is at (IY+6), value at (IY+4).
+; addr is at (IY+4), value at (IY+6).
 ; ---------------------------------------------------------------
 RTB_15:
         push    iy
         ld      iy, 0
         add     iy, sp
-        ld      l, (iy + 6)
-        ld      h, (iy + 7)
-        ld      a, (iy + 4)
+        ld      l, (iy + 4)
+        ld      h, (iy + 5)
+        ld      a, (iy + 6)
         ld      (hl), a
         ld      hl, 0
         pop     iy
@@ -777,48 +773,74 @@ xse_ok:
         dw      X_SCMLOAD
 
 ; ---------------------------------------------------------------
-; 21: x_scmcall -- scmcall(name, ...): call a Scheme
-; procedure by name with int arguments (at most 8; the
-; gate enforces it) and return its value converted to
-; int.  Variadic like x_printf: A = number of int
-; arguments (after the name); the caller cleans the
-; stack.  The gate's argv is the caller's own argument
-; slots (at IX+4, last argument first -- the gate's
-; documented order), so no copy is needed.  Errors and
-; a missing core return 0.
+; 21: x_scmcall -- scmcall(name, argc, ...): call a
+; Scheme procedure by name with argc int arguments (at
+; most 8; the gate enforces it) and return its value
+; converted to int.  The CC form since 2026-12-24: the
+; count is arg2, not a register, and the slots lie in
+; source order.  The gate's argv is reverse order
+; (argv[0] is the last argument), so the arguments are
+; copied reversed into the 16-byte scratch at 0d4e0h
+; (the pool-load scratch; the gate is not reentrant, so
+; no live copy can be clobbered).  More than 8 arguments
+; copy only the first 8 and still pass the full argc,
+; so the gate raises its own arity error.  Errors and a
+; missing core return 0; scmerr() reports the code.
 ; ---------------------------------------------------------------
 RTB_21:
         push    ix
         ld      ix, 0
         add     ix, sp
-        ld      (xsc_n), a              ; self-ref (diff)
         ld      a, (09000h)
         cp      'S'
         jr      nz, xsc_none
         ld      a, (09001h)
         cp      'C'
         jr      nz, xsc_none
-        ; name slot at IX + 4 + 2*n (arg1, deepest)
-        ld      a, (xsc_n)
-        ld      l, a
-        ld      h, 0
-        add     hl, hl
-        ld      de, 4
-        add     hl, de
-        push    ix
-        pop     de
-        add     hl, de                  ; HL = &name slot
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                 ; DE = name pointer
+        ; copy count B = min(argc, 8); argc is the word
+        ; at (IX+6), so a nonzero high byte clamps too
+        ld      a, (ix + 6)
+        ld      b, a
+        cp      9
+        jr      c, xsc_cnt
+        ld      b, 8
+xsc_cnt:
+        ld      a, (ix + 7)
+        or      a
+        jr      z, xsc_src
+        ld      b, 8
+xsc_src:
+        ld      a, b
+        or      a
+        jr      z, xsc_call             ; no arguments
         push    ix
         pop     hl
-        ld      bc, 4
-        add     hl, bc                  ; HL = &argN slot
-        ex      de, hl                  ; DE = argv, HL = name
-        ld      a, (xsc_n)
-        ld      c, a
-        ld      b, 0
+        ld      de, 8
+        add     hl, de                  ; HL = &arg3 slot
+        ; DE = &buf[count-1] = 0d4deh + 2*count
+        ld      a, b
+        add     a, a
+        add     a, 0deh
+        ld      e, a
+        ld      d, 0d4h
+xsc_cp:
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        dec     de
+        dec     de
+        dec     de
+        djnz    xsc_cp
+xsc_call:
+        ld      l, (ix + 4)
+        ld      h, (ix + 5)             ; HL = name
+        ld      de, 0d4e0h              ; DE = argv (reversed)
+        ld      c, (ix + 6)
+        ld      b, (ix + 7)             ; BC = argc
         call    0900ah                  ; gate_call
         jr      nc, xsc_ok
 xsc_none:
@@ -826,7 +848,6 @@ xsc_none:
 xsc_ok:
         pop     ix
         ret
-xsc_n:  defb    0
         ; dependency anchor (see x_scmeval): -> x_scmload.
         dw      X_SCMLOAD
 
@@ -875,7 +896,7 @@ xsr_none:
 
 ; ---------------------------------------------------------------
 ; 24: x_fopen -- fopen(name, mode): open the single CFIO
-; stream (roadmap 118).  name at (IY+6), mode at (IY+4);
+; stream (roadmap 118).  name at (IY+4), mode at (IY+6);
 ; mode is a string whose first character is 'r' or 'w'.
 ; Returns the handle 1, or 0 when CFIO is not loaded
 ; (no CFIO file on the boot disk, or SCMCORE occupies
@@ -893,11 +914,11 @@ RTB_24:
         ld      a, (09001h)
         cp      'F'
         jr      nz, xfo_none
-        ld      l, (iy + 4)
-        ld      h, (iy + 5)
-        ld      a, (hl)                 ; mode character
         ld      l, (iy + 6)
-        ld      h, (iy + 7)             ; name
+        ld      h, (iy + 7)
+        ld      a, (hl)                 ; mode character
+        ld      l, (iy + 4)
+        ld      h, (iy + 5)             ; name
         call    09004h                  ; cf_open
         pop     iy
         ret
@@ -943,7 +964,7 @@ xfg_none:
 
 ; ---------------------------------------------------------------
 ; 27: x_fputc -- fputc(c, h): write one byte.
-; c at (IY+6), h at (IY+4).  Returns c, or -1 on error.
+; c at (IY+4), h at (IY+6).  Returns c, or -1 on error.
 ; ---------------------------------------------------------------
 RTB_27:
         push    iy
@@ -955,7 +976,7 @@ RTB_27:
         ld      a, (09001h)
         cp      'F'
         jr      nz, xfp_none
-        ld      a, (iy + 6)
+        ld      a, (iy + 4)
         call    0900dh                  ; cf_putc
         pop     iy
         ret
@@ -1203,18 +1224,18 @@ RTB_30:
         or      l
         jr      z, xsb_unbind
         ld      (xsb_desc), hl          ; self-ref (diff)
-        ld      l, (iy + 4)
-        ld      h, (iy + 5)             ; HL = sig
-        ld      (xsb_desc + 2), hl
         ld      l, (iy + 8)
-        ld      h, (iy + 9)             ; HL = name
+        ld      h, (iy + 9)             ; HL = sig
+        ld      (xsb_desc + 2), hl
+        ld      l, (iy + 4)
+        ld      h, (iy + 5)             ; HL = name
         ld      de, xsb_desc            ; self-ref (diff)
         call    09035h                  ; gate_bind
         jr      nc, xsb_ok
         jr      xsb_none
 xsb_unbind:
-        ld      l, (iy + 8)
-        ld      h, (iy + 9)
+        ld      l, (iy + 4)
+        ld      h, (iy + 5)             ; HL = name
         call    09038h                  ; gate_unbind
         jr      c, xsb_none
         ld      hl, 0
@@ -1293,7 +1314,7 @@ RTB_32:
 ; buf.  Returns 0 on EOF before any character, on
 ; n <= 0, or when CFIO is not loaded.  n == 1 stores
 ; only the NUL and returns buf.
-; buf at (IY+8), n at (IY+6), h at (IY+4).
+; buf at (IY+4), n at (IY+6), h at (IY+8).
 ; ---------------------------------------------------------------
 RTB_33:
         push    iy
@@ -1314,8 +1335,8 @@ RTB_33:
         jr      nz, xfg2_none           ; n < 0
         dec     hl                      ; capacity = n - 1
         ld      (xfg2_cap), hl          ; self-ref (diff)
-        ld      l, (iy + 8)
-        ld      h, (iy + 9)             ; buf
+        ld      l, (iy + 4)
+        ld      h, (iy + 5)             ; buf
         ld      (xfg2_buf), hl
         ld      (xfg2_ptr), hl
 xfg2_lp:
@@ -1363,7 +1384,7 @@ xfg2_ptr:       dw      0
 ; 34: x_fputs -- fputs(s, h): write the string s to
 ; the CFIO stream (no newline added; the counterpart
 ; of puts/fputc).  Returns 0, or -1 on error / no
-; CFIO.  s at (IY+6), h at (IY+4).
+; CFIO.  s at (IY+4), h at (IY+6).
 ; ---------------------------------------------------------------
 RTB_34:
         push    iy
@@ -1375,8 +1396,8 @@ RTB_34:
         ld      a, (09001h)
         cp      'F'
         jr      nz, xfp2_none
-        ld      l, (iy + 6)
-        ld      h, (iy + 7)             ; s
+        ld      l, (iy + 4)
+        ld      h, (iy + 5)             ; s
 xfp2_lp:
         ld      a, (hl)
         or      a
@@ -1409,7 +1430,7 @@ xfp2_none:
 ; There is no asynchronous delivery.  The caller must
 ; unregister (signal(SIGINT, SIG_DFL)) before main
 ; returns, or KEYIN would point into a dead image.
-; sig at (IY+6), handler at (IY+4).  An internal
+; sig at (IY+4), handler at (IY+6).  An internal
 ; protocol value sig = 0x7fff (from raise) invokes
 ; the current handler without touching registration.
 ; ---------------------------------------------------------------
@@ -1417,8 +1438,8 @@ RTB_35:
         push    iy
         ld      iy, 0
         add     iy, sp
-        ld      l, (iy + 6)
-        ld      h, (iy + 7)             ; sig
+        ld      l, (iy + 4)
+        ld      h, (iy + 5)             ; sig
         ld      a, h
         cp      07fh
         jp      z, xsg_raise            ; internal raise call
@@ -1431,8 +1452,8 @@ RTB_35:
         ; previous handler value -> (xsg_prev)
         ld      hl, (xsg_handler)
         ld      (xsg_prev), hl
-        ld      l, (iy + 4)
-        ld      h, (iy + 5)             ; new handler
+        ld      l, (iy + 6)
+        ld      h, (iy + 7)             ; new handler
         ld      a, h
         or      l
         jr      z, xsg_dfl
@@ -1625,11 +1646,12 @@ RTB_36:
         cp      2
         jr      nz, xrs_err
         ; signal(0x7fff, 0) through the dummy reference:
-        ; push handler 0, then the protocol sig, in
-        ; source order (arg1 first)
-        ld      hl, 07fffh
-        push    hl
+        ; push the handler 0 first, then the protocol
+        ; sig, so sig (arg1) sits at the lowest address
+        ; in the CC layout
         ld      hl, 0
+        push    hl
+        ld      hl, 07fffh
         push    hl
         call    X_SIGNAL
         pop     bc
@@ -1642,7 +1664,50 @@ xrs_err:
         ret
 
 ; ---------------------------------------------------------------
-; 37: x_fsave -- fsave(name, addr, len, load): write
+; 37: x_revargs -- reverse the caller's argument slots
+; into the CC layout (2026-12-24).  A = argument count
+; (>= 2; the compiler emits no call below that).  On
+; entry the stack is: return address, argN, ..., arg1
+; (the caller evaluated left to right and pushed each);
+; on return it is: return address, arg1, ..., argN, so
+; the callee finds arg1 at the lowest address, as a CC
+; callee does.  Clobbers AF/BC/DE/HL; IX/IY preserved.
+; ---------------------------------------------------------------
+RTB_37:
+        ld      b, a
+        srl     b                       ; B = swaps = n/2
+        ld      hl, 2
+        add     hl, sp                  ; HL = &argN slot
+        ld      e, a
+        ld      d, 0
+        dec     de                      ; DE = n - 1
+        ex      de, hl                  ; DE = &argN, HL = n-1
+        add     hl, hl                  ; 2n - 2
+        add     hl, de                  ; HL = &arg1 slot
+xrv_lp:
+        ld      a, (de)
+        ld      c, a
+        ld      a, (hl)
+        ld      (de), a
+        ld      a, c
+        ld      (hl), a                 ; low bytes swapped
+        inc     hl
+        inc     de
+        ld      a, (de)
+        ld      c, a
+        ld      a, (hl)
+        ld      (de), a
+        ld      a, c
+        ld      (hl), a                 ; high bytes swapped
+        dec     hl
+        dec     hl
+        dec     hl                      ; HL = next inner slot
+        inc     de                      ; DE = next inner slot
+        djnz    xrv_lp
+        ret
+
+; ---------------------------------------------------------------
+; 38: x_fsave -- fsave(name, addr, len, load): write
 ; len bytes at addr to the FD file name (10-byte TOSD
 ; name, space padded, lower case folded up) through
 ; the shell service SVC_FS_WRITE, recording load as
@@ -1652,28 +1717,28 @@ xrs_err:
 ; in SmallC can write its output (2026-12-21, SCC
 ; self-build).  Returns 0, or -1 on any failure.
 ; ---------------------------------------------------------------
-RTB_37:
+RTB_38:
         push    iy
         ld      iy, 0
         add     iy, sp
-        ld      l, (iy + 10)
-        ld      h, (iy + 11)            ; name
+        ld      l, (iy + 4)
+        ld      h, (iy + 5)             ; name
         call    xsv_pad
         xor     a
         ld      (0e904h), a             ; cur_drv = FD
-        ld      l, (iy + 8)
-        ld      h, (iy + 9)
-        ld      (0e907h), hl            ; fw_addr
         ld      l, (iy + 6)
         ld      h, (iy + 7)
+        ld      (0e907h), hl            ; fw_addr
+        ld      l, (iy + 8)
+        ld      h, (iy + 9)
         ld      (0e909h), hl            ; fw_len
         ld      de, 255
         add     hl, de
         ld      l, h
         ld      h, 0
         ld      (0e90bh), hl            ; fw_sec
-        ld      l, (iy + 4)
-        ld      h, (iy + 5)
+        ld      l, (iy + 10)
+        ld      h, (iy + 11)
         ld      (0e920h), hl            ; fw_load
         call    xsv_reg
         jr      c, xsv_err
@@ -1724,7 +1789,7 @@ xsv_jp:
         jp      (hl)
 
 ; ---------------------------------------------------------------
-; 38: x_fread -- fread(name, addr, max): read the FD
+; 39: x_fread -- fread(name, addr, max): read the FD
 ; file name whole into addr through SVC_FS_FIND plus
 ; IOCS DREAD sector reads.  Returns the file size,
 ; or -1 when the file is missing, larger than max,
@@ -1733,12 +1798,12 @@ xsv_jp:
 ; one shot, with no CFIO staging cap and no CFIO
 ; resident module (2026-12-21, SCC self-build).
 ; ---------------------------------------------------------------
-RTB_38:
+RTB_39:
         push    iy
         ld      iy, 0
         add     iy, sp
-        ld      l, (iy + 8)
-        ld      h, (iy + 9)             ; name
+        ld      l, (iy + 4)
+        ld      h, (iy + 5)             ; name
         call    xfr_pad
         xor     a
         ld      (0e904h), a             ; cur_drv = FD
@@ -1762,8 +1827,8 @@ RTB_38:
         push    de                      ; size
         ld      (xfr_sz), de
         ; size > max -> error (unsigned compare)
-        ld      l, (iy + 4)
-        ld      h, (iy + 5)             ; max
+        ld      l, (iy + 8)
+        ld      h, (iy + 9)             ; max
         or      a
         sbc     hl, de
         jr      c, xfr_big
@@ -1847,11 +1912,11 @@ xfr_jp:
         jp      (hl)
 
 ; ---------------------------------------------------------------
-; 39: x_rd -- rd(addr): word at addr (little-endian).
+; 40: x_rd -- rd(addr): word at addr (little-endian).
 ; Stack form (no IY frame): pop the return address and
 ; the argument, push both back, then load through HL.
 ; ---------------------------------------------------------------
-RTB_39:
+RTB_40:
         pop     de                      ; return address
         pop     hl                      ; addr
         push    hl
@@ -1863,16 +1928,16 @@ RTB_39:
         ret
 
 ; ---------------------------------------------------------------
-; 40: x_wr -- wr(addr, value): store a word, return it.
-; Arguments are pushed in source order, so the stack is
-; return, value, addr from the top.
+; 41: x_wr -- wr(addr, value): store a word, return it.
+; In the CC layout arg1 sits at the lowest address, so
+; the stack is return, addr, value from the top.
 ; ---------------------------------------------------------------
-RTB_40:
+RTB_41:
         pop     de                      ; return address
-        pop     bc                      ; value
         pop     hl                      ; addr
-        push    hl
+        pop     bc                      ; value
         push    bc
+        push    hl
         push    de
         ld      (hl), c
         inc     hl

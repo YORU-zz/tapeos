@@ -2,8 +2,9 @@
 ; SCC programs (2026-12-24).
 ;
 ; The SCC/SCI clib templates are embedded in
-; the compiler binaries, and both are full
-; (scc.bin has 0 bytes below gtab, sci.bin 29),
+; the compiler binaries, and both are nearly
+; full (scc.bin 35 bytes below gtab, sci.bin 64
+; at the 2026-12-24 calling-convention landing),
 ; so FEM cannot join the embedded set.  This
 ; module is the external form instead: it is
 ; assembled at ORG 0, turned into a TOSOBJ
@@ -17,9 +18,10 @@
 ; module loader or the compiler binaries gain
 ; room (OVLA migration).
 ;
-; Calling convention is the clib external one:
-; arguments pushed in source order, result in
-; HL, IX (heap base) preserved, IY frame.
+; Calling convention is the clib external one
+; (CC layout since 2026-12-24): arg1 at (IY+4),
+; arg2 at (IY+6), ..., result in HL, IX (heap
+; base) preserved, IY frame.
 ; Sizes/offsets are unsigned 16-bit (SmallC int
 ; is the only type), so a region is at most
 ; 65535 bytes here against the CC form's
@@ -433,9 +435,9 @@ fem_free_all:
 fem_fa_lp:
         ld      (fem_hnd), a
         push    af
-        ; fem_free takes its argument on the
-        ; stack in source order: push h, call,
-        ; clean up (the clib convention).
+        ; fem_free takes its single argument on
+        ; the stack: push h, call, clean up (the
+        ; clib convention).
         ld      l, a
         ld      h, 0
         push    hl
@@ -506,8 +508,8 @@ fem_be_bad:
 
 ; -------------------------------------------------
 ; fem_read(h, off, buf, len) / fem_write(...)
-; -> count / -1.  Args: h iy+10, off iy+8,
-; buf iy+6, len iy+4.
+; -> count / -1.  Args: h iy+4, off iy+6,
+; buf iy+8, len iy+10 (CC layout).
 ; -------------------------------------------------
 fem_read:
         xor     a
@@ -520,18 +522,18 @@ fem_xfer:
         push    iy
         ld      iy, 0
         add     iy, sp
-        ld      a, (iy + 10)
+        ld      a, (iy + 4)
         call    fem_entry
         jp      c, fem_x_bad
         ld      (fem_ent), hl
-        ld      l, (iy + 8)
-        ld      h, (iy + 9)
-        ld      (fem_off), hl
         ld      l, (iy + 6)
         ld      h, (iy + 7)
+        ld      (fem_off), hl
+        ld      l, (iy + 8)
+        ld      h, (iy + 9)
         ld      (fem_buf), hl
-        ld      l, (iy + 4)
-        ld      h, (iy + 5)
+        ld      l, (iy + 10)
+        ld      h, (iy + 11)
         ld      (fem_len), hl
         ld      a, h
         or      l

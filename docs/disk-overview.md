@@ -30,7 +30,7 @@
 | [rdbg.d88](#rdbg-d88) | RDBG 専用盤 | FS0 | 可 | 5 | 1107 レコード |
 | [root.d88](#root-d88) | ルート盤 | FS2 | 可 | 58 | 2 レコード |
 | [shell.d88](#shell-d88) | 標準シェル盤 | FS2 | 可 | 68 | 8 レコード |
-| [smallc.d88](#smallc-d88) | SmallC 盤 | FS0 | 可 | 46 | 393 レコード |
+| [smallc.d88](#smallc-d88) | SmallC 盤 | FS0 | 可 | 46 | 392 レコード |
 | [tash.d88](#tash-d88) | TASH 専用盤 | FS0 | 可 | 27 | 766 レコード |
 | [tclas.d88](#tclas-d88) | Tiny 古典言語盤 | FS0 | 可 | 21 | 656 レコード |
 | [tforth.d88](#tforth-d88) | Tiny Forth 専用盤 | FS0 | 可 | 17 | 846 レコード |
@@ -1269,7 +1269,7 @@ TMSH 標準シェルを中心に、TSCM／TSCMSH、フィルター系、外来�
 
 SCC／SCI とサンプル、Scheme フロントエンド一式を収めた起動盤です。
 
-- 形式：FS0／ファイル数：46／空き：393 レコード（100608 バイト）
+- 形式：FS0／ファイル数：46／空き：392 レコード（100352 バイト）
 
 ### 起動・システム要素
 
@@ -1280,14 +1280,14 @@ SCC／SCI とサンプル、Scheme フロントエンド一式を収めた起動
 | `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 556 | 0x9000 | コマンドライン履歴モジュール |
-| `.SCCOBJ` | 1481 | 0xB2C0 | システム用モジュール（ドット名） |
-| `.SCCOVL` | 5691 | 0xB2C0 | システム用モジュール（ドット名） |
+| `.SCCOBJ` | 1490 | 0xB2C0 | システム用モジュール（ドット名） |
+| `.SCCOVL` | 5741 | 0xB2C0 | システム用モジュール（ドット名） |
 | `.SCIOVL` | 1787 | 0xC800 | SCI 対話モード／Scheme フロントエンド用オーバーレイ |
 | `.SCIOVL2` | 1774 | 0xC800 | SCI 対話モード／Scheme フロントエンド用オーバーレイ |
 | `.SCIOVL3` | 1761 | 0xC800 | SCI 対話モード／Scheme フロントエンド用オーバーレイ |
 | `.SCIOVL4` | 1692 | 0xC800 | SCI 対話モード／Scheme フロントエンド用オーバーレイ |
 | `.SCIOVL5` | 730 | 0xD000 | SCI 対話モード／Scheme フロントエンド用オーバーレイ |
-| `.SCIOVL6` | 5430 | 0xB2C0 | SCI 対話モード／Scheme フロントエンド用オーバーレイ |
+| `.SCIOVL6` | 5480 | 0xB280 | SCI 対話モード／Scheme フロントエンド用オーバーレイ |
 | `.SCMCORE` | 11583 | 0x9000 | Scheme エンジン ABI（SCMCORE） |
 | `.SCMCORE2` | 2004 | 0xC800 | SCMCORE 数値塔モジュール |
 | `.SHELL` | 9252 | 0x4000 | 標準シェル TMSH の CLI 前面 |
@@ -1297,14 +1297,14 @@ SCC／SCI とサンプル、Scheme フロントエンド一式を収めた起動
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `SCC` | 14464 | 0x4000 | SmallC コンパイラ |
-| `SCI` | 14435 | 0x4000 | SmallC インタープリタ |
+| `SCC` | 14442 | 0x4000 | SmallC コンパイラ |
+| `SCI` | 14413 | 0x4000 | SmallC インタープリタ |
 
 ### ライブラリ（/LIB）
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `SCCLIB.A` | 23214 | 0x0000 | オブジェクト・アーカイブ（ライブラリ） |
+| `SCCLIB.A` | 23370 | 0x0000 | オブジェクト・アーカイブ（ライブラリ） |
 
 ### サンプル・文書・設定
 
@@ -1331,8 +1331,8 @@ SCC／SCI とサンプル、Scheme フロントエンド一式を収めた起動
 | `SCCSELF3.C` | 4562 | 0x0000 | サンプル／付随ファイル |
 | `SCCSELF4.C` | 4816 | 0x0000 | サンプル／付随ファイル |
 | `SCCSELF5.C` | 5161 | 0x0000 | サンプル／付随ファイル |
-| `SCDRV.C` | 783 | 0x8000 | サンプル／付随ファイル |
-| `SCM.C` | 3086 | 0x8000 | サンプル／付随ファイル |
+| `SCDRV.C` | 786 | 0x8000 | サンプル／付随ファイル |
+| `SCM.C` | 3101 | 0x8000 | サンプル／付随ファイル |
 | `SGREP.C` | 5013 | 0x0000 | サンプル／付随ファイル |
 | `STRUCT.C` | 1855 | 0x8000 | サンプル／付随ファイル |
 | `SWC.C` | 4600 | 0x0000 | サンプル／付随ファイル |
@@ -2067,8 +2067,8 @@ TPYTHON と HELLO.PY サンプルを収めた起動盤です。
 | `BIN/KSCED` | 10239 | 0x4000 | 漢字表示対応 SCED（[個別文書](programs/ksced.md)） |
 | `BIN/MCED` | 10238 | 0x4000 | モードレス Emacs 風エディタ（[個別文書](programs/mced.md)） |
 | `BIN/MT` | 2454 | 0x4000 | テープ操作（mt 相当）（[個別文書](programs/mt.md)） |
-| `BIN/SCC` | 14464 | 0x4000 | SmallC コンパイラ |
-| `BIN/SCI` | 14435 | 0x4000 | SmallC インタープリタ |
+| `BIN/SCC` | 14442 | 0x4000 | SmallC コンパイラ |
+| `BIN/SCI` | 14413 | 0x4000 | SmallC インタープリタ |
 | `BIN/TBC` | 10538 | 0x4000 | TinyBASIC コンパイラ |
 | `BIN/TBI` | 10741 | 0x4000 | TinyBASIC インタープリタ |
 | `BIN/TSCM` | 18459 | 0x4000 | 単体版 Tiny Scheme（[個別文書](programs/tscm.md)） |
@@ -2085,12 +2085,12 @@ TPYTHON と HELLO.PY サンプルを収めた起動盤です。
 | `SHARE/.EXCSFX` | 1533 | 0x0000 | CALC 副作用系特殊形式モジュール |
 | `SHARE/.KJDICT` | 43149 | 0x0000 | SKK かな漢字変換辞書 |
 | `SHARE/.KJOVL` | 7399 | 0x8000 | KSCED 漢字表示・SKK 変換オーバーレイ |
-| `SHARE/.SCCOBJ` | 1481 | 0xB2C0 | システム用モジュール（ドット名） |
-| `SHARE/.SCCOVL` | 5691 | 0xB2C0 | システム用モジュール（ドット名） |
+| `SHARE/.SCCOBJ` | 1490 | 0xB2C0 | システム用モジュール（ドット名） |
+| `SHARE/.SCCOVL` | 5741 | 0xB2C0 | システム用モジュール（ドット名） |
 | `SHARE/.SCIOVL` | 1787 | 0xC800 | SCI 対話モード／Scheme フロントエンド用オーバーレイ |
 | `SHARE/.SCIOVL2` | 1774 | 0xC800 | SCI 対話モード／Scheme フロントエンド用オーバーレイ |
 | `SHARE/.SCIOVL3` | 1761 | 0xC800 | SCI 対話モード／Scheme フロントエンド用オーバーレイ |
-| `SHARE/.SCIOVL6` | 5430 | 0xB2C0 | SCI 対話モード／Scheme フロントエンド用オーバーレイ |
+| `SHARE/.SCIOVL6` | 5480 | 0xB280 | SCI 対話モード／Scheme フロントエンド用オーバーレイ |
 | `SHARE/.SCMCORE` | 11583 | 0x9000 | Scheme エンジン ABI（SCMCORE） |
 | `SHARE/.TBIOVL` | 3316 | 0xC800 | TBI 対話基盤／Scheme フロントエンド用オーバーレイ |
 | `SHARE/.TBIOVL2` | 1077 | 0x7000 | TBI 対話基盤／Scheme フロントエンド用オーバーレイ |

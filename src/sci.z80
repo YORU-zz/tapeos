@@ -210,7 +210,9 @@ drv_find_src:
         ld      (outbase_v), hl
         ld      hl, 0
         ld      (rt_stub), hl
-        ld      hl, 032c0h
+        ld      hl, 03280h              ; module+heap cap
+                                        ; (seat 0b280h since
+                                        ; 2026-12-24)
         ld      (heap_limit), hl
         ret
 

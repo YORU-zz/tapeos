@@ -39,7 +39,7 @@ GETLIN／DREAD／RREAD／MINFO／SHLSVC／SVC_FS_WRITE）だけを
 前提として一度 `./build.sh` を回し、`build/scc.bin` と
 `build/sccovl.bin` があることが必要です（本体と
 オーバーレイは同一ビルドの組でなければなりません。
-オーバーレイのマジック `SCCV` を検査し、SCI 用 `SCIV`
+オーバーレイのマジック `SCCW` を検査し、SCI 用 `SCIW`
 は拒否します）。別の場所のバイナリは `--scc`／`--ovl`
 で指定できます。
 

@@ -26,18 +26,26 @@ ELSE
         include "sccovlbase.inc"
 ENDIF
 
+IF DEFINED SCI_BUILD
+        org     0b280h                  ; SCI seat (2026-12-24)
+ELSE
         org     0b2c0h
-; The magic differs per base (SCCV / SCIV): the two
+ENDIF
+; The magic differs per base (SCCW / SCIW): the two
 ; images call into different base binaries, so a shared
 ; magic made SCC reuse SCI's resident overlay (and vice
 ; versa) and hang when both ran in one session - found
 ; by the TOS scaled-down verification, 2026-12-22.  The
 ; old shared "SCOV" matches neither, so a stale resident
-; overlay is always reloaded after this change.
+; overlay is always reloaded after this change.  The
+; final letter is a generation: bumped V -> W in the CC
+; calling-convention work (2026-12-24), whose runtime
+; entry emits prologue/epilogue helpers, so a resident
+; V overlay is never reused by a W base.
 IF DEFINED SCI_BUILD
-        db      "SCIV"                  ; magic for ovl2_ensure
+        db      "SCIW"                  ; magic for ovl2_ensure
 ELSE
-        db      "SCCV"                  ; magic for ovl2_ensure
+        db      "SCCW"                  ; magic for ovl2_ensure
 ENDIF
         jp      st_reset
         jp      parse_typespec
@@ -3011,6 +3019,18 @@ pld_end:
 ;   zero the heap (globals area)
 ;   CALL main (marked)
 ;   RET
+;   enter/leave helpers (2026-12-24): every function
+;   prologue is CALL enter / DW frame_size and every
+;   epilogue JP leave, replacing the 13-byte inline
+;   prologue and 5-byte epilogue.  The generated-code
+;   saving (10 bytes per function) compensates the
+;   argument-reversal code of the CC calling
+;   convention, so SCCSELF still fits the generated
+;   file cap.  (rt_help) records the enter address
+;   (ORIGIN + epc) for parse_function; leave is 24
+;   bytes later.  The helpers are emitted in every
+;   module, OBJ and SCI skeleton included, so JIT
+;   fragments and linked modules each call their own.
 ; Sizes never depend on values, so the measure pass emits
 ; the same byte count with placeholder operands.
 ; ---------------------------------------------------------------
@@ -3027,7 +3047,8 @@ emit_rtentry:
         or      a
         jr      z, er_full
         ld      a, 0c9h                 ; RET
-        jp      e_b
+        call    e_b
+        jp      er_helpers
 er_full:
         ld      a, 021h
         call    e_b
@@ -3109,12 +3130,14 @@ er_zchk:
         call    e_seq
 er_main:
         ; ---- arguments (roadmap 123): push argc and
-        ; the argv table for main, in source order.
-        ; er_argseq fetches both from the shell's
-        ; ARGBUF through the ARGADR service (IOCS 32);
-        ; a bare launch leaves argc = 0. The sequence
-        ; holds no relocatable address (ARGADR is an
-        ; IOCS address), so it is emitted raw.
+        ; the argv table for main, in the CC layout
+        ; (argc at the lowest address, argv above it;
+        ; unified 2026-12-24).  er_argseq fetches both
+        ; from the shell's ARGBUF through the ARGADR
+        ; service (IOCS 32); a bare launch leaves
+        ; argc = 0. The sequence holds no relocatable
+        ; address (ARGADR is an IOCS address), so it
+        ; is emitted raw.
         ld      hl, er_argseq
         ld      b, 11
         call    e_seq
@@ -3130,27 +3153,55 @@ er_pop:
         call    e_b                     ; POP DE
         djnz    er_pop
         ld      a, 0c9h
-        jp         e_b                     ; RET
+        call    e_b                     ; RET
+er_helpers:
+        ; (rt_help) = ORIGIN + epc: the enter helper
+        ld      hl, (epc)
+        ld      de, ORIGIN
+        add     hl, de
+        ld      (rt_help), hl
+        ld      hl, er_helpseq
+        ld      b, 29
+        jp      e_seq
+; er_helpseq: enter (24 bytes) + leave (5 bytes).
+; enter: CALL enter / DW frame_size.  Pops the frame
+; word address, pushes IY, frames IY at the saved-IY
+; slot, drops SP by frame_size and jumps past the
+; frame word.  Clobbers AF/DE/HL; BC/IX preserved.
+; leave: LD SP,IY / POP IY / RET (HL preserved).
+er_helpseq:
+        db      0e1h                    ; POP HL (&frame)
+        db      0fdh, 0e5h              ; PUSH IY
+        db      0fdh, 021h, 0, 0        ; LD IY, 0
+        db      0fdh, 039h              ; ADD IY, SP
+        db      05eh, 023h              ; LD E,(HL) / INC HL
+        db      056h, 023h              ; LD D,(HL) / INC HL
+        db      0ebh                    ; EX DE, HL
+        db      0afh, 095h, 06fh        ; XOR A / SUB L / LD L,A
+        db      09fh, 094h, 067h        ; SBC A,A / SUB H / LD H,A
+        db      039h, 0f9h              ; ADD HL,SP / LD SP,HL
+        db      0ebh, 0e9h              ; EX DE,HL / JP (HL)
+        db      0fdh, 0f9h              ; leave: LD SP, IY
+        db      0fdh, 0e1h, 0c9h        ; POP IY / RET
 er_zloop:
         db      036h, 0, 023h, 00bh, 078h, 0b1h, 020h, 0f8h
 ; er_argseq: the argument fetch for the runtime entry
-; (roadmap 123). 11 bytes, no relocatable operand:
+; (roadmap 123; push order flipped to the CC layout
+; 2026-12-24, same 11 bytes). No relocatable operand:
 ;   CALL C_ARGADR       ; HL = ARGBUF
-;   PUSH HL             ; keep ARGBUF on the stack
+;   INC HL / PUSH HL    ; push argv table (ARGBUF + 1)
+;   DEC HL              ; HL = ARGBUF
 ;   LD A,(HL) / LD L,A / LD H,0   ; HL = argc
-;   EX (SP),HL          ; stack top = argc, HL = ARGBUF
-;   INC HL              ; HL = argv table (ARGBUF + 1)
-;   PUSH HL             ; stack top = argv
+;   PUSH HL             ; stack top = argc, argv below
 ; The entry then CALLs main(argc, argv) and drops both
-; slots. (A second CALL ARGADR would read clearer but
-; costs 2 bytes more; the binary sits at its size cap.)
+; slots.
 er_argseq:
         db      0cdh
         dw      C_ARGADR                ; CALL ARGADR
-        db      0e5h                    ; PUSH HL (ARGBUF)
-        db      07eh, 06fh, 026h, 0     ; LD A,(HL) / LD L,A / LD H,0
-        db      0e3h                    ; EX (SP),HL
         db      023h, 0e5h              ; INC HL / PUSH HL (argv)
+        db      02bh                    ; DEC HL
+        db      07eh, 06fh, 026h, 0     ; LD A,(HL) / LD L,A / LD H,0
+        db      0e5h                    ; PUSH HL (argc)
 
 
         IF NOT DEFINED SCI_BUILD

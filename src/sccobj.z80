@@ -699,10 +699,11 @@ clib_names:
         db      "fputs", 0              ; 34
         db      "signal", 0             ; 35
         db      "raise", 0              ; 36
-        db      "fsave", 0              ; 37
-        db      "fread", 0              ; 38
-        db      "rd", 0                 ; 39
-        db      "wr", 0                 ; 40
+        db      "_revargs", 0           ; 37
+        db      "fsave", 0              ; 38
+        db      "fread", 0              ; 39
+        db      "rd", 0                 ; 40
+        db      "wr", 0                 ; 41
 
 w_text:   dw    0
 w_ptr:    dw    0

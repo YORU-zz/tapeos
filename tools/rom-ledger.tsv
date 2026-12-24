@@ -15,14 +15,14 @@ images/prt.d88	dafc061446c38a63ac72634717a313eb6be55c59002f5160bf5608fbc87f8531	
 images/root.d88	12320f58555b79c124ec7ad5ae1e34e8ca377af6bbd8c800edf6e686bda97bac	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Minix root disk 的ユーザー用カスタムイメージ）	MIT	自家生成
 images/rdbg.d88	fb29ce38a533a3bfdfea0c6377d531c3bf582fe41ec7457b782ea2d0db88d28c	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 images/shell.d88	5af1370bc30e9be241cf5b532085185a65d234703456fd29ef5ffab23b3460a6	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
-images/smallc.d88	9f6c4eb6f32b00fa08e9a77b9876f77ed8ca725a4902f0a3ce375457f58c2b26	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
+images/smallc.d88	06d3ff6ccc915c3da2d8e9dccbdc8130cb5ff5948abe4a9cde2cfa1caaa8172a	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 images/tapeos.cmt	f51f991dc8e58408697ef5bbffc9b0bf8fb243c962aa5d59c397f14cd373aed6	本リポジトリのソースから生成したテープイメージ	MIT	自家生成
 images/tapeos.wav	1b18c9b034f17db9ec38bbed52c9e61b10582fb3f3890a01e43e9771eb90f6c9	テープイメージを tools/wavclean で正規 WAV 化したもの	MIT	自家生成
 images/tinybasic.d88	2b092ec961b6b4050bb31a3c3e5bc0bcd8647d2953224c6b7c2cae874ec1ee31	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 images/tsboot.cmt	4249693c2e5ebb7cb9d8e86f32e77e0767144a17454ff453768a947d6f4eb808	本リポジトリのソースから生成したテープイメージ	MIT	自家生成
 images/tsboot.wav	4948e2822e189d94215dde0aa3351510b624abecfc5843f6780bd40fd3a1a0b0	テープイメージを tools/wavclean で正規 WAV 化したもの	MIT	自家生成
 images/uni.d88	b26fd8341860d411d3e8e440fde71e619c2afadb2b9a23eeb376ed8d621fa787	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny UNI DISK 1枚目）。MISAKI8 として美咲フォント由来のグリフデータを含みます	MIT（グリフ部分は美咲フォントのライセンス条件に従います。misaki.txt を参照）	自家生成（グリフは美咲フォント BDF 由来）
-images/uni2.d88	79479729490e8215e6624145186516e5935a2bc5677d83e0d55dcb5c3baa3e1c	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny UNI DISK 2枚目）。KJDICT として SKK-JISYO.S 由来のかな漢字変換辞書を含みます	MIT（辞書部分は GPL-2.0-or-later。dict/COPYING.GPL-2.0 を参照）	自家生成（辞書は SKK-JISYO.S 由来）
+images/uni2.d88	d9af08bcf49d3b6aceb75ba9eac801a282beca736499e1dc0cb01e24f96d2c66	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny UNI DISK 2枚目）。KJDICT として SKK-JISYO.S 由来のかな漢字変換辞書を含みます	MIT（辞書部分は GPL-2.0-or-later。dict/COPYING.GPL-2.0 を参照）	自家生成（辞書は SKK-JISYO.S 由来）
 images/uni3.d88	d17a779d297f084fb5a6fcfce3f439444005220306d9beec63a0000f5ad8418d	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット（Tiny UNI DISK 3枚目）	MIT	自家生成
 images/yahbi.d88	995a15168bf1a245c4e68e9edcebf1f573cb7292b8cf1f5e78ebd022d9badb32	本リポジトリのソースから build.sh で生成したディスクイメージの配布スナップショット	MIT	自家生成
 src/PRTSMP.BMP	f9d736d1ef122ff3ed7257d4fb3bbd27d4031f4bcd4a8e42bd3ab75747463a52	PRT のサンプルビットマップ（タグ付きビットマップ形式で自家作成）	MIT	自家生成

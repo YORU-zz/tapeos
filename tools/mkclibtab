@@ -28,7 +28,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-NROUT = 41
+NROUT = 42
 
 
 def assemble(pasmo, src_text, org, workdir, tag):
@@ -104,17 +104,19 @@ def main():
     for rid, _pos, tgt in dumrefs:
         deps[rid] |= 1 << tgt
     # The dep mask in each libtab entry is 5 bytes (ids
-    # 0..39). Routines 39/40 (rd/wr) must stay dependency
-    # free and nothing may depend on id 40, or the mask
-    # would silently truncate.
+    # 0..39). Routines 40/41 (rd/wr) must stay dependency
+    # free and nothing may depend on id 40 or 41, or the
+    # mask would silently truncate.
     if any(dep >> 40 for dep in deps):
-        raise SystemExit("dependency on routine 40 does not fit the 5-byte dep mask")
+        raise SystemExit("dependency on routine 40/41 does not fit the 5-byte dep mask")
 
     # --- emit clibtab.inc (SCC, all routines) and
-    # clibtab-sci.inc (SCI, classic 37 routines: the
-    # SCI binary has no room below gtab for the
-    # fsave/fread/rd/wr templates added 2026-12-21, so
-    # those four are SCC-only; see lang-smallc.md) ---
+    # clibtab-sci.inc (SCI, 38 routines: the SCI binary
+    # has no room below gtab for the fsave/fread/rd/wr
+    # templates added 2026-12-21, so those four are
+    # SCC-only; x_revargs (37, 2026-12-24) is in both
+    # builds because every multi-argument call needs it;
+    # see lang-smallc.md) ---
     self_by = {i: [r for r in selfrefs if r[0] == i] for i in range(NROUT)}
     dum_by = {i: [r for r in dumrefs if r[0] == i] for i in range(NROUT)}
 
@@ -152,7 +154,7 @@ def main():
         (outdir / fname).write_text("\n".join(lines) + "\n")
 
     emit(NROUT, "clibtab.inc")
-    emit(37, "clibtab-sci.inc")
+    emit(38, "clibtab-sci.inc")
 
     # --- human-readable summary ---
     names = ["rt_mul", "rt_div", "rt_mod", "rt_shl", "rt_shr",
@@ -163,7 +165,8 @@ def main():
              "x_scmerr", "x_fopen", "x_fclose", "x_fgetc",
              "x_fputc", "x_fload", "x_poolload", "x_scmbind",
              "x_fflush", "x_gets", "x_fgets", "x_fputs",
-             "x_signal", "x_raise", "x_fsave", "x_fread",
+             "x_signal", "x_raise", "x_revargs", "x_fsave",
+             "x_fread",
              "x_rd", "x_wr"]
     rep = [f"clib image: {len(img0)} bytes, {NROUT} routines"]
     for i in range(NROUT):

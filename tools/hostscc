@@ -988,10 +988,10 @@ def main(argv):
         scc = fh.read()
     with open(ovl_path, 'rb') as fh:
         ovl = fh.read()
-    if ovl[:4] != b'SCCV':
+    if ovl[:4] != b'SCCW':
         sys.stderr.write('hostscc: %s is not the SCC overlay '
-                         '(magic SCCV expected; SCI overlay is '
-                         'SCIV).  Body and overlay must be the '
+                         '(magic SCCW expected; SCI overlay is '
+                         'SCIW).  Body and overlay must be the '
                          'same build.\n' % ovl_path)
         return 1
 

@@ -19,7 +19,7 @@ int main()
     sig[2] = 1;
     g = g + 1;
     scmeval("(begin (define (fact n) (if (= n 0) 1 (* n (fact (- n 1))))) 0)");
-    last = scmcall("fact", 5) + g;
+    last = scmcall("fact", 1, 5) + g;
     sig[4] = g;
     sig[5] = last;
     printf("MAIN g=%d last=%d\n", g, last);

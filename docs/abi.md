@@ -20,7 +20,7 @@ TapeOS の各言語・各層が「外とどう繋がるか」を1枚に
 | 言語 | (1) 機械語呼出 | (2) call-in | (3) Scheme | (4) 外部実行 |
 |---|---|---|---|---|
 | CC | ○ ポインタ・関数ポインタ、asm モジュールを NEWASM で TOSOBJ 化してリンク | △ リンク時 asm⇔C 相互呼出、signal/atexit/qsort コールバック、`scmbind`（下記） | ○ `scmeval`/`scmcall`＋統一 ABI `scmeval_sexpr`/`scmcall_argv` | △ `system`/`exec` は成功時戻らない |
-| SmallC（SCC/SCI） | △ `peek`/`poke`。専用 CALL は無し | ○ `scmbind`、SCI は VECTAB 0xD600 経由で Scheme から呼出可 | ○ `scmeval`/`scmcall`（整数のみ）。統一 ABI 消費者は未了 | ― |
+| SmallC（SCC/SCI） | △ `peek`/`poke`。専用 CALL は無し。呼出規約は CC と統一（2026-12-24、int/char/ポインタ引数） | ○ `scmbind`、SCI は VECTAB 0xD600 経由で Scheme から呼出可 | ○ `scmeval`/`scmcall`（整数のみ）。統一 ABI 消費者は未了 | ― |
 | TinyBASIC | △ `peek`/`poke`。CALL は無し | △ 対話基盤を Scheme から VECTAB 経由で呼出可 | ○ `seval`/`scall`（整数のみ）。統一 ABI は未了 | × 起動手段なしと明記 |
 | YAHBI | ○ `PEEK`/`POKE`/`CALL` | ― | ○ `SEVAL`/`SCALL`（整数のみ）。統一 ABI は未了 | △ BASIC プログラムの LOAD/RUN のみ |
 | WICS | ○ `PEEK`/`POKE`/`INP`/`OUT`/`USR`/`CALL`、`ASM` 埋込（コンパイラ専用） | ― | ― | ― |
