@@ -671,3 +671,4 @@ K&R 第1版付録＋当時の標準ライブラリ（ANSI C の
 - [programs/tlink.md](programs/tlink.md)（TLINK）
 - [programs/tmake.md](programs/tmake.md)（TMAKE）
 - [lang-smallc.md](lang-smallc.md)（SmallC 言語仕様）
+- [lang-scc-cc-comparison.md](lang-scc-cc-comparison.md)（SCC と CC の違い）

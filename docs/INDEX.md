@@ -108,6 +108,7 @@ TapeOS の公開文書の一覧です。目的別に並べています。
   ALGO.C（整列・探索・文字列・グラフ・数値・圧縮／暗号の教材版）と
   サンプル3本。対象マトリクスと空きセルの理由つき。
 - [CC 言語仕様（フル K&R C）](lang-cc.md)
+- [SCC と CC の違い](lang-scc-cc-comparison.md) ― SmallC とフル K&R C の対照表、使い分け、空きセル。
 - [Tiny Scheme 言語仕様](lang-tiny-scheme.md)
 - [WICS 言語仕様（互換サブセット）](lang-wics.md)
 - [Tiny Perl 言語仕様（TPERL）](lang-tinyperl.md)
