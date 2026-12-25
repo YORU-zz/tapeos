@@ -1,0 +1,13 @@
+HELLO   START
+        OUT     MSG,LEN
+        LD      GR1,=0
+        LD      GR2,=10
+LOOP    ADDA    GR1,GR2
+        SUBA    GR2,=1
+        JNZ     LOOP
+        ST      GR1,SUM
+        RET
+MSG     DC      'HELLO, CASL II'
+LEN     DC      14
+SUM     DS      1
+        END

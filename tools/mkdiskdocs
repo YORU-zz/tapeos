@@ -90,6 +90,8 @@ DISKS = {
                  "TLUA と HELLO.LUA サンプルを収めた起動盤です。"),
     "tforth.d88": ("Tiny Forth 専用盤",
                    "TFORTH と HELLO.FTH サンプルを収めた起動盤です。"),
+    "casl.d88": ("CASLⅡ／COMETⅡ専用盤",
+                 "TCASL（CASLⅡアセンブラ＋COMETⅡエミュレータ）と HELLO.CASL サンプルを収めた起動盤です。"),
     "thsp.d88": ("Tiny HSP 専用盤",
                  "THSP と HELLO.HSP サンプルを収めた起動盤です。"),
     "tprolog.d88": ("Tiny Prolog 専用盤",

@@ -391,7 +391,7 @@ def main():
                "tlua6", "tlua7", "tlua8",
                "tlua9", "tlua10", "tlua11", "tlua12",
                "tlua13", "tlua14", "tlua15",
-               "tluaovl",
+               "tluaovl", "tcasl", "tcasl2", "tcasl3", "tcasl4",
                "tclas", "tclas2",
                "tclas3", "tclas4", "tclas5", "tclas6",
                "tcobol", "tfort", "tpascal",
@@ -409,6 +409,7 @@ def main():
         compile_tu(f"{SRC}/{tu}.c", f"{OBJ}/{tu}.obj",
                    "-Os" if tu.startswith("tjulia")
                    or tu.startswith("tlua")
+                   or tu.startswith("tcasl")
                    else None)
     # ccrt full (library) and truncated (CC resident:
     # cut the CFIO/signal/exec tail, library-only)
@@ -1040,6 +1041,7 @@ crt_main_call:
                      ("tiad", "TIAD"),
                      ("tpython", "TPYTHON"),
                      ("tforth", "TFORTH"),
+                     ("tcasl", "TCASL"),
                      ("thsp", "THSP"),
                      ("tpjs", "TPJS"),
                      ("lint", "LINT"),
@@ -1068,6 +1070,9 @@ crt_main_call:
             if tu == "tpython" else \
             [f"{OBJ}/tforth{c}.obj" for c in "234567"] \
             if tu == "tforth" else \
+            [f"{OBJ}/tcasl2.obj", f"{OBJ}/tcasl3.obj",
+             f"{OBJ}/tcasl4.obj"] \
+            if tu == "tcasl" else \
             [f"{OBJ}/thsp{c}.obj" for c in "2345678"] \
             if tu == "thsp" else \
             [f"{OBJ}/tpjs{c}.obj" for c in "23456"] \
@@ -1097,7 +1102,7 @@ crt_main_call:
             if tu in ("lint", "prof", "sdbg") \
             else []
         crt = "ccrt_m4" if tu == "m4" else \
-            "ccrt_cc" if tu in ("tpython", "tforth", "thsp", "tpjs",
+            "ccrt_cc" if tu in ("tpython", "tforth", "tcasl", "thsp", "tpjs",
                                 "tiad", "tupl",
                                 "tcobol", "tfort",
                                 "tpascal", "cfiler") \
@@ -1139,7 +1144,7 @@ crt_main_call:
             # rexec_alloc reloads EPOOL there.
             assert tool_sizes[name] < 0x8000, \
                 name + " over the driver seat budget"
-        if tu in ("tpython", "tforth", "thsp", "tpjs", "tiad",
+        if tu in ("tpython", "tforth", "tcasl", "thsp", "tpjs", "tiad",
                   "tupl",
                   "tcobol", "tfort",
                   "tpascal"):

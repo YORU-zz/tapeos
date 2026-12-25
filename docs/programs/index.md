@@ -42,6 +42,7 @@
 | [tperl.md](tperl.md) | TPERL：Tiny Perl（正規表現・モジュール機構付き） |
 | [tpython.md](tpython.md) | TPYTHON：Tiny Python（関数・リスト・インデントブロック） |
 | [tforth.md](tforth.md) | TFORTH：Tiny Forth（スタック・コロン定義・制御構造） |
+| [tcasl.md](tcasl.md) | TCASL：CASLⅡ＋COMETⅡエミュレータ |
 | [thsp.md](thsp.md) | THSP：Tiny HSP（repeat・goto/gosub・deffunc） |
 | [tprolog.md](tprolog.md) | TPROLOG：Tiny Prolog（単一化・バックトラッキング・カット） |
 | [tjulia.md](tjulia.md) | TJULIA：Tiny Julia（多重ディスパッチ・構造体・内包表記） |

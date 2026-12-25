@@ -115,6 +115,7 @@ TapeOS の公開文書の一覧です。目的別に並べています。
 - [Tiny Lua 言語仕様](lang-tinylua.md)
 - [Tiny Prolog 言語仕様](lang-tinyprolog.md)
 - [Tiny Forth 言語仕様](lang-tinyforth.md)
+- [CASLⅡ言語仕様](lang-casl.md)
 - [Tiny HSP 言語仕様](lang-tinyhsp.md)
 - [Tiny Julia 言語仕様](lang-tinyjulia.md)
 - [TinyAWK 言語仕様](lang-tinyawk.md)
