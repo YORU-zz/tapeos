@@ -2229,7 +2229,12 @@ EOF
 # the set overflowed the 320-record volume.  .SEROVL
 # joined 2026-12-25 so /DEV/SE (CFIO v14) works on
 # this disk (tools.d88 has no .SEROVL and, after
-# .CFSEOVL, no free record for one).
+# .CFSEOVL, no free record for one).  Shelf B9
+# (2026-12-25) adds the CC-image exec proof set:
+# CCHELLO (CC-generated TOSR image) plus TLINK +
+# CCRT.OBJ + CCHELL.OBJ + CLIB.A + CCHELLO.C so
+# the same image links on-machine with TLINK -r
+# and runs under DDMAP exec from this disk alone.
 python3 tools/mkd88 build/bootstub.bin build/ddmap.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles build/ddmap.d88 --fs0 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
@@ -2274,6 +2279,12 @@ python3 tools/putfiles build/ddmap.d88 --fs0 \
     build/lotst.bin LOTST 0x4000 \
     build/cfiotst.bin CFIOTST 0x4000 \
     build/hddrv.bin HDDRV 0x4000 \
+    build/tlink.bin TLINK 0x4000 \
+    build/cc/CCHELLO CCHELLO 0x4000 \
+    src/cchello.c CCHELLO.C 0 \
+    build/cc/CCHELL.OBJ CCHELL.OBJ 0 \
+    build/cc/CCRT.OBJ CCRT.OBJ 0 \
+    build/cc/CLIB.A CLIB.A 0 \
     build/ddtst.bin DDTST 0x4000
 # Paging-binary disk (tech-22): FS1 ver.1 volume
 # (32-bit sizes; a 64KB+ PGB1 container cannot live

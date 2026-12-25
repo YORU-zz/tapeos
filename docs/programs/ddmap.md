@@ -235,7 +235,7 @@ DDMAP: INITIALISED MM0: EM0: GR0: SYS:
 > g 4000 put ddhello em0:ddhello
 > r ddmap
 > g 4000 exec em0:ddhello
-DDHELLO @C8
+DDHELLO @18
 > pin
 > r ddmap
 > g 4000 get em0:ddhello fd0:ddback
@@ -243,13 +243,15 @@ DDHELLO @C8
 > g 4000 put ddback gr0:ddback
 > r ddmap
 > g 4000 exec gr0:ddback
-DDHELLO @C8
+DDHELLO @18
 ```
 
 DDHELLO は mkreloc 生成のスタブ無し TOSR サンプルで、
-自分の配置ページを表示します。席占有中の SYS: 借用では
-0xC8、席解放後の `install` では配置先ページが表示され、
-再配置が効いていることが分かります。
+自分の配置ページを表示します。席占有中は低位空き
+ゾーンの上詰め SYS: 配置で0x18（2026-12-25実測。
+低位が埋まれば席尾部借用0xC8）、席解放後の
+`install` では配置先ページが表示され、再配置が
+効いていることが分かります。
 
 ## 対称性・網羅性（デバイス対応表）
 
@@ -346,10 +348,59 @@ get／put の対象になり、peek／poke で上書き
   UNI# への収録は再配分を伴う後続判断です。
 - 実機未検証です（xmil 実走で検証）。
 
+## CC 生成像の exec と SYS: 容量（棚卸しB9、2026-12-25）
+
+CC 生成 TOSR 像の DDMAP exec は CCHELLO
+（`src/cchello.c`、puts のみ、8,355バイト TOSR、
+33ブロック）で実証しました（xmil 実走、実機
+未検証）。SYS: 確保の容量は状態で変わります。
+
+| 状態 | 連続確保上限 | CCHELLO（33ブロック） |
+|---|---|---|
+| 席占有（既定） | 低位19ブロック、不足時は席尾部借用6ブロック | `NO SYS: SPACE` |
+| `seat release` 後 | 席ゾーン64ブロック（全体83ブロック空き） | SYS: コピー再配置で実行可 |
+
+```
+> r ddmap
+> g 4000 -v init
+> r ddmap
+> g 4000 put cchello em0:cchello
+> r ddmap
+> g 4000 exec em0:cchello
+DDMAP: NO SYS: SPACE
+> r ddmap
+> g 4000 -v seat release
+> r ddmap
+> g 4000 exec em0:cchello
+CCHELLO OK
+```
+
+機上生成も同じ盤で完結します。`r tlink` →
+`g 4000 -v -r cchello2 4000 CCRT.OBJ CCHELL.OBJ
+CLIB.A`（入力名は盤上の大文字どおり）で生成した
+像はホスト生成 CCHELLO とバイト一致し、
+`put cchello2 em0:cchello2` → `exec em0:cchello2`
+で実行できます。RREL の MM0: その場実行も
+`put rreldemo mm0:rreldemo` → `exec mm0:rreldemo`
+で `RREL PASS @0700` を実証しました（2回連続、
+無書換え）。
+
+空きセル：サンプル級 CC 像（スパン26,986バイト、
+TOSR 30,376バイト＝119ブロック）は席解放後でも
+MM0: 連続空き64ブロックに収まらず DDMAP exec
+できません。DDMAP 自身がプログラム領域
+0x4000 を占めるため SYS: をそこへ広げることも
+できません。正規経路は PATHRUN `-x -r` です。
+printf を使う CC 像も %f 書式化の引き込みで
+64ブロックを超えやすいため、CCHELLO は意図的に
+puts のみにしています。
+
 ## 収録ディスク
 
-- `ddmap.d88`（DDMAP＋DDHELLO＋RRELDEMO＋PATHRUN＋.CFIO＋.CFDDOVL＋.CFHDOVL＋HDDRV＋
-  DDTST＋常駐一式。容量のため TISH は外しました）
+- `ddmap.d88`（DDMAP＋DDHELLO＋RRELDEMO＋CCHELLO＋TLINK＋
+  CCRT.OBJ／CCHELL.OBJ／CLIB.A／CCHELLO.C＋PATHRUN＋
+  .CFIO＋.CFDDOVL＋.CFHDOVL＋HDDRV＋DDTST＋常駐一式。
+  容量のため TISH は外しました）
 - `tools.d88`（`/BIN/DDMAP`、`/SHARE/.CFIO`＋`/SHARE/.CFDDOVL`）
 
 ## 関連文書

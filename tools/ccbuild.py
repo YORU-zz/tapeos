@@ -306,6 +306,12 @@ def main():
                    "-Os")
     compile_tu(f"{SRC}/ccsample.c",
                f"{OBJ}/ccsample.obj")
+    # DDMAP exec proof image (shelf B9,
+    # 2026-12-25): puts-only CC program linked
+    # below as a TOSR image small enough for a
+    # SYS: run from the released pool seat.
+    compile_tu(f"{SRC}/cchello.c",
+               f"{OBJ}/cchello.obj")
     compile_tu(f"{SRC}/mathsample.c",
                f"{OBJ}/mathsample.obj")
     compile_tu(f"{SRC}/mathsample2.c",
@@ -1332,6 +1338,33 @@ crt_main_call:
                 name + " over the CFIO pool seat"
         assert tool_sizes[name] <= cap, \
             name + " over its seat cap"
+
+    # CCHELLO: the CC-generated TOSR image for
+    # the DDMAP exec proof (shelf B9).  Linked
+    # --reloc at origin 0x4000; ddmap.d88 also
+    # carries TLINK + CCRT.OBJ + CCHELL.OBJ +
+    # CLIB.A so the same image links on-machine
+    # with TLINK -r (CCHELLO.OBJ would exceed
+    # the 10-character TOSD name, hence the
+    # staged object name).  The image must fit
+    # the 64-block SYS: run from the released
+    # pool seat, and must exceed both the
+    # 19-block low zone and the 6-block seat-
+    # tail borrow so the proof really exercises
+    # the seat SYS: path.
+    run([sys.executable, TLINK, "--reloc",
+         "--out", f"{OUT}/CCHELLO",
+         "--map", f"{OBJ}/cchello.map",
+         "--base", "0x4000",
+         f"{OBJ}/ccrt.obj", f"{OBJ}/cchello.obj",
+         os.path.join(OUT, "CLIB.A")])
+    shutil.copy(f"{OBJ}/cchello.obj",
+                os.path.join(OUT, "CCHELL.OBJ"))
+    tool_sizes["CCHELLO"] = os.path.getsize(
+        f"{OUT}/CCHELLO")
+    assert 19 * 256 < tool_sizes["CCHELLO"] \
+        <= 64 * 256, \
+        "CCHELLO outside the SYS: proof window"
 
     # TPERL (Tiny Perl): resident (ccrt + globals +
     # overlay init + manager + stubs) below the arena
