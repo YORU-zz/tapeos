@@ -46,6 +46,7 @@
 | [tprolog.md](tprolog.md) | TPROLOG：Tiny Prolog（単一化・バックトラッキング・カット） |
 | [tjulia.md](tjulia.md) | TJULIA：Tiny Julia（多重ディスパッチ・構造体・内包表記） |
 | [tpjs.md](tpjs.md) | TPJS：Tiny PocketJS（関数・配列・console.log） |
+| [tlua.md](tlua.md) | TLUA：Tiny Lua（テーブル・第一級関数・多値返却） |
 | [tclas.md](tclas.md) | TCOBOL / TFORT / TPASCAL：Tiny古典言語 |
 | [sed.md](sed.md) | SED：ストリームエディタ |
 | [grep.md](grep.md) | GREP：テキスト検索 |

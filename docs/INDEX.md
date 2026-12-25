@@ -112,6 +112,7 @@ TapeOS の公開文書の一覧です。目的別に並べています。
 - [Tiny古典言語 言語仕様（TCOBOL / TFORT / TPASCAL）](lang-tinyclassical.md)
 - [Tiny Python 言語仕様](lang-tinypython.md)
 - [Tiny PocketJS 言語仕様](lang-tinypocketjs.md)
+- [Tiny Lua 言語仕様](lang-tinylua.md)
 - [Tiny Prolog 言語仕様](lang-tinyprolog.md)
 - [Tiny Forth 言語仕様](lang-tinyforth.md)
 - [Tiny HSP 言語仕様](lang-tinyhsp.md)

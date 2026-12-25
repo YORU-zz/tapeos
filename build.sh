@@ -261,6 +261,9 @@
 #   tpjs.d88          bootable shell disk with TPJS
 #                     (Tiny PocketJS) and the HELLO.JS
 #                     sample
+#   tlua.d88          bootable shell disk with TLUA
+#                     (Tiny Lua) and the HELLO.LUA
+#                     sample
 #   tclas.d88         bootable shell disk with TCOBOL /
 #                     TFORT / TPASCAL (Tiny classical
 #                     languages) and HELLO samples
@@ -1784,7 +1787,12 @@ python3 tools/mkovl attach build/cc/TASH.ovla build/cc/TASH \
     build/cc/.TA1.OVL build/cc/.TA2.OVL build/cc/.TA3.OVL \
     build/cc/.TA4.OVL build/cc/.TA5.OVL build/cc/.TA6.OVL \
     build/cc/.TA7.OVL build/cc/.TA8.OVL
-for c in CC TPERL TPROLOG TJULIA TASH; do
+python3 tools/mkovl attach build/cc/TLUA.ovla build/cc/TLUA \
+    --variable --load 0xc000 \
+    build/cc/.TL1.OVL build/cc/.TL2.OVL build/cc/.TL3.OVL \
+    build/cc/.TL4.OVL build/cc/.TL5.OVL build/cc/.TL6.OVL \
+    build/cc/.TL7.OVL build/cc/.TL8.OVL
+for c in CC TPERL TPROLOG TJULIA TASH TLUA; do
     python3 tools/mkovl verify build/cc/$c.ovla
 done
 
@@ -2842,6 +2850,41 @@ python3 tools/putfiles build/tpjs.d88 --fs0 \
     build/echo.bin ECHO 0x4000 \
     build/true.bin TRUE 0x4000 \
     build/false.bin FALSE 0x4000
+# TLUA disk: shell + TLUA (OVLA single file) +
+# HELLO.LUA sample.  Script reading uses the
+# legacy FS services, so no .CFIO is needed for
+# TLUA itself; the shell set matches
+# tpython.d88.
+python3 tools/mkd88 build/bootstub.bin build/tlua.d88 0x2000 0x2000 full tp=1c
+# FS1 ver.1 since 2026-12-24: the OVLA single
+# file exceeds the FS0 64KB file-size limit.
+SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/tlua.d88 --label=TLUA --force
+for d in BIN LIB SHARE; do
+    SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 mkdir build/tlua.d88 /$d
+done
+while read -r host dest load; do
+    SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 put build/tlua.d88 \
+        "$host" "$dest" --load="$load" >/dev/null
+done <<'EOF'
+build/tapeos-x1.tosr /.TOSBODY 0x2000
+build/shell-front.bin /.SHELL 0x4000
+build/gtledit-x1.bin /.GTLEDIT 0xe180
+build/dbgovl.bin /.DBGOVL 0xefa0
+build/fsmven.bin /.FSMVEN 0xefa0
+build/fs2mod.bin /.FS2MOD 0xd000
+build/fs2wrt.bin /.FS2WRT 0xd000
+build/fs2utl.bin /.FS2UTL 0xd000
+build/epool.bin /.EPOOL 0xd000
+build/pathrun.bin /PATHRUN 0x4000
+build/histmod.bin /.HISTMOD 0x9000
+build/cfio.bin /.CFIO 0x9000
+build/cc/TLUA.ovla /BIN/TLUA 0x4000
+src/HELLO.LUA /HELLO.LUA 0
+build/dir.bin /BIN/DIR 0x4000
+build/echo.bin /BIN/ECHO 0x4000
+build/true.bin /BIN/TRUE 0x4000
+build/false.bin /BIN/FALSE 0x4000
+EOF
 # TASH disk: shell + TASH (Tiny ash) + overlays +
 # HELLO.SH sample.  Script reading uses the legacy
 # FS services; overlays load from the launch drive

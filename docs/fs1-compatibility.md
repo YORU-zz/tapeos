@@ -6,7 +6,7 @@
 
 - 旧称 FS1 ver.1 は FS2 と呼ぶ（2026-12-21 確定）。独自 FAT16 は FS3（未実装）。ver.0 は削除しない。
 - 展示前の統一条件は「全プログラムが両形式で安全」であること：両対応、ルート互換、または明示拒否のいずれかで、FS2 ボリュームを無言で壊す経路を持たない。
-- システム盤は FS2 階層、単機能専用盤は平置き ver.0 （現行 19 盤中 FS2 19 枚 / ver.0 0 枚。盤毎の内訳は [disk-overview.md](disk-overview.md)）。
+- システム盤は FS2 階層、単機能専用盤は平置き ver.0 （現行 20 盤中 FS2 20 枚 / ver.0 0 枚。盤毎の内訳は [disk-overview.md](disk-overview.md)）。
 - 新規プログラムはこの表への登録が必須で、未登録は `tools/fscompat --check` が失敗する。
 
 ## 件数（文書単位）
@@ -14,12 +14,12 @@
 | 分類 | 件数 | 意味 |
 |---|---:|---|
 | A 両対応・階層 | 42 | FS2 階層パス/16文字と ver.0 ルートの両方 |
-| B 両対応・ルート互換 | 35 | 両形式で動くがルート10文字まで |
+| B 両対応・ルート互換 | 36 | 両形式で動くがルート10文字まで |
 | C FS2のみ | 4 | ver.0 に対応物なし。非v1 は明示拒否 |
 | D ver.0のみ・安全 | 10 | FS2 では拒否/空/意図的整形。無言破壊なし |
 | M 混在 | 6 | 副機能ごとに A/B/D が割れる |
 | E FS操作なし | 55 | 表示・ドライバ・診断・テープ・メモリのみ |
-| 合計 | 152 | docs/programs の文書単位（1文書に複数コマンドを含む場合がある） |
+| 合計 | 153 | docs/programs の文書単位（1文書に複数コマンドを含む場合がある） |
 
 ## A 両対応・階層（42）
 
@@ -70,7 +70,7 @@ FS2 階層パス/16文字と ver.0 ルートの両方。
 | [vshoot](programs/vshoot.md) | fs2cons 結線済み |
 | [wc](programs/wc.md) | 記述子対応 |
 
-## B 両対応・ルート互換（35）
+## B 両対応・ルート互換（36）
 
 両形式で動くがルート10文字まで。
 
@@ -102,6 +102,7 @@ FS2 階層パス/16文字と ver.0 ルートの両方。
 | [tiny-scheme](programs/tiny-scheme.md) | ルート10文字 |
 | [tinybasic](programs/tinybasic.md) | tblib poolload は v1 未対応 |
 | [tjulia](programs/tjulia.md) | 旧FSサービス、ルート10文字 |
+| [tlua](programs/tlua.md) | 旧FSサービス、ルート10文字 |
 | [tperl](programs/tperl.md) | CFIO 経由、パス受付はルート |
 | [tpjs](programs/tpjs.md) | 旧FSサービス、ルート10文字 |
 | [tprolog](programs/tprolog.md) | 旧FSサービス、ルート10文字 |

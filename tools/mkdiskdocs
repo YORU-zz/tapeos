@@ -86,6 +86,8 @@ DISKS = {
                   "TPERL とオーバーレイ一式、サンプルを収めた起動盤です。"),
     "tpjs.d88": ("Tiny PocketJS 専用盤",
                  "TPJS と HELLO.JS サンプルを収めた起動盤です。"),
+    "tlua.d88": ("Tiny Lua 専用盤",
+                 "TLUA と HELLO.LUA サンプルを収めた起動盤です。"),
     "tforth.d88": ("Tiny Forth 専用盤",
                    "TFORTH と HELLO.FTH サンプルを収めた起動盤です。"),
     "thsp.d88": ("Tiny HSP 専用盤",

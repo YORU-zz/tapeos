@@ -386,7 +386,13 @@ def main():
                "tash19", "tash20",
                "tashglob", "tashovl",
                "tpjs2", "tpjs3", "tpjs4",
-               "tpjs5", "tpjs6", "tclas", "tclas2",
+               "tpjs5", "tpjs6", "tlua", "tlua2",
+               "tlua3", "tlua4", "tlua5",
+               "tlua6", "tlua7", "tlua8",
+               "tlua9", "tlua10", "tlua11", "tlua12",
+               "tlua13", "tlua14", "tlua15",
+               "tluaovl",
+               "tclas", "tclas2",
                "tclas3", "tclas4", "tclas5", "tclas6",
                "tcobol", "tfort", "tpascal",
                "lint", "lint2", "fmt", "prof", "prof2", "toolio",
@@ -402,6 +408,7 @@ def main():
         # runs mes on xmil after the fix.
         compile_tu(f"{SRC}/{tu}.c", f"{OBJ}/{tu}.obj",
                    "-Os" if tu.startswith("tjulia")
+                   or tu.startswith("tlua")
                    else None)
     # ccrt full (library) and truncated (CC resident:
     # cut the CFIO/signal/exec tail, library-only)
@@ -637,6 +644,34 @@ crt_main_call:
     mkobj(f"{OUT}/ccrt_tp.bin", f"{OUT}/ccrt_tp.lst",
           f"{OBJ}/ccrt_tp.obj", "ccrt_tp",
           srcpath=f"{OUT}/ccrt_tp.z80")
+    # ccrt_tl: ccrt_tp plus the ccrt_cc own
+    # stack (low free zone 0x0700-0x19FF,
+    # 4.8 KB).  TLUA's overlay seat leaves only
+    # 2 KB of shell stack above it, and Lua
+    # recursion (exec -> parse -> call) overruns
+    # that into the seat (measured 2026-12-25:
+    # a function definition corrupted the seat
+    # and the next print failed).  Same ledger
+    # occupancy check as ccrt_cc.
+    tl_lines = "".join(lines[:cut - 1])
+    old_sp = ("        ld      (crt_sp), sp    ; shell return slot,\n"
+              "                                ; for __exit\n")
+    assert tl_lines.count(old_sp) == 1
+    tl_lines = tl_lines.replace(old_sp, old_sp + cc_stack)
+    old_exit = ("        ld      (hl), a         ; exit code cell\n"
+                "        ret\n")
+    assert tl_lines.count(old_exit) == 1
+    tl_lines = tl_lines.replace(
+        old_exit,
+        "        ld      (hl), a         ; exit code cell\n"
+        "        ld      sp, (crt_sp)    ; entry stack\n"
+        "        ret\n")
+    open(f"{OUT}/ccrt_tl.z80", "w").write(tl_lines)
+    run([PASMO, f"{OUT}/ccrt_tl.z80",
+         f"{OUT}/ccrt_tl.bin", f"{OUT}/ccrt_tl.lst"])
+    mkobj(f"{OUT}/ccrt_tl.bin", f"{OUT}/ccrt_tl.lst",
+          f"{OBJ}/ccrt_tl.obj", "ccrt_tl",
+          srcpath=f"{OUT}/ccrt_tl.z80")
 
     # -Os size helpers as their own archive member:
     # TLINK pulls CCOSRT.OBJ only for -Os objects
@@ -2087,6 +2122,198 @@ crt_main_call:
           (tj_resident_end - 0x4000, tj_resident_end,
            len(tj_groups), max(tj_group_sizes),
            3072))
+
+
+    # TLUA (Tiny Lua): resident (ccrt_tp +
+    # ccosrt + globals/core + main/REPL +
+    # overlay init + manager + stubs) below
+    # the 0xC000 overlay seat; lexer, parser,
+    # statements, built-ins and libraries in
+    # .TLn.OVL overlays (manual groups, seat
+    # cap 6144).  All mutable state lives in
+    # the resident TUs so overlay reloads do
+    # not lose it.
+    tl_groups = [["tlua6", "tlua9"],
+                 ["tlua13"],
+                 ["tlua2", "tlua8"],
+                 ["tlua3", "tlua4"],
+                 ["tlua7"],
+                 ["tlua14"],
+                 ["tlua10", "tlua11"],
+                 ["tlua12"]]
+    tl_tus = [tu for grp in tl_groups for tu in grp]
+    tl_resident = ["ccrt_tl", "ccosrt", "tlua",
+                   "tlua5", "tlua15", "tluaovl"]
+    tl_objs = {tu: parse_obj(f"{OBJ}/{tu}.obj")
+               for tu in tl_tus + tl_resident}
+    tl_owner = {}
+    for tu, (size, pub, ext) in tl_objs.items():
+        for sym in pub:
+            tl_owner[sym] = tu
+    tl_group_of = {}
+    for gi, grp in enumerate(tl_groups, 1):
+        for tu in grp:
+            tl_group_of[tu] = gi
+    tl_cross = {}
+    def tl_scan(tu, mygroup):
+        for sym in tl_objs[tu][2]:
+            o = tl_owner.get(sym)
+            if o in tl_group_of and \
+                    tl_group_of[o] != mygroup:
+                tl_cross[sym] = tl_group_of[o]
+    for tu in tl_resident:
+        tl_scan(tu, 0)
+    for tu, gi in tl_group_of.items():
+        tl_scan(tu, gi)
+    tl_addr = 0x4000
+    tl_layout = {}
+    for mod in tl_resident:
+        tl_layout[mod] = tl_addr
+        tl_addr += tl_objs[mod][0]
+    tl_manager_org = tl_addr
+    tl_tmpl = open(TMPL).read()
+    tl_gen = tl_tmpl.replace(
+        "@ORG@", "0%04xh" % tl_manager_org).replace(
+        "@SEAT@", "0%04xh" % SEAT).replace(
+"@NOVL@", str(len(tl_groups))).replace(
+        "@SELF@", "TLUA      ").replace("@SELFTRIM@", "TLUA")
+    tl_gen = tl_gen.replace(
+        "__ovl_rec:      ds      32",
+        "__ovl_rec:      ds      16")
+    tl_gen = tl_gen.replace(
+        "__ovl_size:     ds      32",
+        "__ovl_size:     ds      16")
+    tl_gen = tl_gen.replace(
+        "__ovl_emm_addr: ds      48",
+        "__ovl_emm_addr: ds      24")
+    tl_gen = tl_gen.replace(
+        "OVL_DEPTH       equ     128",
+        "OVL_DEPTH       equ     192")
+    tl_gen = tl_gen.replace('db      "CCOV"',
+                            'db      "TLOV"')
+    open(f"{OUT}/tlovl_gen.z80", "w").write(tl_gen)
+    run([PASMO, f"{OUT}/tlovl_gen.z80",
+         f"{OUT}/tlovl_gen.bin",
+         f"{OUT}/tlovl_gen.lst"])
+    tl_mgr_size = os.path.getsize(
+        f"{OUT}/tlovl_gen.bin")
+    tl_stub_org = tl_manager_org + tl_mgr_size
+    tl_stub_size = 8 * len(tl_cross)
+    tl_resident_end = tl_stub_org + tl_stub_size
+    assert tl_resident_end <= SEAT, \
+        "TLUA resident 0x%04x over seat" % \
+        tl_resident_end
+    mkobj(f"{OUT}/tlovl_gen.bin",
+          f"{OUT}/tlovl_gen.lst",
+          f"{OBJ}/tlovl_mgr.obj", "tlovl_mgr",
+          base=tl_manager_org, extra=mgr_syms_list)
+    tl_mgr_syms = lst_syms(f"{OUT}/tlovl_gen.lst")
+    tl_ovl_call = tl_mgr_syms["__ovl_call"]
+    tl_func_addr = {}
+    tl_group_sizes = []
+    for gi, grp in enumerate(tl_groups, 1):
+        off = SEAT
+        for tu in grp:
+            for sym, o in tl_objs[tu][1].items():
+                tl_func_addr[sym] = off + o
+            off += tl_objs[tu][0]
+        tl_group_sizes.append(off - SEAT)
+        assert off - SEAT <= SEAT_CAP, \
+            "TLUA overlay %d over seat" % gi
+    tl_stub_names = sorted(tl_cross)
+    tl_stub_addr = {sym: tl_stub_org + 8 * i
+                    for i, sym in
+                    enumerate(tl_stub_names)}
+    with open(f"{OUT}/tlstubs.z80", "w") as f:
+        f.write("        org     0%04xh\n" %
+                tl_stub_org)
+        for sym in tl_stub_names:
+            f.write("stub_%s:\n" % sym)
+            f.write("        ld      a, %d\n" %
+                    tl_cross[sym])
+            f.write("        ld      hl, 0%04xh\n" %
+                    tl_func_addr[sym])
+            f.write("        jp      0%04xh\n" %
+                    tl_ovl_call)
+    run([PASMO, f"{OUT}/tlstubs.z80",
+         f"{OUT}/tlstubs.bin", f"{OUT}/tlstubs.lst"])
+    tl_data = open(f"{OUT}/tlstubs.bin", "rb").read()
+    tl_lines = ["TOSOBJ 1", "MODULE tlstubs",
+                "BASE 0x%04x" % tl_stub_org,
+                "SIZE %d" % len(tl_data)]
+    for i in range(0, len(tl_data), 32):
+        tl_lines.append(
+            "DATA " + tl_data[i:i+32].hex().upper())
+    for sym in tl_stub_names:
+        tl_lines.append(
+            "SYM %s %d PUB" %
+            (sym, tl_stub_addr[sym] - tl_stub_org))
+    tl_lines.append("END")
+    open(f"{OBJ}/tlstubs.obj", "w").write(
+        "\n".join(tl_lines) + "\n")
+    run([sys.executable, TLINK, "--out",
+         f"{OUT}/TLUA", "--map",
+         f"{OUT}/tlua-resident.map", "--sym",
+         f"{OUT}/tlua-resident.sym", "--base",
+         "0x4000", f"{OBJ}/ccrt_tl.obj",
+         f"{OBJ}/ccosrt.obj", "--base",
+         hex(tl_layout["tlua"]),
+         f"{OBJ}/tlua.obj",
+         f"{OBJ}/tlua5.obj",
+         f"{OBJ}/tlua15.obj",
+         f"{OBJ}/tluaovl.obj",
+         "--at", hex(tl_manager_org),
+         f"{OBJ}/tlovl_mgr.obj", "--at",
+         hex(tl_stub_org), f"{OBJ}/tlstubs.obj"])
+    tl_res_syms = {}
+    for mod in tl_resident:
+        for sym, o in tl_objs[mod][1].items():
+            tl_res_syms[sym] = tl_layout[mod] + o
+    for sym in mgr_syms_list:
+        tl_res_syms[sym] = tl_mgr_syms[sym]
+    for gi, grp in enumerate(tl_groups, 1):
+        abs_syms = dict(tl_res_syms)
+        for sym in tl_stub_names:
+            if tl_cross[sym] != gi:
+                abs_syms[sym] = tl_stub_addr[sym]
+        for tu in grp:
+            for sym in tl_objs[tu][1]:
+                abs_syms.pop(sym, None)
+        lines = ["TOSOBJ 1", "MODULE tlabs%d" % gi,
+                 "BASE REL", "SIZE 0"]
+        for sym in sorted(abs_syms):
+            lines.append("SYM %s %d ABS" %
+                         (sym, abs_syms[sym]))
+        lines.append("END")
+        open(f"{OBJ}/tlabs{gi}.obj", "w").write(
+            "\n".join(lines) + "\n")
+        name = ".TL%d.OVL" % gi
+        run([sys.executable, TLINK, "--out",
+             f"{OUT}/{name}", "--map",
+             f"{OUT}/tl-ovl{gi}.map", "--at",
+             hex(SEAT), f"{OBJ}/tlabs{gi}.obj",
+             "--base", hex(SEAT)] +
+            [f"{OBJ}/{tu}.obj" for tu in grp])
+    tool_sizes["TLUA"] = os.path.getsize(
+        f"{OUT}/TLUA")
+    print("tlua: resident %d (end 0x%04x), "
+          "overlays %d files, max %d/%d" %
+          (tl_resident_end - 0x4000,
+           tl_resident_end,
+           len(tl_groups), max(tl_group_sizes),
+           SEAT_CAP))
+    # TLUA overlay self-build kit staging
+    # (stage 5 shape, like TPROLOG):
+    # src/TLUA.LST + src/TL1.LST..TL8.LST.
+    shutil.copy(f"{OBJ}/ccrt_tl.obj",
+                os.path.join(OUT, "CCRTTL.OBJ"))
+    shutil.copy(f"{OBJ}/tlovl_mgr.obj",
+                os.path.join(OUT, "TLMGR.OBJ"))
+    shutil.copy(f"{OBJ}/tlstubs.obj",
+                os.path.join(OUT, "TLSTUB.OBJ"))
+    for gi in range(1, len(tl_groups) + 1):
+        shutil.copy(f"{OBJ}/tlabs{gi}.obj",
+                    os.path.join(OUT, f"TLABS{gi}.OBJ"))
 
     # size table + size checks (resident cap, seat cap)
     with open(f"{OUT}/cc-sizes.txt", "w") as f:
