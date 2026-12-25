@@ -182,6 +182,9 @@ LO_C_MINFO      equ     C_MINFO2
 LO_NO_CHECKVOL  equ     1       ; probe-side check only
         ENDIF
         include "src/lobody.inc"
+        IF      DEFINED FS2_WRT OR DEFINED FS2_UTL
+        include "src/lolock.inc"
+        ENDIF
 
 ; magic_ok: hl = buffer, de = 4-byte magic.  Carry = mismatch.
 magic_ok:
@@ -1802,6 +1805,19 @@ fa_max:
         ld      a, h
         or      l
         jp      z, fa_bad               ; disk full
+        ; reserve largest-1: a new file in a full
+        ; directory extends the chain by one block
+        ; (free_slot below) out of this same extent,
+        ; and reserving the whole extent then left
+        ; alloc_blocks one block short (B12 DD proof;
+        ; SAR/TAR reserve-max had the same latent
+        ; failure).  COMMIT returns the unused tail.
+        dec     hl
+        ld      a, h
+        or      l
+        jr      nz, fa_max1
+        inc     hl                      ; largest was 1
+fa_max1:
         ld      (st_rsec), hl           ; as above (reserve-max)
 fa_find:
         ld      a, 2                   ; creation: exact only
@@ -1816,6 +1832,10 @@ fa_find:
         ld      a, (entcopy + 16)
         and     ATTR_DIR | ATTR_RO
         jp      nz, fa_bad              ; directory / read-only
+        ld      de, (entcopy + 20)      ; LO0: lock (B12)
+        ld      a, (v_drv)
+        call    lo_lock_chk
+        jp      c, fa_bad               ; bound backing file
         ld      a, (entcopy + 16)
         ld      (st_attr), a
         call    st_e_save
@@ -2021,6 +2041,10 @@ fs2_delete:
         ld      a, (entcopy + 16)
         and     ATTR_DIR | ATTR_RO
         jr      nz, fc_bad
+        ld      de, (entcopy + 20)      ; LO0: lock (B12)
+        ld      a, (v_drv)
+        call    lo_lock_chk
+        jr      c, fc_bad               ; bound backing file
         ld      hl, (entcopy + 20)
         ld      (t_start), hl
         call    ent_sectors

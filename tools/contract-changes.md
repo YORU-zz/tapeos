@@ -206,3 +206,8 @@
 | 2026-12-25 17:55 JST | B | asa2yoru | 1 | CURGET IOCS seat 36 + CFIO v16 cf_ctl 21/22 cursor get/set; fd_rec/fd_buf off IOCS tail hole; cursor_hook seat 0x373e->0x3748 |
 | 2026-12-25 20:47 JST | B | asa2yoru | 32 | B11 LO0 file layer drive 4 consumers; EPOOL off cc/cc3/tools, SOSTST/SOSGST off uni3 |
 | 2026-12-25 22:07 JST | B | asa2yoru | 10 | B10 TOSR flags bit4-7/heap consumer/generic loader/tape marker; PATHRUN/DDMAP/TLINK/EDAS/NEWASM + pathlib includers hash refresh; HEAPDEMO sample on ddmap.d88 |
+| 2026-12-25 22:20 JST | B | asa2yoru | 16 | B12 LO0 lock ledger + DD ALLOC streaming destination q-20261219-051217-029: bound backing file rewrite/rename/delete/format refused at FS_WRITE/FS_ALLOC, FS2 ALLOC/DELETE/RENAME, DEL/REN ver.0, FS_INIT/FSUTIL FORMAT; DD regular-file output streams via FS_ALLOC/FS2_ALLOC no-reuse (ver.0 cap 65535); cursor_hook seat 0x3748->0x37a9; SAMPLEPAD off cc2, FILER.SCM off root. Real hardware unverified. |
+| 2026-12-25 22:23 JST | B | asa2yoru | 2 | B12 LO0 lock ledger: IOCS template offsets +97 (kernel growth) in tapeos-shell/tapeos-4800 |
+| 2026-12-25 22:29 JST | B | asa2yoru | 1 | B12 LO0 lock ledger fix: lo_lock_chk restores extent start clobbered by magic compare |
+| 2026-12-25 22:31 JST | B | asa2yoru | 16 | B12 LO0 lock ledger fix follow-up: cursor_hook seat 0x37a9->0x37ad, IOCS offsets +4, hash refresh |
+| 2026-12-25 22:47 JST | B | asa2yoru | 1 | B12 FS2 reserve-max leaves one block for directory chain extension (DD streaming proof; SAR/TAR latent failure) |

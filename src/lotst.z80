@@ -10,8 +10,12 @@
 ;   +7  LO0: write 1024 + /DEV/LO0 read back
 ;   +8  cf_ctl 9 seek patch of block 2 only
 ;   +9  seek to total = EOF, past total = err 7
-;   +10 read-only binding refuses write (err 4)
-;   +11 detach: open err 1, query unbound
+;   +10 read-only binding refuses write (err 4);
+;       lock ledger (B12): FS_ALLOC overwrite of
+;       the bound backing file is refused
+;   +11 detach: open err 1, query unbound; the
+;       same FS_ALLOC then succeeds (committed
+;       empty)
 ;   +12 raw FD0: cf_ctl 9 seek (total/EOF/past)
 ; Prints LOTST PASS / FAIL, evidence at 0xE680:
 ; "LOVT", version, fail count, group flags, +13 the
@@ -444,6 +448,8 @@ lt_readonly:
         ld      a, (LOOPREC + LO_FLAGS)
         and     0fdh
         ld      (LOOPREC + LO_FLAGS), a
+        call    lt_alloc_img            ; locked (B12)?
+        jp      nc, lt_bad              ; must be refused
         or      a
         ret
 ltro_badopen:
@@ -468,7 +474,30 @@ lt_detach:
         ld      a, (lt_desc + 5)
         and     1
         jp      nz, lt_bad              ; unbound now
-        or      a
+        call    lt_alloc_img            ; unlocked now
+        ret     c
+        ld      hl, 0
+        ld      (0e909h), hl            ; fw_len = 0
+        rst     008h
+        db      052h                    ; FS_COMMIT
+        ret
+
+; lt_alloc_img: FS_ALLOC (no-reuse, 1 sector) over
+; LOTST.IMG on drive 0.  Carry = refused.
+lt_alloc_img:
+        ld      hl, name_img10
+        ld      de, 0e358h              ; kernel NAMEBUF
+        ld      bc, 10
+        ldir
+        xor     a
+        ld      (0e904h), a             ; cur_drv = FD0
+        ld      hl, 1
+        ld      (0e90bh), hl            ; fw_sec
+        ld      hl, 0
+        ld      (0e920h), hl            ; fw_load
+        ld      a, 1                    ; no-reuse
+        rst     008h
+        db      051h                    ; FS_ALLOC
         ret
 
 lt_rawseek:

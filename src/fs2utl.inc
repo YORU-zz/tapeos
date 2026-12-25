@@ -54,41 +54,41 @@ ue_blk:
 ue_ent:
         ld      a, (hl)
         or      a
-        jp      z, ue_nx                ; free slot
+        jr      z, ue_nx                ; free slot
         cp      '.'
-        jp      nz, ue_elig
+        jr      nz, ue_elig
         inc     hl
         ld      a, (hl)
         dec     hl
         cp      ' '
-        jp      z, ue_nx                ; "."
+        jr      z, ue_nx                ; "."
         cp      '.'
-        jp      nz, ue_elig
+        jr      nz, ue_elig
         inc     hl
         inc     hl
         ld      a, (hl)
         dec     hl
         dec     hl
         cp      ' '
-        jp      z, ue_nx                ; ".." exactly
+        jr      z, ue_nx                ; ".." exactly
 ue_elig:
         ; eligible entry: index it
         ld      de, (u_skip)
         ld      a, d
         or      e
-        jp      z, ue_take
+        jr      z, ue_take
         dec     de
         ld      (u_skip), de
-        jp      ue_nx                   ; skipped: not
+        jr      ue_nx                   ; skipped: not
                                         ; counted in u_idx
 ue_take:
         ld      de, (u_out)
         ld      a, (u_cap)
         cp      e
-        jp      nz, ue_copy
+        jr      nz, ue_copy
         ld      a, (u_cap + 1)
         cp      d
-        jp      z, ue_count             ; buffer full:
+        jr      z, ue_count             ; buffer full:
                                         ; count only, so
                                         ; "more" is exact
 ue_copy:
@@ -111,9 +111,9 @@ ue_nx:
         add     hl, de
         djnz    ue_ent
         call    dir_chain_next
-        jp      nc, ue_blk
+        jr      nc, ue_blk
         or      a
-        jp      nz, ue_bad
+        jr      nz, ue_bad
         ; done: fill outputs, then sum free blocks
         ld      hl, (u_out)
         ld      (FS2PB + PB_SIZE), hl
@@ -128,11 +128,11 @@ ue_nx:
         ld      de, (u_cap)
         or      a
         sbc     hl, de
-        jp      nc, ue_more_chk
+        jr      nc, ue_more_chk
         ; returned < capacity: end reached
         ld      hl, 0ffffh
         ld      (FS2PB + PB_START), hl
-        jp      ue_free
+        jr      ue_free
 ue_more_chk:
         ; buffer filled: more remain iff eligible
         ; entries beyond the returned ones were counted
@@ -140,14 +140,14 @@ ue_more_chk:
         ld      de, (u_out)
         or      a
         sbc     hl, de
-        jp      z, ue_end_exact
+        jr      z, ue_end_exact
         ld      a, 1
         ld      (FS2PB + PB_FLAG), a
         ld      hl, (FS2PB + PB_START)
         ld      de, (u_out)
         add     hl, de
         ld      (FS2PB + PB_START), hl
-        jp      ue_free
+        jr      ue_free
 ue_end_exact:
         ld      hl, 0ffffh
         ld      (FS2PB + PB_START), hl
@@ -208,6 +208,10 @@ fs2_rename:
         ret     c
         call    find_in_dir
         ret     c
+        ld      de, (entcopy + 20)      ; LO0: lock (B12)
+        ld      a, (v_drv)
+        call    lo_lock_chk
+        ret     c                       ; bound backing file
         ; save the entry and its location
         ld      hl, entcopy
         ld      de, u_ren_ent
@@ -255,11 +259,11 @@ urn_present:
         ld      de, (u_ren_blk)
         or      a
         sbc     hl, de
-        jp      nz, urn_bad
+        jr      nz, urn_bad
         ld      a, (e_slot)
         ld      hl, u_ren_slot
         cp      (hl)
-        jp      nz, urn_bad
+        jr      nz, urn_bad
 urn_parent:
         ; same parent: rewrite in place; across parents
         ; (files only): write into a free slot of the new
@@ -376,11 +380,11 @@ urb_chain:
         inc     a
         ld      (u_chain_n), a
         call    idx_next
-        jp      nc, urb_chain
+        jr      nc, urb_chain
         ; mark chain blocks beyond the first
         ld      a, (u_chain_n)
         dec     a
-        jp      z, urb_walk
+        jr      z, urb_walk
         ld      b, a
         ld      hl, u_chain + 2
 urb_mark_chain:
@@ -402,7 +406,6 @@ urb_walk:
         ld      (t_viscnt), a
         ld      (t_stkcnt), a
         ld      hl, (v_root)
-        ld      a, 0
         call    scan_push
         ret     c
 urb_lp:
@@ -423,7 +426,7 @@ urb_lp:
         ; visited check (cycle = corrupt, no writes yet)
         ld      a, (t_viscnt)
         or      a
-        jp      z, urb_new
+        jr      z, urb_new
         ld      b, a
         ld      ix, FSMSCR
 urb_vis:
@@ -467,7 +470,7 @@ urb_ent:
         pop     ix
         ld      a, (ix + 16)
         and     ATTR_DIR
-        jp      nz, urb_dir
+        jr      nz, urb_dir
         ; file extent: start/size -> mark range
         ld      e, (ix + 20)
         ld      d, (ix + 21)
@@ -486,7 +489,7 @@ urb_ent:
         ld      d, (ix + 26)
         ld      a, (ix + 24)
         or      a
-        jp      z, urb_sec
+        jr      z, urb_sec
         inc     de
 urb_sec:
         ld      (t_len), de
@@ -495,14 +498,14 @@ urb_sec:
         ld      de, (v_dstart)
         or      a
         sbc     hl, de
-        jp      c, urb_bad_pop
+        jr      c, urb_bad_pop
         ld      hl, (t_start)
         ld      de, (t_len)
         add     hl, de
-        jp      c, urb_bad_pop
+        jr      c, urb_bad_pop
         call    cmp_cap
-        jp      c, urb_mark_range
-        jp      nz, urb_bad_pop
+        jr      c, urb_mark_range
+        jr      nz, urb_bad_pop
 urb_mark_range:
         push    bc
         push    ix                      ; entry pointer
@@ -511,7 +514,7 @@ urb_mark_range:
 urb_mr_lp:
         ld      a, b
         or      c
-        jp      z, urb_mr_done
+        jr      z, urb_mr_done
         push    hl
         push    bc
         call    u_mark_one
@@ -519,25 +522,25 @@ urb_mr_lp:
         pop     hl
         inc     hl
         dec     bc
-        jp      urb_mr_lp
+        jr      urb_mr_lp
 urb_mr_done:
         pop     hl                      ; entry pointer
         pop     bc
-        jp      urb_nx
+        jr      urb_nx
 urb_dir:
         ld      a, (ix + 0)
         cp      '.'
-        jp      nz, urb_pushdir
+        jr      nz, urb_pushdir
         ld      a, (ix + 1)
         cp      ' '
-        jp      z, urb_nx
+        jr      z, urb_nx
         cp      '.'
-        jp      z, urb_nx
+        jr      z, urb_nx
 urb_pushdir:
         ld      a, (t_depth)
         inc     a
         cp      9
-        jp      nc, urb_bad_pop
+        jr      nc, urb_bad_pop
         push    hl
         push    bc
         ld      e, (ix + 20)
@@ -546,7 +549,7 @@ urb_pushdir:
         call    scan_push
         pop     bc
         pop     hl
-        jp      c, urb_bad_pop
+        jr      c, urb_bad_pop
 urb_nx:
         ld      de, 32
         add     hl, de
@@ -556,7 +559,7 @@ urb_nx:
         jp      nc, urb_blk
         or      a
         jp      z, urb_lp
-        jp      urb_bad
+        jr      urb_bad
 urb_bad_pop:
         ; (hl/bc not pushed at this point in the entry
         ; loop; fall through to the failure exit)
@@ -578,25 +581,25 @@ urb_gen_lp:
 urb_need:
         inc     b
         sub     29
-        jp      nc, urb_need
+        jr      nc, urb_need
         ld      a, b                    ; needed
         ld      hl, u_chain_n
         cp      (hl)
-        jp      z, urb_write
-        jp      c, urb_surplus
+        jr      z, urb_write
+        jr      c, urb_surplus
         ; need more chain blocks: take from free space
         sub     (hl)
         ld      b, a                    ; blocks to take
 urb_take:
         call    u_take_free             ; hl = block
-        jp      c, urb_bad              ; no free block
+        jr      c, urb_bad              ; no free block
         push    bc
         push    hl
         call    u_mark_one
         pop     hl
         ld      a, (u_chain_n)
         cp      16
-        jp      nc, urb_bad
+        jr      nc, urb_bad
         add     a, a
         ld      e, a
         ld      d, 0
@@ -612,7 +615,7 @@ urb_take:
         ld      (u_chain_n), a
         pop     bc
         djnz    urb_take
-        jp      urb_retry
+        jr      urb_retry
 urb_surplus:
         ; unmark surplus chain blocks (tail) so they
         ; fold back into the free extents
@@ -636,13 +639,13 @@ urb_unmark:
         call    u_unmark_one
         pop     bc
         dec     c
-        jp      nz, urb_unmark
+        jr      nz, urb_unmark
 urb_retry:
         ld      a, (u_tries)
         dec     a
         ld      (u_tries), a
-        jp      nz, urb_gen_lp
-        jp      urb_bad
+        jr      nz, urb_gen_lp
+        jr      urb_bad
 urb_write:
         ; write the chain: block i holds extents
         ; [i*29, min((i+1)*29, ext_n))
@@ -658,13 +661,13 @@ urb_w_blk:
         ld      hl, u_ei
         sub     (hl)
         cp      29
-        jp      c, urb_w_cnt
+        jr      c, urb_w_cnt
         ld      a, 29
 urb_w_cnt:
         ld      (IDXBUF + 4), a
         ld      b, a
         or      a
-        jp      z, urb_w_next
+        jr      z, urb_w_next
         xor     a
 urb_w_ext:
         push    bc
@@ -703,7 +706,7 @@ urb_w_next:
         inc     a
         ld      hl, u_chain_n
         cp      (hl)
-        jp      nc, urb_w_save
+        jr      nc, urb_w_save
         add     a, a
         ld      e, a
         ld      d, 0
@@ -733,14 +736,7 @@ urb_w_save:
         ld      hl, u_chain_n
         cp      (hl)
         jp      c, urb_w_blk
-        ; report free blocks like ENUM
-        call    u_free_sum
-        ret     c
-        ld      (FS2PB + PB_MTIME), hl
-        ld      hl, 0
-        ld      (FS2PB + PB_MTIME + 2), hl
-        or      a
-        ret
+        jp      ue_free                 ; report free blocks
 
 ; u_gen_extents: scan the bitmap over [dstart, cap)
 ; and write (start,len) low pairs at buffer+320.
@@ -774,8 +770,7 @@ uge_next:
         ld      (u_scan), hl
         jr      uge_lp
 uge_end:
-        call    uge_flush
-        ret
+        jp      uge_flush
 uge_flush:
         ld      hl, (u_run)
         ld      a, h

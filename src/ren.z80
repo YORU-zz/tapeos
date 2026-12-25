@@ -95,6 +95,9 @@ FS1_HDIO        equ     1       ; HD0: record route
         include "src/fs1prog.inc"
 F2_HDIO         equ     1       ; HD0: path route
         include "src/fs2cons.inc"
+        IF      IOCS_BASE = 0e400h
+        include "src/lolock.inc"
+        ENDIF
         include "src/hubsig.inc"
 FMT_NO_TSD      equ     1       ; no TOSD streaming
         include "src/fmtprog.inc"
@@ -145,6 +148,12 @@ ren_ver1:
         ld      a, (rn_drv)
         call    f2_path
         jp      c, ren_notfound
+        IF      IOCS_BASE = 0e400h
+        ld      de, (F2PB + F2_START)   ; LO0: lock (B12)
+        ld      a, (rn_drv)
+        call    lo_lock_chk
+        jp      c, ren_locked
+        ENDIF
         ld      hl, (F2PB + F2_DIR)
         ld      (rv_olddir), hl
         ld      hl, F2PB + F2_NAME
@@ -219,6 +228,18 @@ ren_tosd:
         ldir
         call    find_entry
         jp      c, ren_notfound
+        IF      IOCS_BASE = 0e400h
+        push    hl                      ; LO0: lock (B12)
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      a, (rn_drv)
+        call    lo_lock_chk
+        pop     hl
+        jp      c, ren_locked
+        ENDIF
         ld      a, (dirblk)
         ld      (rn_blk), a
         ld      de, DIRBUF
@@ -580,6 +601,9 @@ ren_notfound:
         jp      C_PRTMSG
 ren_exists:
         ld      hl, msg_exists
+        jp      C_PRTMSG
+ren_locked:
+        ld      hl, msg_locked
         jp      C_PRTMSG
 ren_notfile:
         ld      hl, msg_notfile
@@ -1066,6 +1090,7 @@ msg_badname:    db      "BAD NAME", 13, 10, 0
 msg_cross:      db      "CROSS DRIVE - USE COPY", 13, 10, 0
 msg_notfound:   db      "NOT FOUND", 13, 10, 0
 msg_exists:     db      "ALREADY EXISTS", 13, 10, 0
+msg_locked:     db      "LOCKED BY LO0:", 13, 10, 0
 msg_notfile:    db      "NOT A FILE", 13, 10, 0
 msg_unknown:    db      "UNKNOWN FORMAT - REFUSED", 13, 10, 0
 msg_notosd:     db      "NO TOSD DISK", 13, 10, 0

@@ -70,6 +70,9 @@ FS1_HDIO        equ     1       ; HD0: record route
         include "src/fs1prog.inc"
 F2_HDIO         equ     1       ; HD0: path route
         include "src/fs2cons.inc"
+        IF      IOCS_BASE = 0e400h
+        include "src/lolock.inc"
+        ENDIF
 
 del_main:
         call    ver_check               ; -V/--version?
@@ -193,6 +196,18 @@ dl_v0find:
         call    find_entry
         jp      c, dl_notfound
         ld      (dl_entry), hl
+        IF      IOCS_BASE = 0e400h
+        push    hl                      ; LO0: lock (B12)
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      a, (dl_drv)
+        call    lo_lock_chk
+        pop     hl
+        jp      c, dl_locked
+        ENDIF
         call    dl_show_ok              ; entry shown?
         call    c, prt_entry            ; silent unless -v
         call    dl_confirm              ; interactive gate
@@ -259,6 +274,12 @@ dv_found:
         ld      a, (F2PB + F2_FLAG)
         and     2
         jp      nz, dl_isdir            ; directory
+        IF      IOCS_BASE = 0e400h
+        ld      de, (F2PB + F2_START)   ; LO0: lock (B12)
+        ld      a, (dl_drv)
+        call    lo_lock_chk
+        jp      c, dl_locked
+        ENDIF
         call    dl_show_ok
         jr      nc, dv_confirm
         ld      hl, F2PB + F2_NAME
@@ -404,6 +425,9 @@ dl_notfound:
         jp      C_PRTMSG
 dl_isdir:
         ld      hl, msg_isdir
+        jp      C_PRTMSG
+dl_locked:
+        ld      hl, msg_locked
         jp      C_PRTMSG
 dl_notosd:
         ld      hl, msg_notosd
@@ -615,6 +639,8 @@ msg_notfound:
         db      "NOT FOUND", 13, 10, 0
 msg_isdir:
         db      "IS A DIRECTORY", 13, 10, 0
+msg_locked:
+        db      "LOCKED BY LO0:", 13, 10, 0
 msg_notosd:
         db      "NO TOSD DISK", 13, 10, 0
 msg_damaged:

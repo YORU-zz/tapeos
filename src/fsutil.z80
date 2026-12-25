@@ -72,6 +72,16 @@ FS1_HDIO        equ     1       ; HD0: record route
         include "src/fs1prog.inc"
 F2_HDIO         equ     1       ; HD0: path route
         include "src/fs2cons.inc"
+        include "src/lolock.inc"
+
+; lo_lock_drv: a = drive -> carry set when LO0:
+; is bound on that drive (B12 FORMAT guard).
+lo_lock_drv:
+        push    de
+        ld      de, (0e4d6h + 6)
+        call    lo_lock_chk
+        pop     de
+        ret
         include "src/pathlib.inc"
 
 fu_main:
@@ -282,6 +292,9 @@ ful_go:
 ; Destructive: the named form is the confirmation;
 ; argument form stays silent on success.
 fu_format:
+        ld      a, (fs_drv)             ; LO0: lock (B12)
+        call    lo_lock_drv
+        jp      c, fu_locked
         ld      hl, pathbuf
         ld      a, (hl)
         call    upcase
@@ -929,6 +942,9 @@ fu_notdir:
 fu_notver1:
         ld      hl, msg_notver1
         jp      fu_err
+fu_locked:
+        ld      hl, msg_locked
+        jp      C_PRTMSG
 fu_ioerr:
         ld      hl, msg_ioerr
 fu_err:
@@ -1241,6 +1257,7 @@ msg_notfound:   db      "NOT FOUND", 13, 10, 0
 msg_notdir:     db      "NOT A DIRECTORY / IS A DIRECTORY", 13, 10, 0
 msg_notver1:    db      "NOT A HIERARCHY VOLUME", 13, 10, 0
 msg_ioerr:      db      "DISK ERROR", 13, 10, 0
+msg_locked:     db      "LOCKED BY LO0:", 13, 10, 0
 
 da_on:          db      0
 da_verb:        db      0

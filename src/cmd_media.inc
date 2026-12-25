@@ -817,7 +817,7 @@ hook_pool_live:
         ld      a, (hl)
         cp      0c3h
         jr      z, hpl_cur
-        ld      hl, 03330h
+        ld      hl, 03395h
         ld      a, (hl)
         cp      0c3h
         jr      nz, hpl_none

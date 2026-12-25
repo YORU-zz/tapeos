@@ -209,7 +209,7 @@ pg_hooks:
         ld      a, (hl)
         cp      0c3h
         jr      z, pg_curhook
-        ld      hl, 03330h              ; relocated form
+        ld      hl, 03395h              ; relocated form
         ld      a, (hl)
         cp      0c3h
         jr      nz, pg_ok

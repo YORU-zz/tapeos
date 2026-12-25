@@ -52,7 +52,7 @@ SHELL=TISH
 | 起動系 | .TOSBODY、.SHELL、.INIT＋INITRC、.EPOOL、.HISTMOD（履歴）、.GTLEDIT（行編集）、.DBGOVL、.SYSOVL（PCG／表示切替）、.FSMVEN／.FS2MOD／.FS2UTL（FS2 消費者基盤） |
 | dd-mmap 環境 | DDMAP、PATHRUN、OVLMGR＋DDOVL、.CFIO＋.CFDDOVL、USELOOP、DD、RESCTL（リソース管理、2026-12-20 追加） |
 | シェル・常駐 | TISH、RMM、BLINK、WIDTH、DATE、TIME、CAL |
-| Scheme | TSCM、TSCMSH＋.SHBODY＋.TSCMOVL、.SCMCORE、FILER.SCM |
+| Scheme | TSCM、TSCMSH＋.SHBODY＋.TSCMOVL、.SCMCORE |
 | エディタ | SCED、TVI（vi 風、2026-12-20 追加）。行編集は起動系の .GTLEDIT（ルートのドット名モジュール） |
 | ファイル操作系 | DIR、COPY、REN、DEL、FDIR、FCOPY、FNEW、FSUTIL、REBUILD、TOUCH、NEWFILE |
 | フィルター系 | CAT、GREP、WC、HEAD、TAIL、SORT、SED、AWK、MORE、LESS、TRUE、FALSE |
@@ -81,7 +81,9 @@ interface-spec §3.7.2「ブート」・§3.7.6）。コマンドは
 （`.TOSBODY`／`.SHELL`／`.INIT`／`.EPOOL`／
 `.FSMVEN`／`.FS2MOD`／`.FS2UTL`／`.GTLEDIT`／
 `.HISTMOD`／`.DBGOVL`／`.SYSOVL`／`PATHRUN`／
-`FILER.SCM`／`.SHBODY`／`DDOVL`）のみです。既定
+`.SHBODY`／`DDOVL`）のみです。FILER.SCM は
+2026-12-25 に容量再配分で外しました
+（shell／tools／uni2 盤に残ります）。既定
 `PATH=FD0:/BIN;RD0:/BIN` でコマンドは裸の名前で引けます
 （TISH 外部実行／PATHRUN `-x`）。データ盤
 `images/tools.d88`（[tools-disk.md](tools-disk.md)）も

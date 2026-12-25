@@ -2611,6 +2611,9 @@ EOF
 # cc2.d88 had 76 free, so BIN/TMAKE moved here
 # and came off cc3.d88.  It also remains on
 # cdev.d88 (root).
+# SAMPLEPAD came off cc2.d88 on 2026-12-25 (LO0
+# lock ledger kernel growth overflowed the disk
+# by one block; it remains on tiad.d88).
 python3 tools/mkd88 build/bootstub.bin build/cc2.d88 0x2000 0x2000 full tp=1c
 SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/cc2.d88 --label=CC2 --force
 for d in BIN LIB SHARE SAMPLE; do
@@ -2648,7 +2651,6 @@ src/rexec.h /LIB/REXEC.H 0
 build/scmcore.bin /SHARE/.SCMCORE 0x9000
 src/mathsample2.c /SAMPLE/MATHSMP2.C 0
 src/scmsamp.c /SAMPLE/SCMSAMP.C 0
-src/SAMPLEPAD /SAMPLE/SAMPLEPAD 0
 EOF
 # CC third disk (2026-12-18 clib full-set): the
 # second-half archives CLIB3.A and CLIB4.A plus
@@ -3837,6 +3839,9 @@ EOF
 # overflowed the disk; AWK remains on shell.d88,
 # the UNI# set and tools.d88).  Copy the disk
 # to RAMDISK (FCOPY/COPY) and swap the FD for a
+# FILER.SCM came off root.d88 on 2026-12-25 (LO0
+# lock ledger + DD streaming growth overflowed the
+# disk; it remains on shell/tools/uni2).
 # ECHO and HELLO.TSH came off root.d88 on
 # 2026-12-23 (DIR grew +2 records with the -v SG0:
 # pool sections on a disk with 0 free; ECHO remains
@@ -3869,7 +3874,6 @@ build/fs2utl.bin /.FS2UTL 0xd000
 build/pathrun.bin /PATHRUN 0x4000
 build/ddovl.ovl /DDOVL 0
 src/shbody.scm /.SHBODY 0
-src/filer.scm /FILER.SCM 0
 build/ddmap.bin /BIN/DDMAP 0x4000
 build/ovlmgr.bin /BIN/OVLMGR 0x4000
 build/useloop.bin /BIN/USELOOP 0x4000

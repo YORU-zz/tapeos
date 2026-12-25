@@ -34,10 +34,21 @@
 ; --version as the first argument prints the
 ; banner only.
 ;
-; Limits, stated: a regular-file output rides
-; the CFIO TOSD staging cap (2048 bytes); large
-; images are written device-to-device (bind the
-; image with USELOOP first).  A read error and
+; A regular-file output on FD0:/RD0:/RD1: (or a
+; bare name on the current drive) with seek=0 is
+; an ALLOC streaming destination (B12): DD
+; reserves the largest extent through FS_ALLOC /
+; FS2_ALLOC (no-reuse, so the old file stays
+; readable until COMMIT and the LO0: lock ledger
+; refuses the bound backing file), streams
+; sectors straight into it, and commits the
+; exact length - no 2048-byte CFIO staging cap.
+; ver.0 commit length is 16-bit, so a ver.0 file
+; caps at 65535 bytes (more input is an error
+; after committing what fit); ver.1 takes the
+; full reservation.  Device / /DEV / HD0: / LO0:
+; outputs and seek= keep the CFIO stream path.
+; A read error and
 ; end-of-input are the same CFIO getc carry, so
 ; a mid-stream read failure ends the copy like
 ; EOF (the filter-family rule).  if= and of=
@@ -48,12 +59,20 @@ C_PRTMSG        equ     IOCS_BASE + 3 * 3
 C_CRLF          equ     IOCS_BASE + 3 * 4
 C_GETLIN        equ     IOCS_BASE + 3 * 5
 C_DREAD         equ     IOCS_BASE + 3 * 15
+C_DWRITE        equ     IOCS_BASE + 3 * 16
+C_RWRITE        equ     IOCS_BASE + 3 * 25
 C_MINFO         equ     IOCS_BASE + 3 * 31
 CFIO_BASE       equ     09000h
 DIRBUF          equ     08e00h
 IOBUF           equ     07000h          ; bs buffer (<=1024)
 CTXWS           equ     07400h          ; CFIO context slot
 CTXMAX          equ     2756
+SECBUF          equ     06c00h          ; streaming sector
+CUR_DRV         equ     0e904h          ; kernel drive cell
+K_NAMEBUF       equ     0e358h
+K_FW_LEN        equ     0e909h
+K_FW_SEC        equ     0e90bh
+K_FW_LOAD       equ     0e920h
 
         org     04000h
         jp      dd_main
@@ -276,28 +295,34 @@ dd_cfio_ok:
         ld      a, 1
         call    CFIO_BASE + 22          ; set cap/workspace
         jp      c, dd_ioerr
+        xor     a
+        ld      (dd_mode), a            ; 0 CFIO, 1/2 stream
+        ld      (dd_hout), a
         ld      hl, in_name
         ld      a, 'r'
         call    CFIO_BASE + 4           ; open
         jp      c, dd_open_err
         ld      a, l
         ld      (dd_hin), a
+        call    dd_do_skip
+        jp      c, dd_ioerr_close
+        call    dd_stream_open          ; ALLOC destination?
+        jp      nc, dd_copy_go          ; yes: reserved
+        ld      a, (dd_mode)
+        or      a
+        jp      nz, dd_open_err         ; stream open failed
         ld      hl, out_name
         ld      a, 'w'
         call    CFIO_BASE + 4
         jp      c, dd_open_err
         ld      a, l
         ld      (dd_hout), a
-        call    dd_do_skip
-        jp      c, dd_ioerr_close
         call    dd_do_seek
         jp      c, dd_seek_err
+dd_copy_go:
         call    dd_copy
-        jp      c, dd_ioerr_close
-        ; close output first (flush), then input
-        ld      a, (dd_hout)
-        call    dd_select
-        call    CFIO_BASE + 7
+        jp      c, dd_copy_err
+        call    dd_out_close            ; commit / CFIO close
         jp      c, dd_ioerr
         ld      a, (dd_hin)
         call    dd_select
@@ -305,6 +330,11 @@ dd_cfio_ok:
         jp      c, dd_ioerr
         call    dd_stats
         jp      dd_exit
+dd_copy_err:
+        call    dd_out_close            ; commit what fit
+        ld      hl, msg_ioerr
+        call    C_PRTMSG
+        jp      dd_fail
 dd_open_err:
         ld      hl, msg_open
         call    C_PRTMSG
@@ -516,11 +546,7 @@ dd_write_byte:
         ld      de, (dd_put)
         add     hl, de
         ld      a, (hl)
-        push    af
-        ld      a, (dd_hout)
-        call    dd_select
-        pop     af
-        call    CFIO_BASE + 13          ; putc
+        call    dd_putc                 ; CFIO or streaming
         ret     c
         ld      hl, (dd_put)
         inc     hl
@@ -810,6 +836,327 @@ dd_s32:
         djnz    dd_s32
         ret
 
+
+; -------------------------------------------------
+; ALLOC streaming destination (B12).  dd_stream_open:
+; carry clear = output reserved (dd_mode 1 ver.0 /
+; 2 ver.1); carry set + dd_mode 0 = not a regular
+; FD/RD file, use the CFIO path; carry set +
+; dd_mode 3 = hard open error (locked bound file,
+; directory, no space).  The input is already open
+; and skipped: CFIO getc after open calls no FS
+; service, so the ALLOC reservation (which owns
+; the free index / PB until COMMIT) is not
+; disturbed by reading the input.
+dd_stream_open:
+        ld      hl, dd_seek
+        call    dd_iszero32
+        ret     nz                      ; seek: CFIO path
+        ; drive prefix FD0:/RD0:/RD1: ?
+        ld      hl, out_name
+        ld      a, (hl)
+        call    upcase
+        cp      'F'
+        jr      z, dso_fd
+        cp      'R'
+        jr      nz, dso_bare
+        inc     hl
+        ld      a, (hl)
+        call    upcase
+        cp      'D'
+        jr      nz, dso_bare
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jr      z, dso_r0
+        cp      '1'
+        jr      nz, dso_bare
+        ld      a, 2
+        jr      dso_pfx
+dso_r0:
+        ld      a, 1
+        jr      dso_pfx
+dso_fd:
+        inc     hl
+        ld      a, (hl)
+        call    upcase
+        cp      'D'
+        jr      nz, dso_bare
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jr      nz, dso_bare
+        xor     a
+dso_pfx:
+        ld      (dd_odrv), a
+        inc     hl
+        ld      a, (hl)
+        cp      ':'
+        jr      nz, dso_bare            ; not a prefix
+        inc     hl
+        ld      (dd_rest), hl
+        ld      a, (hl)
+        or      a
+        ret     z                       ; bare device: CFIO
+        jr      dso_have
+dso_bare:
+        ld      a, (out_name)
+        cp      '/'
+        ret     z                       ; /DEV/...: CFIO
+        ld      hl, out_name
+        ld      b, 4
+dso_colon:
+        ld      a, (hl)
+        or      a
+        jr      z, dso_nocolon
+        cp      ':'
+        ret     z                       ; other device: CFIO
+        inc     hl
+        djnz    dso_colon
+dso_nocolon:
+        ld      a, (CUR_DRV)
+        cp      3
+        ret     nc                      ; HD0:/LO0: cur: CFIO
+        ld      (dd_odrv), a
+        ld      hl, out_name
+        ld      (dd_rest), hl
+dso_have:
+        ld      a, (CUR_DRV)
+        ld      (dd_savedrv), a
+        ld      hl, 0
+        ld      (dd_secidx), hl
+        ld      (dd_secpos), hl
+        ld      a, (dd_odrv)
+        call    f2_is_ver1
+        jr      nc, dso_ver1
+        ; ver.0: plain 10-char root name only
+        ld      hl, (dd_rest)
+        ld      de, K_NAMEBUF
+        ld      b, 10
+        ld      a, ' '
+dso_pad:
+        ld      (de), a
+        inc     de
+        djnz    dso_pad
+        ld      hl, (dd_rest)
+        ld      de, K_NAMEBUF
+        ld      c, 0
+dso_nm:
+        ld      a, (hl)
+        or      a
+        jr      z, dso_nmend
+        cp      '/'
+        ret     z                       ; path: CFIO refuses
+        cp      05ch
+        ret     z
+        cp      ':'
+        ret     z
+        ld      a, c
+        cp      10
+        ret     nc                      ; too long: CFIO path
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        inc     c
+        jr      dso_nm
+dso_nmend:
+        ld      a, c
+        or      a
+        ret     z
+        ld      a, (dd_odrv)
+        ld      (CUR_DRV), a
+        ld      hl, 0
+        ld      (K_FW_SEC), hl          ; reserve the max
+        ld      (K_FW_LOAD), hl
+        ld      a, 1                    ; no-reuse
+        rst     008h
+        db      051h                    ; FS_ALLOC
+        jr      c, dso_hard
+        ld      (dd_ostart), hl
+        ld      (dd_resvsec), de
+        ld      a, 1
+        ld      (dd_mode), a
+        or      a
+        ret
+dso_ver1:
+        ld      hl, out_name
+        ld      a, (dd_odrv)
+        call    f2_path                 ; PB name/parent
+        jr      nc, dso_v1exists
+        or      a
+        jr      nz, dso_hard            ; bad path / corrupt
+        jr      dso_v1alloc             ; absent: PB valid
+dso_v1exists:
+        ld      a, (F2PB + F2_FLAG)
+        and     2
+        jr      nz, dso_hard            ; directory
+dso_v1alloc:
+        ld      a, 3                    ; no-reuse + max
+        ld      (F2PB + F2_FLAG), a
+        ld      hl, 0
+        ld      (F2PB + F2_LOAD), hl
+        ld      (F2PB + F2_SIZE), hl
+        ld      (F2PB + F2_SIZE + 2), hl
+        rst     008h
+        db      054h                    ; FS2_ALLOC
+        jr      c, dso_hard
+        ld      hl, (F2PB + F2_START)
+        ld      (dd_ostart), hl
+        ld      hl, (F2PB + F2_SIZE + 1) ; reserved bytes
+        ld      (dd_resvsec), hl        ; >> 8 = sectors
+        ld      a, 2
+        ld      (dd_mode), a
+        or      a
+        ret
+dso_hard:
+        ld      a, (dd_savedrv)
+        ld      (CUR_DRV), a
+        ld      a, 3
+        ld      (dd_mode), a
+        scf
+        ret
+dd_rest:        dw      0
+
+; dd_putc: a = byte -> CFIO putc or streaming
+; sector buffer.  Carry = write error / overflow.
+dd_putc:
+        ld      c, a
+        ld      a, (dd_mode)
+        or      a
+        jr      nz, ddp_stream
+        ld      a, (dd_hout)
+        call    dd_select
+        ld      a, c
+        jp      CFIO_BASE + 13          ; putc
+ddp_stream:
+        ; ver.0 commit length is 16-bit: cap 65535
+        cp      1
+        jr      nz, ddp_put
+        ld      hl, (dd_bytes)
+        ld      a, h
+        and     l
+        inc     a
+        jr      nz, ddp_put              ; bytes != 0ffffh
+        scf                             ; would pass the cap
+        ret
+ddp_put:
+        ld      hl, SECBUF
+        ld      de, (dd_secpos)
+        add     hl, de
+        ld      (hl), c
+        inc     de
+        ld      (dd_secpos), de
+        ld      a, d
+        or      a
+        ret     z                       ; sector not full
+        ; full: flush, reset position
+        ld      hl, 0
+        ld      (dd_secpos), hl
+        jp      dd_flush_sec
+
+; dd_flush_sec: write SECBUF as the next reserved
+; sector.  Carry = past reservation / I/O error.
+dd_flush_sec:
+        ld      hl, (dd_secidx)
+        ld      de, (dd_resvsec)
+        or      a
+        sbc     hl, de
+        jr      nc, dfs_over             ; idx >= reserved
+        ld      hl, (dd_ostart)
+        ld      de, (dd_secidx)
+        add     hl, de
+        ex      de, hl                  ; de = record
+        ld      hl, SECBUF
+        ld      a, (dd_odrv)
+        or      a
+        jr      nz, dfs_rd
+        call    C_DWRITE
+        jr      dfs_done
+dfs_rd:
+        ld      (CUR_DRV), a
+        call    C_RWRITE
+dfs_done:
+        ret     c
+        ld      hl, (dd_secidx)
+        inc     hl
+        ld      (dd_secidx), hl
+        or      a
+        ret
+dfs_over:
+        scf
+        ret
+
+; dd_out_close: commit the streaming file (exact
+; byte length) or close the CFIO output.
+dd_out_close:
+        ld      a, (dd_mode)
+        or      a
+        jr      z, doc_cfio
+        cp      3
+        ret     z                       ; nothing reserved
+        ; partial sector: zero-pad and flush
+        ld      hl, (dd_secpos)
+        ld      a, h
+        or      l
+        jr      z, doc_commit
+        ld      de, SECBUF
+        add     hl, de                  ; hl = pad start
+        ld      a, (dd_secpos)
+        ld      c, a
+        xor     a
+        sub     c                       ; a = pad count
+        ld      b, a
+        xor     a
+doc_pad:
+        ld      (hl), a
+        inc     hl
+        djnz    doc_pad
+        call    dd_flush_sec
+        jr      c, doc_commit           ; commit what fit
+doc_commit:
+        ld      a, (dd_mode)
+        cp      2
+        jr      z, doc_v1
+        ld      hl, (dd_bytes)
+        ld      (K_FW_LEN), hl
+        ld      hl, 0
+        ld      (K_FW_LOAD), hl
+        rst     008h
+        db      052h                    ; FS_COMMIT
+        jr      doc_done
+doc_v1:
+        ld      hl, dd_bytes
+        ld      de, F2PB + F2_SIZE
+        ld      bc, 4
+        ldir
+        ld      hl, 0
+        ld      (F2PB + F2_LOAD), hl
+        rst     008h
+        db      055h                    ; FS2_COMMIT
+doc_done:
+        push    af
+        ld      a, (dd_savedrv)
+        ld      (CUR_DRV), a
+        pop     af
+        ret
+doc_cfio:
+        ld      a, (dd_hout)
+        or      a
+        ret     z
+        call    dd_select
+        jp      CFIO_BASE + 7           ; close
+
+upcase:
+        cp      'a'
+        ret     c
+        cp      'z' + 1
+        ret     nc
+        and     0dfh
+        ret
+
+        include "src/fs2cons.inc"
+
 ; -------------------------------------------------
 ; CFIO loading (the TinyAWK/GREP/WC pattern)
 cfio_ensure:
@@ -991,6 +1338,14 @@ dd_verb:        db      0
 dd_code:        db      0
 dd_hin:         db      0
 dd_hout:        db      0
+dd_mode:        db      0
+dd_odrv:        db      0
+dd_savedrv:     db      0
+fs_drv:         db      0               ; fs2cons cell
+dd_ostart:      dw      0
+dd_resvsec:     dw      0
+dd_secidx:      dw      0
+dd_secpos:      dw      0
 dd_eof:         db      0
 dd_hascount:    db      0
 dd_mult:        db      0

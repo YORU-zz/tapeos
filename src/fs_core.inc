@@ -580,6 +580,11 @@ ixc_enx:
 ; ends holding block 0 and the layer state is FS1.
 ; carry = error (incl. RAMDISK total < 10 blocks).
 dir_init:
+        IF      DEFINED TARGET_X1
+        ld      a, (cur_drv)            ; LO0: lock (B12):
+        call    lo_lock_drv             ; never format the
+        ret     c                       ; backing volume
+        ENDIF
         IF      DEFINED EXTIOCS
         call    rd_ensure               ; rd_blocks = cur unit
         ENDIF
@@ -847,6 +852,18 @@ ff_ok:
         ret
 
 
+        IF      DEFINED TARGET_X1
+        include "src/lolock.inc"
+
+; lo_lock_drv: a = drive -> carry set when LO0:
+; is bound on that drive (B12 FORMAT guard).
+lo_lock_drv:
+        push    de
+        ld      de, (0e4d6h + 6)
+        call    lo_lock_chk
+        pop     de
+        ret
+        ENDIF
 ; ---------------------------------------------------------------
 ; Allocation-inclusive file write (roadmap 163-S1 core,
 ; roadmap 110 TOSW streaming entries). Service entries:
@@ -953,6 +970,20 @@ fw_have0:
         ENDIF
         jp      fw_allocpath
 fw_found:
+        IF      DEFINED TARGET_X1
+        ; LO0: lock ledger (B12): the bound backing
+        ; file must not be rewritten / reallocated
+        push    hl
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; de = old start
+        ld      a, (fs_drv)
+        call    lo_lock_chk
+        pop     hl
+        jp      c, fw_fail              ; locked: refuse
+        ENDIF
         ; existing file: reuse its space if the new data fits
         ld      (fw_entry), hl
         ld      a, (dirblk)
