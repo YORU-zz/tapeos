@@ -406,6 +406,13 @@ def main():
                "toz13", "tozovl",
                "tlucid", "tlucid2", "tlucid3",
                "tlucid4",
+               "trust", "trust2", "trust3",
+               "trust4", "trust5", "trust6",
+               "trust7", "trust8", "trust9",
+               "trust10", "trust11", "trust12",
+               "trust13", "trust14", "trust15",
+               "trust16", "trust17", "trust18",
+               "trust19", "trust20", "trustovl",
                "tclas", "tclas2",
                "tclas3", "tclas4", "tclas5", "tclas6",
                "tcobol", "tfort", "tpascal",
@@ -428,6 +435,7 @@ def main():
                    or tu.startswith("terl")
                    or tu.startswith("toz")
                    or tu.startswith("tlucid")
+                   or tu.startswith("trust")
                    else None)
     # ccrt full (library) and truncated (CC resident:
     # cut the CFIO/signal/exec tail, library-only)
@@ -1101,6 +1109,9 @@ crt_main_call:
              f"{OBJ}/tlucid3.obj",
              f"{OBJ}/tlucid4.obj"] \
             if tu == "tlucid" else \
+            [f"{OBJ}/trust{i}.obj"
+             for i in range(2, 20)] \
+            if tu == "trust" else \
             [f"{OBJ}/tpjs{c}.obj" for c in "23456"] \
             if tu == "tpjs" else \
             [f"{OBJ}/tclas{c}.obj"
@@ -1128,7 +1139,7 @@ crt_main_call:
             if tu in ("lint", "prof", "sdbg") \
             else []
         crt = "ccrt_m4" if tu == "m4" else \
-            "ccrt_cc" if tu in ("tpython", "tforth", "tcasl", "terl", "thsp", "tlucid", "tpjs",
+            "ccrt_cc" if tu in ("tpython", "tforth", "tcasl", "terl", "thsp", "tlucid", "trust", "tpjs",
                                 "tiad", "tupl",
                                 "tcobol", "tfort",
                                 "tpascal", "cfiler") \
@@ -1170,7 +1181,7 @@ crt_main_call:
             # rexec_alloc reloads EPOOL there.
             assert tool_sizes[name] < 0x8000, \
                 name + " over the driver seat budget"
-        if tu in ("tpython", "tforth", "tcasl", "terl", "thsp", "tlucid", "tpjs", "tiad",
+        if tu in ("tpython", "tforth", "tcasl", "terl", "thsp", "tlucid", "trust", "tpjs", "tiad",
                   "tupl",
                   "tcobol", "tfort",
                   "tpascal"):
@@ -2921,6 +2932,202 @@ crt_main_call:
     for gi in range(1, len(tz_groups) + 1):
         shutil.copy(f"{OBJ}/tzabs{gi}.obj",
                     os.path.join(OUT, f"TOABS{gi}.OBJ"))
+
+    # TRUST (Tiny Rust): resident (ccrt_tl +
+    # ccosrt + main/common + resident state +
+    # overlay init + manager + stubs) below
+    # the 0xC000 overlay seat; parser, evaluator,
+    # borrow checker, builtins and macros in
+    # .TRn.OVL overlays (manual groups, seat
+    # cap 6144).  All mutable state lives in
+    # the resident TUs so overlay reloads do
+    # not lose it.
+    tr_groups = [["trust2"],
+                 ["trust6"],
+                 ["trust14"],
+                 ["trust7"],
+                 ["trust8", "trust13"],
+                 ["trust9"],
+                 ["trust10", "trust19"],
+                 ["trust11", "trust16"],
+                 ["trust12", "trust17"],
+                 ["trust15"],
+                 ["trust5", "trust18", "trust20"]]
+    tr_tus = [tu for grp in tr_groups for tu in grp]
+    tr_resident = ["ccrt_tl", "ccosrt", "trust",
+                   "trust3", "trust4", "trustovl"]
+    tr_objs = {tu: parse_obj(f"{OBJ}/{tu}.obj")
+               for tu in tr_tus + tr_resident}
+    tr_owner = {}
+    for tu, (size, pub, ext) in tr_objs.items():
+        for sym in pub:
+            tr_owner[sym] = tu
+    tr_group_of = {}
+    for gi, grp in enumerate(tr_groups, 1):
+        for tu in grp:
+            tr_group_of[tu] = gi
+    tr_cross = {}
+    def tr_scan(tu, mygroup):
+        for sym in tr_objs[tu][2]:
+            o = tr_owner.get(sym)
+            if o in tr_group_of and \
+                    tr_group_of[o] != mygroup:
+                tr_cross[sym] = tr_group_of[o]
+    for tu in tr_resident:
+        tr_scan(tu, 0)
+    for tu, gi in tr_group_of.items():
+        tr_scan(tu, gi)
+    tr_addr = 0x4000
+    tr_layout = {}
+    for mod in tr_resident:
+        tr_layout[mod] = tr_addr
+        tr_addr += tr_objs[mod][0]
+    tr_manager_org = tr_addr
+    tr_tmpl = open(TMPL).read()
+    tr_gen = tr_tmpl.replace(
+        "@ORG@", "0%04xh" % tr_manager_org).replace(
+        "@SEAT@", "0%04xh" % SEAT).replace(
+"@NOVL@", str(len(tr_groups))).replace(
+        "@SELF@", "TRUST     ").replace("@SELFTRIM@", "TRUST")
+    tr_gen = tr_gen.replace(
+        "__ovl_rec:      ds      32",
+        "__ovl_rec:      ds      24")
+    tr_gen = tr_gen.replace(
+        "__ovl_size:     ds      32",
+        "__ovl_size:     ds      24")
+    tr_gen = tr_gen.replace(
+        "__ovl_emm_addr: ds      48",
+        "__ovl_emm_addr: ds      36")
+    tr_gen = tr_gen.replace(
+        "OVL_DEPTH       equ     128",
+        "OVL_DEPTH       equ     192")
+    tr_gen = tr_gen.replace('db      "CCOV"',
+                            'db      "TRUSV"')
+    open(f"{OUT}/teovl_gen.z80", "w").write(tr_gen)
+    run([PASMO, f"{OUT}/teovl_gen.z80",
+         f"{OUT}/teovl_gen.bin",
+         f"{OUT}/teovl_gen.lst"])
+    tr_mgr_size = os.path.getsize(
+        f"{OUT}/teovl_gen.bin")
+    tr_stub_org = tr_manager_org + tr_mgr_size
+    tr_stub_size = 8 * len(tr_cross)
+    tr_resident_end = tr_stub_org + tr_stub_size
+    assert tr_resident_end <= SEAT, \
+        "TRUST resident 0x%04x over seat" % \
+        tr_resident_end
+    mkobj(f"{OUT}/teovl_gen.bin",
+          f"{OUT}/teovl_gen.lst",
+          f"{OBJ}/teovl_mgr.obj", "teovl_mgr",
+          base=tr_manager_org, extra=mgr_syms_list)
+    tr_mgr_syms = lst_syms(f"{OUT}/teovl_gen.lst")
+    tr_ovl_call = tr_mgr_syms["__ovl_call"]
+    tr_func_addr = {}
+    tr_group_sizes = []
+    for gi, grp in enumerate(tr_groups, 1):
+        off = SEAT
+        for tu in grp:
+            for sym, o in tr_objs[tu][1].items():
+                tr_func_addr[sym] = off + o
+            off += tr_objs[tu][0]
+        tr_group_sizes.append(off - SEAT)
+        assert off - SEAT <= SEAT_CAP, \
+            "TRUST overlay %d over seat" % gi
+    tr_stub_names = sorted(tr_cross)
+    tr_stub_addr = {sym: tr_stub_org + 8 * i
+                    for i, sym in
+                    enumerate(tr_stub_names)}
+    with open(f"{OUT}/testubs.z80", "w") as f:
+        f.write("        org     0%04xh\n" %
+                tr_stub_org)
+        for sym in tr_stub_names:
+            f.write("stub_%s:\n" % sym)
+            f.write("        ld      a, %d\n" %
+                    tr_cross[sym])
+            f.write("        ld      hl, 0%04xh\n" %
+                    tr_func_addr[sym])
+            f.write("        jp      0%04xh\n" %
+                    tr_ovl_call)
+    run([PASMO, f"{OUT}/testubs.z80",
+         f"{OUT}/testubs.bin", f"{OUT}/testubs.lst"])
+    tl_data = open(f"{OUT}/testubs.bin", "rb").read()
+    tl_lines = ["TOSOBJ 1", "MODULE testubs",
+                "BASE 0x%04x" % tr_stub_org,
+                "SIZE %d" % len(tl_data)]
+    for i in range(0, len(tl_data), 32):
+        tl_lines.append(
+            "DATA " + tl_data[i:i+32].hex().upper())
+    for sym in tr_stub_names:
+        tl_lines.append(
+            "SYM %s %d PUB" %
+            (sym, tr_stub_addr[sym] - tr_stub_org))
+    tl_lines.append("END")
+    open(f"{OBJ}/testubs.obj", "w").write(
+        "\n".join(tl_lines) + "\n")
+    run([sys.executable, TLINK, "--out",
+         f"{OUT}/TRUST", "--map",
+         f"{OUT}/trust-resident.map", "--sym",
+         f"{OUT}/trust-resident.sym", "--base",
+         "0x4000", f"{OBJ}/ccrt_tl.obj",
+         f"{OBJ}/ccosrt.obj", "--base",
+         hex(tr_layout["trust"]),
+         f"{OBJ}/trust.obj",
+         f"{OBJ}/trust3.obj",
+         f"{OBJ}/trust4.obj",
+         f"{OBJ}/trustovl.obj",
+         "--at", hex(tr_manager_org),
+         f"{OBJ}/teovl_mgr.obj", "--at",
+         hex(tr_stub_org), f"{OBJ}/testubs.obj"])
+    tr_res_syms = {}
+    for mod in tr_resident:
+        for sym, o in tr_objs[mod][1].items():
+            tr_res_syms[sym] = tr_layout[mod] + o
+    for sym in mgr_syms_list:
+        tr_res_syms[sym] = tr_mgr_syms[sym]
+    for gi, grp in enumerate(tr_groups, 1):
+        abs_syms = dict(tr_res_syms)
+        for sym in tr_stub_names:
+            if tr_cross[sym] != gi:
+                abs_syms[sym] = tr_stub_addr[sym]
+        for tu in grp:
+            for sym in tr_objs[tu][1]:
+                abs_syms.pop(sym, None)
+        lines = ["TOSOBJ 1", "MODULE teabs%d" % gi,
+                 "BASE REL", "SIZE 0"]
+        for sym in sorted(abs_syms):
+            lines.append("SYM %s %d ABS" %
+                         (sym, abs_syms[sym]))
+        lines.append("END")
+        open(f"{OBJ}/teabs{gi}.obj", "w").write(
+            "\n".join(lines) + "\n")
+        name = ".TR%s.OVL" % (
+            str(gi) if gi < 10 else chr(55 + gi))
+        run([sys.executable, TLINK, "--out",
+             f"{OUT}/{name}", "--map",
+             f"{OUT}/te-ovl{gi}.map", "--at",
+             hex(SEAT), f"{OBJ}/teabs{gi}.obj",
+             "--base", hex(SEAT)] +
+            [f"{OBJ}/{tu}.obj" for tu in grp])
+    tool_sizes["TRUST"] = os.path.getsize(
+        f"{OUT}/TRUST")
+    print("trust: resident %d (end 0x%04x), "
+          "overlays %d files, max %d/%d" %
+          (tr_resident_end - 0x4000,
+           tr_resident_end,
+           len(tr_groups), max(tr_group_sizes),
+           SEAT_CAP))
+    # TRUST overlay self-build kit staging
+    # (stage 5 shape, like TPROLOG):
+    # (kit LST files are a later empty cell).
+    shutil.copy(f"{OBJ}/ccrt_tl.obj",
+                os.path.join(OUT, "CCRTR.OBJ"))
+    shutil.copy(f"{OBJ}/teovl_mgr.obj",
+                os.path.join(OUT, "TRMGR.OBJ"))
+    shutil.copy(f"{OBJ}/testubs.obj",
+                os.path.join(OUT, "TRSTUB.OBJ"))
+    for gi in range(1, len(tr_groups) + 1):
+        shutil.copy(f"{OBJ}/teabs{gi}.obj",
+                    os.path.join(OUT, f"TRABS{gi}.OBJ"))
+
 
     # size table + size checks (resident cap, seat cap)
     with open(f"{OUT}/cc-sizes.txt", "w") as f:

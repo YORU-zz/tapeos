@@ -96,6 +96,8 @@ DISKS = {
                 "TOZ（Tiny Oz、データフロー変数／thread／ポート・ストリーム中心）と HELLO.OZ サンプルを収めた起動盤です。"),
     "tlucid.d88": ("Tiny Lucid 専用盤",
                 "TLUCID（Tiny Lucid、時系列ストリーム／fby・asa・upon・wvr 中心）と HELLO.LUC サンプルを収めた起動盤です。"),
+    "trust.d88": ("Tiny Rust 専用盤",
+                "TRUST（Tiny Rust、所有権・借用／let mut／match／Option・Result 中心）と HELLO.RS サンプルを収めた起動盤です。"),
     "tgo.d88": ("Tiny Go 専用盤",
                 "TGO（Tiny Go、goroutine／channel 中心）と HELLO.GO サンプルを収めた起動盤です。"),
     "casl.d88": ("CASLⅡ／COMETⅡ専用盤",

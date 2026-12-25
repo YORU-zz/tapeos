@@ -117,6 +117,7 @@ TapeOS の公開文書の一覧です。目的別に並べています。
 - [Tiny Erlang 言語仕様](lang-tinyerlang.md)
 - [Tiny Oz 言語仕様](lang-tinyoz.md)
 - [Tiny Lucid 言語仕様](lang-tinylucid.md)
+- [Tiny Rust 言語仕様](lang-tinyrust.md)
 - [Tiny Prolog 言語仕様](lang-tinyprolog.md)
 - [Tiny Forth 言語仕様](lang-tinyforth.md)
 - [CASLⅡ言語仕様](lang-casl.md)

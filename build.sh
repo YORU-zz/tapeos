@@ -247,6 +247,8 @@
 #                     (Tiny Oz) and HELLO.OZ
 #   tlucid.d88        bootable shell disk with TLUCID
 #                     (Tiny Lucid) and HELLO.LUC
+#   trust.d88         bootable shell disk with TRUST
+#                     (Tiny Rust) and HELLO.RS
 #   casl.d88          bootable shell disk with TCASL
 #                     (CASL II / COMET II) and the
 #                     HELLO.CASL sample
@@ -2834,6 +2836,44 @@ python3 tools/putfiles build/tlucid.d88 --fs0 \
     build/cfio.bin .CFIO 0x9000 \
     build/cc/TLUCID TLUCID 0x4000 \
     src/HELLO.LUC HELLO.LUC 0 \
+    build/dir.bin DIR 0x4000 \
+    build/echo.bin ECHO 0x4000 \
+    build/true.bin TRUE 0x4000 \
+    build/false.bin FALSE 0x4000
+# TRUST disk: shell + TRUST + HELLO.RS
+# sample.  Script reading uses the legacy FS
+# services, so no .CFIO is needed for TRUST
+# itself; the shell set matches tlucid.d88.
+# TRUST resident + .TR1.OVL..TRB.OVL overlays
+# (seat 0xC000) must sit on the boot drive
+# root; the ownership/borrow checker is
+# dynamic (see docs/lang-tinyrust.md).
+python3 tools/mkd88 build/bootstub.bin build/trust.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/trust.d88 --fs0 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
+    build/dbgovl.bin .DBGOVL 0xefa0 \
+    build/fsmven.bin .FSMVEN 0xefa0 \
+    build/fs2mod.bin .FS2MOD 0xd000 \
+    build/fs2wrt.bin .FS2WRT 0xd000 \
+    build/fs2utl.bin .FS2UTL 0xd000 \
+    build/epool.bin .EPOOL 0xd000 \
+    build/histmod.bin .HISTMOD 0x9000 \
+    build/cfio.bin .CFIO 0x9000 \
+    build/cc/TRUST TRUST 0x4000 \
+    build/cc/.TR1.OVL .TR1.OVL 0xc000 \
+    build/cc/.TR2.OVL .TR2.OVL 0xc000 \
+    build/cc/.TR3.OVL .TR3.OVL 0xc000 \
+    build/cc/.TR4.OVL .TR4.OVL 0xc000 \
+    build/cc/.TR5.OVL .TR5.OVL 0xc000 \
+    build/cc/.TR6.OVL .TR6.OVL 0xc000 \
+    build/cc/.TR7.OVL .TR7.OVL 0xc000 \
+    build/cc/.TR8.OVL .TR8.OVL 0xc000 \
+    build/cc/.TR9.OVL .TR9.OVL 0xc000 \
+    build/cc/.TRA.OVL .TRA.OVL 0xc000 \
+    build/cc/.TRB.OVL .TRB.OVL 0xc000 \
+    src/HELLO.RS HELLO.RS 0 \
     build/dir.bin DIR 0x4000 \
     build/echo.bin ECHO 0x4000 \
     build/true.bin TRUE 0x4000 \

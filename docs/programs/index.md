@@ -52,6 +52,7 @@
 | [terl.md](terl.md) | TERL：Tiny Erlang（プロセス・パターンマッチ・receive） |
 | [toz.md](toz.md) | TOZ：Tiny Oz（データフロー変数・thread・ポート／ストリーム） |
 | [tlucid.md](tlucid.md) | TLUCID：Tiny Lucid（時系列ストリーム・fby・asa／upon／wvr） |
+| [trust.md](trust.md) | TRUST：Tiny Rust（所有権・借用・match・Option／Result） |
 | [tclas.md](tclas.md) | TCOBOL / TFORT / TPASCAL：Tiny古典言語 |
 | [sed.md](sed.md) | SED：ストリームエディタ |
 | [grep.md](grep.md) | GREP：テキスト検索 |
