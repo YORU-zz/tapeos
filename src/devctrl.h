@@ -1,0 +1,18 @@
+/* devctrl.h - shared DEVCTRL declarations. */
+void out_s(char *s);
+void out_line(char *s);
+void banner(void);
+void usage(void);
+void list_devices(void);
+extern int verbose;
+extern char devname[16];
+extern char argstr[128];
+int eq_ci(char *a, char *b);
+char *verb_prefix(char *rest);
+int delegate(char *child);
+int delegate_args(char *child, char *prefix,
+                  int argc, char **argv, int from);
+int build_args(char *prefix, int argc,
+               char **argv, int from);
+int err_sub(char *valid);
+int do_pipe(int argc, char **argv, int sub);

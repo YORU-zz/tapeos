@@ -419,7 +419,8 @@ def main():
                "lint", "lint2", "fmt", "prof", "prof2", "toolio",
                "kprof",
                "sdbg", "sdbg2", "rexec", "cfiler",
-               "cfiler2", "cfiler3", "devctrl"]:
+               "cfiler2", "cfiler3", "devctrl",
+               "devctrl2"]:
         # THSP stays at -O1: its buffers are sized
         # to fit the seat plus stack margin at -O1
         # (assert below).  The -Os crash seen here
@@ -436,6 +437,7 @@ def main():
                    or tu.startswith("toz")
                    or tu.startswith("tlucid")
                    or tu.startswith("trust")
+                   or tu == "devctrl"
                    else None)
     # ccrt full (library) and truncated (CC resident:
     # cut the CFIO/signal/exec tail, library-only)
@@ -1160,6 +1162,8 @@ crt_main_call:
             [f"{OBJ}/cfiler2.obj",
              f"{OBJ}/cfiler3.obj"] \
             if tu == "cfiler" else \
+            [f"{OBJ}/devctrl2.obj"] \
+            if tu == "devctrl" else \
             [f"{OBJ}/{tu}2.obj",
              f"{OBJ}/toolio.obj"] \
             if tu in ("lint", "prof", "sdbg") \

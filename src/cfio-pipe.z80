@@ -1,0 +1,562 @@
+; cfio-pipe.z80 - .CFPIOVL: named-pipe stream
+; overlay for CFIO version 13 (spec 3.7.7), loaded
+; by the CFIO stub into FATBUF (0xC800) via FS_LOAD
+; and kept in the per-handle context area, like
+; .CFAUOVL (the overlays reload each other by
+; magic).  Entry table: open / refill / flush /
+; close / query / remove, magic at +18.
+;
+; The device is /DEV/PIPE/<sig><seq>: <sig> is the
+; 4-byte owner signature and <seq> the 2-hex-digit
+; claim sequence of the owner-name namespace (spec
+; 3.7.7), so a pipe name is exactly 6 characters.
+; The backing store is a named EMM-pool extent
+; (NMADR kind 1) called "PIPE<sig><seq>" (10 bytes),
+; one page: a 16-byte header (magic, ring head /
+; tail / used, writer / reader / EOF flags, version,
+; capacity) plus a 4064-byte ring.  The extent
+; survives program exit (the pool has no automatic
+; reap), so a producer program can write and close
+; and a later consumer program reads the same pipe;
+; parallel CFIO handles in one program can also
+; hold the writer and reader ends at once.
+;
+; Semantics (defined, non-blocking): a write open
+; creates the pipe if absent (ENSURE) and refuses
+; a second writer (error 4); a read open requires
+; an existing pipe (error 1 when absent) and
+; refuses a second reader (error 4).  Writes append
+; to the ring; a flush that would overflow the
+; ring is refused whole (error 4, buffer kept).
+; Reads return what is buffered; an empty ring is
+; EOF whether or not the writer has closed (there
+; is no blocking wait: the writer may be a later
+; program, and spinning would deadlock the single
+; foreground).  Writer close sets EOF.  Reader
+; close frees the extent when EOF is set and the
+; ring is drained; otherwise the pipe stays for a
+; later reader.  Explicit removal is cf_ctl 14 /
+; the PIPE command / DEVCTRL, refused while a
+; writer or reader flag is set.
+; Without EMM / EPOOL / NMADR, opens fail with
+; error 1 (no main-memory fallback: a pipe that
+; dies with its program is a different device).
+; Per-handle state: cf_name10[0] id 16,
+; cf_name10[1..6] pipe name, cf_name10[7..8] extent
+; head page; the mode is cf_mode.
+        org     0c800h
+        jp      cf_pi_open
+        jp      cf_pi_refill
+        jp      cf_pi_flush
+        jp      cf_pi_close
+        jp      cf_pi_query
+        jp      cf_pi_remove
+        db      "CFPI"
+C_EPADR         equ     0e466h  ; IOCS 34
+C_NMADR         equ     0e469h  ; IOCS 35
+PI_CAP          equ     4064
+        include "build/cfio-pipe-equ.inc"
+
+; pi_nm: B = NMADR entry, HL = name, A = kind,
+; DE = size -> entry returns, carry = error.
+pi_nm:
+        push    hl
+        push    de
+        push    af
+        push    bc
+        call    C_NMADR         ; hl = table
+        jr      c, pi_nm_ng
+        pop     bc
+        ld      a, b
+        call    pi_entry        ; hl = entry addr
+        pop     af
+        pop     de
+        ex      (sp), hl        ; hl = name, stack = entry
+        ret                     ; jump to entry
+pi_nm_ng:
+        pop     bc
+        pop     af
+        pop     de
+        pop     hl
+        ld      a, 1
+        scf
+        ret
+; pi_ep: B = EPADR entry, HL = descriptor.
+pi_ep:
+        push    hl
+        push    bc
+        call    C_EPADR
+        jr      c, pi_ep_ng
+        pop     bc
+        ld      a, b
+        call    pi_entry
+        ex      (sp), hl
+        ret
+pi_ep_ng:
+        pop     bc
+        pop     hl
+        ld      a, 1
+        scf
+        ret
+; pi_entry: HL = table, A = index -> HL = entry.
+pi_entry:
+        add     a, a
+        add     a, 2
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ret
+; pi_mkname: pi_name = "PIPE" + cf_name10[1..6].
+pi_mkname:
+        ld      hl, pi_pfx
+        ld      de, pi_name
+        ld      bc, 4
+        ldir
+        ld      hl, cf_name10 + 1
+        ld      bc, 6
+        ldir
+        ret
+pi_pfx:         db      "PIPE"
+; pi_xfer: A = 8 read / 9 write, DE = count,
+; HL = memory, BC = payload offset.
+; carry = error / short transfer.
+pi_xfer:
+        ld      (pi_desc + 2), de
+        ld      (pi_desc + 4), hl
+        ld      (pi_desc + 6), bc
+        ld      hl, (cf_name10 + 7)
+        ld      (pi_desc), hl
+        ld      hl, 0
+        ld      (pi_desc + 8), hl
+        ld      (pi_desc + 10), hl
+        ld      (pi_desc + 12), hl
+        ld      (pi_desc + 14), hl
+        ld      b, a
+        ld      hl, pi_desc
+        call    pi_ep
+        ret     c
+        ld      de, (pi_desc + 2)
+        or      a
+        sbc     hl, de
+        ret     z
+        scf
+        ret
+; pi_hdr_rd / pi_hdr_wr: header <-> pi_hdr.
+pi_hdr_rd:
+        ld      a, 8
+        jr      pi_hdr_go
+pi_hdr_wr:
+        ld      a, 9
+pi_hdr_go:
+        ld      de, 16
+        ld      hl, pi_hdr
+        ld      bc, 0
+        jp      pi_xfer
+; pi_magic_ok: carry set when header magic bad.
+pi_magic_ok:
+        ld      hl, pi_hdr
+        ld      de, pi_pfx
+        ld      b, 4
+pi_mg_lp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, pi_mg_ng
+        inc     hl
+        inc     de
+        djnz    pi_mg_lp
+        or      a
+        ret
+pi_mg_ng:
+        scf
+        ret
+
+cf_pi_open:
+        call    pi_mkname
+        ld      a, (cf_mode)
+        cp      'w'
+        jr      z, pi_op_wr
+        ; read: FIND, must exist
+        ld      b, 0             ; FIND
+        ld      hl, pi_name
+        ld      a, 1             ; kind EMM
+        ld      de, 0
+        call    pi_nm
+        ld      a, 1
+        jp      c, cf_open_err
+        ld      (cf_name10 + 7), hl
+        call    pi_hdr_rd
+        ld      a, 1
+        jp      c, cf_open_err
+        call    pi_magic_ok
+        ld      a, 1
+        jp      c, cf_open_err
+        ld      a, (pi_hdr + 11) ; reader flag
+        or      a
+        ld      a, 4
+        jp      nz, cf_open_err
+        ld      a, 1
+        ld      (pi_hdr + 11), a
+        jr      pi_op_done
+pi_op_wr:
+        ld      b, 1             ; ENSURE
+        ld      hl, pi_name
+        ld      a, 1
+        ld      de, 16           ; blocks = 1 page
+        call    pi_nm
+        ld      a, 1
+        jp      c, cf_open_err
+        ld      (cf_name10 + 7), hl
+        ld      (pi_tmp), a      ; 1 = existed
+        call    pi_hdr_rd
+        ld      a, 1
+        jp      c, cf_open_err
+        ld      a, (pi_tmp)
+        or      a
+        jr      z, pi_op_init   ; fresh extent
+        call    pi_magic_ok
+        jr      c, pi_op_init   ; foreign content: reset
+        ld      a, (pi_hdr + 10) ; writer flag
+        or      a
+        ld      a, 4
+        jp      nz, cf_open_err
+        xor     a
+        ld      (pi_hdr + 12), a ; EOF clear: new session
+        ld      a, 1
+        ld      (pi_hdr + 10), a
+        jr      pi_op_done
+pi_op_init:
+        ld      hl, pi_hdr
+        ld      de, pi_hdr + 1
+        ld      bc, 15
+        ld      (hl), 0
+        ldir
+        ld      hl, pi_pfx
+        ld      de, pi_hdr
+        ld      bc, 4
+        ldir
+        ld      a, 1
+        ld      (pi_hdr + 10), a ; writer
+        ld      (pi_hdr + 13), a ; version
+        ld      hl, PI_CAP
+        ld      (pi_hdr + 14), hl
+pi_op_done:
+        call    pi_hdr_wr
+        ld      a, 1
+        jp      c, cf_open_err
+        ld      a, 7
+        ld      (cf_fkind), a
+        ld      a, 4
+        ld      (fs_mode), a
+        jp      cfo_ok
+
+; pi_chunk: HL = limit -> HL = min(256, limit,
+; ring-contiguous room from pi_pos).  pi_pos is the
+; ring offset (head for read, tail for write).
+pi_chunk:
+        ld      de, 256
+        or      a
+        sbc     hl, de
+        jr      nc, pi_ck_256
+        add     hl, de
+        jr      pi_ck_room
+pi_ck_256:
+        ld      hl, 256
+pi_ck_room:
+        push    hl
+        ld      hl, PI_CAP
+        ld      de, (pi_pos)
+        or      a
+        sbc     hl, de          ; room to ring end
+        pop     de              ; de = chunk so far
+        or      a
+        sbc     hl, de
+        jr      nc, pi_ck_de
+        add     hl, de
+        ret
+pi_ck_de:
+        ex      de, hl
+        ret
+; pi_adv: HL = chunk; pi_pos = (pi_pos + chunk)
+; modulo PI_CAP (chunk never crosses the end).
+pi_adv:
+        ld      de, (pi_pos)
+        add     hl, de
+        ld      de, PI_CAP
+        or      a
+        sbc     hl, de
+        jr      nc, pi_adv_st   ; wrapped: hl is 0
+        add     hl, de
+pi_adv_st:
+        ld      (pi_pos), hl
+        ret
+
+cf_pi_refill:
+        call    pi_hdr_rd
+        ret     c
+        ld      hl, (pi_hdr + 8) ; used
+        ld      a, h
+        or      l
+        scf
+        ret     z               ; empty = EOF
+        ld      hl, (pi_hdr + 4) ; head
+        ld      (pi_pos), hl
+        ld      hl, (pi_hdr + 8)
+        call    pi_chunk
+        ld      (pi_tmp16), hl
+        ex      de, hl          ; de = count
+        ld      hl, (pi_pos)
+        ld      bc, 16
+        add     hl, bc
+        ld      b, h
+        ld      c, l             ; bc = payload offset
+        ld      hl, cf_buf
+        ld      a, 8
+        call    pi_xfer
+        ret     c
+        ld      hl, (pi_tmp16)
+        call    pi_adv
+        ld      hl, (pi_pos)
+        ld      (pi_hdr + 4), hl
+        ld      hl, (pi_hdr + 8)
+        ld      de, (pi_tmp16)
+        or      a
+        sbc     hl, de
+        ld      (pi_hdr + 8), hl
+        call    pi_hdr_wr
+        ret     c
+        ld      hl, (pi_tmp16)
+        ld      (cf_len), hl
+        ld      hl, 0
+        ld      (cf_pos), hl
+        or      a
+        ret
+
+cf_pi_flush:
+        ld      hl, (cf_wlen)
+        ld      a, h
+        or      l
+        ret     z
+        call    pi_hdr_rd
+        ret     c
+        ld      hl, (pi_hdr + 8) ; used + wlen <= cap?
+        ld      de, (cf_wlen)
+        add     hl, de
+        ld      de, PI_CAP + 1
+        or      a
+        sbc     hl, de
+        jr      c, pi_fl_room
+        ld      a, 4            ; ring full: refuse whole
+        scf
+        ret
+pi_fl_room:
+        ld      hl, (pi_hdr + 6) ; tail
+        ld      (pi_pos), hl
+pi_fl_lp:
+        ld      hl, (cf_wlen)
+        ld      a, h
+        or      l
+        jr      z, pi_fl_done
+        call    pi_chunk        ; hl = wlen limit
+        ld      (pi_tmp16), hl
+        ex      de, hl
+        ld      hl, (pi_pos)
+        ld      bc, 16
+        add     hl, bc
+        ld      b, h
+        ld      c, l
+        ld      hl, cf_buf
+        ld      a, 9
+        call    pi_xfer
+        ret     c
+        ld      hl, (pi_tmp16)
+        call    pi_adv
+        ld      hl, (pi_hdr + 8)
+        ld      de, (pi_tmp16)
+        add     hl, de
+        ld      (pi_hdr + 8), hl
+        ld      hl, (cf_wlen)
+        or      a
+        sbc     hl, de          ; remaining
+        ld      (cf_wlen), hl
+        jr      z, pi_fl_done
+        ; shift the unflushed tail to cf_buf head
+        ld      b, h
+        ld      c, l             ; bc = remaining
+        ld      hl, cf_buf
+        add     hl, de          ; source = cf_buf + flushed
+        ld      de, cf_buf
+        ldir
+        jr      pi_fl_lp
+pi_fl_done:
+        ld      hl, (pi_pos)
+        ld      (pi_hdr + 6), hl
+        jp      pi_hdr_wr
+
+cf_pi_close:
+        ld      a, (cf_mode)
+        cp      'w'
+        jr      nz, pi_cl_rd
+        call    cf_pi_flush
+        jp      c, cfc_err2
+        call    pi_hdr_rd
+        jp      c, cfc_err2
+        xor     a
+        ld      (pi_hdr + 10), a ; writer clear
+        ld      a, 1
+        ld      (pi_hdr + 12), a ; EOF
+        call    pi_hdr_wr
+        jp      c, cfc_err2
+        jp      cfc_ok
+pi_cl_rd:
+        call    pi_hdr_rd
+        jp      c, cfc_err2
+        xor     a
+        ld      (pi_hdr + 11), a ; reader clear
+        call    pi_hdr_wr
+        jp      c, cfc_err2
+        ld      a, (pi_hdr + 12) ; EOF?
+        or      a
+        jp      z, cfc_ok
+        ld      hl, (pi_hdr + 8) ; drained?
+        ld      a, h
+        or      l
+        jp      nz, cfc_ok
+        ld      a, (pi_hdr + 10) ; writer still open?
+        or      a
+        jp      nz, cfc_ok
+        call    pi_mkname
+        ld      b, 3             ; FREE
+        ld      hl, pi_name
+        ld      a, 1
+        ld      de, 0
+        call    pi_nm
+        jp      cfc_ok          ; free failure is not fatal
+
+; cf_pi_query: cf_ctl 13, HL = 32-byte buffer in
+; cf_seek_blk.  Current handle must be a pipe.
+; Layout: "PIPE" ver flags used-LE16 cap-LE16
+; name6 head-LE16 reserved, "PIPE        " name12.
+; flags bit0 writer, bit1 reader, bit2 EOF.
+cf_pi_query:
+        ld      a, (cf_fkind)
+        cp      7
+        jp      nz, cf_err7
+        ld      a, (cf_name10)
+        cp      16
+        jp      nz, cf_err7
+        call    pi_hdr_rd
+        ld      a, 1
+        jp      c, cf_err
+        ld      hl, (cf_seek_blk)
+        ld      (pi_qbuf), hl
+        ex      de, hl
+        ld      hl, pi_pfx
+        ld      bc, 4
+        ldir
+        ld      a, 1
+        ld      (de), a         ; version
+        inc     de
+        ld      a, (pi_hdr + 10)
+        ld      b, a
+        ld      a, (pi_hdr + 11)
+        add     a, a
+        or      b
+        ld      b, a
+        ld      a, (pi_hdr + 12)
+        add     a, a
+        add     a, a
+        or      b
+        ld      (de), a         ; flags
+        inc     de
+        ld      hl, (pi_hdr + 8)
+        ld      a, l
+        ld      (de), a
+        inc     de
+        ld      a, h
+        ld      (de), a
+        inc     de
+        ld      hl, PI_CAP
+        ld      a, l
+        ld      (de), a
+        inc     de
+        ld      a, h
+        ld      (de), a
+        inc     de
+        ld      hl, cf_name10 + 1
+        ld      bc, 6
+        ldir
+        ld      hl, (cf_name10 + 7)
+        ld      a, l
+        ld      (de), a
+        inc     de
+        ld      a, h
+        ld      (de), a
+        inc     de
+        xor     a
+        ld      b, 2
+pi_q_z:
+        ld      (de), a
+        inc     de
+        djnz    pi_q_z
+        ld      hl, pi_qname
+        ld      bc, 12
+        ldir
+        ld      hl, (pi_qbuf)
+        or      a
+        ret
+pi_qname:       db      "PIPE        "
+cf_err7:
+        ld      a, 7
+        jp      cf_err
+
+; cf_pi_remove: cf_ctl 14, HL = 6-char pipe name
+; text (not NUL terminated).  Refused (error 4)
+; while writer/reader flag set, error 1 absent.
+cf_pi_remove:
+        ld      de, cf_name10 + 1
+        ld      bc, 6
+        ldir
+        call    pi_mkname
+        ld      b, 0             ; FIND
+        ld      hl, pi_name
+        ld      a, 1
+        ld      de, 0
+        call    pi_nm
+        ld      a, 1
+        jp      c, cf_err
+        ld      (cf_name10 + 7), hl
+        call    pi_hdr_rd
+        ld      a, 1
+        jp      c, cf_err
+        call    pi_magic_ok
+        ld      a, 1
+        jp      c, cf_err
+        ld      a, (pi_hdr + 10)
+        ld      b, a
+        ld      a, (pi_hdr + 11)
+        or      b
+        ld      a, 4
+        jp      nz, cf_err
+        ld      b, 3             ; FREE
+        ld      hl, pi_name
+        ld      a, 1
+        ld      de, 0
+        call    pi_nm
+        ld      a, 1
+        jp      c, cf_err
+        ld      hl, 0
+        or      a
+        ret
+
+pi_name:        ds      10
+pi_hdr:         ds      16
+pi_desc:        ds      16
+pi_pos:         dw      0
+pi_tmp16:       dw      0
+pi_qbuf:        dw      0
+pi_tmp:         db      0
+        end

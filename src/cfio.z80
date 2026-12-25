@@ -206,6 +206,23 @@
 ;         inter-chunk gap (the WAV capture path;
 ;         byte getc/putc refill/flush in 256-sample
 ;         chunks and drop time between chunks).
+;   PIPE/<sig><seq>  named pipe (version 13):
+;         /DEV/PIPE/ + 4-byte owner signature +
+;         2-hex-digit claim sequence.  The stream
+;         code is the .CFPIOVL overlay in FATBUF;
+;         backing is a named EMM-pool extent
+;         "PIPE<sig><seq>" (one page, 4064-byte
+;         ring), so the pipe survives program
+;         exit.  Write open creates, read open
+;         requires existing; one writer and one
+;         reader at a time (second end: error 4);
+;         empty ring reads EOF (non-blocking);
+;         writer close sets EOF; reader close
+;         frees a drained EOF pipe.  cf_ctl 13
+;         queries the current pipe descriptor,
+;         cf_ctl 14 (HL = 6-char name) removes a
+;         pipe with no open end.  Without EMM /
+;         the overlay, pipe opens fail error 1.
 ; The device id rides in cf_name10[0], the raw
 ; drive in cf_name10[1]; both are per-handle
 ; context, so parallel opens keep their devices.
@@ -245,7 +262,7 @@ STAGE           equ     FATBUF          ; TOSD write staging
 STAGE_MAX       equ     2048            ; FATBUF..CPMDIR end
 
         org     09000h
-        db      "CF", 12, 0
+        db      "CF", 13, 0
         jp      cf_open
         jp      cf_close
         jp      cf_getc
@@ -1574,6 +1591,15 @@ cf_close:
         ld      a, (cf_mode)
         cp      'w'
         jr      z, cfc_write
+        ld      a, (cf_fkind)
+        cp      7
+        jr      nz, cfc_rd_rel
+        ld      a, (cf_name10)
+        cp      16
+        jr      nz, cfc_rd_rel
+        ld      bc, 0902h
+        jp      cf_ovl_disp             ; reader close
+cfc_rd_rel:
         call    cf_t1_release           ; tape read close
         call    cf_hd_release           ; HD read close
         call    cf_lo_release           ; LO read close
@@ -1955,6 +1981,10 @@ cf_ctl:
         jp      z, cf_ctl_auxquery
         dec     a
         jp      z, cf_ctl_auxxfer
+        dec     a
+        jp      z, cf_ctl_pipequery
+        dec     a
+        jp      z, cf_ctl_piperemove
 cf_ctl_err:
         ld      a, 7                    ; bad argument
         jp      cf_err
@@ -2137,7 +2167,9 @@ cf_ctl_t1query:
         or      l
         jp      z, cf_ctl_err
         ld      (cf_t1_qbuf), hl
-        jp      cf_t1_query
+        ld      a, 11
+        ld      bc, 0c03h
+        jp      cf_ovl_disp
 ; cf_ctl 6: HL = 4096-byte stage (0 clears).  Refused
 ; while a tape handle is open (the stage is in use).
 cf_ctl_t1stage:
@@ -2167,7 +2199,9 @@ cf_ctl_hdquery:
         or      l
         jp      z, cf_ctl_err
         ld      (cf_hd_qbuf), hl
-        jp      cf_hd_query
+        ld      a, 13
+        ld      bc, 0c03h
+        jp      cf_ovl_disp
 
 ; cf_ctl 9: seek the current raw-device handle
 ; to block DE (low) / HL (high), LE32.  Raw
@@ -2193,7 +2227,7 @@ cf_ctl_seek:
         cp      7
         jr      c, cfsk_raw             ; FD/RD volumes
         cp      15
-        jp      nc, cf_ctl_err          ; AUX: no seek
+        jp      nc, cf_ctl_err          ; AUX/PIPE: no seek
         cp      13
         jp      nc, cfsk_ovl            ; HD0 / LO0
         jp      cf_ctl_err              ; dd raw / tape
@@ -2201,9 +2235,8 @@ cfsk_ovl:
         call    cfsk_prep
         ret     c
         ld      a, (cf_name10)
-        cp      13
-        jp      z, cf_hd_seek
-        jp      cf_lo_seek
+        ld      bc, 0f03h
+        jp      cf_ovl_disp
 cfsk_raw:
         ld      hl, (cf_seek_blk + 2)
         ld      a, h
@@ -2259,7 +2292,9 @@ cf_ctl_loquery:
         or      l
         jp      z, cf_ctl_err
         ld      (cf_lo_qbuf), hl
-        jp      cf_lo_query
+        ld      a, 14
+        ld      bc, 0c03h
+        jp      cf_ovl_disp
 
 ; cf_ctl 11: HL = 32-byte AUX descriptor buffer.
 cf_ctl_auxquery:
@@ -2267,7 +2302,9 @@ cf_ctl_auxquery:
         or      l
         jp      z, cf_ctl_err
         ld      (cf_aux_qbuf), hl
-        jp      cf_aux_query
+        ld      a, 15
+        ld      bc, 0c03h
+        jp      cf_ovl_disp
 
 ; cf_ctl 12: block transfer on the current AUX
 ; handle: HL = buffer, DE = sample count (nonzero).
@@ -2299,13 +2336,37 @@ cf_ctl_auxxfer:
         or      a
         sbc     hl, de
         jp      nz, cf_ctl_err          ; chunk pending
-        jp      cf_aux_xfer
+        ld      a, 15
+        ld      bc, 0f03h
+        jp      cf_ovl_disp
 cfax_wr:
         ld      hl, (cf_wlen)
         ld      a, h
         or      l
         jp      nz, cf_ctl_err          ; partial buffer
-        jp      cf_aux_xfer
+        ld      a, 15
+        ld      bc, 0f03h
+        jp      cf_ovl_disp
+
+; cf_ctl 13: HL = 32-byte pipe descriptor buffer
+; (current handle must be a pipe; overlay checks).
+cf_ctl_pipequery:
+        ld      a, h
+        or      l
+        jp      z, cf_ctl_err
+        ld      (cf_seek_blk), hl
+        ld      a, 16
+        ld      bc, 0c03h
+        jp      cf_ovl_disp
+; cf_ctl 14: HL = 6-char pipe name text; remove
+; the pipe when no end is open.
+cf_ctl_piperemove:
+        ld      a, h
+        or      l
+        jp      z, cf_ctl_err
+        ld      a, 16
+        ld      bc, 0f03h
+        jp      cf_ovl_disp
 
 ; -------------------------------------------------
 ; named devices (/DEV/NAME, spec 3.7.7)
@@ -2313,7 +2374,7 @@ cfax_wr:
 ; 5 RD0, 6 RD1 (raw volumes), 7..10 dd raw
 ; (MM0/EM0/SG0/GR0), 11 MT0, 12 FS1T (tape),
 ; 13 HD0 (SASI HDD raw), 14 LO0 (loop device),
-; 15 AUX (tape audio PCM)
+; 15 AUX (tape audio PCM), 16 PIPE/<sig><seq>
 cf_dev_raw:                             ; bare descriptor
         ld      a, (cf_drv)             ; 0 FD, 1 RD0, 2 RD1
         add     a, 4
@@ -2340,6 +2401,42 @@ cfdv_cmp:
         inc     hl
         inc     de
         djnz    cfdv_cmp
+        ; PIPE/<sig><seq>: 6-char name to cf_name10+1
+        push    hl
+        ld      de, cf_pipe_pfx
+        ld      b, 5
+cfdv_pp:
+        ld      a, (de)
+        ld      c, a
+        ld      a, (hl)
+        call    upcase
+        cp      c
+        jr      nz, cfdv_notpipe
+        inc     hl
+        inc     de
+        djnz    cfdv_pp
+        ld      de, cf_name10 + 1
+        ld      b, 6
+cfdv_pn:
+        ld      a, (hl)
+        or      a
+        jr      z, cfdv_pbad
+        call    upcase
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    cfdv_pn
+        ld      a, (hl)
+        or      a
+        jr      nz, cfdv_pbad
+        pop     hl
+        ld      a, 16           ; carry clear from or a
+        ret
+cfdv_pbad:
+        pop     hl
+        jr      cfdv_unknown
+cfdv_notpipe:
+        pop     hl
         ; build a 4-byte signature in cf_alt (upcase,
         ; NUL-padded); a 5th character is unknown
         ld      de, cf_alt
@@ -2399,6 +2496,7 @@ cfdv_notdev:
         scf
         ret
 cf_devpfx:      db      "DEV/"
+cf_pipe_pfx:    db      "PIPE/"
 cf_devtab:      db      "NULL", "ZERO", "CON", 0
                 db      "MML", 0, "FD0", 0, "RD0", 0
                 db      "RD1", 0, "MM0", 0, "EM0", 0
@@ -2425,14 +2523,11 @@ cfdo_modeok:
         jp      nz, cf_open_err
 cfdo_notmml:
         ld      a, (cf_name10)
-        cp      15
-        jp      nc, cf_aux_open
-        cp      14
-        jp      nc, cf_lo_open
-        cp      13
-        jp      nc, cf_hd_open
         cp      11
-        jp      nc, cf_t1_open
+        jr      c, cf_open_notovl
+        ld      bc, 00001h
+        jp      cf_ovl_disp
+cf_open_notovl:
         cp      7
         jp      nc, cf_dd_raw_open
         ld      a, 7
@@ -2502,14 +2597,11 @@ cf_dev_refill:
         jr      z, cfdr_con
         cp      4
         jr      c, cfdr_eof             ; MML read: no
-        cp      15
-        jp      nc, cf_aux_refill
-        cp      14
-        jp      nc, cf_lo_refill
-        cp      13
-        jp      nc, cf_hd_refill
         cp      11
-        jp      nc, cf_t1_refill
+        jr      c, cf_refill_notovl
+        ld      bc, 00300h
+        jp      cf_ovl_disp
+cf_refill_notovl:
         cp      7
         jp      nc, cf_dd_raw_refill
         xor     a
@@ -2571,14 +2663,11 @@ cfdp_con:
 ; partial tail is zero-padded (sector-addressed).
 cf_dev_flush:
         ld      a, (cf_name10)
-        cp      15
-        jp      nc, cf_aux_flush
-        cp      14
-        jp      nc, cf_lo_flush
-        cp      13
-        jp      nc, cf_hd_flush
         cp      11
-        jp      nc, cf_t1_flush
+        jr      c, cf_flush_notovl
+        ld      bc, 00600h
+        jp      cf_ovl_disp
+cf_flush_notovl:
         ld      hl, (cf_wlen)
         ld      a, h
         or      l
@@ -2600,14 +2689,11 @@ cfdf_pad:
 ; cf_dev_close: write-mode device close actions
 cf_dev_close:
         ld      a, (cf_name10)
-        cp      15
-        jp      nc, cf_aux_close
-        cp      14
-        jp      nc, cf_lo_close
-        cp      13
-        jp      nc, cf_hd_close
         cp      11
-        jp      nc, cf_t1_close
+        jr      c, cf_close_notovl
+        ld      bc, 00902h
+        jp      cf_ovl_disp
+cf_close_notovl:
         cp      7
         jp      nc, cfc_ok              ; dd raw read
         cp      3
@@ -2792,28 +2878,6 @@ cf_t1_release:
         xor     a
         ld      (cf_t1_busy), a
         ret
-cf_t1_open:
-        call    cf_t1_ensure
-        ld      a, 1
-        jp      c, cf_open_err
-        jp      FATBUF
-cf_t1_refill:
-        call    cf_t1_ensure
-        ret     c
-        jp      FATBUF + 3
-cf_t1_flush:
-        call    cf_t1_ensure
-        ret     c
-        jp      FATBUF + 6
-cf_t1_close:
-        call    cf_t1_ensure
-        jp      c, cfc_err2
-        jp      FATBUF + 9
-cf_t1_query:
-        call    cf_t1_ensure
-        ld      a, 1
-        jp      c, cf_err
-        jp      FATBUF + 12
 cf_t1_ensure:
         ld      hl, FATBUF + 15
         ld      de, cf_t1_magic
@@ -2835,6 +2899,57 @@ cf_t1_ensure:
 cf_t1_magic:    db      "CFT1"
 cf_t1_ovlname:  db      ".CFT1OVL  "
 
+
+; Generic overlay dispatch (version 13): device
+; ids 11..16 (tape/HD/LO/AUX/PIPE) share one stub.
+; A = device id, B = entry offset (0 open, 3 refill,
+; 6 flush, 9 close, 12 query, 15 seek/xfer/remove),
+; C = ensure-failure exit (0 return carry, 1 open
+; error, 2 close error, 3 cf_err), HL preserved
+; across the ensure (pipe remove name).
+cf_ovl_disp:
+        sub     11
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        push    bc
+        push    hl
+        ld      hl, cf_ovl_tab
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        cp      4               ; id >= 13: table = magic
+        jr      c, cf_ovl_call2
+        call    cf_ensure_go
+        jr      cf_ovl_ensured
+cf_ovl_call2:
+        call    cf_ovl_call
+cf_ovl_ensured:
+        pop     hl
+        pop     bc
+        jr      nc, cf_ovl_go
+        ld      a, c
+        or      a
+        ret     z
+        ld      a, 1
+        dec     c
+        jp      z, cf_open_err
+        dec     c
+        jp      z, cfc_err2
+        jp      cf_err
+cf_ovl_go:
+        ld      e, b
+        ld      d, 0
+        ld      hl, FATBUF
+        add     hl, de
+cf_ovl_call:
+        jp      (hl)
+cf_ovl_tab:
+        dw      cf_t1_ensure, cf_t1_ensure
+        dw      cf_hd_ensure, cf_lo_ensure
+        dw      cf_aux_magic, cf_pipe_magic
 
 ; HD0 SASI HDD stub (spec 2.17/3.7.7): the stream
 ; code lives in the .CFHDOVL overlay, loaded into
@@ -2907,57 +3022,6 @@ cf_release_go:
 ; Entry stubs: ensure the overlay, then jump to
 ; FATBUF + offset (open 0, refill 3, flush 6,
 ; close 9, query 12, seek 15).
-cf_hd_open:
-        call    cf_hd_ensure
-        jr      cf_ovl_open
-cf_lo_open:
-        call    cf_lo_ensure
-cf_ovl_open:
-        ld      a, 1
-        jp      c, cf_open_err
-        jp      FATBUF
-cf_hd_refill:
-        call    cf_hd_ensure
-        jr      cf_ovl_refill
-cf_lo_refill:
-        call    cf_lo_ensure
-cf_ovl_refill:
-        ret     c
-        jp      FATBUF + 3
-cf_hd_flush:
-        call    cf_hd_ensure
-        jr      cf_ovl_flush
-cf_lo_flush:
-        call    cf_lo_ensure
-cf_ovl_flush:
-        ret     c
-        jp      FATBUF + 6
-cf_hd_close:
-        call    cf_hd_ensure
-        jr      cf_ovl_close
-cf_lo_close:
-        call    cf_lo_ensure
-cf_ovl_close:
-        jp      c, cfc_err2
-        jp      FATBUF + 9
-cf_hd_query:
-        call    cf_hd_ensure
-        jr      cf_ovl_query
-cf_lo_query:
-        call    cf_lo_ensure
-cf_ovl_query:
-        ld      a, 1
-        jp      c, cf_err
-        jp      FATBUF + 12
-cf_hd_seek:
-        call    cf_hd_ensure
-        jr      cf_ovl_seek
-cf_lo_seek:
-        call    cf_lo_ensure
-cf_ovl_seek:
-        ld      a, 1
-        jp      c, cf_err
-        jp      FATBUF + 15
 cf_hd_ensure:
         ld      hl, cf_hd_magic
         jr      cf_ensure_go
@@ -3014,31 +3078,15 @@ cf_aux_release:
         ld      hl, cf_aux_busy
         ld      a, 15
         jp      cf_release_go
-cf_aux_open:
-        call    cf_aux_ensure
-        jp      cf_ovl_open
-cf_aux_refill:
-        call    cf_aux_ensure
-        jp      cf_ovl_refill
-cf_aux_flush:
-        call    cf_aux_ensure
-        jp      cf_ovl_flush
-cf_aux_close:
-        call    cf_aux_ensure
-        jp      cf_ovl_close
-cf_aux_query:
-        call    cf_aux_ensure
-        jp      cf_ovl_query
-cf_aux_xfer:
-        call    cf_aux_ensure
-        ld      a, 1
-        jp      c, cf_err
-        jp      FATBUF + 15
-cf_aux_ensure:
-        ld      hl, cf_aux_magic
-        jp      cf_ensure_go
 cf_aux_magic:   db      "CFAU"
 cf_aux_ovlname: db      ".CFAUOVL  "
+
+; PIPE named-pipe stub (spec 3.7.7, version 13):
+; stream code in .CFPIOVL, same FATBUF seat and
+; entry table shape as .CFAUOVL (open / refill /
+; flush / close / query / remove, magic "CFPI").
+cf_pipe_magic:  db      "CFPI"
+cf_pipe_ovlname: db     ".CFPIOVL  "
 
         ; the code must end below the buffer block
         ; (0xC400); the build gate checks the size

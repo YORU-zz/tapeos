@@ -13,15 +13,15 @@
 
 | 分類 | 件数 | 意味 |
 |---|---:|---|
-| A 両対応・階層 | 43 | FS2 階層パス/16文字と ver.0 ルートの両方 |
+| A 両対応・階層 | 44 | FS2 階層パス/16文字と ver.0 ルートの両方 |
 | B 両対応・ルート互換 | 42 | 両形式で動くがルート10文字まで |
 | C FS2のみ | 4 | ver.0 に対応物なし。非v1 は明示拒否 |
 | D ver.0のみ・安全 | 10 | FS2 では拒否/空/意図的整形。無言破壊なし |
 | M 混在 | 6 | 副機能ごとに A/B/D が割れる |
 | E FS操作なし | 55 | 表示・ドライバ・診断・テープ・メモリのみ |
-| 合計 | 160 | docs/programs の文書単位（1文書に複数コマンドを含む場合がある） |
+| 合計 | 161 | docs/programs の文書単位（1文書に複数コマンドを含む場合がある） |
 
-## A 両対応・階層（43）
+## A 両対応・階層（44）
 
 FS2 階層パス/16文字と ver.0 ルートの両方。
 
@@ -36,7 +36,7 @@ FS2 階層パス/16文字と ver.0 ルートの両方。
 | [cwd](programs/cwd.md) | FSUTIL 標準名版（CD 別名）。v0 はルート形式のみ |
 | [dd](programs/dd.md) | CFIO 経由 |
 | [del](programs/del.md) |  |
-| [devctrl](programs/devctrl.md) | 委譲先 MT/USE/USELOOP＋PATHRUN 解決 |
+| [devctrl](programs/devctrl.md) | 委譲先 MT/USE/USELOOP/PIPE＋PATHRUN 解決 |
 | [diffpatch](programs/diffpatch.md) | DIFF/PATCH |
 | [dir](programs/dir.md) |  |
 | [edas](programs/edas.md) |  |
@@ -51,6 +51,7 @@ FS2 階層パス/16文字と ver.0 ルートの両方。
 | [newfile](programs/newfile.md) |  |
 | [pagebin](programs/pagebin.md) | pl_search 解決。64KB超容器は FS2 のみ置ける |
 | [pager](programs/pager.md) | CAT/MORE/LESS |
+| [pipe](programs/pipe.md) | 名前付きパイプ管理、CFIO/EMM 名前台帳経由 |
 | [pwd](programs/pwd.md) | FSUTIL 標準名版。v0 はルート表示 |
 | [rcs](programs/rcs.md) |  |
 | [rebuild](programs/rebuild.md) | v1 は FS2_REBUILD。旧バイナリは v1 破壊（警告） |

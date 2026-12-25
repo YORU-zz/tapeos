@@ -47,6 +47,13 @@
 ;      cf_ctl 9 seek refused with error 7, write
 ;      open + block playback (deck not recording,
 ;      so nothing is erased)
+;   +20 named pipe (spec 3.7.7, CFIO version 13):
+;      /DEV/PIPE/TEST01 write 600 bytes, second
+;      writer refused, close, read back with EOF,
+;      drained reader close frees it, parallel
+;      writer+reader with flush; without EMM or
+;      the .CFPIOVL overlay the defined error 1
+;      also passes
 ; Prints CFIOTST PASS / FAIL and leaves an evidence
 ; block at 0xE680: "CFVT", version, fail count,
 ; then one pass flag per group, +12 the last CFIO
@@ -78,7 +85,7 @@ start:
         ret     c
         ld      hl, STATUS
         ld      de, STATUS + 1
-        ld      bc, 16
+        ld      bc, 24
         ld      (hl), 0
         ldir
         ld      hl, msg_magic
@@ -142,6 +149,11 @@ g9f:
         ld      a, 1
         ld      (STATUS + 19), a
 g10f:
+        call    t_pipe
+        jr      c, g11f
+        ld      a, 1
+        ld      (STATUS + 20), a
+g11f:
         call    t_cleanup
         ld      a, (CFIO_BASE + 3)
         ld      (STATUS + 12), a
@@ -177,6 +189,11 @@ fin_look:
         jr      nz, fin_auxok
         inc     c
 fin_auxok:
+        ld      a, (STATUS + 20)
+        or      a
+        jr      nz, fin_pipeok
+        inc     c
+fin_pipeok:
         ld      a, c
         ld      (STATUS + 5), a
         or      a
@@ -876,6 +893,105 @@ taux_badclose:
         call    t_close_cur
         jp      tl_bad
 
+t_pipe:
+        ld      a, (CFIO_BASE + 2)
+        cp      13
+        jp      c, tl_bad               ; need version 13
+        ld      hl, name_pipename
+        ld      a, 14                   ; remove stale
+        call    CFIO_BASE + 22
+        ld      hl, name_pipe
+        ld      a, 'r'
+        call    t_open
+        jp      nc, tl_bad              ; absent: must fail
+        ld      a, (CFIO_BASE + 3)
+        cp      1
+        jp      nz, tl_bad
+        ld      hl, name_pipe
+        ld      a, 'w'
+        call    t_open
+        jp      c, tpipe_absent
+        ld      hl, 600
+        ld      a, 05ah
+        call    write_pat
+        jp      c, tl_bad
+        ld      hl, name_pipe
+        ld      a, 'w'
+        call    t_open
+        jp      nc, tl_bad               ; second writer
+        ld      a, (CFIO_BASE + 3)
+        cp      4
+        jp      nz, tl_bad
+        call    t_close_cur             ; writer close: EOF
+        jp      c, tl_bad
+        ld      hl, name_pipe
+        ld      a, 'r'
+        call    t_open
+        jp      c, tl_bad
+        ld      hl, t_ws
+        ld      a, 13                   ; pipe descriptor
+        call    CFIO_BASE + 22
+        jp      c, tl_bad
+        ld      hl, (t_ws + 6)          ; used
+        ld      de, 600
+        or      a
+        sbc     hl, de
+        jp      nz, tl_bad
+        ld      hl, 600
+        ld      a, 05ah
+        call    read_pat
+        jp      c, tl_bad
+        call    t_close_cur             ; drained: frees
+        jp      c, tl_bad
+        ld      hl, name_pipe
+        ld      a, 'r'
+        call    t_open
+        jp      nc, tl_bad               ; freed: absent
+        ; parallel writer + reader with flush
+        ld      hl, name_pipe
+        ld      a, 'w'
+        call    t_open
+        jp      c, tl_bad
+        ld      (t_h1), a
+        ld      hl, 100
+        ld      a, 03ch
+        call    write_pat
+        jp      c, tl_bad
+        ld      a, 4                     ; flush
+        call    CFIO_BASE + 22
+        jp      c, tl_bad
+        ld      hl, name_pipe
+        ld      a, 'r'
+        call    t_open
+        jp      c, tl_bad
+        ld      (t_h2), a
+        ld      hl, 100
+        ld      a, 03ch
+        call    read_pat
+        jp      c, tl_bad
+        call    t_close_cur             ; reader (no EOF)
+        jp      c, tl_bad
+        ld      a, (t_h1)
+        call    t_select
+        jp      c, tl_bad
+        call    t_close_cur             ; writer: EOF
+        jp      c, tl_bad
+        ld      hl, name_pipe
+        ld      a, 'r'
+        call    t_open
+        jp      c, tl_bad
+        ld      hl, 0
+        ld      a, 03ch
+        call    read_pat                ; immediate EOF
+        jp      c, tl_bad
+        jp      t_close_cur
+tpipe_absent:
+        ld      a, (CFIO_BASE + 3)
+        cp      1
+        jp      nz, tl_bad              ; defined failure
+        or      a
+        ret
+
 ; close anything left open; back to cap 1
 t_cleanup:
         ld      b, 1
@@ -1086,6 +1202,10 @@ name_lo0bare:
         db      "LO0:", 0
 name_aux:
         db      "/DEV/AUX", 0
+name_pipe:
+        db      "/DEV/PIPE/TEST01", 0
+name_pipename:
+        db      "TEST01"
 t_h1:
         db      0
 t_h2:

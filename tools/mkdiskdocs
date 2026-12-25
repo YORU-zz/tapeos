@@ -162,6 +162,7 @@ ELEMENTS = {
     ".CFHDOVL": "CFIO の HD 系ストリーム・オーバーレイ",
     ".CFLOOVL": "CFIO の LO0: ループデバイス・オーバーレイ",
     ".CFAUOVL": "CFIO の /DEV/AUX 音声ストリーム・オーバーレイ",
+    ".CFPIOVL": "CFIO の /DEV/PIPE 名前付きパイプ・オーバーレイ",
     ".SCMCORE": "Scheme エンジン ABI（SCMCORE）",
     ".SCMCORE2": "SCMCORE 数値塔モジュール",
     ".TSCMOVL": "TSCM オーバーレイ原始手続き群",

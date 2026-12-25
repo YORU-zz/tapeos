@@ -1,0 +1,498 @@
+; pipe.z80 - PIPE: named-pipe management command
+; (TOSD program, load 0x4000; spec 3.7.7, CFIO
+; version 13).  The pipe itself is the CFIO device
+; /DEV/PIPE/<sig><seq> (4-byte owner signature +
+; 2-hex-digit claim sequence) backed by a named
+; EMM-pool extent "PIPE<sig><seq>"; this command is
+; the management face DEVCTRL delegates to, like
+; MT for /DEV/MT0.  (Reproduction-side seasoning:
+; the novel does not specify a pipe command.)
+;
+;   G 4000 [-v] create NAME   create if absent
+;   G 4000 [-v] info NAME     state (always prints)
+;   G 4000 [-v] status NAME   same as info
+;   G 4000 [-v] remove NAME   remove (no open end)
+;   G 4000 [-v] list          list pipes (always)
+; NAME is the 6-character <sig><seq> form.
+; Argument form is silent on success except
+; info/status/list, whose output is the purpose
+; (-v banner, -V banner only; roadmap 82).
+; No arguments prints usage.  Exit code 0/1
+; (ARGBUF+63).  Without EMM / EPOOL / NMADR every
+; operation fails with PIPE: NO EMM POOL.
+; Assemble from the tapeos/ directory.
+IOCS_BASE       equ     0e400h
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+C_ARGADR        equ     IOCS_BASE + 3 * 32
+C_EPADR         equ     IOCS_BASE + 3 * 34
+C_NMADR         equ     IOCS_BASE + 3 * 35
+EP_NTAB         equ     0ee60h  ; name ledger 16 x 20B
+PI_CAP          equ     4064
+
+        org     04000h
+        jp      pi_main
+
+pi_main:
+        call    ver_check
+        jp      c, pi_exit0
+        xor     a
+        ld      (pi_verb), a
+        ld      (pi_base), a
+        call    get_argc
+        or      a
+        jp      z, pi_usage_err
+        xor     a
+        call    arg_nth
+        ld      de, msg_verb
+        call    vc_eq
+        jr      nz, pi_cmd
+        ld      a, 1
+        ld      (pi_verb), a
+        ld      (pi_base), a
+pi_cmd:
+        ld      a, (pi_base)
+        call    arg_nth
+        jp      c, pi_usage_err
+        ld      de, cmdbuf
+        ld      b, 15
+        call    copy_up
+        ld      a, (pi_base)
+        inc     a
+        call    arg_nth
+        jr      c, pi_noop
+        ld      de, opbuf
+        ld      b, 15
+        call    copy_up
+        jr      pi_disp
+pi_noop:
+        xor     a
+        ld      (opbuf), a
+pi_disp:
+        ld      hl, msg_banner
+        call    prt_verb
+        ld      de, msg_create
+        call    cmd_is
+        jp      z, pi_create
+        ld      de, msg_info
+        call    cmd_is
+        jp      z, pi_info
+        ld      de, msg_status
+        call    cmd_is
+        jp      z, pi_info
+        ld      de, msg_remove
+        call    cmd_is
+        jp      z, pi_remove
+        ld      de, msg_list
+        call    cmd_is
+        jp      z, pi_list
+pi_usage_err:
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        scf
+        jp      pi_exit
+pi_exit0:
+        or      a
+pi_exit:
+        ld      a, 0
+        jr      nc, pi_exit_set
+        inc     a
+pi_exit_set:
+        push    af
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        pop     af
+        ld      (hl), a
+        ret
+
+; pi_name_ok: opbuf is exactly 6 chars; build
+; pi_name = "PIPE" + opbuf.  carry = bad name.
+pi_name_ok:
+        ld      hl, opbuf
+        ld      b, 6
+pi_no_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, pi_no_bad
+        inc     hl
+        djnz    pi_no_lp
+        ld      a, (hl)
+        or      a
+        jr      nz, pi_no_bad
+        ld      hl, msg_pfx
+        ld      de, pi_name
+        ld      bc, 4
+        ldir
+        ld      hl, opbuf
+        ld      bc, 6
+        ldir
+        or      a
+        ret
+pi_no_bad:
+        ld      hl, msg_badname
+        call    C_PRTMSG
+        scf
+        ret
+
+pi_create:
+        call    pi_name_ok
+        jp      c, pi_exit
+        ld      b, 1             ; ENSURE
+        ld      de, 16
+        call    pi_nm
+        jp      c, pi_noemm
+        ld      (pi_head), hl
+        ld      (pi_tmp), a      ; existed?
+        call    pi_hdr_rd
+        jp      c, pi_noemm
+        ld      a, (pi_tmp)
+        or      a
+        jr      z, pi_cr_init
+        call    pi_magic_ok
+        jp      nc, pi_exit0     ; already a pipe
+pi_cr_init:
+        call    pi_hdr_init
+        call    pi_hdr_wr
+        jp      c, pi_noemm
+        jp      pi_exit0
+
+pi_info:
+        call    pi_name_ok
+        jp      c, pi_exit
+        call    pi_find
+        jp      c, pi_absent
+        ld      hl, msg_pfx2
+        call    C_PRTMSG
+        ld      hl, opbuf
+        call    C_PRTMSG
+        ld      hl, msg_used
+        call    C_PRTMSG
+        ld      hl, (pi_hdr + 8)
+        call    prt_dec16
+        ld      hl, msg_cap
+        call    C_PRTMSG
+        ld      hl, PI_CAP
+        call    prt_dec16
+        ld      a, (pi_hdr + 10)
+        or      a
+        jr      z, pi_in_now
+        ld      hl, msg_writer
+        call    C_PRTMSG
+pi_in_now:
+        ld      a, (pi_hdr + 11)
+        or      a
+        jr      z, pi_in_nor
+        ld      hl, msg_reader
+        call    C_PRTMSG
+pi_in_nor:
+        ld      a, (pi_hdr + 12)
+        or      a
+        jr      z, pi_in_noe
+        ld      hl, msg_eof
+        call    C_PRTMSG
+pi_in_noe:
+        call    C_CRLF
+        jp      pi_exit0
+
+pi_remove:
+        call    pi_name_ok
+        jp      c, pi_exit
+        call    pi_find
+        jp      c, pi_absent
+        ld      a, (pi_hdr + 10)
+        ld      b, a
+        ld      a, (pi_hdr + 11)
+        or      b
+        jr      nz, pi_busy
+        ld      b, 3             ; FREE
+        ld      de, 0
+        call    pi_nm
+        jp      c, pi_noemm
+        jp      pi_exit0
+pi_busy:
+        ld      hl, msg_busy
+        call    C_PRTMSG
+        scf
+        jp      pi_exit
+pi_absent:
+        ld      hl, msg_absent
+        call    C_PRTMSG
+        scf
+        jp      pi_exit
+pi_noemm:
+        ld      hl, msg_noemm
+        call    C_PRTMSG
+        scf
+        jp      pi_exit
+
+pi_list:
+        call    C_EPADR         ; pool live?
+        jp      c, pi_noemm
+        ld      hl, EP_NTAB
+        ld      (pi_ptr), hl
+        ld      a, 16
+        ld      (pi_cnt), a
+pi_li_lp:
+        ld      hl, (pi_ptr)
+        ld      de, msg_pfx
+        ld      b, 4
+pi_li_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, pi_li_next
+        inc     hl
+        inc     de
+        djnz    pi_li_cmp
+        ld      hl, msg_pfx2
+        call    C_PRTMSG
+        ld      hl, (pi_ptr)
+        ld      de, 4
+        add     hl, de
+        ld      b, 6
+pi_li_ch:
+        ld      a, (hl)
+        call    C_CONOUT
+        inc     hl
+        djnz    pi_li_ch
+        call    C_CRLF
+pi_li_next:
+        ld      hl, (pi_ptr)
+        ld      de, 20
+        add     hl, de
+        ld      (pi_ptr), hl
+        ld      a, (pi_cnt)
+        dec     a
+        ld      (pi_cnt), a
+        jr      nz, pi_li_lp
+        jp      pi_exit0
+
+; pi_find: FIND + header + magic.  carry = absent
+; / not a pipe / no pool (caller prints absent;
+; no-pool also lands there, message covers both).
+pi_find:
+        ld      b, 0             ; FIND
+        ld      de, 0
+        call    pi_nm
+        ret     c
+        ld      (pi_head), hl
+        call    pi_hdr_rd
+        ret     c
+        jp      pi_magic_ok
+
+; pi_nm: B = NMADR entry, DE = size; name pi_name,
+; kind 1.  Returns as the entry does.
+pi_nm:
+        push    de
+        push    bc
+        call    C_NMADR
+        jr      c, pi_nm_ng
+        pop     bc
+        ld      a, b
+        call    pi_entry
+        pop     de
+        push    hl
+        ld      hl, pi_name
+        ld      a, 1
+        ret                     ; jump to entry
+pi_nm_ng:
+        pop     bc
+        pop     de
+        scf
+        ret
+; pi_ep: B = EPADR entry, HL = descriptor.
+pi_ep:
+        push    hl
+        push    bc
+        call    C_EPADR
+        jr      c, pi_ep_ng
+        pop     bc
+        ld      a, b
+        call    pi_entry
+        ex      (sp), hl
+        ret
+pi_ep_ng:
+        pop     bc
+        pop     hl
+        scf
+        ret
+pi_entry:
+        add     a, a
+        add     a, 2
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ret
+pi_hdr_rd:
+        ld      a, 8
+        jr      pi_hdr_go
+pi_hdr_wr:
+        ld      a, 9
+pi_hdr_go:
+        ld      (pi_dir), a
+        ld      hl, (pi_head)
+        ld      (pi_desc), hl
+        ld      hl, 16
+        ld      (pi_desc + 2), hl
+        ld      hl, pi_hdr
+        ld      (pi_desc + 4), hl
+        ld      hl, 0
+        ld      (pi_desc + 6), hl
+        ld      (pi_desc + 8), hl
+        ld      (pi_desc + 10), hl
+        ld      (pi_desc + 12), hl
+        ld      (pi_desc + 14), hl
+        ld      a, (pi_dir)
+        ld      b, a
+        ld      hl, pi_desc
+        call    pi_ep
+        ret     c
+        ld      de, 16
+        or      a
+        sbc     hl, de
+        ret     z
+        scf
+        ret
+pi_magic_ok:
+        ld      hl, pi_hdr
+        ld      de, msg_pfx
+        ld      b, 4
+pi_mg_lp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, pi_mg_ng
+        inc     hl
+        inc     de
+        djnz    pi_mg_lp
+        or      a
+        ret
+pi_mg_ng:
+        scf
+        ret
+pi_hdr_init:
+        ld      hl, pi_hdr
+        ld      de, pi_hdr + 1
+        ld      bc, 15
+        ld      (hl), 0
+        ldir
+        ld      hl, msg_pfx
+        ld      de, pi_hdr
+        ld      bc, 4
+        ldir
+        ld      a, 1
+        ld      (pi_hdr + 13), a
+        ld      hl, PI_CAP
+        ld      (pi_hdr + 14), hl
+        ret
+
+copy_up:
+        ld      a, (hl)
+        or      a
+        jr      z, cpu_end
+        call    upcase
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    copy_up
+cpu_end:
+        xor     a
+        ld      (de), a
+        ret
+upcase:
+        cp      'a'
+        ret     c
+        cp      'z' + 1
+        ret     nc
+        sub     020h
+        ret
+cmd_is:
+        ld      hl, cmdbuf
+        jp      vc_eq
+prt_verb:
+        ld      a, (pi_verb)
+        or      a
+        ret     z
+        jp      C_PRTMSG
+; prt_dec16: HL unsigned decimal, no leading zeros.
+prt_dec16:
+        xor     a
+        ld      (pi_started), a
+        ld      de, 10000
+        call    prt_digit
+        ld      de, 1000
+        call    prt_digit
+        ld      de, 100
+        call    prt_digit
+        ld      de, 10
+        call    prt_digit
+        ld      a, l
+        add     a, '0'
+        jp      C_CONOUT
+prt_digit:
+        ld      a, '0' - 1
+prt_d_lp:
+        inc     a
+        or      a
+        sbc     hl, de
+        jr      nc, prt_d_lp
+        add     hl, de
+        cp      '0'
+        jr      nz, prt_d_out
+        ld      a, (pi_started)
+        or      a
+        ret     z
+        ld      a, '0'
+prt_d_out:
+        push    hl
+        push    de
+        call    C_CONOUT
+        ld      a, 1
+        ld      (pi_started), a
+        pop     de
+        pop     hl
+        ret
+
+        include "src/arglib.inc"
+        include "src/veropt.inc"
+
+msg_banner:     db      "PIPE (NAMED PIPE)", 13, 10, 0
+msg_usage:      db      "USAGE: PIPE [-v] create|info|status|"
+                db      "remove NAME | list", 13, 10
+                db      "NAME = 6 CHARS <SIG><SEQ>", 13, 10, 0
+msg_verb:       db      "-v", 0
+msg_create:     db      "CREATE", 0
+msg_info:       db      "INFO", 0
+msg_status:     db      "STATUS", 0
+msg_remove:     db      "REMOVE", 0
+msg_list:       db      "LIST", 0
+msg_pfx:        db      "PIPE"
+msg_pfx2:       db      "/DEV/PIPE/", 0
+msg_used:       db      " USED=", 0
+msg_cap:        db      "/", 0
+msg_writer:     db      " WRITER", 0
+msg_reader:     db      " READER", 0
+msg_eof:        db      " EOF", 0
+msg_badname:    db      "PIPE: NAME MUST BE 6 CHARS", 13, 10, 0
+msg_absent:     db      "PIPE: NO SUCH PIPE (OR NO EMM POOL)"
+                db      13, 10, 0
+msg_busy:       db      "PIPE: END OPEN, NOT REMOVED", 13, 10, 0
+msg_noemm:      db      "PIPE: NO EMM POOL", 13, 10, 0
+pi_verb:        db      0
+pi_base:        db      0
+pi_tmp:         db      0
+pi_dir:         db      0
+pi_cnt:         db      0
+pi_started:     db      0
+pi_head:        dw      0
+pi_ptr:         dw      0
+cmdbuf:         ds      16
+opbuf:          ds      16
+pi_name:        ds      10
+pi_hdr:         ds      16
+pi_desc:        ds      16
+        end

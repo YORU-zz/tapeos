@@ -1,0 +1,66 @@
+/* devctrl2.c - DEVCTRL banner/usage/list (second
+ * TU: one TU hits CC's relocation cap, the COBASE
+ * precedent).  See devctrl.c. */
+#include "devctrl.h"
+
+void banner(void)
+{
+    out_line("DEVCTRL (UNIFIED DEVICE CONTROL)");
+}
+
+void usage(void)
+{
+    banner();
+    out_line("USAGE: DEVCTRL [list|-l|-V|-h]");
+    out_line("       DEVCTRL [-v] /dev/<name> <sub> [args...]");
+    out_line("  NAME: MT0 FS1T AUX LO0 FD0 RD0 RD1 HD0");
+    out_line("        MM0 EM0 EM1 GR0 SG0 SYS NULL ZERO");
+    out_line("        CON MML PIPE/<SIG><SEQ> DRIVER(USE)");
+    out_line("  NO SUBCOMMAND = status/info");
+}
+
+void list_devices(void)
+{
+    banner();
+    out_s("/DEV/MT0   tape: rew ff stop eject play rec\r\n           status list check eot fsf wtest (MT)\r\n/DEV/FS1T  alias of MT0\r\n/DEV/AUX   tape audio PCM: play rec stop info\r\n/DEV/LO0   loop: bind [-r] FILE, unbind, status\r\n/DEV/FD0   floppy volume: info (DD/COPY move data)\r\n");
+    out_s("/DEV/RD0   RAMDISK 0: info\r\n/DEV/RD1   RAMDISK 1: info\r\n/DEV/HD0   SASI HDD volume: info (HDDRV driver)\r\n/DEV/MM0   main memory (dd-mmap): info\r\n/DEV/EM0   EMM memory (dd-mmap): info\r\n/DEV/EM1   EMM memory 1 (dd-mmap): info\r\n");
+    out_s("/DEV/GR0   GRAM store (dd-mmap): info\r\n/DEV/SG0   unified segment view (dd-mmap): info\r\n/DEV/SYS   runtime allocation (dd-mmap): info\r\n/DEV/NULL  sink / instant EOF: info\r\n/DEV/ZERO  zero stream: info\r\n/DEV/CON   console: info\r\n");
+    out_s("/DEV/MML   MML play sink: info (MMLDRV driver)\r\n/DEV/PIPE/<SIG><SEQ> named pipe: create/info/remove/list (PIPE)\r\nDRIVERS    RMM BLINK KEYMON HOOKSV JCON IME\r\n           HDDRV MMLDRV SEDRV GTLEDIT:\r\n           install [args], stop, detach, status\r\n\r\n");
+}
+
+
+/* ---- PIPE/<sig><seq>: everything to PIPE ---- */
+int do_pipe(int argc, char **argv, int sub)
+{
+    /* devname is PIPE/XXXXXX; PIPE takes the verb
+     * then the 6-char name.  No subcommand = info,
+     * list needs no name. */
+    char *verb;
+    int i;
+    int n;
+    if (sub < argc && eq_ci(argv[sub], "list"))
+        verb = "list";
+    else if (sub >= argc || eq_ci(argv[sub], "info") ||
+             eq_ci(argv[sub], "status"))
+        verb = "info";
+    else if (eq_ci(argv[sub], "create"))
+        verb = "create";
+    else if (eq_ci(argv[sub], "remove"))
+        verb = "remove";
+    else
+        return err_sub("create/info/status/remove/list");
+    if (build_args(verb_prefix(verb), argc, argv,
+                   argc) != 0)
+        return 1;
+    if (verb[0] != 'l') {
+        n = 0;
+        while (argstr[n])
+            n++;
+        argstr[n++] = ' ';
+        for (i = 5; devname[i]; i++)
+            argstr[n++] = devname[i];
+        argstr[n] = 0;
+    }
+    return delegate("PIPE");
+}
+
