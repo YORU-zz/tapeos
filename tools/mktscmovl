@@ -23,6 +23,7 @@ Modules (id = index+1):
  12 sched   cooperative scheduler primitives
  13 mod     module system (define-module/use/discard)
             + evicted random/date/call/time primitives
+ 14 rdrprt  reader/printer common subset (2026-12-25)
 
 Each module image starts with db "TO", id, then a JP table
 (one entry per exported label, in manifest order).  The
@@ -94,6 +95,10 @@ MODULES = [
     ("mod", "src/tscm-ovl-mod.inc",
      ["f_module", "p_random_ovl", "p_date_ovl",
       "p_call_ovl", "p_time_ovl"]),
+    ("rdrprt", "src/tscm-ovl-rdrprt.inc",
+     ["rd_init", "read_expr", "parse_number", "hex_val",
+      "print_val", "print_int", "divmod16u",
+      "pv_bytes", "pv_bytes_esc"]),
 ]
 
 NT_ENTRIES = ["num_parse", "num_print", "num_arith",

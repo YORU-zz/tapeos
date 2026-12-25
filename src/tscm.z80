@@ -162,7 +162,7 @@ C_EPADR         equ     IOCS_BASE + 3 * 34
 C_SHLSVC        equ     IOCS_BASE + 3 * 33
 
 NUM_NO_SINGLE   equ     1       ; SCMCORE v2: Single/BCD/Double reserved, honest E_BIG
-CONS_BASE       equ     08820h
+CONS_BASE       equ     08400h
 ; TSCMSH stdio wiring (2026-12-16): the exec-program
 ; redirect/pipe body (handler template + file-direct
 ; capture/feed) was paid for by raising the cons base
@@ -225,6 +225,14 @@ CONS_BASE       equ     08820h
 ; (clear x y w h) cost ~170 image bytes; cons
 ; 3064 -> 3000 cells pays (base 0x8720 -> 0x8820).
 ; SHBODY / FILER arena use re-measured after.
+; Fifth rebalance (2026-12-25, tscore overlay
+; implementation stage 4): reader/printer evicted to
+; .TSCMOVL module 14 (rdrprt), resident image
+; 18,459 -> 17,303 bytes (ends 0x8397), so the cons
+; base drops 0x8820 -> 0x8400 and cons cap grows
+; 3000 -> 3264 cells.  Cold primitives (random/date/
+; call/time, module 13) and the ABI/SEGADR part
+; (module 5) were already overlay-resident.
 CONS_END        equ     0b700h
 GC_MAP_BASE     equ     0b700h
 ATOM_BASE       equ     0b940h

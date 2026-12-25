@@ -541,6 +541,7 @@ cmd_scm:
         call    scm_ensure
         jp      c, shell_loop           ; message already shown
         call    scm2_ensure             ; numeric tower module
+        call    scmovl_ensure           ; cold overlay fetch (v9)
         ld      hl, C_CONOUT
         ld      (09010h), hl            ; gate conout vector
         ld      hl, (scm_args)
@@ -683,6 +684,34 @@ scm2_check:
 scm2_no:
         scf
         ret
+
+; scmovl_ensure (gate v9, 2026-12-25): register the
+; cold-overlay fetch callback so an evicted 0xEFA0
+; seat module (reader/printer/cold primitives)
+; reloads from the .SCMCOLD file on the current
+; drive.  Older cores (gate < 9) are left alone;
+; a missing .SCMCOLD only means the fetch fails
+; defined (E_TAPE) if the seat is evicted.
+scmovl_ensure:
+        ld      a, (09002h)             ; gate version
+        cp      9
+        ret     c
+        ld      hl, scmovl_desc
+        jp      09050h                  ; gate_overlay (+80)
+scmovl_fetch:                           ; A=id, HL=seat
+        push    ix
+        push    iy
+        ld      hl, scmovl_name
+        call    parse_name              ; NAMEBUF = "SCMCOLD"
+        call    SVC_FS_LOAD             ; to 0xEFA0 (file header)
+        pop     iy
+        pop     ix
+        ret
+scmovl_desc:
+        db      "SO", 1
+        dw      scmovl_fetch
+scmovl_name:
+        db      ".SCMCOLD", 0
 
 scm_id:
         db      "SCMC"

@@ -303,7 +303,7 @@
         org     09000h
 
 SCMBASE         equ     09000h
-CONS_BASE       equ     0bd40h
+CONS_BASE       equ     0b900h
 CONS_END        equ     0bfc0h
 ATOM_BASE       equ     0bfc0h
 ATOM_END        equ     0c4c0h
@@ -355,7 +355,7 @@ E_CTX           equ     0f9h
 
 ; ---- gate header ----
         db      "SC"                    ; +0 magic
-        db      8                       ; +2 gate version
+        db      9                       ; +2 gate version (v9: overlay fetch)
 gate_err:
         db      0                       ; +3 last-error byte
         jp      gate_init               ; +4
@@ -390,6 +390,7 @@ gate_numdisp:
         jp      gate_eval_sexpr         ; +71 (gate v7, roadmap 249)
         jp      gate_call_argv          ; +74
         jp      gate_module             ; +77 (gate v8, SCMCORE v2)
+        jp      gate_overlay            ; +80 (gate v9, cold overlay fetch)
 
 ; ---- gate prologue / epilogue ----
 ; Every entry: clear the error byte, save the host's IX/IY on
@@ -624,6 +625,272 @@ gate_helpers:
         jp      need_fix
         jp      str_alloc
 
+; ---- gate_overlay (v9) + cold overlay trampoline ----
+; 2026-12-25 tscore overlay implementation, stage 2.
+; The cold primitives (read-from-string / load-string /
+; random / date / time) live in the .SCMCOLD seat
+; module at 0xEFA0 (the mutually-evicting overlay
+; seat), appended to the .SCMCORE file after the
+; resident image; gate_init stages it into the seat.
+; When another overlay (FSMVEN / DBGOVL / SCHOVL /
+; TSCM modules) evicts the seat, the trampoline
+; reloads it through the host fetch callback
+; registered here, or fails defined (E_TAPE) when no
+; fetch is registered -- the honest ESCM answer, and
+; the reason loaders that can reload (shell L) should
+; register one.  Descriptor: {db "SO", db 1, dw fetch}
+; with fetch(A = module id 1, HL = seat 0xEFA0) ->
+; carry set on failure; fetch may clobber registers
+; (the trampoline saved them) but must preserve the
+; stack.  Fail-closed like gate_module: the fetch
+; pointer is cleared before validation.  Host stack;
+; IX/IY kept.
+SCM_OVL_SEAT    equ     0efa0h
+SCM_OVL_SIZE    equ     1600            ; appended module slot (seat EFA0..F65F)
+gate_fetch:     dw      0
+gate_overlay:
+        push    ix
+        push    iy
+        ex      de, hl                  ; DE = descriptor
+        xor     a
+        ld      (gate_err), a
+        ld      hl, 0
+        ld      (gate_fetch), hl        ; fail-closed
+        ex      de, hl
+        ld      a, (hl)
+        cp      'S'
+        jr      nz, go_bad
+        inc     hl
+        ld      a, (hl)
+        cp      'O'
+        jr      nz, go_bad
+        inc     hl
+        ld      a, (hl)
+        dec     a                       ; descriptor version 1
+        jr      nz, go_bad
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; DE = fetch
+        ld      a, d
+        or      e
+        jr      z, go_bad
+        ex      de, hl
+        ld      (gate_fetch), hl
+        pop     iy
+        pop     ix
+        or      a
+        ret
+go_bad:
+        ld      a, E_BIND
+        ld      (gate_err), a
+        pop     iy
+        pop     ix
+        scf
+        ret
+
+; Cold primitive stubs: entry index into the seat
+; module JP table (header "SO",1 at SCM_OVL_SEAT).
+p_readfromstr_ovl:
+        call    scm_ovl_call
+        db      0
+p_loadstring_ovl:
+        call    scm_ovl_call
+        db      1
+p_random_ovl:
+        call    scm_ovl_call
+        db      2
+p_date_ovl:
+        call    scm_ovl_call
+        db      3
+p_time_ovl:
+        call    scm_ovl_call
+        db      4
+rd_init_ovl:
+        call    scm_ovl_call
+        db      5
+read_expr_ovl:
+        call    scm_ovl_call
+        db      6
+parse_number_ovl:
+        call    scm_ovl_call
+        db      7
+hex_val_ovl:
+        call    scm_ovl_call
+        db      8
+print_val_ovl:
+        call    scm_ovl_call
+        db      9
+print_int_ovl:
+        call    scm_ovl_call
+        db      10
+divmod16u_ovl:
+        call    scm_ovl_call
+        db      11
+pv_bytes_ovl:
+        call    scm_ovl_call
+        db      12
+pv_bytes_esc_ovl:
+        call    scm_ovl_call
+        db      13
+
+; scm_ovl_call: entered by call from a stub above;
+; the byte after the call is the entry index.  All
+; registers/flags are preserved across a seat reload;
+; the module body then runs with the original return
+; address and returns straight to the caller (the
+; caller is always resident code, so no caller-module
+; restore is needed at this stage; reader/printer and
+; ABI eviction, where module-to-module calls appear,
+; is the recorded empty cell).
+scm_ovl_call:
+        ld      (ovl_sv_hl), hl
+        ld      (ovl_sv_de), de
+        ld      (ovl_sv_bc), bc
+        push    af
+        pop     hl
+        ld      (ovl_sv_af), hl
+        push    ix
+        pop     hl
+        ld      (ovl_sv_ix), hl
+        push    iy
+        pop     hl
+        ld      (ovl_sv_iy), hl
+        pop     hl                      ; stub return
+        ld      a, (hl)                 ; entry index
+        ld      (ovl_entry), a
+        call    scm_ovl_ensure
+        jr      c, ovl_fail
+        ld      a, (ovl_entry)
+        ld      l, a
+        add     a, a
+        add     a, l                    ; entry x 3 (JP table)
+        ld      l, a
+        ld      h, 0
+        ld      de, SCM_OVL_SEAT + 6
+        add     hl, de
+        push    hl                      ; entry address
+        ld      hl, (ovl_sv_iy)
+        push    hl
+        pop     iy
+        ld      hl, (ovl_sv_ix)
+        push    hl
+        pop     ix
+        ld      bc, (ovl_sv_bc)
+        ld      de, (ovl_sv_de)
+        ld      hl, (ovl_sv_af)
+        push    hl
+        pop     af
+        ld      hl, (ovl_sv_hl)
+        ret                             ; -> seat entry
+ovl_fail:
+        ld      a, E_TAPE
+        jp      err_throw
+
+; scm_ovl_ensure: carry clear iff the seat holds the
+; cold module (signature-checked, reloaded through
+; the fetch callback when evicted).  Clobbers all.
+scm_ovl_ensure:
+        ld      hl, SCM_OVL_SEAT
+        call    scm_ovl_check
+        ret     nc
+        ld      hl, (gate_fetch)
+        ld      a, h
+        or      l
+        jr      z, soe_appended
+        ld      a, 1                    ; module id
+        ld      hl, SCM_OVL_SEAT
+        call    ovl_jump_hl
+        jr      c, soe_appended
+        ld      hl, SCM_OVL_SEAT
+        call    scm_ovl_check
+        ret     nc
+soe_appended:
+        ; fallback: re-stage from the appended copy in
+        ; the .SCMCORE file image.  The cons arena
+        ; overlaps its tail, so this only succeeds
+        ; while allocation has not overwritten it --
+        ; the checksum decides, never a half module.
+        call    scm_ovl_stage
+        ld      hl, SCM_OVL_SEAT
+        jp      scm_ovl_check
+; scm_ovl_check: hl = module image; carry clear iff
+; header "SO",1 and the size/checksum verify (byte
+; sum over the recorded size is 0 mod 256).
+scm_ovl_check:
+        ld      a, (hl)
+        cp      'S'
+        jr      nz, soc_bad
+        inc     hl
+        ld      a, (hl)
+        cp      'O'
+        jr      nz, soc_bad
+        inc     hl
+        ld      a, (hl)
+        dec     a
+        jr      nz, soc_bad
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)                 ; bc = size
+        ld      a, b
+        or      c
+        jr      z, soc_bad
+        ld      hl, SCM_OVL_SIZE
+        or      a
+        sbc     hl, bc
+        jr      c, soc_bad              ; size over slot
+        ld      hl, SCM_OVL_SEAT
+        xor     a
+soc_sum:
+        add     a, (hl)
+        inc     hl
+        dec     bc
+        ld      d, a
+        ld      a, b
+        or      c
+        ld      a, d
+        jr      nz, soc_sum
+        or      a
+        ret     z
+soc_bad:
+        scf
+        ret
+ovl_jump_hl:
+        ld      de, (gate_fetch)
+        push    de
+        ld      hl, SCM_OVL_SEAT
+        ret                             ; -> fetch (A=id, HL=seat)
+
+; scm_ovl_stage: gate_init staging.  The module image
+; is appended to the .SCMCORE file right after the
+; resident image (scm_ovl_src, padded to SCM_OVL_SIZE
+; by the build); copy it into the seat before the
+; arenas are touched.  A missing/short append (old
+; loader trimming the file) leaves the seat to the
+; fetch callback / defined failure.
+scm_ovl_stage:
+        ld      hl, scm_ovl_src
+        ld      a, (hl)
+        cp      'S'
+        ret     nz
+        inc     hl
+        ld      a, (hl)
+        cp      'O'
+        ret     nz
+        ld      hl, scm_ovl_src
+        ld      de, SCM_OVL_SEAT
+        ld      bc, SCM_OVL_SIZE
+        ldir
+        ret
+ovl_sv_hl:      ds      2
+ovl_sv_de:      ds      2
+ovl_sv_bc:      ds      2
+ovl_sv_af:      ds      2
+ovl_sv_ix:      ds      2
+ovl_sv_iy:      ds      2
+ovl_entry:      ds      1
+
 ; ---- gate_init ----
 gate_init:
         xor     a
@@ -631,6 +898,8 @@ gate_init:
         ld      (ck_valid), a
         ld      hl, 0                   ; fresh world: no tower
         ld      (gate_numdisp), hl      ; module (see gate_module)
+        ld      (gate_fetch), hl        ; no overlay fetch (v9)
+        call    scm_ovl_stage           ; cold module -> seat
         ld      hl, hb_table + 5        ; clear used flags
         ld      b, 6
 gi_hb:
@@ -2601,10 +2870,10 @@ cons_free:      ds      2
 atom_free:      ds      2
 str_free:       ds      2
 gc_on:          db      1               ; auto-GC default on
-gc_map_size:    dw      60
+gc_map_size:    dw      94
 gc_cons_map:    dw      gc_bitmap
-gc_atom_map:    dw      gc_bitmap + 20
-gc_str_map:     dw      gc_bitmap + 40
+gc_atom_map:    dw      gc_bitmap + 54
+gc_str_map:     dw      gc_bitmap + 74
 ctx_slots:      ds      96              ; 2 x 48-byte slots
 gc_retry:       ds      1
 gc_freed:       ds      1
@@ -2622,8 +2891,13 @@ sff_rem         equ     gc_scan_end     ; collect-only, and a
 sff_new         equ     gc_run_start    ; collect reinitialises
                                         ; both sides
 sa_want:        ds      2
-gc_bitmap:      ds      60              ; cons 20 + atom 20
+gc_bitmap:      ds      94              ; cons 54 + atom 20
                                         ; + string 20
 
 ; ---- the core itself (generated embedded variant) ----
         include "../build/scmcore-gen.inc"
+
+; The .SCMCOLD cold module image is appended here in
+; the .SCMCORE file by the build (padded to
+; SCM_OVL_SIZE); it is not part of the resident image.
+scm_ovl_src:

@@ -1624,14 +1624,35 @@ PYEOF
 # core source (src/tscore.inc) is shared with TSLOAD; the
 # generator emits the reduced embedded variant.
 python3 tools/mkscmcore src/tscore.inc build/scmcore-gen.inc
-"$PASMO" -I src -I build src/scmcore.z80 build/scmcore.bin build/scmcore.lst
+"$PASMO" -I src -I build src/scmcore.z80 build/scmcore-res.bin build/scmcore.lst
+# Cold overlay module (.SCMCOLD, 2026-12-25 tscore
+# overlay stage 2): assembled against the resident
+# symbols for the 0xEFA0 seat, shipped both as its own
+# file (fetch-callback reload) and appended to the
+# .SCMCORE file padded to 1600 bytes (gate_init stages
+# it into the seat; loaders are unchanged).
+python3 tools/mkscmovl
+"$PASMO" -I src -I build build/scmcold.z80 build/scmcold.bin build/scmcold.lst
 python3 - <<'PYEOF'
 import os
-n = os.path.getsize("build/scmcore.bin")
-assert n <= 0x2d40, "scmcore overlaps the cons arena: %d" % n
-d = open("build/scmcore.bin", "rb").read()
-assert d[0:2] == b"SC" and d[2] == 8, "bad gate header"
-print("scmcore.bin: %d bytes (load 0x9000, cons arena 0xbd40) PASS" % n)
+res = open("build/scmcore-res.bin", "rb").read()
+mod = open("build/scmcold.bin", "rb").read()
+assert len(res) <= 0x2d40, "scmcore resident overlaps cons arena: %d" % len(res)
+assert res[0:2] == b"SC" and res[2] == 9, "bad gate header"
+assert mod[0:2] == b"SO" and mod[2] == 1, "bad cold module header"
+mod = bytearray(mod)
+mod[3:5] = len(mod).to_bytes(2, "little")
+mod[5] = (-sum(mod)) & 0xff
+assert sum(mod) & 0xff == 0
+with open("build/scmcold.bin", "wb") as f:
+    f.write(mod)
+assert len(mod) <= 1600, "scmcold exceeds appended slot: %d" % len(mod)
+with open("build/scmcore.bin", "wb") as f:
+    f.write(res)
+    f.write(mod)
+    f.write(bytes(1600 - len(mod)))
+print("scmcore.bin: resident %d + cold module %d (slot 1600) = %d bytes PASS"
+      % (len(res), len(mod), len(res) + 1600))
 PYEOF
 # SCMCORE2: numeric-tower module (SCMCORE v2, gate v8 dispatch).
 "$PASMO" -I src src/scmcore2.z80 build/scmcore2.bin
@@ -1651,7 +1672,7 @@ python3 tools/mktscmovl stubs
 # segment-backed modules in the 0xEFA0 seat; assembled
 # against the resident symbol table, then packed.
 python3 tools/mktscmovl modules
-for m in nt-a nt-b nt-c foreign seg exec-a exec-b init stream file misc sched mod; do
+for m in nt-a nt-b nt-c foreign seg exec-a exec-b init stream file misc sched mod rdrprt; do
     "$PASMO" -I src -I build build/ovl-$m.z80 build/ovl-$m.bin build/ovl-$m.lst
 done
 python3 tools/mktscmovl pack
@@ -1663,8 +1684,8 @@ python3 - <<'PYEOF'
 import os
 for name in ("tscm", "tscmsh"):
     n = os.path.getsize("build/%s.bin" % name)
-    assert 0x4000 + n <= 0x8820, "%s overlaps cons arena: %d" % (name, n)
-    print("%s.bin: %d bytes (load 0x4000, cons arena 0x8820) PASS" % (name, n))
+    assert 0x4000 + n <= 0x8400, "%s overlaps cons arena: %d" % (name, n)
+    print("%s.bin: %d bytes (load 0x4000, cons arena 0x8400) PASS" % (name, n))
 PYEOF
 # YAHBI: the Hu-BASIC compatible interpreter (roadmap 57).
 # One source, two forms: the TOSD program (STANDALONE=0) and
@@ -1742,7 +1763,7 @@ python3 tools/mkovl pack build/tscovl.ovl --load 0xefa0 \
     EXECB=build/ovl-exec-b.bin INIT=build/ovl-init.bin \
     STREAM=build/ovl-stream.bin FILE=build/ovl-file.bin \
     MISC=build/ovl-misc.bin SCHED=build/ovl-sched.bin \
-    MOD=build/ovl-mod.bin
+    MOD=build/ovl-mod.bin RDRPRT=build/ovl-rdrprt.bin
 python3 tools/mkovl pack build/ccovls.ovl --load 0xc000 \
     CC1=build/cc/CC1.OVL CC2=build/cc/CC2.OVL \
     CC3=build/cc/CC3.OVL CC4=build/cc/CC4.OVL \
@@ -2290,6 +2311,7 @@ python3 tools/putfiles build/tinybasic.d88 --fs0 \
     build/histmod.bin .HISTMOD 0x9000 \
     build/scmcore.bin .SCMCORE 0x9000 \
     build/scmcore2.bin .SCMCORE2 0xc800 \
+    build/scmcold.bin .SCMCOLD 0xefa0 \
     build/cfio.bin .CFIO 0x9000 \
     src/scdrv.tb SCDRV.TB 0x8000 \
     src/fedrv.scm FEDRV.SCM 0 \
@@ -2323,6 +2345,7 @@ python3 tools/putfiles build/smallc.d88 --fs0 \
     build/histmod.bin .HISTMOD 0x9000 \
     build/scmcore.bin .SCMCORE 0x9000 \
     build/scmcore2.bin .SCMCORE2 0xc800 \
+    build/scmcold.bin .SCMCOLD 0xefa0 \
     build/cfio.bin .CFIO 0x9000 \
     src/fib.c FIB.C 0x8000 \
     src/sccself1.c SCCSELF1.C 0 \
@@ -3248,6 +3271,7 @@ python3 tools/putfiles build/yahbi.d88 --fs0 \
     build/yahbi_sa.bin YAHBI 0x4000 \
     build/scmcore.bin .SCMCORE 0x9000 \
     build/scmcore2.bin .SCMCORE2 0xc800 \
+    build/scmcold.bin .SCMCOLD 0xefa0 \
     src/fib.bas FIB 0x8000 \
     src/guess.bas GUESS 0x8000
 python3 tools/mkd88 build/bootstub.bin build/disasm.d88 0x2000 0x2000 full tp=1c
@@ -3283,6 +3307,7 @@ python3 tools/putfiles build/ep56.d88 --fs0 \
     build/tbi.bin TBI 0x4000 \
     build/scmcore.bin .SCMCORE 0x9000 \
     build/scmcore2.bin .SCMCORE2 0xc800 \
+    build/scmcold.bin .SCMCOLD 0xefa0 \
     build/rhio.bin RHIO 0xD000 \
     build/rhfmt.bin RHFMT "$(cat build/fmtorg.txt)" \
     build/rhdemo.bin RHDEMO 0x8F00 \
@@ -3611,7 +3636,6 @@ build/diff.bin /BIN/DIFF 0x4000
 build/patch.bin /BIN/PATCH 0x4000
 build/rcs.bin /BIN/RCS 0x4000
 build/touch.bin /BIN/TOUCH 0x4000
-build/echo.bin /BIN/ECHO 0x4000
 build/raydemo.bin /BIN/RAYDEMO 0x4000
 build/wics.bin /BIN/WICS 0x4000
 build/wicsc.bin /BIN/WICSC 0x4000
