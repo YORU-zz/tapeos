@@ -39,7 +39,7 @@ FS2 階層パス/16文字と ver.0 ルートの両方。
 | [devctrl](programs/devctrl.md) | 委譲先 MT/USE/USELOOP/PIPE＋PATHRUN 解決 |
 | [diffpatch](programs/diffpatch.md) | DIFF/PATCH |
 | [dir](programs/dir.md) |  |
-| [dterm](programs/dterm.md) | ファイル操作なし、CON/SE 直結 |
+| [dterm](programs/dterm.md) | CON/SE 直結、エスケープ子は PATHRUN 解決 |
 | [edas](programs/edas.md) |  |
 | [filer](programs/filer.md) | TSCM 原始手続き経由 |
 | [grep](programs/grep.md) | 記述子対応 |

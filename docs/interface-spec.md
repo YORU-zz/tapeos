@@ -4260,8 +4260,10 @@ ioctl 形は cf_ctl 21（取得 → HL=x<<8|y）／22（設定
 HL=x<<8|y、旧位置を返す。`.CFPTOVL` 本体のため不在時は
 定義済みエラー 1）と DEVCTRL `/dev/con cursor [x y]`・
 `/dev/pty cursor [x y]`（引数なしで `x y` を表示、x y で移動）。
-消費者追随：GTLEDIT の行内編集は CURGET 経由に移行し、
-DTERM は終了時の改行要否を CURGET で判定する。C 側は
+消費者追随：GTLEDIT の行内編集は CURGET 経由に移行した。
+DTERM は 2026-12-25 のエスケーププロンプト化（C 化）で
+終了時の CURGET 改行判定をやめ、プロンプトで改行を出す形に
+なった。C 側は
 `__rx_curget()`／`rx_locate(x, y)`（rexec）。
 
 統一管理コマンド DEVCTRL（2026-12-24 ユーザー提案、

@@ -1,9 +1,10 @@
 ; sxferser.z80 - serial face helpers for SXFER
-; (src/sxfer.c): IOCS SIN/SOUT/SPOLL (28-30,
-; .SEROVL on demand) wrapped in the CC calling
-; convention, beside __cc_keyin/__cc_conout in
-; ccrt.z80 but linked only into SXFER so other
-; C images do not grow.
+; (src/sxfer.c) and DTERM (src/dterm.c): IOCS
+; SIN/SOUT/SPOLL (28-30, .SEROVL on demand)
+; wrapped in the CC calling convention, beside
+; __cc_keyin/__cc_conout in ccrt.z80 but linked
+; only into SXFER/DTERM so other C images do
+; not grow.
 ;   __cc_spoll() -> 1 ready / 0 none / -1 no
 ;                   .SEROVL (SPOLL carry)
 ;   __cc_sin()   -> byte (blocks)

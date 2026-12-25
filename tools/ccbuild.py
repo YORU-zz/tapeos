@@ -420,7 +420,7 @@ def main():
                "kprof",
                "sdbg", "sdbg2", "rexec", "cfiler",
                "cfiler2", "cfiler3", "devctrl",
-               "devctrl2"]:
+               "devctrl2", "dterm"]:
         # THSP stays at -O1: its buffers are sized
         # to fit the seat plus stack margin at -O1
         # (assert below).  The -Os crash seen here
@@ -438,6 +438,7 @@ def main():
                    or tu.startswith("tlucid")
                    or tu.startswith("trust")
                    or tu == "devctrl"
+                   or tu == "dterm"
                    else None)
     # ccrt full (library) and truncated (CC resident:
     # cut the CFIO/signal/exec tail, library-only)
@@ -765,8 +766,8 @@ crt_main_call:
     mkobj(f"{OUT}/femasm.bin", f"{OUT}/femasm.lst",
           f"{OBJ}/femasm.obj", "femasm",
           srcpath=f"{SRC}/fem.z80")
-    # sxferser: SXFER serial face (src/sxferser.z80),
-    # linked only into SXFER.
+    # sxferser: serial face helpers (src/sxferser.z80),
+    # linked only into SXFER and DTERM.
     run([PASMO, f"{SRC}/sxferser.z80",
          f"{OUT}/sxferser.bin", f"{OUT}/sxferser.lst"])
     mkobj(f"{OUT}/sxferser.bin", f"{OUT}/sxferser.lst",
@@ -1110,6 +1111,7 @@ crt_main_call:
                      ("cfiler", "CFILER"),
                      ("devctrl", "DEVCTRL"),
                      ("sxfer", "SXFER"),
+                     ("dterm", "DTERM"),
                      ("prof", "PROF"),
                      ("kprof", "KPROF"),
                      ("sdbg", "SDBG"),
@@ -1172,6 +1174,8 @@ crt_main_call:
             if tu == "cfiler" else \
             [f"{OBJ}/devctrl2.obj"] \
             if tu == "devctrl" else \
+            [f"{OBJ}/sxferser.obj"] \
+            if tu == "dterm" else \
             [f"{OBJ}/sxferx.obj", f"{OBJ}/sxferz.obj",
              f"{OBJ}/sxferk.obj",
              f"{OBJ}/sxferser.obj"] \
@@ -1184,7 +1188,7 @@ crt_main_call:
             "ccrt_cc" if tu in ("tpython", "tforth", "tcasl", "terl", "thsp", "tlucid", "trust", "tpjs",
                                 "tiad", "tupl",
                                 "tcobol", "tfort",
-                                "tpascal", "cfiler", "devctrl") \
+                                "tpascal", "cfiler", "devctrl", "dterm") \
             else "ccrt"
         run([sys.executable, TLINK, "--out",
              f"{OUT}/{name}", "--map",
@@ -1215,7 +1219,7 @@ crt_main_call:
             # KPROF must not overwrite it
             assert tool_sizes[name] < 0x2e00, \
                 name + " over the profiler table"
-        if tu in ("cfiler", "devctrl"):
+        if tu in ("cfiler", "devctrl", "dterm"):
             # No CFIO seat to respect (direct FSMOD
             # services), but the image must end
             # below the 0xD000 EPOOL/FS2MOD driver

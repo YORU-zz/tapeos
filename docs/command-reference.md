@@ -217,7 +217,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | USELOOP | ループデバイス LO0: へのファイル束縛（一瞬のマウント） | ddmap.d88 | [programs/useloop.md](programs/useloop.md) |
 | USE | ドライバの組み込み／切り離し（INITRC 統一インターフェース） | tos.d88、ddmap.d88、tools.d88 `/BIN` | [programs/use.md](programs/use.md) |
 | DEVCTRL | 統一デバイス管理（`/dev/<name> <sub>` 入口、MT／USE／USELOOP へ委譲） | ddmap.d88 | [programs/devctrl.md](programs/devctrl.md) |
-| DTERM | シリアル・ダム端末（CON⇔SE直結、Ctrl-]終了） | ddmap.d88 | [programs/dterm.md](programs/dterm.md) |
+| DTERM | シリアル・ダム端末（CON⇔SE直結、Ctrl-]エスケープでローカルコマンド／SXFER実行） | ddmap.d88 | [programs/dterm.md](programs/dterm.md) |
 | SXFER | シリアル・ファイル転送（X/Y/ZMODEM・Kermit） | ddmap.d88 | [programs/sxfer.md](programs/sxfer.md) |
 | DD | ブロックコピー（if=/of=/bs=/count=/skip=/seek=） | ddmap.d88 | [programs/dd.md](programs/dd.md) |
 | TAR | ustar アーカイブの作成・一覧・展開（LZRC 圧縮対応） | shell.d88、fd.d88 | [programs/tar.md](programs/tar.md) |
@@ -483,7 +483,7 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 
 ### DTERM：シリアル・ダム端末
 
-- ローカルのキーボード／画面（`/DEV/CON` の顔）をシリアル線（`/DEV/SE` の顔、IOCS SIN／SOUT／SPOLL）へ直結します（2026-12-19 ユーザー依頼、原作に明示なし、再現側の味付け）。引数形式は `g 4000 [-e]`（`-e` ローカルエコー、既定はリモートエコー前提）、`-h` は usage、`-V` はバナーのみです。終了は Ctrl-] で、ESC を含む他のキーは線へ送り、受信バイトは生表示します。`.SEROVL` が無い環境はエラー＋終了コード 1 です。逆方向（外部ターミナルから TapeOS を操作）は `DEVCTRL /dev/pty bind se` です。ddmap.d88 に収録。X1 専用。
+- ローカルのキーボード／画面（`/DEV/CON` の顔）をシリアル線（`/DEV/SE` の顔、IOCS SIN／SOUT／SPOLL）へ直結します（2026-12-19 ユーザー依頼、原作に明示なし、再現側の味付け）。引数形式は `g 4000 [-e]`（`-e` ローカルエコー、既定はリモートエコー前提）、`-h` は usage、`-V` はバナーのみです。ESC を含むキーは線へ送り（Ctrl-] を除く）、受信バイトは生表示します。Ctrl-] はエスケーププロンプト `DTERM>` へ落ちます（2026-12-25、telnet 形。**即終了ではなくなりました**。終了はプロンプトで `q`）。プロンプトではローカルコマンド（`!CMD ARGS` または `CMD ARGS`、例 `sxfer send zmodem FILE`）を戻り実行（EMM プール＋PATHRUN、子は平坦像 20,479 バイトまで）で走らせて端末へ復帰でき、セッションとエコー設定は維持されます。`e` はローカルエコー切替え、`]` は Ctrl-] そのものの送出、`?` はヘルプ、Enter／`c` は復帰です。`.SEROVL` が無い環境はエラー＋終了コード 1 です。逆方向（外部ターミナルから TapeOS を操作）は `DEVCTRL /dev/pty bind se` です。ddmap.d88 に収録。X1 専用。
 - 詳細：[programs/dterm.md](programs/dterm.md)
 
 ### SXFER：シリアル・ファイル転送
