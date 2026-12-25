@@ -1,0 +1,224 @@
+; cfio-se.z80 - .CFSEOVL: serial (RS-232C)
+; character-device overlay for CFIO version 14
+; (spec 3.7.7), loaded by the CFIO stub into
+; FATBUF (0xC800) via FS_LOAD and kept in the
+; per-handle context area, like .CFAUOVL (the
+; overlays reload each other by magic).  Entry
+; table: open / refill / flush / close / query /
+; poll, magic at +18.
+;
+; The device is /DEV/SE: the RS-232C board
+; (i8251 at I/O 0x0C00 data / 0x0C01 control,
+; 9600 baud 8N1 nominal) as a byte stream, over
+; the IOCS serial entries SIN 28 / SOUT 29 /
+; SPOLL 30, whose bodies live in the demand-
+; loaded .SEROVL system overlay.  This overlay
+; never touches the chip directly, so the baud
+; rate and framing stay the IOCS contract's
+; (there is no mode-setting path here; a rate
+; change is a .SEROVL / IOCS matter, recorded
+; as an empty cell in the spec).
+;
+; Semantics (defined): open probes SPOLL, so a
+; missing .SEROVL fails the open with error 1
+; instead of surfacing at first I/O; with the
+; overlay present but no host connected, writes
+; go to the void and reads never arrive (the
+; board's unconnected form, tech-10).  Reads
+; block one byte at a time like /DEV/CON (the
+; refill is a single SIN): a serial line has no
+; EOF, so a non-blocking empty read would hand
+; filters and cat a false end of stream.  The
+; non-blocking question is cf_ctl 16 (poll,
+; entry +15, SPOLL) on the current SE handle,
+; which is what an interleaving consumer (the
+; dumb terminal) asks before getc.  Writes ride
+; the generic 256-byte buffer and flush through
+; SOUT at buffer-full / cf_ctl 4 / close, like
+; every overlay device; an interactive writer
+; flushes per character with cf_ctl 4.  The
+; line is full duplex, so one reader and one
+; writer may be open at once (the PIPE shape);
+; a second reader or writer is error 4.  Seek
+; is refused by the stub (error 7).  A flush
+; whose SOUT fails (the .SEROVL seat could not
+; reload, e.g. after a disk swap) reports the
+; error with the buffer already cleared: bytes
+; sent before the failure are gone either way,
+; and keeping the buffer would resend them.
+; Per-handle state: cf_name10[0] id 17 only;
+; the mode is cf_mode.  cf_seek_blk carries the
+; cf_ctl 15 descriptor buffer.
+        org     0c800h
+        jp      cf_se_open
+        jp      cf_se_refill
+        jp      cf_se_flush
+        jp      cf_se_close
+        jp      cf_se_query
+        jp      cf_se_poll
+        db      "CFSE"
+C_SIN           equ     0e454h  ; IOCS 28
+C_SOUT          equ     0e457h  ; IOCS 29
+C_SPOLL         equ     0e45ah  ; IOCS 30
+        include "build/cfio-se-equ.inc"
+
+; se_busy_hl: HL = the busy cell for cf_mode.
+se_busy_hl:
+        ld      hl, cf_se_rbusy
+        ld      a, (cf_mode)
+        cp      'w'
+        ret     nz
+        inc     hl              ; cf_se_wbusy follows
+        ret
+
+; cf_se_open: cf_name10[0] = 17, cf_mode set.
+; One reader + one writer; SPOLL probe makes a
+; missing .SEROVL an open-time error 1.
+cf_se_open:
+        call    se_busy_hl
+        ld      a, (hl)
+        or      a
+        ld      a, 4
+        jp      nz, cf_open_err
+        call    C_SPOLL
+        ld      a, 1
+        jp      c, cf_open_err
+        ld      a, 7
+        ld      (cf_fkind), a
+        ld      a, 4
+        ld      (fs_mode), a
+        call    se_busy_hl
+        ld      (hl), 1
+        jp      cfo_ok
+
+; cf_se_refill: one blocking byte (SIN), the
+; /DEV/CON shape.  Carry (the .SEROVL seat
+; could not reload) reads as EOF.
+cf_se_refill:
+        call    C_SIN
+        ret     c
+        ld      (cf_buf), a
+        ld      hl, 1
+        ld      (cf_len), hl
+        ld      hl, 0
+        ld      (cf_pos), hl
+        or      a
+        ret
+
+; cf_se_flush: SOUT the buffered bytes.  The
+; buffer clears before the first byte goes out
+; (see the header: no resend after a failure).
+cf_se_flush:
+        ld      hl, (cf_wlen)
+        ld      a, h
+        or      l
+        ret     z
+        ld      bc, (cf_wlen)
+        ld      hl, 0
+        ld      (cf_wlen), hl
+        ld      hl, cf_buf
+cfse_fl:
+        ld      a, (hl)
+        inc     hl
+        push    bc
+        push    hl
+        call    C_SOUT
+        pop     hl
+        pop     bc
+        ret     c
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, cfse_fl
+        or      a
+        ret
+
+; cf_se_close: write close flushes the tail and
+; releases the writer even when the flush fails.
+cf_se_close:
+        call    cf_se_flush
+        push    af
+        xor     a
+        ld      (cf_se_wbusy), a
+        pop     af
+        jp      c, cfc_err2
+        jp      cfc_ok
+
+; cf_se_poll: cf_ctl 16 on the current handle,
+; which must be an SE handle (either mode: the
+; receive line is the same).  -> HL = 1 when a
+; byte is waiting, 0 when not; error 7 when the
+; current handle is not SE, error 1 when the
+; .SEROVL seat cannot reload.
+cf_se_poll:
+        ld      a, (cf_isopen)
+        or      a
+        jr      z, cfse_pbad
+        ld      a, (cf_fkind)
+        cp      7
+        jr      nz, cfse_pbad
+        ld      a, (cf_name10)
+        cp      17
+        jr      nz, cfse_pbad
+        call    C_SPOLL
+        jr      nc, cfse_pok
+        ld      a, 1
+        jp      cf_err
+cfse_pok:
+        ld      l, a
+        ld      h, 0
+        or      a
+        ret
+cfse_pbad:
+        ld      a, 7
+        jp      cf_err
+
+; cf_se_query: fill the 32-byte descriptor at
+; (cf_seek_blk).  Refused while an SE handle is
+; open (the overlay seat is the handle context,
+; the AUX rule).  SPOLL is probed so the flags
+; report the .SEROVL seat as it is now.
+; Layout: "SE",0,0 ver flags baud-LE16(9600)
+; bits(8) parity(0=none) stop(1) reserved
+; data-port LE16 ctl-port LE16 SIN entry LE16
+; (SOUT = +3, SPOLL = +6) reserved,
+; "RS232C" name 12.
+; flags bit0 read stream, bit1 write stream,
+; bit2 .SEROVL present, bit3 byte waiting.
+cf_se_query:
+        ld      a, (cf_se_rbusy)
+        ld      hl, cf_se_wbusy
+        or      (hl)
+        ld      a, 7
+        jp      nz, cf_err
+        call    C_SPOLL
+        ld      b, 3            ; read + write
+        jr      c, cfse_qgo     ; no .SEROVL
+        set     2, b
+        or      a
+        jr      z, cfse_qgo
+        set     3, b
+cfse_qgo:
+        push    bc
+        ld      hl, cfse_desc
+        ld      de, (cf_seek_blk)
+        ld      bc, 32
+        ldir
+        pop     bc
+        ld      hl, (cf_seek_blk)
+        push    hl
+        ld      de, 5           ; flags byte
+        add     hl, de
+        ld      (hl), b
+        pop     hl
+        or      a
+        ret
+cfse_desc:
+        db      "SE", 0, 0, 1, 3
+        dw      9600
+        db      8, 0, 1, 0
+        dw      00c00h, 00c01h
+        dw      0e454h
+        dw      0
+        db      "RS232C      "
+        end

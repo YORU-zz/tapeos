@@ -54,6 +54,21 @@
 ;      writer+reader with flush; without EMM or
 ;      the .CFPIOVL overlay the defined error 1
 ;      also passes
+;   +21 serial device (spec 3.7.7, CFIO version
+;      14): cf_ctl 15 descriptor query, /DEV/SE
+;      write 300 pattern bytes (flushed at 256
+;      and at close; to the void when no host is
+;      connected), query/seek refused while open
+;      (error 7), cf_ctl 16 poll, second writer
+;      and second reader refused (error 4), one
+;      reader + one writer at once (full duplex).
+;      The read side never blocks here: a byte is
+;      read only when poll reports one waiting
+;      (the PTY peer pre-sends "SE!"), so the
+;      headless run cannot hang.  Without the
+;      .CFSEOVL overlay, or with .SEROVL absent
+;      (descriptor flag bit2 clear), the defined
+;      error 1 also passes
 ; Prints CFIOTST PASS / FAIL and leaves an evidence
 ; block at 0xE680: "CFVT", version, fail count,
 ; then one pass flag per group, +12 the last CFIO
@@ -154,6 +169,11 @@ g10f:
         ld      a, 1
         ld      (STATUS + 20), a
 g11f:
+        call    t_se
+        jr      c, g12f
+        ld      a, 1
+        ld      (STATUS + 21), a
+g12f:
         call    t_cleanup
         ld      a, (CFIO_BASE + 3)
         ld      (STATUS + 12), a
@@ -194,6 +214,11 @@ fin_auxok:
         jr      nz, fin_pipeok
         inc     c
 fin_pipeok:
+        ld      a, (STATUS + 21)
+        or      a
+        jr      nz, fin_seok
+        inc     c
+fin_seok:
         ld      a, c
         ld      (STATUS + 5), a
         or      a
@@ -992,6 +1017,160 @@ tpipe_absent:
         or      a
         ret
 
+; group 12: SE serial device + descriptor.
+; See the header: the read is poll-gated so a
+; headless run (no host connected) cannot block
+; in SIN, and the 300 written bytes go to the
+; void in that form.
+t_se:
+        ld      a, (CFIO_BASE + 2)
+        cp      14
+        jp      c, tl_bad               ; need version 14
+        ld      hl, t_ws
+        ld      a, 15                   ; SE descriptor
+        call    CFIO_BASE + 22
+        jp      c, tse_absent
+        ld      hl, t_ws
+        ld      a, (hl)
+        cp      'S'
+        jp      nz, tl_bad
+        inc     hl
+        ld      a, (hl)
+        cp      'E'
+        jp      nz, tl_bad
+        ld      hl, (t_ws + 6)          ; baud rate
+        ld      de, 9600
+        or      a
+        sbc     hl, de
+        jp      nz, tl_bad
+        ld      a, (t_ws + 5)           ; flags
+        and     3
+        cp      3                       ; read + write
+        jp      nz, tl_bad
+        ld      a, (t_ws + 5)
+        and     4                       ; .SEROVL present?
+        jr      nz, tse_open
+        ; no .SEROVL: the open probe must fail
+        ; with the defined error 1
+        ld      hl, name_se
+        ld      a, 'w'
+        call    t_open
+        jp      nc, tse_badclose
+        ld      a, (CFIO_BASE + 3)
+        cp      1
+        jp      nz, tl_bad
+        or      a
+        ret
+tse_open:
+        ld      hl, name_se
+        ld      a, 'w'
+        call    t_open
+        jp      c, tl_bad
+        ld      (t_h1), a
+        ld      hl, 300
+        ld      a, 0a5h
+        call    write_pat
+        jp      c, tse_badclose
+        ld      hl, t_ws
+        ld      a, 15                   ; query while open
+        call    CFIO_BASE + 22
+        jp      nc, tse_badclose
+        ld      a, (CFIO_BASE + 3)
+        cp      7
+        jp      nz, tse_badclose
+        ld      de, 0
+        ld      hl, 0
+        ld      a, 9                    ; seek: refused
+        call    CFIO_BASE + 22
+        jp      nc, tse_badclose
+        ld      a, (CFIO_BASE + 3)
+        cp      7
+        jp      nz, tse_badclose
+        ld      a, 16                   ; poll (writer)
+        call    CFIO_BASE + 22
+        jp      c, tse_badclose
+        ld      a, h
+        or      a
+        jp      nz, tse_badclose
+        ld      a, l
+        cp      2
+        jp      nc, tse_badclose        ; HL = 0/1 only
+        ld      hl, name_se
+        ld      a, 'w'
+        call    t_open
+        jp      nc, tse_badclose        ; second writer
+        ld      a, (CFIO_BASE + 3)
+        cp      4
+        jp      nz, tse_badclose
+        ; full duplex: a reader beside the writer
+        ld      hl, name_se
+        ld      a, 'r'
+        call    t_open
+        jp      c, tse_badclose
+        ld      (t_h2), a
+        ld      hl, name_se
+        ld      a, 'r'
+        call    t_open
+        jp      nc, tse_badclose        ; second reader
+        ld      a, (CFIO_BASE + 3)
+        cp      4
+        jp      nz, tse_badclose
+        ld      a, 16                   ; poll (reader)
+        call    CFIO_BASE + 22
+        jp      c, tse_badclose
+        ld      a, l
+        or      a
+        jr      z, tse_nord             ; headless: no byte
+        call    CFIO_BASE + 10          ; getc, poll-gated
+        jp      c, tse_badclose
+        ld      a, l
+        cp      'S'                     ; peer pre-sends
+        jp      nz, tse_badclose
+tse_nord:
+        call    t_close_cur             ; reader close
+        jp      c, tl_bad
+        ld      a, (t_h1)
+        call    t_select
+        jp      c, tl_bad
+        call    t_close_cur             ; writer: flush tail
+        jp      c, tl_bad
+        ; descriptor query works again once both
+        ; ends are closed; the delay + queries also
+        ; give the transmitter its last frame times
+        ; (the PTY peer checks the 300-byte tail)
+        ld      bc, 8000
+tse_dly:
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, tse_dly
+        ld      b, 3
+tse_q:
+        push    bc
+        ld      bc, 8000
+tse_dly2:
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, tse_dly2
+        ld      hl, t_ws
+        ld      a, 15
+        call    CFIO_BASE + 22
+        pop     bc
+        jp      c, tl_bad
+        djnz    tse_q
+        or      a
+        ret
+tse_absent:
+        ld      a, (CFIO_BASE + 3)
+        cp      1
+        jp      nz, tl_bad               ; defined failure
+        or      a
+        ret
+tse_badclose:
+        call    t_cleanup
+        jp      tl_bad
+
 ; close anything left open; back to cap 1
 t_cleanup:
         ld      b, 1
@@ -1204,6 +1383,8 @@ name_aux:
         db      "/DEV/AUX", 0
 name_pipe:
         db      "/DEV/PIPE/TEST01", 0
+name_se:
+        db      "/DEV/SE", 0
 name_pipename:
         db      "TEST01"
 t_h1:

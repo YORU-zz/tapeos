@@ -17,7 +17,7 @@ DEVCTRL 自体は新しいデバイス層ではありません。テープ搬送
 収録は ddmap.d88 です（MT／USE／USELOOP／PATHRUN／`.EPOOL` と
 同席。委譲には EMM プールと PATHRUN が要ります）。第一候補
 だった tools.d88 `/BIN` は空き 6 レコードで、DEVCTRL
-（16,354 バイト）が入らず、既存物を外すほどの理由は無いため
+（17,403 バイト）が入らず、既存物を外すほどの理由は無いため
 見送りました。MT も同じ理由で ddmap.d88 へ追加収録しました
 （従来の fd.d88／uni2.d88／tools.d88 `/BIN` 収録はそのまま）。
 
@@ -82,10 +82,12 @@ g 4000 [-v] /dev/<name> <sub> [args...]
   記述子世代・フラグを表示します（読めない媒体ではその旨を
   表示します）。
 - **HD0／MM0／EM0／EM1／GR0／SG0／SYS／NULL／ZERO／CON／
-  MML**：`info`／`status`／省略で静的説明と代替手段を表示
-  します。MINFO にはこれらのドライブ番号が無いため、
+  MML／SE**：`info`／`status`／省略で静的説明と代替手段を
+  表示します。MINFO にはこれらのドライブ番号が無いため、
   容量等の動的表示はしません（HD0 の容量照会は CFIO
-  cf_ctl 8、dd-mmap 系の台帳は DDMAP が担当です）。
+  cf_ctl 8、dd-mmap 系の台帳は DDMAP が担当です）。SE
+  （シリアル、CFIO 版14）は送受信が `/DEV/SE` の読み書き
+  そのもので、開始・停止の操作を持ちません。
 
 ## デバイス×操作マトリクス（対称性・網羅性）
 
@@ -104,7 +106,7 @@ g 4000 [-v] /dev/<name> <sub> [args...]
 | MML | ○ 自前（静的） | × | × | × | × | 組み込みは `/dev/mmldrv install` 側。演奏は `/DEV/MML` 書き込み |
 | GRAM／EMM（`/DEV/GRAM`・`/DEV/EMM`） | × | × | × | × | × | デバイス名自体が未実装（§3.7.7 未実装事項）。名前解決が着地したら行を足す |
 | 名前付きパイプ（`/DEV/PIPE/<署名><順>`） | 委 PIPE info | 委 PIPE create | × | 委 PIPE remove | 委 PIPE list | 停止に相当する概念が無い（端の開閉は CFIO 側） |
-| SE（`/DEV/SE`） | × | × | × | × | × | 後続項目（表示／PSG 直接と同枠） |
+| SE（`/DEV/SE`） | ○ 自前（静的） | × | × | × | × | 送受信は `/DEV/SE` 読み書き（cf_ctl 15 記述子・16 poll）。開始・停止の概念が無い |
 
 セルフビルドキットについては、平坦 C ツール群に
 `DEVCTRL.LST` のような個別キットの慣習が無い（CFILER も
@@ -115,7 +117,7 @@ g 4000 [-v] /dev/<name> <sub> [args...]
 ## 実装メモ
 
 平坦 C プログラム（`src/devctrl.c`、ロード 0x4000、
-16,354 バイト）。`tools/ccbuild.py` の平坦 C ツールとして
+17,403 バイト）。`tools/ccbuild.py` の平坦 C ツールとして
 登録し、crt は CFILER と同じ `ccrt_cc`、サイズ上限は
 CFILER 形（0x8000 未満。0xD000 のドライバ席とスタックを
 侵さない）です。出力は CFILER と同じく `__cc_conout` 直接で、

@@ -15,7 +15,7 @@ void usage(void)
     out_line("       DEVCTRL [-v] /dev/<name> <sub> [args...]");
     out_line("  NAME: MT0 FS1T AUX LO0 FD0 RD0 RD1 HD0");
     out_line("        MM0 EM0 EM1 GR0 SG0 SYS NULL ZERO");
-    out_line("        CON MML PIPE/<SIG><SEQ> DRIVER(USE)");
+    out_line("        CON MML SE PIPE/<SIG><SEQ> DRIVER(USE)");
     out_line("  NO SUBCOMMAND = status/info");
 }
 
@@ -25,7 +25,7 @@ void list_devices(void)
     out_s("/DEV/MT0   tape: rew ff stop eject play rec\r\n           status list check eot fsf wtest (MT)\r\n/DEV/FS1T  alias of MT0\r\n/DEV/AUX   tape audio PCM: play rec stop info\r\n/DEV/LO0   loop: bind [-r] FILE, unbind, status\r\n/DEV/FD0   floppy volume: info (DD/COPY move data)\r\n");
     out_s("/DEV/RD0   RAMDISK 0: info\r\n/DEV/RD1   RAMDISK 1: info\r\n/DEV/HD0   SASI HDD volume: info (HDDRV driver)\r\n/DEV/MM0   main memory (dd-mmap): info\r\n/DEV/EM0   EMM memory (dd-mmap): info\r\n/DEV/EM1   EMM memory 1 (dd-mmap): info\r\n");
     out_s("/DEV/GR0   GRAM store (dd-mmap): info\r\n/DEV/SG0   unified segment view (dd-mmap): info\r\n/DEV/SYS   runtime allocation (dd-mmap): info\r\n/DEV/NULL  sink / instant EOF: info\r\n/DEV/ZERO  zero stream: info\r\n/DEV/CON   console: info\r\n");
-    out_s("/DEV/MML   MML play sink: info (MMLDRV driver)\r\n/DEV/PIPE/<SIG><SEQ> named pipe: create/info/remove/list (PIPE)\r\nDRIVERS    RMM BLINK KEYMON HOOKSV JCON IME\r\n           HDDRV MMLDRV SEDRV GTLEDIT:\r\n           install [args], stop, detach, status\r\n\r\n");
+    out_s("/DEV/MML   MML play sink: info (MMLDRV driver)\r\n/DEV/SE    serial RS-232C 9600 8N1: info\r\n/DEV/PIPE/<SIG><SEQ> named pipe: create/info/remove/list (PIPE)\r\nDRIVERS    RMM BLINK KEYMON HOOKSV JCON IME\r\n           HDDRV MMLDRV SEDRV GTLEDIT:\r\n           install [args], stop, detach, status\r\n\r\n");
 }
 
 
@@ -64,3 +64,42 @@ int do_pipe(int argc, char **argv, int sub)
     return delegate("PIPE");
 }
 
+
+/* ---- MML / SE: static info (see devctrl.c) ---- */
+static int do_static2(char *desc, char *hint,
+                      int argc, char **argv, int sub)
+{
+    if (sub < argc && !eq_ci(argv[sub], "info") &&
+        !eq_ci(argv[sub], "status")) {
+        out_s("DEVCTRL: /DEV/");
+        out_s(devname);
+        out_s(" HAS NO ");
+        out_s(argv[sub]);
+        out_line(" OPERATION");
+        out_s("  ");
+        out_line(hint);
+        return 1;
+    }
+    out_s("/DEV/");
+    out_s(devname);
+    out_s(": ");
+    out_line(desc);
+    out_s("  ");
+    out_line(hint);
+    return 0;
+}
+
+int do_mml(int argc, char **argv, int sub)
+{
+    return do_static2("MML TEXT SINK, PLAYS ON CLOSE",
+                      "DRIVER: DEVCTRL MMLDRV install",
+                      argc, argv, sub);
+}
+
+int do_se(int argc, char **argv, int sub)
+{
+    return do_static2(
+        "SERIAL RS-232C, 9600 8N1 (SIN/SOUT)",
+        "USE AS A FILE: /DEV/SE (CFIO V14, .CFSEOVL)",
+        argc, argv, sub);
+}

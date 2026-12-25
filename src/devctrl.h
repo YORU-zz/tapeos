@@ -16,3 +16,5 @@ int build_args(char *prefix, int argc,
                char **argv, int from);
 int err_sub(char *valid);
 int do_pipe(int argc, char **argv, int sub);
+int do_mml(int argc, char **argv, int sub);
+int do_se(int argc, char **argv, int sub);

@@ -448,8 +448,11 @@ static struct static_dev static_devs[] = {
       "USE AS A FILE: DD if=/DEV/ZERO ..." },
     { "CON", -1, "CONSOLE, KEYIN/CONOUT",
       "USE AS A FILE: /DEV/CON" },
-    { "MML", -1, "MML TEXT SINK, PLAYS ON CLOSE",
-      "DRIVER: DEVCTRL MMLDRV install" },
+    /* MML and SE are not in this table: the TU1
+     * data segment truncates the table tail
+     * (measured 2026-12-25: entries past CON lost
+     * their strings, then their names), so they
+     * are answered from devctrl2.c instead. */
     { NULL, -1, NULL, NULL }
 };
 
@@ -550,6 +553,10 @@ static int run_main(int argc, char **argv)
         return do_aux(argc, argv, i);
     if (eq_ci(devname, "LO0"))
         return do_lo0(argc, argv, i);
+    if (eq_ci(devname, "MML"))
+        return do_mml(argc, argv, i);
+    if (eq_ci(devname, "SE"))
+        return do_se(argc, argv, i);
     if (is_driver())
         return do_driver(argc, argv, i);
     {

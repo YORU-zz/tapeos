@@ -63,26 +63,28 @@ PSG_DATA        equ     01b00h          ; PSG data write/read
 ; 37h = TxEN + DTR + RxE + RTS). No registers clobbered
 ; except af / bc.
 ; ---------------------------------------------------------------
-ser_seq:
-        db      0, 0, 0                 ; dummy writes x3
-        db      040h                    ; internal reset
-        db      04eh                    ; mode: x16, 8N1
-        db      037h                    ; TxEN|DTR|RxE|RTS
+; The sequence is unrolled, not a counted loop:
+; B is the port high byte for out (c), so a djnz
+; counter in B would walk the port away from
+; 0x0C01 and the chip would never initialise
+; (found 2026-12-25 by the /DEV/SE PTY check:
+; TxEN/RxE stayed off, SOUT silently dropped).
 ser_init:
         ld      a, (ser_ready)
         or      a
         ret     nz
         push    bc
-        push    hl
         ld      bc, SER_CTL
-        ld      hl, ser_seq
-        ld      b, 6
-ser_lp:
-        ld      a, (hl)
+        xor     a                       ; dummy writes x3
         out     (c), a
-        inc     hl
-        djnz    ser_lp
-        pop     hl
+        out     (c), a
+        out     (c), a
+        ld      a, 040h                 ; internal reset
+        out     (c), a
+        ld      a, 04eh                 ; mode: x16, 8N1
+        out     (c), a
+        ld      a, 037h                 ; TxEN|DTR|RxE|RTS
+        out     (c), a
         pop     bc
         ld      a, 1
         ld      (ser_ready), a

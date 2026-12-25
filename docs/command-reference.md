@@ -476,7 +476,7 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 
 ### DEVCTRL：統一デバイス管理
 
-- `DEVCTRL /dev/<name> <sub> [args...]` でデバイス操作を一つの入口から行います（2026-12-24 ユーザー提案、原作に明示なし、再現側の味付け。interface-spec §3.7.7）。テープ（MT0／FS1T）は MT へ、ループデバイス LO0 は USELOOP へ、ドライバ名（RMM／BLINK／KEYMON／HOOKSV／JCON／IME／HDDRV／MMLDRV／SEDRV／GTLEDIT）は USE へ、戻り実行（要 EMM プール＋PATHRUN）で委譲します。既存コマンドは廃止せず併存します。AUX は搬送（play／rec／stop）を MT へ委譲し info は自前、FD0／RD0／RD1／HD0／MM0／EM0／EM1／GR0／SG0／SYS／NULL／ZERO／CON／MML は info／status の自前表示（FD0／RD0／RD1 は MINFO の総ブロック数等付き）で、それ以外のサブコマンドは代替手段（DD／COPY／DDMAP 等）を案内して拒否します。引数なし／`list`／`-l` はデバイス一覧、`-V` はバナーのみ、`-h` は usage、サブコマンド省略は status 相当、デバイス名は大小不問で `/` と `DEV/` の省略・末尾コロン可、`-v` は子へ引き継ぎます。操作系は成功時無言（委譲先の無言を継承）、list／info／status は常時出力、終了コードは子を伝播（子不在 127）、未知デバイス／サブコマンドは 1 です。ddmap.d88 に収録（MT も同席追加。tools.d88 `/BIN` は空き不足で見送り）。X1 専用（委譲先 USE が X1 classic のみのため。list／info 自体は機種非依存ですが、収録と検証は X1 のみ）。
+- `DEVCTRL /dev/<name> <sub> [args...]` でデバイス操作を一つの入口から行います（2026-12-24 ユーザー提案、原作に明示なし、再現側の味付け。interface-spec §3.7.7）。テープ（MT0／FS1T）は MT へ、ループデバイス LO0 は USELOOP へ、ドライバ名（RMM／BLINK／KEYMON／HOOKSV／JCON／IME／HDDRV／MMLDRV／SEDRV／GTLEDIT）は USE へ、戻り実行（要 EMM プール＋PATHRUN）で委譲します。既存コマンドは廃止せず併存します。AUX は搬送（play／rec／stop）を MT へ委譲し info は自前、FD0／RD0／RD1／HD0／MM0／EM0／EM1／GR0／SG0／SYS／NULL／ZERO／CON／MML／SE は info／status の自前表示（FD0／RD0／RD1 は MINFO の総ブロック数等付き）で、それ以外のサブコマンドは代替手段（DD／COPY／DDMAP 等）を案内して拒否します。引数なし／`list`／`-l` はデバイス一覧、`-V` はバナーのみ、`-h` は usage、サブコマンド省略は status 相当、デバイス名は大小不問で `/` と `DEV/` の省略・末尾コロン可、`-v` は子へ引き継ぎます。操作系は成功時無言（委譲先の無言を継承）、list／info／status は常時出力、終了コードは子を伝播（子不在 127）、未知デバイス／サブコマンドは 1 です。ddmap.d88 に収録（MT も同席追加。tools.d88 `/BIN` は空き不足で見送り）。X1 専用（委譲先 USE が X1 classic のみのため。list／info 自体は機種非依存ですが、収録と検証は X1 のみ）。
 - 詳細：[programs/devctrl.md](programs/devctrl.md)
 
 ### DD：ブロックコピー
