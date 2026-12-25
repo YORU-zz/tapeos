@@ -21,8 +21,8 @@ void expand_dollar(char **pp)
         }
         /* expr is between (( and )) */
         i = close - 1;
-        if (i > 95)
-            i = 95;
+        if (i > 63)
+            i = 63;
         {
             int j;
             for (j = 0; j < i; j++)
@@ -45,8 +45,8 @@ void expand_dollar(char **pp)
             return;
         }
         i = close - 1;
-        if (i > 95)
-            i = 95;
+        if (i > 63)
+            i = 63;
         {
             int j;
             for (j = 0; j < i; j++)
@@ -63,7 +63,7 @@ void expand_dollar(char **pp)
             capon = 1;
             caplen = 0;
             capbuf[0] = 0;
-            exec_list_str(cmd);
+            exec_subshell_str(cmd);
             while (caplen > 0 &&
                    capbuf[caplen - 1] == '\n') {
                 caplen--;
@@ -91,8 +91,8 @@ void expand_dollar(char **pp)
             return;
         }
         i = close - 1;
-        if (i > 95)
-            i = 95;
+        if (i > 63)
+            i = 63;
         {
             int j;
             for (j = 0; j < i; j++)
@@ -184,18 +184,18 @@ void expand_dollar(char **pp)
             int savelen2;
             isset = val != NULL;
             nonempty = isset && val[0];
-            s_ncpy(word, op + oplen, 96);
+            s_ncpy(word, op + oplen, 64);
             /* expand default word */
             savelen2 = explen;
             {
                 char *saveexp;
                 saveexp = dollar_saveexp;
-                s_ncpy(saveexp, expbuf, 96);
+                s_ncpy(saveexp, expbuf, 64);
                 explen = 0;
                 expbuf[0] = 0;
                 expand_into(word, 0);
-                s_ncpy(expanded, expbuf, 96);
-                s_ncpy(expbuf, saveexp, 96);
+                s_ncpy(expanded, expbuf, 64);
+                s_ncpy(expbuf, saveexp, 64);
                 explen = savelen2;
             }
             if (op[oplen - 1] == '-') {

@@ -103,10 +103,19 @@ int exec_command_dispatch(int argc, char **argv,
             status = 1;
         }
     }
-    inon = saveinon;
-    inpos = saveinpos;
-    inlen = saveinlen;
-    s_ncpy(inbuf, savein, INSZ);
+    /* Restore the input state only when this
+       command set up its own redirection.
+       Without one, consumption of an outer
+       compound/pipeline input must persist
+       (while read l; do ...; done < file
+       would otherwise reread the first line
+       forever). */
+    if (has_in) {
+        inon = saveinon;
+        inpos = saveinpos;
+        inlen = saveinlen;
+        s_ncpy(inbuf, savein, INSZ);
+    }
     last_status = status;
     disp_depth--;
     return status;

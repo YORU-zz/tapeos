@@ -248,13 +248,13 @@ int exec_compound(int s, int e, int *consumed)
                         if (bar) {
                             int n;
                             n = bar - pat;
-                            if (n > 95)
-                                n = 95;
+                            if (n > 63)
+                                n = 63;
                             for (k = 0; k < n; k++)
                                 one[k] = pat[k];
                             one[n] = 0;
                         } else
-                            s_ncpy(one, pat, 96);
+                            s_ncpy(one, pat, 64);
                         nfields = 0;
                         expand_word(one, 0);
                         if (pattern_match(
@@ -290,11 +290,14 @@ int exec_compound(int s, int e, int *consumed)
     }
     if (toktype[s] == TK_LP) {
         int end;
-        /* subshell: variable changes are not
-           rolled back (documented limitation) */
+        /* subshell: variables, positional
+           parameters, functions, aliases, traps
+           and set flags roll back (tash21.c);
+           exit/break/return inside end only
+           the subshell. */
         end = brace_end(s, e, TK_LP, TK_RP);
         *consumed = end - s;
-        status = exec_list(s + 1, end - 1);
+        status = subshell_exec(s + 1, end - 1);
         last_status = status;
         return status;
     }

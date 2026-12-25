@@ -8,10 +8,44 @@ void expand_word(char *raw, int split)
     int ed;
     char *inner;
     char *seg;
+    int save_pending;
     ed = exp_depth < 2 ? exp_depth : 1;
     exp_depth++;
-    inner = exp_inner + ed * 96;
-    seg = exp_seg + ed * 96;
+    /* pathname expansion applies when the raw
+       word has an unquoted, unescaped glob
+       character and the caller allows it
+       (not for assignment values or redirect
+       targets: glob_ok). */
+    {
+        char *q;
+        save_pending = glob_pending;
+        glob_pending = 0;
+        if (split && glob_ok) {
+            q = raw;
+            while (*q) {
+                if (*q == '\\' && q[1]) {
+                    q += 2;
+                    continue;
+                }
+                if (*q == '\'' || *q == '"') {
+                    int qc;
+                    qc = *q;
+                    q++;
+                    while (*q && *q != qc)
+                        q++;
+                    if (*q)
+                        q++;
+                    continue;
+                }
+                if (*q == '*' || *q == '?' ||
+                    *q == '[')
+                    glob_pending = 1;
+                q++;
+            }
+        }
+    }
+    inner = exp_inner + ed * 64;
+    seg = exp_seg + ed * 64;
     explen = 0;
     expbuf[0] = 0;
     quoted = 0;
@@ -36,9 +70,9 @@ void expand_word(char *raw, int split)
             any = 1;
             p++;
             i = 0;
-            while (*p && *p != '"' && i < 95) {
+            while (*p && *p != '"' && i < 63) {
                 if (*p == '\\' && p[1] &&
-                    i < 94) {
+                    i < 62) {
                     inner[i] = *p;
                     i++;
                     p++;
@@ -71,9 +105,9 @@ void expand_word(char *raw, int split)
             int i;
             i = 0;
             while (*p && *p != '\'' && *p != '"' &&
-                   i < 95) {
+                   i < 63) {
                 if (*p == '\\' && p[1] &&
-                    i < 94) {
+                    i < 62) {
                     seg[i] = *p;
                     i++;
                     p++;
@@ -86,7 +120,7 @@ void expand_word(char *raw, int split)
                         int j;
                         for (j = 0;
                              j <= close + 1 &&
-                             i < 95; j++) {
+                             i < 63; j++) {
                             seg[i] = p[j];
                             i++;
                         }
@@ -108,6 +142,7 @@ void expand_word(char *raw, int split)
         flush_field(split, quoted);
     else if (!split)
         flush_field(0, 1);
+    glob_pending = save_pending;
     exp_depth--;
 }
 

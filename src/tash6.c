@@ -22,6 +22,17 @@ static void init_state(void)
     inpos = 0;
     inlen = 0;
     npos = 0;
+    nalias = 0;
+    alias_depth = 0;
+    ntrap = 0;
+    trap_running = 0;
+    go_pos = 0;
+    go_last_ind = 0;
+    glob_ok = 1;
+    glob_pending = 0;
+    nested_depth = 0;
+    outer_nfunc = 0;
+    ss_depth = 0;
     s_cpy(posname, "TASH");
     set_var_exp("IFS", " \t\n", 1);
     set_var_exp("HOME", "/", 1);
@@ -106,7 +117,9 @@ int tash_main(int argc, char **argv)
     if (interactive) {
         char *line;
         int len;
+        int status;
         line = line_buf;
+        status = 0;
         for (;;) {
             char *ps1;
             ps1 = get_var("PS1");
@@ -120,12 +133,19 @@ int tash_main(int argc, char **argv)
             exec_list_str(line);
             if (flow == 4) {
                 flow = 0;
-                return exit_status;
+                status = exit_status;
+                break;
             }
             flow = 0;
             errflag = 0;
         }
-        return last_status;
+        if (!status)
+            status = last_status;
+        last_status = status;
+        run_exit_trap();
+        if (flow == 4)
+            return exit_status;
+        return status;
     }
     /* shebang */
     if (srcbuf[0] == '#' && srcbuf[1] == '!') {
@@ -137,13 +157,22 @@ int tash_main(int argc, char **argv)
     }
     tokenize(srcbuf);
     exec_list(0, ntok);
-    if (flow == 4)
-        return exit_status;
-    if (errflag) {
-        out_s("TASH: ");
-        out_s(errmsg);
-        out_s("\r\n");
-        return 2;
+    {
+        int status;
+        if (flow == 4)
+            status = exit_status;
+        else if (errflag) {
+            out_s("TASH: ");
+            out_s(errmsg);
+            out_s("\r\n");
+            status = 2;
+        } else
+            status = last_status;
+        flow = 0;
+        last_status = status;
+        run_exit_trap();
+        if (flow == 4)
+            return exit_status;
+        return status;
     }
-    return last_status;
 }

@@ -106,7 +106,7 @@ for lst, base, image in [("CC", "0x4000", "CC")] + [
 # from their host objects here and compile
 # on-machine in the xmil proof.
 OVLKITS = [
-    ("TASH", "TA", "12345678", ".TA%s.OVL"),
+    ("TASH", "TA", "123456789ABCD", ".TA%s.OVL"),
     ("TPERL", "TP", "123456789ABCDEFGHIJKL",
      ".TP%s.OVL"),
     ("TPROLOG", "TQ", "12345678", ".TQ%s.OVL"),

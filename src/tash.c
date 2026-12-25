@@ -309,7 +309,7 @@ int brace_end(int s, int e, int open_t,
 
 void exp_putc(int c)
 {
-    if (explen < 127) {
+    if (explen < 63) {
         expbuf[explen] = c;
         explen++;
         expbuf[explen] = 0;

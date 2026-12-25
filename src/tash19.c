@@ -59,8 +59,25 @@ int write_file(char *file, char *data, int append)
         l = s_len(combined);
         s_ncpy(combined + l, data, CAPSZ - l);
     }
-    return fs2spec_write(file, combined,
-                         s_len(combined), secbuf);
+    {
+        int r;
+        r = fs2spec_write(file, combined,
+                          s_len(combined), secbuf);
+        /* The first FS2 service call in the
+           process loads the FSMOD module into
+           its seat and reports failure; the
+           identical second call succeeds
+           (measured on xmil: first redirect
+           in a script failed, second worked).
+           Retry once so the first write in a
+           script is not lost. */
+        if (r < 0)
+            r = fs2spec_write(file, combined,
+                              s_len(combined),
+                              secbuf);
+        return r;
+    }
 }
 #endif
+
 

@@ -1932,7 +1932,9 @@ python3 tools/mkovl attach build/cc/TASH.ovla build/cc/TASH \
     --variable --load 0xc000 \
     build/cc/.TA1.OVL build/cc/.TA2.OVL build/cc/.TA3.OVL \
     build/cc/.TA4.OVL build/cc/.TA5.OVL build/cc/.TA6.OVL \
-    build/cc/.TA7.OVL build/cc/.TA8.OVL
+    build/cc/.TA7.OVL build/cc/.TA8.OVL build/cc/.TA9.OVL \
+    build/cc/.TAA.OVL build/cc/.TAB.OVL build/cc/.TAC.OVL \
+    build/cc/.TAD.OVL
 python3 tools/mkovl attach build/cc/TLUA.ovla build/cc/TLUA \
     --variable --load 0xc000 \
     build/cc/.TL1.OVL build/cc/.TL2.OVL build/cc/.TL3.OVL \

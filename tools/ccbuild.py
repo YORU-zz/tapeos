@@ -389,7 +389,8 @@ def main():
                "tash10", "tash11", "tash12",
                "tash13", "tash14", "tash15",
                "tash16", "tash17", "tash18",
-               "tash19", "tash20",
+               "tash19", "tash20", "tash21",
+               "tash22", "tash23", "tash24",
                "tashglob", "tashovl",
                "tpjs2", "tpjs3", "tpjs4",
                "tpjs5", "tpjs6", "tlua", "tlua2",
@@ -1592,16 +1593,22 @@ crt_main_call:
     # TASH (Tiny ash): resident (ccrt + globals +
     # overlay init + manager + stubs) below the arena
     # below the overlay seat, shell TUs in overlays at the
-    # same 0xC000 seat as CC.  Grouping is greedy by
+    # same 0xC000 seat as CC.  tash6 (main) moved to
+    # an overlay in B27 (2026-12-26): the resident
+    # margin was 17B and the alias/trap/subshell
+    # state needed the room.  Grouping is greedy by
     # call locality (seed = largest remaining TU, then
     # the TU with most references to/from the group
     # that still fits the seat cap).
     ta_tus = ["tash2", "tash3", "tash4",
-              "tash5", "tash7", "tash8", "tash9",
-              "tash10", "tash11", "tash12",
-              "tash13", "tash14", "tash15",
-              "tash16", "tash17", "tash18",
-              "tash19", "tash20", "tashexec"]
+              "tash5", "tash6", "tash7", "tash8",
+              "tash9", "tash10", "tash11",
+              "tash12", "tash13", "tash14",
+              "tash15", "tash16", "tash17",
+              "tash18", "tash19", "tash20",
+              "tash21", "tash22", "tash23",
+              "tash24",
+              "tashexec"]
     pass  # TASH TUs compiled with the C tools above
     # tashexec is the external-exec launch helper in
     # assembly (snapshot + trampoline); wrap it as a
@@ -1613,7 +1620,7 @@ crt_main_call:
           f"{OBJ}/tashexec.obj", "tashexec",
           srcpath=f"{SRC}/tashexec.z80")
     ta_objs = {tu: parse_obj(f"{OBJ}/{tu}.obj")
-               for tu in ta_tus + ["tashglob", "tash", "tash6",
+               for tu in ta_tus + ["tashglob", "tash",
                                    "tashovl",
                                    "ccrt_tp"]}
     ta_owner = {}
@@ -1671,7 +1678,6 @@ crt_main_call:
         for tu in grp:
             ta_group_of[tu] = gi
     ta_resident = ["ccrt_tp", "tashglob", "tash",
-                   "tash6",
                    "tashovl"]
     ta_cross = {}
     def ta_scan(tu, mygroup):
@@ -1775,7 +1781,6 @@ crt_main_call:
          "0x4000", f"{OBJ}/ccrt_tp.obj", "--base",
          hex(ta_layout["tashglob"]),
          f"{OBJ}/tashglob.obj", f"{OBJ}/tash.obj",
-         f"{OBJ}/tash6.obj",
          f"{OBJ}/tashovl.obj",
          "--at", hex(ta_manager_org),
          f"{OBJ}/tashovl_mgr.obj", "--at",
@@ -1817,9 +1822,10 @@ crt_main_call:
           (ta_resident_end - 0x4000, ta_resident_end,
            len(ta_groups), max(ta_group_sizes),
            4608))
+    print("tash groups:", ta_groups)
     # TASH overlay self-build kit staging
     # (2026-12-25, stage 5): src/TASH.LST +
-    # src/TA1.LST..TA8.LST, same shape as CC.
+    # src/TA1.LST..TAD.LST, same shape as CC.
     # tashexec is assembly wrapped by pasmo +
     # mkobj with no proven on-machine equivalent,
     # so its object ships generated too
@@ -1831,8 +1837,9 @@ crt_main_call:
     shutil.copy(f"{OBJ}/tashexec.obj",
                 os.path.join(OUT, "TAEXEC.OBJ"))
     for gi in range(1, len(ta_groups) + 1):
+        tag = str(gi) if gi < 10 else chr(ord('A') + gi - 10)
         shutil.copy(f"{OBJ}/tpabs{gi}.obj",
-                    os.path.join(OUT, f"TAABS{gi}.OBJ"))
+                    os.path.join(OUT, f"TAABS{tag}.OBJ"))
 
 
 

@@ -103,10 +103,16 @@ int exec_pipeline(int s, int e)
                 caplen = savelen;
                 s_ncpy(capbuf, savebuf, CAPSZ);
             }
-            inon = saveinon;
-            inpos = saveinpos;
-            inlen = saveinlen;
-            s_ncpy(inbuf, savein, INSZ);
+            /* Restore only when this stage was
+               fed pipe input; otherwise its
+               consumption of an outer compound
+               input must persist (while read). */
+            if (have_pipe) {
+                inon = saveinon;
+                inpos = saveinpos;
+                inlen = saveinlen;
+                s_ncpy(inbuf, savein, INSZ);
+            }
             pipe_depth--;
             if (flow)
                 return status;

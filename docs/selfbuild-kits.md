@@ -80,10 +80,10 @@ C 翻訳単位は全37本（常駐8本＋13群29本、`-Os`）で、
 
 オーバーレイ形の TASH／TPERL／TPROLOG も
 2026-12-25 に CC と同形でキット化しました。
-常駐は `src/TASH.LST`（20,477B）／
+常駐は `src/TASH.LST`（20,438B）／
 `src/TPERL.LST`（18,447B）／`src/TPROLOG.LST`
 （32,729B）、オーバーレイは席 0xC000 で
-`src/TA1.LST`〜`TA8.LST`（8本）／
+`src/TA1.LST`〜`TA9.LST`／`src/TAA.LST`〜`src/TAD.LST`（13本、2026-12-26 B27 で増）／
 `src/TP1.LST`〜`TPL.LST`（21本）／
 `src/TQ1.LST`〜`TQ8.LST`（8本）をリンクします。
 crt は3本共通の切詰め形 `CCRTTP.OBJ` で、

@@ -8,8 +8,12 @@ char *preprocess_heredoc(char *src)
 {
     char *p;
     char *o;
-    char delims[4][16];
-    int pending[4];
+    /* static: no cross-overlay call inside
+       preprocess (s_len is resident), and the
+       stack here is already deep in the work
+       buffers on nested tokenize */
+    static char delims[4][16];
+    static int pending[4];
     int npend;
     int in_sq;
     int in_dq;
@@ -179,11 +183,11 @@ char *preprocess_heredoc(char *src)
                                    line[off] == '\t')
                                 off++;
                         for (j = off; j < linelen &&
-                             blen < 126; j++) {
+                             blen < 62; j++) {
                             body[blen] = line[j];
                             blen++;
                         }
-                        if (blen < 126) {
+                        if (blen < 62) {
                             body[blen] = '\n';
                             blen++;
                         }

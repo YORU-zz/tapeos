@@ -4,7 +4,7 @@ static int file_exists(char *name)
 {
     char *buf;
     buf = test_buf;
-    return load_file(name, buf, 64) >= 0;
+    return load_file(name, buf, 36) >= 0;
 }
 static int test_primary(int argc, char **argv,
                         int *pos)

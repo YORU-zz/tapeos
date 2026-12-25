@@ -2,24 +2,67 @@
 #include "tash.h"
 void exp_save(char *buf, int *len)
 {
-    s_ncpy(buf, expbuf, 128);
+    s_ncpy(buf, expbuf, 64);
     *len = explen;
 }
 void exp_restore(char *buf, int len)
 {
-    s_ncpy(expbuf, buf, 128);
+    s_ncpy(expbuf, buf, 64);
     explen = len;
+}
+/* One field piece: pathname expansion when
+   the raw word carried an unquoted glob
+   character (glob_pending, set by expand_word)
+   and the piece itself has one; no match
+   keeps the literal piece. */
+static void add_piece(char *piece, int len)
+{
+    int i;
+    int has_glob;
+    has_glob = 0;
+    if (glob_pending) {
+        for (i = 0; i < len; i++)
+            if (piece[i] == '*' ||
+                piece[i] == '?' ||
+                piece[i] == '[')
+                has_glob = 1;
+    }
+    if (has_glob) {
+        char *pat;
+        pat = val_buf;
+        if (len > 47)
+            len = 47;
+        for (i = 0; i < len; i++)
+            pat[i] = piece[i];
+        pat[len] = 0;
+        if (ta_glob(pat) > 0)
+            return;
+    }
+    if (nfields < MAXFIELD) {
+        int n;
+        n = len > FIELDSZ - 1 ? FIELDSZ - 1 : len;
+        for (i = 0; i < n; i++)
+            fields[nfields][i] = piece[i];
+        fields[nfields][n] = 0;
+        nfields++;
+    }
 }
 void flush_field(int split, int quoted)
 {
     int i;
     int start;
-    if (!split || quoted) {
+    if (!split) {
         if (nfields < MAXFIELD) {
             s_ncpy(fields[nfields], expbuf,
                    FIELDSZ);
             nfields++;
         }
+        explen = 0;
+        expbuf[0] = 0;
+        return;
+    }
+    if (quoted) {
+        add_piece(expbuf, s_len(expbuf));
         explen = 0;
         expbuf[0] = 0;
         return;
@@ -38,18 +81,7 @@ void flush_field(int split, int quoted)
                expbuf[i] != '\t' &&
                expbuf[i] != '\n')
             i++;
-        if (nfields < MAXFIELD) {
-            int j;
-            int n;
-            n = i - start;
-            if (n > FIELDSZ - 1)
-                n = FIELDSZ - 1;
-            for (j = 0; j < n; j++)
-                fields[nfields][j] =
-                    expbuf[start + j];
-            fields[nfields][n] = 0;
-            nfields++;
-        }
+        add_piece(expbuf + start, i - start);
     }
     explen = 0;
     expbuf[0] = 0;
@@ -110,7 +142,7 @@ void expand_into(char *raw, int in_dq)
             int i;
             p++;
             i = 0;
-            while (*p && *p != '`' && i < 95) {
+            while (*p && *p != '`' && i < 63) {
                 cmd[i] = *p;
                 i++;
                 p++;
@@ -128,7 +160,7 @@ void expand_into(char *raw, int in_dq)
                 capon = 1;
                 caplen = 0;
                 capbuf[0] = 0;
-                exec_list_str(cmd);
+                exec_subshell_str(cmd);
                 /* strip trailing newlines */
                 while (caplen > 0 &&
                        capbuf[caplen - 1] == '\n') {

@@ -20,10 +20,10 @@
 | [ep56.d88](#ep56-d88) | 二層リモートデバッガ盤 | FS0 | 可 | 17 | 991 レコード |
 | [fd.d88](#fd-d88) | FS2 システム・実証盤 | FS2 | 可 | 78 | 1 レコード |
 | [font.d88](#font-d88) | 漢字フォント盤 | FS0 | 可 | 7 | 921 レコード |
-| [man.d88](#man-d88) | man ページ盤 1/4 | FS2 | 可 | 56 | 91 レコード |
-| [man2.d88](#man2-d88) | man ページ盤 2/4 | FS2 | 可 | 56 | 91 レコード |
-| [man3.d88](#man3-d88) | man ページ盤 3/4 | FS2 | 可 | 56 | 91 レコード |
-| [man4.d88](#man4-d88) | man ページ盤 4/4 | FS2 | 可 | 56 | 92 レコード |
+| [man.d88](#man-d88) | man ページ盤 1/4 | FS2 | 可 | 56 | 90 レコード |
+| [man2.d88](#man2-d88) | man ページ盤 2/4 | FS2 | 可 | 56 | 90 レコード |
+| [man3.d88](#man3-d88) | man ページ盤 3/4 | FS2 | 可 | 56 | 90 レコード |
+| [man4.d88](#man4-d88) | man ページ盤 4/4 | FS2 | 可 | 56 | 91 レコード |
 | [mced.d88](#mced-d88) | MCED 専用盤 | FS0 | 可 | 5 | 1106 レコード |
 | [mdv.d88](#mdv-d88) | MDV／漢字エディタ盤 | FS0 | 可 | 20 | 525 レコード |
 | [pagebin.d88](#pagebin-d88) | ページングバイナリ盤 | FS2 | 可 | 23 | 584 レコード |
@@ -32,7 +32,7 @@
 | [root.d88](#root-d88) | ルート盤 | FS2 | 可 | 57 | 11 レコード |
 | [shell.d88](#shell-d88) | 標準シェル盤 | FS2 | 可 | 68 | 2 レコード |
 | [smallc.d88](#smallc-d88) | SmallC 盤 | FS0 | 可 | 51 | 273 レコード |
-| [tash.d88](#tash-d88) | TASH 専用盤 | FS2 | 可 | 19 | 751 レコード |
+| [tash.d88](#tash-d88) | TASH 専用盤 | FS2 | 可 | 19 | 669 レコード |
 | [tclas.d88](#tclas-d88) | Tiny 古典言語盤 | FS0 | 可 | 21 | 631 レコード |
 | [terl.d88](#terl-d88) | Tiny Erlang 専用盤 | FS0 | 可 | 24 | 728 レコード |
 | [tforth.d88](#tforth-d88) | Tiny Forth 専用盤 | FS0 | 可 | 17 | 841 レコード |
@@ -671,7 +671,7 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 
 MAN 本体、全トピック索引 MANINDEX と、個別文書から生成した man ページの一部を収めた起動盤です。
 
-- 形式：FS2／ファイル数：56／空き：91 レコード（23296 バイト）
+- 形式：FS2／ファイル数：56／空き：90 レコード（23040 バイト）
 
 ### 起動・システム要素
 
@@ -705,7 +705,6 @@ MAN 本体、全トピック索引 MANINDEX と、個別文書から生成した
 | `MAN/CPP.1` | 7828 | 0x0000 | man ページ |
 | `MAN/DIR.1` | 8669 | 0x0000 | man ページ |
 | `MAN/DISASM.1` | 5193 | 0x0000 | man ページ |
-| `MAN/ESCM-TSC.1` | 4135 | 0x0000 | man ページ |
 | `MAN/FALSE.1` | 3249 | 0x0000 | man ページ |
 | `MAN/FDIR.1` | 3518 | 0x0000 | man ページ |
 | `MAN/GGDRV.1` | 5719 | 0x0000 | man ページ |
@@ -716,17 +715,18 @@ MAN 本体、全トピック索引 MANINDEX と、個別文書から生成した
 | `MAN/HELP.1` | 2656 | 0x0000 | man ページ |
 | `MAN/KPROF.1` | 1017 | 0x0000 | man ページ |
 | `MAN/LINT.1` | 3785 | 0x0000 | man ページ |
+| `MAN/MAN.1` | 4338 | 0x0000 | man ページ |
 | `MAN/MANINDEX` | 7941 | 0x0000 | man 全トピック索引 |
 | `MAN/NEWASM.1` | 11546 | 0x0000 | man ページ |
+| `MAN/OBASE.1` | 4823 | 0x0000 | man ページ |
 | `MAN/OVLMGR.1` | 10597 | 0x0000 | man ページ |
 | `MAN/PAGEBIN.1` | 1913 | 0x0000 | man ページ |
 | `MAN/PAGER.1` | 5806 | 0x0000 | man ページ |
 | `MAN/PIPE.1` | 2182 | 0x0000 | man ページ |
 | `MAN/PROCMGR.1` | 9050 | 0x0000 | man ページ |
-| `MAN/RCS.1` | 4777 | 0x0000 | man ページ |
 | `MAN/RDGTST.1` | 1046 | 0x0000 | man ページ |
-| `MAN/REN.1` | 4518 | 0x0000 | man ページ |
 | `MAN/RESCTL.1` | 5402 | 0x0000 | man ページ |
+| `MAN/RMM.1` | 4859 | 0x0000 | man ページ |
 | `MAN/RREL.1` | 4214 | 0x0000 | man ページ |
 | `MAN/SAR.1` | 5203 | 0x0000 | man ページ |
 | `MAN/SCED.1` | 7464 | 0x0000 | man ページ |
@@ -735,8 +735,8 @@ MAN 本体、全トピック索引 MANINDEX と、個別文書から生成した
 | `MAN/SHELL-C.1` | 1105 | 0x0000 | man ページ |
 | `MAN/SHELL-R.1` | 3754 | 0x0000 | man ページ |
 | `MAN/SHELL-V.1` | 765 | 0x0000 | man ページ |
+| `MAN/SHELL-X.1` | 3936 | 0x0000 | man ページ |
 | `MAN/SORT.1` | 3199 | 0x0000 | man ページ |
-| `MAN/TASH.1` | 3902 | 0x0000 | man ページ |
 | `MAN/TCLAS.1` | 1114 | 0x0000 | man ページ |
 | `MAN/TGO.1` | 1041 | 0x0000 | man ページ |
 | `MAN/TIAD.1` | 6016 | 0x0000 | man ページ |
@@ -753,7 +753,7 @@ MAN 本体、全トピック索引 MANINDEX と、個別文書から生成した
 
 MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収めた起動盤です。
 
-- 形式：FS2／ファイル数：56／空き：91 レコード（23296 バイト）
+- 形式：FS2／ファイル数：56／空き：90 レコード（23040 バイト）
 
 ### 起動・システム要素
 
@@ -793,15 +793,15 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 | `MAN/EDAS.1` | 8959 | 0x0000 | man ページ |
 | `MAN/EXCALC.1` | 14985 | 0x0000 | man ページ |
 | `MAN/FMT.1` | 3358 | 0x0000 | man ページ |
+| `MAN/FNEW.1` | 3880 | 0x0000 | man ページ |
 | `MAN/FSUTIL.1` | 5973 | 0x0000 | man ページ |
 | `MAN/GGTST.1` | 5719 | 0x0000 | man ページ |
 | `MAN/GRAMON.1` | 2087 | 0x0000 | man ページ |
 | `MAN/GRAMSV.1` | 2879 | 0x0000 | man ページ |
 | `MAN/GRMTST.1` | 2879 | 0x0000 | man ページ |
-| `MAN/IME.1` | 4041 | 0x0000 | man ページ |
+| `MAN/INIT.1` | 4540 | 0x0000 | man ページ |
 | `MAN/KANJI.1` | 2945 | 0x0000 | man ページ |
 | `MAN/KSCED.1` | 10979 | 0x0000 | man ページ |
-| `MAN/MAN.1` | 4338 | 0x0000 | man ページ |
 | `MAN/MANINDEX` | 7941 | 0x0000 | man 全トピック索引 |
 | `MAN/MATCH3.1` | 3587 | 0x0000 | man ページ |
 | `MAN/MKTOSD.1` | 3269 | 0x0000 | man ページ |
@@ -835,7 +835,7 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 
 MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収めた起動盤です。
 
-- 形式：FS2／ファイル数：56／空き：91 レコード（23296 バイト）
+- 形式：FS2／ファイル数：56／空き：90 レコード（23040 バイト）
 
 ### 起動・システム要素
 
@@ -865,7 +865,6 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 | `MAN/AWK.1` | 3080 | 0x0000 | man ページ |
 | `MAN/CCAT.1` | 4920 | 0x0000 | man ページ |
 | `MAN/CFILER.1` | 7841 | 0x0000 | man ページ |
-| `MAN/CFIOTST.1` | 4760 | 0x0000 | man ページ |
 | `MAN/COPY.1` | 11406 | 0x0000 | man ページ |
 | `MAN/DATETIME.1` | 1985 | 0x0000 | man ページ |
 | `MAN/DEL.1` | 5853 | 0x0000 | man ページ |
@@ -877,6 +876,7 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 | `MAN/FDDIAG.1` | 2439 | 0x0000 | man ページ |
 | `MAN/HDDRV.1` | 6576 | 0x0000 | man ページ |
 | `MAN/HOOKSV.1` | 3733 | 0x0000 | man ページ |
+| `MAN/IME.1` | 4041 | 0x0000 | man ページ |
 | `MAN/JCON.1` | 5071 | 0x0000 | man ページ |
 | `MAN/LESS.1` | 5806 | 0x0000 | man ページ |
 | `MAN/MANINDEX` | 7941 | 0x0000 | man 全トピック索引 |
@@ -884,15 +884,14 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 | `MAN/MKTAPE.1` | 3612 | 0x0000 | man ページ |
 | `MAN/MMLTST.1` | 5151 | 0x0000 | man ページ |
 | `MAN/NEWFILE.1` | 3255 | 0x0000 | man ページ |
-| `MAN/PATCH.1` | 3913 | 0x0000 | man ページ |
 | `MAN/PRT.1` | 3035 | 0x0000 | man ページ |
-| `MAN/REBUILD.1` | 4248 | 0x0000 | man ページ |
+| `MAN/REN.1` | 4518 | 0x0000 | man ページ |
 | `MAN/RGCS.1` | 2723 | 0x0000 | man ページ |
-| `MAN/RMM.1` | 4859 | 0x0000 | man ページ |
 | `MAN/SHELL-A.1` | 1346 | 0x0000 | man ページ |
 | `MAN/SHELL-E.1` | 1447 | 0x0000 | man ページ |
 | `MAN/SHELL-I.1` | 5707 | 0x0000 | man ページ |
 | `MAN/SHELL-M.1` | 1077 | 0x0000 | man ページ |
+| `MAN/SHELL-N.1` | 4579 | 0x0000 | man ページ |
 | `MAN/SHELL-Q.1` | 792 | 0x0000 | man ページ |
 | `MAN/SHELL-T.1` | 1807 | 0x0000 | man ページ |
 | `MAN/SHELL-W.1` | 2303 | 0x0000 | man ページ |
@@ -900,6 +899,7 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 | `MAN/SOSFIL.1` | 6933 | 0x0000 | man ページ |
 | `MAN/SXFER.1` | 2392 | 0x0000 | man ページ |
 | `MAN/TAR.1` | 5987 | 0x0000 | man ページ |
+| `MAN/TASH.1` | 4970 | 0x0000 | man ページ |
 | `MAN/TERL.1` | 1132 | 0x0000 | man ページ |
 | `MAN/TFORTH.1` | 610 | 0x0000 | man ページ |
 | `MAN/TINYBASI.1` | 12854 | 0x0000 | man ページ |
@@ -917,7 +917,7 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 
 MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収めた起動盤です（2026-12-21 追加）。
 
-- 形式：FS2／ファイル数：56／空き：92 レコード（23552 バイト）
+- 形式：FS2／ファイル数：56／空き：91 レコード（23296 バイト）
 
 ### 起動・システム要素
 
@@ -946,21 +946,21 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 |---|---:|---|---|
 | `MAN/CAPABILI.1` | 1746 | 0x0000 | man ページ |
 | `MAN/CAPDET.1` | 1746 | 0x0000 | man ページ |
+| `MAN/CFIOTST.1` | 4760 | 0x0000 | man ページ |
 | `MAN/CGREP.1` | 4920 | 0x0000 | man ページ |
 | `MAN/COBASE.1` | 6435 | 0x0000 | man ページ |
 | `MAN/DDMAP.1` | 18384 | 0x0000 | man ページ |
 | `MAN/DIAGNOST.1` | 20268 | 0x0000 | man ページ |
 | `MAN/EMMDIAG.1` | 2721 | 0x0000 | man ページ |
 | `MAN/EP56TEST.1` | 3406 | 0x0000 | man ページ |
+| `MAN/ESCM-TSC.1` | 4135 | 0x0000 | man ページ |
 | `MAN/FCOPY.1` | 6685 | 0x0000 | man ページ |
 | `MAN/FILER.1` | 5753 | 0x0000 | man ページ |
-| `MAN/FNEW.1` | 3880 | 0x0000 | man ページ |
 | `MAN/FS1T.1` | 3650 | 0x0000 | man ページ |
 | `MAN/GWDRV.1` | 2351 | 0x0000 | man ページ |
 | `MAN/HEAD.1` | 3060 | 0x0000 | man ページ |
 | `MAN/HOOKTST.1` | 3733 | 0x0000 | man ページ |
 | `MAN/INDEX.1` | 9178 | 0x0000 | man ページ |
-| `MAN/INIT.1` | 4540 | 0x0000 | man ページ |
 | `MAN/JCONTST.1` | 5071 | 0x0000 | man ページ |
 | `MAN/M4.1` | 8388 | 0x0000 | man ページ |
 | `MAN/MANINDEX` | 7941 | 0x0000 | man 全トピック索引 |
@@ -969,18 +969,18 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 | `MAN/MON.1` | 1992 | 0x0000 | man ページ |
 | `MAN/MORE.1` | 5806 | 0x0000 | man ページ |
 | `MAN/MT.1` | 3761 | 0x0000 | man ページ |
-| `MAN/OBASE.1` | 4823 | 0x0000 | man ページ |
+| `MAN/PATCH.1` | 3913 | 0x0000 | man ページ |
 | `MAN/PWD.1` | 1177 | 0x0000 | man ページ |
+| `MAN/RCS.1` | 4777 | 0x0000 | man ページ |
+| `MAN/REBUILD.1` | 4248 | 0x0000 | man ページ |
 | `MAN/RGEDIT.1` | 5191 | 0x0000 | man ページ |
 | `MAN/SDBG.1` | 2998 | 0x0000 | man ページ |
 | `MAN/SHELL-B.1` | 1214 | 0x0000 | man ページ |
 | `MAN/SHELL-F.1` | 2606 | 0x0000 | man ページ |
 | `MAN/SHELL-K.1` | 1481 | 0x0000 | man ページ |
 | `MAN/SHELL-L.1` | 3165 | 0x0000 | man ページ |
-| `MAN/SHELL-N.1` | 4579 | 0x0000 | man ページ |
 | `MAN/SHELL-S.1` | 1618 | 0x0000 | man ページ |
 | `MAN/SHELL-U.1` | 1066 | 0x0000 | man ページ |
-| `MAN/SHELL-X.1` | 3936 | 0x0000 | man ページ |
 | `MAN/SOSCRN.1` | 5735 | 0x0000 | man ページ |
 | `MAN/SOSWRAP.1` | 2158 | 0x0000 | man ページ |
 | `MAN/TFORT.1` | 1114 | 0x0000 | man ページ |
@@ -1408,7 +1408,7 @@ SCC／SCI とサンプル、Scheme フロントエンド一式を収めた起動
 
 Tiny ash（POSIX sh サブセット）とオーバーレイ、HELLO.SH サンプルを収めた起動盤です。
 
-- 形式：FS2／ファイル数：19／空き：751 レコード（192256 バイト）
+- 形式：FS2／ファイル数：19／空き：669 レコード（171264 バイト）
 
 ### 起動・システム要素
 
@@ -1434,7 +1434,7 @@ Tiny ash（POSIX sh サブセット）とオーバーレイ、HELLO.SH サンプ
 | `BIN/DIR` | 7769 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `BIN/ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `BIN/TASH` | 55040 | 0x4000 | Tiny ash（POSIX sh サブセット） |
+| `BIN/TASH` | 76032 | 0x4000 | Tiny ash（POSIX sh サブセット） |
 | `BIN/TRUE` | 136 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `DDHELLO` | 411 | 0xBC00 | dd-mmap 実行サンプル（TOSR） |
 

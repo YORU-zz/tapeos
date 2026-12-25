@@ -423,7 +423,7 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 
 ### TASH：Tiny ash
 
-- `r tash` → `g 4000 SCRIPT.SH [ARGS...]`（`-V` でバナーのみ、`-c CODE [NAME [ARGS...]]` 一行実行、引数なし対話形式）。POSIX sh（ash 系）の互換サブセットで、クォート・変数／算術／コマンド置換・パイプ・リダイレクト・ヒアドキュメント・if/while/until/for/case・関数・test・組み込み（echo/printf/read/eval/./set/export/shift 等）を持ちます。関数・組み込みに当たらない名前は外部コマンドとして PATHRUN `-x` 経由で実行して戻ります（平坦／平坦ラップ／TOSR／RREL／`#!`、要 EMM と PATHRUN。キャプチャ・リダイレクト下では 126 で拒否。グロブは空きセル。理由は言語仕様のマトリクス）。引数形式ではスクリプトの出力以外は表示しません。常駐 20,477 バイト＋オーバーレイ `.TA1.OVL`〜`.TA8.OVL`（席 0xC000）が起動ドライブのルートに必要です。スクリプト上限 1,024 バイト。収録は専用盤 `images/tash.d88`（サンプル HELLO.SH、PATHRUN、DDHELLO 入り）です。
+- `r tash` → `g 4000 SCRIPT.SH [ARGS...]`（`-V` でバナーのみ、`-c CODE [NAME [ARGS...]]` 一行実行、引数なし対話形式）。POSIX sh（ash 系）の互換サブセットで、クォート・変数／算術／コマンド置換・パイプ・リダイレクト・ヒアドキュメント・if/while/until/for/case・関数・test・組み込み（echo/printf/read/eval/./set/export/shift/alias/getopts/trap 等）とグロブ展開を持ちます。関数・組み込みに当たらない名前は外部コマンドとして PATHRUN `-x` 経由で実行して戻ります（平坦／平坦ラップ／TOSR／RREL／`#!`、要 EMM と PATHRUN。キャプチャ・リダイレクト下では 126 で拒否。ジョブ制御と EXIT 以外の信号配送は単一プロセス前提で空きセル。理由は言語仕様のマトリクス）。引数形式ではスクリプトの出力以外は表示しません。常駐 20,438 バイト＋オーバーレイ13本（席 0xC000）は OVLA 単一ファイル `/BIN/TASH` に内包されます（旧形式 `.TA1.OVL`〜`.TA9.OVL`／`.TAA.OVL`〜`.TAD.OVL` 別ファイルも読めますが旧8本構成とは互換しません）。スクリプト上限 1,024 バイト。収録は専用盤 `images/tash.d88`（サンプル HELLO.SH、PATHRUN、DDHELLO 入り）です。
 - 詳細：[programs/tash.md](programs/tash.md)、言語仕様：[lang-tash.md](lang-tash.md)
 
 ### TCOBOL / TFORT / TPASCAL：Tiny古典言語

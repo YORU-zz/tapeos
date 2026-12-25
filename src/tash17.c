@@ -1,5 +1,85 @@
 /* tash17.c - TASH builtins, third part */
 #include "tash.h"
+/* Every builtin name, for command -v/type:
+   keep in step with run_builtin/2/3 and
+   tash21_builtin (symmetry: a builtin that
+   runs but does not list is a defect). */
+static char *builtin_names[] = {
+    "echo", "printf", "true", "false", ":",
+    "test", "[", "exit", "return", "break",
+    "continue", "shift", "set", "export",
+    "readonly", "local", "unset", "pwd", "cd",
+    "read", "eval", ".", "cat", "expr",
+    "command", "type", "trap", "exec",
+    "getopts", "alias", "unalias", "jobs",
+    "fg", "bg", "wait", "kill", NULL
+};
+static int is_builtin(char *name)
+{
+    int j;
+    for (j = 0; builtin_names[j]; j++)
+        if (s_eq(builtin_names[j], name))
+            return 1;
+    return 0;
+}
+/* Describe one name.  verbose (type / -V):
+   "NAME is ..."; plain (command -v): the
+   alias definition, the name itself for a
+   function/builtin, or the external path
+   PATHRUN would find.  Returns 0 if found. */
+static int describe(char *name, int verbose)
+{
+    int fi;
+    int ai;
+    char *path;
+    path = test_buf;
+    ai = alias_find(name);
+    if (ai >= 0) {
+        if (verbose) {
+            out_s(name);
+            out_s(" is an alias for ");
+            out_s(alias_val[ai]);
+        } else {
+            out_s("alias ");
+            out_s(name);
+            out_s("='");
+            out_s(alias_val[ai]);
+            out_c('\'');
+        }
+        out_c('\n');
+        return 0;
+    }
+    for (fi = 0; fi < nfunc; fi++)
+        if (fname[fi][0] &&
+            s_eq(fname[fi], name)) {
+            out_s(name);
+            if (verbose)
+                out_s(" is a function");
+            out_c('\n');
+            return 0;
+        }
+    if (is_builtin(name)) {
+        out_s(name);
+        if (verbose)
+            out_s(" is a shell builtin");
+        out_c('\n');
+        return 0;
+    }
+    if (ta_ext_lookup(name, path, FIELDSZ)) {
+        if (verbose) {
+            out_s(name);
+            out_s(" is ");
+        }
+        out_s(path);
+        out_c('\n');
+        return 0;
+    }
+    if (verbose) {
+        out_s(name);
+        out_s(": not found\n");
+    }
+    return 1;
+}
 int run_builtin3(int argc, char **argv, int *handled)
 {
     int i;
@@ -25,82 +105,47 @@ int run_builtin3(int argc, char **argv, int *handled)
         return v ? 0 : 1;
     }
     if (s_eq(argv[0], "command")) {
-        if (argc >= 3 && s_eq(argv[1], "-v")) {
-            int fi;
-            for (fi = 0; fi < nfunc; fi++)
-                if (s_eq(fname[fi], argv[2])) {
-                    out_s(argv[2]);
-                    out_c('\n');
-                    return 0;
-                }
-            /* builtin names */
-            {
-                char **names;
-                names = exp_names;
-                int j;
-                names[0] = "echo";
-                names[1] = "printf";
-                names[2] = "test";
-                names[3] = "cd";
-                names[4] = "pwd";
-                names[5] = "exit";
-                names[6] = "export";
-                names[7] = "set";
-                names[8] = "shift";
-                names[9] = "read";
-                names[10] = "eval";
-                names[11] = "cat";
-                names[12] = "true";
-                names[13] = "false";
-                names[14] = "break";
-                names[15] = "continue";
-                names[16] = "return";
-                names[17] = "unset";
-                names[18] = "local";
-                names[19] = "exec";
-                names[20] = "trap";
-                names[21] = "type";
-                names[22] = "command";
-                names[23] = NULL;
-                for (j = 0; names[j]; j++)
-                    if (s_eq(names[j], argv[2])) {
-                        out_s(argv[2]);
-                        out_c('\n');
-                        return 0;
-                    }
-            }
-            return 1;
+        if (argc >= 3 &&
+            (s_eq(argv[1], "-v") ||
+             s_eq(argv[1], "-V"))) {
+            int status;
+            status = 0;
+            for (i = 2; i < argc; i++)
+                if (describe(argv[i],
+                             s_eq(argv[1], "-V")))
+                    status = 1;
+            return status;
         }
-        if (argc >= 2)
-            return run_builtin(argc - 1, argv + 1,
-                               handled);
+        if (argc >= 2 && s_eq(argv[1], "--")) {
+            if (argc < 3)
+                return 0;
+            argv++;
+            argc--;
+        }
+        if (argc >= 2) {
+            /* bypass functions (and aliases,
+               which never expand here): builtin
+               first, then external */
+            int status;
+            status = run_builtin(argc - 1,
+                                 argv + 1, handled);
+            if (*handled)
+                return status;
+            *handled = 1;
+            return exec_external(argc - 1,
+                                 argv + 1);
+        }
         return 0;
     }
     if (s_eq(argv[0], "type")) {
+        int status;
         if (argc < 2)
             return 1;
-        {
-            char *sub[3];
-            sub[0] = "command";
-            sub[1] = "-v";
-            sub[2] = argv[1];
-            if (run_builtin(3, sub, handled) == 0) {
-                out_s(argv[1]);
-                out_s(" is a shell builtin\n");
-                return 0;
-            }
-        }
-        out_s(argv[1]);
-        out_s(": not found\n");
-        return 1;
-    }
-    if (s_eq(argv[0], "trap")) {
-        /* trap table is accepted and listed;
-           signal delivery is not wired
-           (documented limitation) */
-        if (argc == 1)
-            return 0;
-        return 0;
+        status = 0;
+        for (i = 1; i < argc; i++)
+            if (describe(argv[i], 1))
+                status = 1;
+        return status;
     }
     if (s_eq(argv[0], "exec")) {
         /* run the external command and exit TASH
@@ -119,24 +164,49 @@ int run_builtin3(int argc, char **argv, int *handled)
         flow = 4;
         return status;
     }
-    if (s_eq(argv[0], "getopts")) {
-        out_s("TASH: getopts unsupported\n");
-        return 2;
+    if (s_eq(argv[0], "trap"))
+        return tash23_builtin(argc, argv, handled);
+    if (s_eq(argv[0], "getopts") ||
+        s_eq(argv[0], "alias") ||
+        s_eq(argv[0], "unalias"))
+        return tash21_builtin(argc, argv, handled);
+    /* Job control: single process, and & runs
+       its command synchronously, so there are
+       never jobs or children to report.  jobs
+       and bare wait therefore succeed empty
+       (the POSIX answer for no jobs); fg/bg
+       and kill of a pid have nothing to act
+       on and say so.  kill -l lists the signal
+       names trap accepts. */
+    if (s_eq(argv[0], "jobs"))
+        return 0;
+    if (s_eq(argv[0], "wait")) {
+        if (argc < 2)
+            return 0;
+        out_s("TASH: wait: no such job\n");
+        return 127;
     }
-    if (s_eq(argv[0], "alias") ||
-        s_eq(argv[0], "unalias")) {
-        out_s("TASH: alias unsupported\n");
-        return 2;
+    if (s_eq(argv[0], "fg") ||
+        s_eq(argv[0], "bg")) {
+        out_s("TASH: ");
+        out_s(argv[0]);
+        out_s(": no job control\n");
+        return 1;
     }
-    if (s_eq(argv[0], "jobs") ||
-        s_eq(argv[0], "fg") ||
-        s_eq(argv[0], "bg") ||
-        s_eq(argv[0], "wait") ||
-        s_eq(argv[0], "kill")) {
-        out_s("TASH: job control unsupported\n");
-        return 2;
+    if (s_eq(argv[0], "kill")) {
+        if (argc >= 2 && s_eq(argv[1], "-l")) {
+            out_s("HUP INT QUIT ILL TRAP ABRT "
+                  "BUS FPE KILL USR1 SEGV USR2 "
+                  "PIPE ALRM TERM CHLD CONT "
+                  "STOP TSTP TTIN TTOU\n");
+            return 0;
+        }
+        if (argc >= 3 && s_eq(argv[1], "-0") &&
+            s_eq(argv[2], "1"))
+            return 0;
+        out_s("TASH: kill: no such process\n");
+        return 1;
     }
     *handled = 0;
     return 127;
 }
-
