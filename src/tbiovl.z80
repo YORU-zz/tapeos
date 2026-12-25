@@ -1723,10 +1723,11 @@ rp_ovl2:
 ; calls it; the driver's back path reloads TBIOVL and
 ; returns into call_ovl2's frame.  The session drive
 ; is saved here (in pn_seen, dead outside parse_num
-; and untouched by the front-end ops) because the
-; driver and its overlays/chunks live on the FD: the
-; session runs with drv_cur = 0 and /u is restored
-; on return.
+; and untouched by the front-end ops) and restored
+; on return: the driver overlay loads from the
+; session drive with an FD fallback, and its file
+; search picks the RAMDISK up, but the back path may
+; still move drv_cur while reloading this overlay.
 rp_scheme:
         ld      a, (drv_cur)
         ld      (pn_seen), a

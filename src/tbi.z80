@@ -67,6 +67,9 @@ EDITSAVE        equ     06ea0h          ; edit rollback line
 ; ---------------------------------------------------------------
 driver_start:
         ld      (saved_sp), sp
+        ld      a, (0e904h)             ; shell cur_drv: the
+        ld      (drv_cur), a            ; session starts there
+                                        ; (/u switches it)
         ld      hl, STBLK
         ld      (hl), 'T'
         inc     hl
@@ -314,19 +317,42 @@ gs_lp:
         ret
 
 ; ---------------------------------------------------------------
-; load_ovl: find TBIOVL on the current disk (dir_begin
-; has run) and read it into OVLBASE, then call its init
-; entry. The final partial record goes through DIRBUF
-; so exactly <size> bytes land (the shell R command's
-; semantics): the image must never overshoot into
-; DIRBUF at 0d500h. Carry set = not found, read
-; error, or image larger than OVLSIZE.
+; load_ovl: find the overlay named by name_ovl on the
+; session drive and read it into OVLBASE, then call
+; its init entry. When the session drive does not
+; carry it, the FD is tried as a fallback (the
+; language disk may still be in the drive while /u
+; points at the RAMDISK work area, and vice versa the
+; overlay set copied to the RAMDISK keeps working
+; with the disk swapped out). dir_begin is run here,
+; so callers need not. The final partial record goes
+; through DIRBUF so exactly <size> bytes land (the
+; shell R command's semantics): the image must never
+; overshoot into DIRBUF at 0d500h. Carry set = not
+; found, read error, or image larger than OVLSIZE.
 ; ---------------------------------------------------------------
 load_ovl:
+        ld      a, (drv_cur)
+        ld      (lo_drv), a
+        call    dir_begin
+        jr      c, lo_fb
         ld      hl, name_ovl
         ld      (find_name), hl
         call    find_entry
-        ret     c
+        jr      nc, lo_found
+lo_fb:
+        ld      a, (lo_drv)
+        or      a
+        jp      z, lo_fail               ; FD already tried
+        xor     a
+        ld      (drv_cur), a            ; FD fallback
+        call    dir_begin
+        jp      c, lo_fail
+        ld      hl, name_ovl
+        ld      (find_name), hl
+        call    find_entry
+        jp      c, lo_fail
+lo_found:
         ld      de, 10
         add     hl, de
         ld      e, (hl)
@@ -345,7 +371,7 @@ load_ovl:
         or      a
         sbc     hl, de                  ; carry iff size <= cap
         ccf                             ; carry iff too big
-        ret     c
+        jr      c, lo_fail
 lo_lp:
         ld      hl, (ovl_size)
         ld      a, h
@@ -358,8 +384,8 @@ lo_lp:
         ld      (ovl_size), hl
         ld      de, (ovl_rec)
         ld      hl, (ovl_ptr)
-        call    C_DREAD
-        ret     c
+        call    d_read
+        jr      c, lo_fail
         ld      hl, (ovl_rec)
         inc     hl
         ld      (ovl_rec), hl
@@ -371,16 +397,24 @@ lo_lp:
 lo_tail:
         ld      de, (ovl_rec)
         ld      hl, DIRBUF
-        call    C_DREAD
-        ret     c
+        call    d_read
+        jr      c, lo_fail
         ld      hl, DIRBUF
         ld      de, (ovl_ptr)
         ld      bc, (ovl_size)
         ldir
 lo_init:
+        ld      a, (lo_drv)
+        ld      (drv_cur), a            ; session drive back
         call    OVLBASE                 ; ovl_init
         or      a                       ; carry clear
         ret
+lo_fail:
+        ld      a, (lo_drv)
+        ld      (drv_cur), a
+        scf
+        ret
+lo_drv: db      0
 
 name_ovl: db    ".TBIOVL   "            ; 10 bytes, padded
 
@@ -391,21 +425,42 @@ name_ovl: db    ".TBIOVL   "            ; 10 bytes, padded
 ; route through d_read / d_write in the TBI build only
 ; (tbcore.inc seams), so /u can point the session's file
 ; operations at the RAMDISK. The classic form always runs
-; with drv_cur = 0 (the image value), as before. Overlay
-; loading stays on the FD: load_ovl reads via C_DREAD
-; directly, and TBIOVL2's loader forces drive 0 itself.
+; with drv_cur = the shell's current drive. Overlay
+; loading follows the session drive with an FD
+; fallback (load_ovl); TBIOVL2's own loader still
+; forces drive 0 (its fixed-home image is loaded
+; once, before /u can move).
 ; ---------------------------------------------------------------
 d_read:
         ld      a, (drv_cur)
         or      a
         jp      z, C_DREAD
-        jp      C_RREAD
+        ld      a, (0e904h)             ; RREAD selects the
+        ld      (dr_sav), a             ; unit from cur_drv:
+        ld      a, (drv_cur)            ; point it at the
+        ld      (0e904h), a             ; session drive for
+        call    C_RREAD                 ; the call, then put
+        push    af                      ; the shell's back
+        ld      a, (dr_sav)
+        ld      (0e904h), a
+        pop     af
+        ret
 d_write:
         ld      a, (drv_cur)
         or      a
         jp      z, C_DWRITE
-        jp      C_RWRITE
+        ld      a, (0e904h)
+        ld      (dr_sav), a
+        ld      a, (drv_cur)
+        ld      (0e904h), a
+        call    C_RWRITE
+        push    af
+        ld      a, (dr_sav)
+        ld      (0e904h), a
+        pop     af
+        ret
 drv_cur: db     0
+dr_sav: db      0
 
 ; arg_consume0: drop argv[0] from the shell's argument
 ; buffer (roadmap 124): argc is decremented and the

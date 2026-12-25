@@ -38,6 +38,8 @@
         org     OVLBASE
 
 E_FILE  equ     7
+K_CURDRV equ    0e904h                  ; 0 = FD, 1 = RD0, 2 = RD1
+C_RREAD equ     0e448h                  ; IOCS 24
 
 SWB     equ     0daf0h                  ; swap block (sciovl.z80)
 RNGSAVE equ     LINEBUF                 ; stub's RANGETAB save area
@@ -154,7 +156,7 @@ sr_seek2:                               ; HL = offset
         ld      (sr_rec2), hl
         ex      de, hl
         ld      hl, SECBUF
-        call    C_DREAD
+        call    rd_blk
         ld      a, (sr_off2)            ; byte in record
         ld      l, a
         ld      h, 0
@@ -188,7 +190,7 @@ sr_get2:                                ; -> A = byte / carry
         ld      (sr_rec2), hl
         ex      de, hl
         ld      hl, SECBUF
-        call    C_DREAD
+        call    rd_blk
         ld      hl, SECBUF
         ld      (sr_ptr2), hl
         pop     bc
@@ -196,6 +198,14 @@ sg2_ret:
         ld      a, (sr_byte2)
         or      a                       ; carry clear
         ret
+
+; rd_blk: record read on the current drive (the
+; sccore blk_read shape).
+rd_blk:
+        ld      a, (K_CURDRV)
+        or      a
+        jp      z, C_DREAD
+        jp      C_RREAD
 
 ; get_line2: HL = line number (1-based) -> the line's
 ; text in FRAGBUF (NUL-terminated, CR stripped), HL =
@@ -435,8 +445,15 @@ cf_blk:
         call    dir_load_n
         ld      a, E_FILE
         jp      c, err
-        ld      hl, DIRBUF + 16
+        ld      a, (fl_blk)
+        or      a
+        jr      nz, cf_p2
+        ld      hl, DIRBUF + 16         ; block 0: header
         ld      b, 15
+        jr      cf_lp
+cf_p2:
+        ld      hl, DIRBUF              ; later: 16 entries
+        ld      b, 16
 cf_lp:
         ld      a, (hl)
         or      a

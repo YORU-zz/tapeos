@@ -372,19 +372,39 @@ gs_lp:
         ret
 
 ; ---------------------------------------------------------------
-; load_ovl: find SCIOVL on the current disk (dir_begin
-; has run) and read it into OVLBASE, then call its init
-; entry. The final partial record goes through DIRBUF
-; so exactly <size> bytes land (the shell R command's
+; load_ovl: find the overlay named by name_ovl on the
+; current drive (dir_begin has run) and read it into
+; OVLBASE, then call its init entry. When the current
+; drive does not carry it, the FD is tried as a
+; fallback (the language disk may still be in the
+; drive while the work area is the RAMDISK, and vice
+; versa the overlay set copied to the RAMDISK keeps
+; working with the disk swapped out). The final
+; partial record goes through DIRBUF so exactly
+; <size> bytes land (the shell R command's
 ; semantics): the image must never overshoot into the
 ; capstk page at 0d000h. Carry set = not found, read
 ; error, or image larger than OVLSIZE.
 ; ---------------------------------------------------------------
 load_ovl:
+        ld      a, (K_CURDRV)
+        ld      (lo_drv), a
         ld      hl, name_ovl
         ld      (find_name), hl
         call    find_entry
-        ret     c
+        jr      nc, lo_found
+        ld      a, (lo_drv)
+        or      a
+        jp      z, lo_fail               ; FD already tried
+        xor     a
+        ld      (K_CURDRV), a            ; FD fallback
+        call    dir_begin
+        jp      c, lo_fail
+        ld      hl, name_ovl
+        ld      (find_name), hl
+        call    find_entry
+        jp      c, lo_fail
+lo_found:
         call    ent_start
         ld      (ovl_rec), de
         inc     hl
@@ -399,7 +419,7 @@ load_ovl:
         or      a
         sbc     hl, de                  ; carry iff size <= cap
         ccf                             ; carry iff too big
-        ret     c
+        jr      c, lo_fail
 lo_lp:
         ld      hl, (ovl_size)
         ld      a, h
@@ -413,7 +433,7 @@ lo_lp:
         ld      de, (ovl_rec)
         ld      hl, (ovl_ptr)
         call    blk_read
-        ret     c
+        jr      c, lo_fail
         ld      hl, (ovl_rec)
         inc     hl
         ld      (ovl_rec), hl
@@ -426,15 +446,23 @@ lo_tail:
         ld      de, (ovl_rec)
         ld      hl, DIRBUF
         call    blk_read
-        ret     c
+        jr      c, lo_fail
         ld      hl, DIRBUF
         ld      de, (ovl_ptr)
         ld      bc, (ovl_size)
         ldir
 lo_init:
+        ld      a, (lo_drv)
+        ld      (K_CURDRV), a            ; current drive back
         call    OVL_INIT
         or      a                       ; carry clear
         ret
+lo_fail:
+        ld      a, (lo_drv)
+        ld      (K_CURDRV), a
+        scf
+        ret
+lo_drv: db      0
 
 name_ovl: db    ".SCIOVL   "            ; 10 bytes, padded
 

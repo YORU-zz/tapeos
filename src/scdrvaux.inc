@@ -286,7 +286,23 @@ cl_lp:
         push    bc
         ld      de, (chunk_rec)
         ld      hl, DRV_DIRBUF
+        ld      a, (dir_blk)            ; find_drv (B26:
+        or      a                       ; the drive file_find
+        jr      z, cl_fd                ; found the chunk on)
+        ld      a, (0e904h)
+        push    af                      ; saved cur_drv
+        ld      a, (dir_blk)
+        ld      (0e904h), a             ; RREAD unit select
+        call    0e448h                  ; RREAD
+        pop     de                      ; D = saved cur_drv
+        push    af
+        ld      a, d
+        ld      (0e904h), a
+        pop     af
+        jr      cl_got
+cl_fd:
         call    C_DREAD
+cl_got:
         pop     bc
         ret     c
         push    bc

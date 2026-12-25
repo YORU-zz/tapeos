@@ -515,7 +515,9 @@ cb_i:   db      0
 
 ; ---------------------------------------------------------------
 ; L [expr...] - embedded Tiny Scheme (ESCM, roadmap 87)
-; Loads SCMCORE from the current drive to 09000h (once; a
+; Loads SCMCORE by media search (RAMDISK before FD,
+; spec 8-18: RD0, then RD1, then FD0; the current
+; drive is restored) to 09000h (once; a
 ; resident copy with gate version >= 2 is reused, so
 ; definitions persist across L sessions until (reinit) or
 ; a program overwrites the area) and evaluates through the
@@ -593,8 +595,7 @@ scm_load:
         call    pool_destr              ; occupant judgement
         ld      (scm_dflag), a
         ld      hl, scm_name
-        call    parse_name              ; NAMEBUF = "SCMCORE"
-        call    SVC_FS_LOAD
+        call    scm_try_load            ; media search
         jr      c, scm_none
         call    scm_check
         jr      c, scm_none             ; wrong/old file
@@ -628,8 +629,8 @@ scm_bad:
 ; scm2_ensure (SCMCORE v2, gate v8): load the SCMCORE2
 ; numeric-tower module to its seat at 0c800h and
 ; register it through gate_module (+77), when the
-; resident core is gate v8+ and the file is on the
-; current drive.  No file (or an older core) keeps the
+; resident core is gate v8+ and the file is found by
+; the media search.  No file (or an older core) keeps the
 ; previous behaviour: boxed numbers / float / BigInt
 ; literals are E_BIG.  The file must carry 0c800h as
 ; its TOSD load address.  SEAT CONFLICT: 0c800h is
@@ -649,8 +650,7 @@ scm2_ensure:
         cp      8
         ret     c                       ; old core: no module
         ld      hl, scm2_name
-        call    parse_name              ; NAMEBUF = "SCMCORE2"
-        call    SVC_FS_LOAD             ; to 0c800h (file header)
+        call    scm_try_load            ; to 0c800h (file header)
         jr      c, scm2_absent
         call    scm2_check
         jr      c, scm2_clr             ; wrong file at the seat
@@ -688,8 +688,7 @@ scm2_no:
 ; scmovl_ensure (gate v9, 2026-12-25): register the
 ; cold-overlay fetch callback so an evicted 0xEFA0
 ; seat module (reader/printer/cold primitives)
-; reloads from the .SCMCOLD file on the current
-; drive.  Older cores (gate < 9) are left alone;
+; reloads from the .SCMCOLD file by the media search.  Older cores (gate < 9) are left alone;
 ; a missing .SCMCOLD only means the fetch fails
 ; defined (E_TAPE) if the seat is evicted.
 scmovl_ensure:
@@ -702,11 +701,52 @@ scmovl_fetch:                           ; A=id, HL=seat
         push    ix
         push    iy
         ld      hl, scmovl_name
-        call    parse_name              ; NAMEBUF = "SCMCOLD"
-        call    SVC_FS_LOAD             ; to 0xEFA0 (file header)
+        call    scm_try_load            ; to 0xEFA0 (file header)
         pop     iy
         pop     ix
         ret
+
+; scm_try_load: HL = NUL-terminated file name. Load it
+; to its recorded address by media search (RD0, RD1,
+; FD0), restoring cur_drv either way. Carry = not
+; found on any drive. The RAMDISK copy shadows the FD
+; copy by design (spec 8-18), so L keeps working with
+; the language disk swapped out once the set was
+; copied to the RAMDISK.
+scm_try_load:
+        ld      (stl_name), hl
+        ld      a, (cur_drv)
+        push    af                      ; saved cur_drv
+        xor     a
+        ld      (stl_try), a
+stl_lp:
+        ld      a, (stl_try)
+        ld      e, a
+        ld      d, 0
+        ld      hl, stl_drvs
+        add     hl, de
+        ld      a, (hl)
+        ld      (cur_drv), a
+        ld      hl, (stl_name)
+        call    parse_name              ; NAMEBUF = name
+        call    SVC_FS_LOAD
+        jr      nc, stl_done
+        ld      a, (stl_try)
+        inc     a
+        ld      (stl_try), a
+        cp      3
+        jr      c, stl_lp
+        scf
+stl_done:
+        pop     bc                      ; B = saved cur_drv
+        push    af
+        ld      a, b
+        ld      (cur_drv), a
+        pop     af
+        ret
+stl_name: dw    0
+stl_try: db     0
+stl_drvs: db    1, 2, 0                 ; RD0, RD1, FD0
 scmovl_desc:
         db      "SO", 1
         dw      scmovl_fetch

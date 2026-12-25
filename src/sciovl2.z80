@@ -65,7 +65,9 @@ CMPBUF  equ     capstk + 256            ; editor line compose area
 ; are extracted and kept (the TSCM sched_ensure shape).
 C_SHLSVC equ    0e463h                  ; IOCS 33 SHLSVC
 K_NAMEBUF equ   0e358h                  ; 10-byte padded name
-K_CURDRV equ    0e904h                  ; 0 = FD
+K_CURDRV equ    0e904h                  ; 0 = FD, 1 = RD0, 2 = RD1
+C_RREAD equ     0e448h                  ; IOCS 24
+C_RWRITE equ    0e44bh                  ; IOCS 25
 K_FWLEN  equ    0e909h                  ; exact length (COMMIT)
 K_FWSEC  equ    0e90bh                  ; sectors to reserve
 K_FWLOAD equ    0e920h                  ; recorded load address
@@ -283,7 +285,7 @@ sr_seek2:                               ; HL = offset
         ld      (sr_rec2), hl
         ex      de, hl
         ld      hl, SECBUF
-        call    C_DREAD
+        call    rd_blk
         ld      a, (sr_off2)            ; byte in record
         ld      l, a
         ld      h, 0
@@ -317,7 +319,7 @@ sr_get2:                                ; -> A = byte / carry
         ld      (sr_rec2), hl
         ex      de, hl
         ld      hl, SECBUF
-        call    C_DREAD
+        call    rd_blk
         ld      hl, SECBUF
         ld      (sr_ptr2), hl
         pop     bc
@@ -505,13 +507,27 @@ o12_ret:
 out_flush:
         ld      de, (wf_rec)
         ld      hl, OUTBUF
-        call    C_DWRITE
+        call    wr_blk
         ld      hl, (wf_rec)
         inc     hl
         ld      (wf_rec), hl
         ld      hl, OUTBUF
         ld      (wf_ptr), hl
         ret
+
+; rd_blk / wr_blk: record I/O on the current drive
+; (the sccore blk_read shape; RREAD/RWRITE select the
+; RAMDISK unit from cur_drv itself).
+rd_blk:
+        ld      a, (K_CURDRV)
+        or      a
+        jp      z, C_DREAD
+        jp      C_RREAD
+wr_blk:
+        ld      a, (K_CURDRV)
+        or      a
+        jp      z, C_DWRITE
+        jp      C_RWRITE
 
 out_put:                                ; A = byte
         ld      hl, (wf_ptr)
@@ -624,8 +640,10 @@ wf_write:
         ld      de, K_NAMEBUF
         ld      bc, 10
         ldir
-        xor     a
-        ld      (K_CURDRV), a           ; FD fixed
+        ; the write follows the current drive, like the
+        ; source read (blk_read): saving on RD0 writes
+        ; RD0, and adopt_image's record numbers stay on
+        ; the drive the reader streams from
         ld      hl, (wf_size)           ; records needed
         ld      de, 255
         add     hl, de

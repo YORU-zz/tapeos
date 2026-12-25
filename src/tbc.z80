@@ -41,6 +41,9 @@
 ; ---------------------------------------------------------------
 driver_start:
         ld      (saved_sp), sp
+        ld      a, (0e904h)             ; shell cur_drv: the
+        ld      (drv_cur), a            ; source and the output
+                                        ; follow it (SCC shape)
         ld      hl, STBLK
 IF DEFINED YAHBC_BUILD
         ld      (hl), 'Y'
@@ -278,9 +281,10 @@ stubimg:
 ; buffers (0e500h / 0e700h). Only entry 4's JP target
 ; is extracted and kept (the TSCM sched_ensure shape),
 ; so the table costs no binary bytes. The shared cells
-; are the X1 separated-build addresses (spec 11); TBC
-; is FD-fixed, so cur_drv is set to 0 explicitly
-; rather than inherited from the shell's U state.
+; are the X1 separated-build addresses (spec 11);
+; cur_drv is set to drv_cur (the shell's U state at
+; entry) explicitly, so the output lands on the same
+; drive the source was read from.
 ; ---------------------------------------------------------------
 C_SHLSVC        equ     0e463h          ; IOCS 33 SHLSVC
 TOS_NAMEBUF     equ     0e358h          ; shared name (10B)
@@ -303,8 +307,8 @@ save_file:
         ld      de, TOS_NAMEBUF
         ld      bc, 10
         ldir                            ; name (padded)
-        xor     a
-        ld      (TOS_CURDRV), a         ; FD fixed (= 0)
+        ld      a, (drv_cur)
+        ld      (TOS_CURDRV), a         ; session drive
         ld      hl, (sv_addr)
         ld      (TOS_FWADDR), hl
         ld      hl, (sv_len)
@@ -322,6 +326,42 @@ save_file:
         jp      err
 tos_jp: db      0c3h                    ; JP (patched)
 tos_fn: dw      0
+
+; Session drive dispatch (the TBI shape): drv_cur is
+; the shell's current drive at entry (0 = FD, 1 = RD0,
+; 2 = RD1; RREAD/RWRITE select the unit from cur_drv,
+; which still holds the same value). The shared file
+; layer routes through d_read / d_write.
+d_read:
+        ld      a, (drv_cur)
+        or      a
+        jp      z, C_DREAD
+        ld      a, (0e904h)             ; RREAD selects the
+        ld      (dr_sav), a             ; unit from cur_drv:
+        ld      a, (drv_cur)            ; point it at the
+        ld      (0e904h), a             ; session drive for
+        call    C_RREAD                 ; the call, then put
+        push    af                      ; the shell's back
+        ld      a, (dr_sav)
+        ld      (0e904h), a
+        pop     af
+        ret
+d_write:
+        ld      a, (drv_cur)
+        or      a
+        jp      z, C_DWRITE
+        ld      a, (0e904h)
+        ld      (dr_sav), a
+        ld      a, (drv_cur)
+        ld      (0e904h), a
+        call    C_RWRITE
+        push    af
+        ld      a, (dr_sav)
+        ld      (0e904h), a
+        pop     af
+        ret
+drv_cur: db     0
+dr_sav: db      0
 
 
 ; ---------------------------------------------------------------

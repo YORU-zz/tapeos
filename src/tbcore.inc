@@ -14,7 +14,9 @@
 ; incorporated (see tinybasic.md).
 ;
 ; Architecture (details in tinybasic.md):
-;   - The source is streamed from FD once per pass,
+;   - The source is streamed from the session drive
+;     (drv_cur: TBI /u, TBC the shell's current drive)
+;     once per pass,
 ;     like NEWASM. Three passes: pass 1 collects global
 ;     variables and function signatures; pass 2a measures
 ;     (parses everything, computes frame layouts, code
@@ -41,8 +43,11 @@
 ;
 ; Memory map:
 ;   04000h..        this program (code + data)
-;   06a00h          DIRBUF: TOSD directory sector
-;   06b00h          SECBUF: source sector buffer
+;   06b00h          DIRBUF = SECBUF: directory /
+;                   source sector (shared cache, as
+;                   in sccore; the entry is extracted
+;                   before streaming starts).  The
+;                   image must end below 06b00h.
 ;   06c00h..        BITMAP: TOSR relocation bitmap
 ;                   (roadmap 117 shifted the scratch
 ;                   up 512 bytes for the CFIO library
@@ -63,8 +68,8 @@ C_RREAD         equ     0e448h          ; IOCS 24 (RAMDISK read)
 C_RWRITE        equ     0e44bh          ; IOCS 25 (RAMDISK write)
 C_ARGADR        equ     0e460h          ; IOCS 32 (spec 1.6)
 
-DIRBUF          equ     06a00h
-SECBUF          equ     06b00h
+DIRBUF          equ     06b00h
+SECBUF          equ     06b00h          ; = DIRBUF (shared)
 BITMAP          equ     06c00h
 TIDXBUF         equ     BITMAP          ; FS1 index sector:
                                         ; borrows the bitmap page
@@ -224,27 +229,25 @@ pdv_skip:
         ret
 
 ; ---------------------------------------------------------------
-; TOSD file layer (FD, drive 0) - same contracts as NEWASM.
+; TOSD file layer (session drive drv_cur: 0 = FD,
+; 1 = RD0, 2 = RD1) - same contracts as NEWASM. The
+; drivers provide drv_cur and d_read / d_write.
 ; Directory: record 32; entries of 16 bytes from offset 16:
 ; name (10, space padded), start record (+10), size (+12),
 ; load address (+14); next free record at +6.
 ; ---------------------------------------------------------------
 
 ; name_copy: copy the GETLIN input at HL into the 11-byte
-; name field at DE: upper-case, truncate to 10 chars,
-; pad with spaces, NUL after char 10.
+; name field at DE: case preserved (case-preserving
+; file names; find_entry resolves exact-then-folded),
+; truncate to 10 chars, pad with spaces, NUL after
+; char 10.
 name_copy:
         ld      b, 10
 nc_lp:
         ld      a, (hl)
         cp      021h                    ; NUL..space end the token
         jr      c, nc_pad               ; (spec 3.4: TAB too)
-        cp      'a'
-        jr      c, nc_st
-        cp      'z' + 1
-        jr      nc, nc_st
-        sub     020h
-nc_st:
         ld      (de), a
         inc     hl
         inc     de
@@ -310,30 +313,20 @@ dir_load_n:
         ld      e, a
         ld      d, 0
         ld      hl, DIRREC
-IF DEFINED TBI_BUILD
         ld      a, (drv_cur)
         or      a
         jr      z, dln_add              ; FD: DIRREC base
         ld      hl, 0                   ; RAMDISK: block 0
 dln_add:
-ENDIF
         add     hl, de
         ex      de, hl
         ld      hl, DIRBUF
-IF DEFINED TBI_BUILD
-        jp      d_read                  ; session drive (roadmap 144)
-ELSE
-        jp      C_DREAD
-ENDIF
+        jp      d_read                  ; session drive
 
 ; dir_begin: MINFO + block 0 -> fs_* state. carry = the
 ; medium is not a valid TOSD disk.
 dir_begin:
-IF DEFINED TBI_BUILD
-        ld      a, (drv_cur)            ; session drive (roadmap 144)
-ELSE
-        xor     a                       ; MINFO: a = drive (FD)
-ENDIF
+        ld      a, (drv_cur)            ; MINFO: a = drive
         ld      hl, DIRBUF
         call    C_MINFO
         ret     c
@@ -353,12 +346,26 @@ ENDIF
 ; dir_begin has run).
 find_entry:
         xor     a
+        ld      (fe_fold), a            ; pass 0: exact
+fe_pass:
+        xor     a
         ld      (dirblk), a
         call    dir_load_n
         ret     c
 fe_blk:
+        ; block 0 carries the 16-byte header (15 entries);
+        ; later blocks hold 16 entries from offset 0 (the
+        ; fs_core fe_ptrs rule; this copy missed it, so
+        ; the 16th, 32nd, ... file was never found)
+        ld      a, (dirblk)
+        or      a
+        jr      nz, fe_p2
         ld      hl, DIRBUF + 16
         ld      b, 15
+        jr      fe_lp
+fe_p2:
+        ld      hl, DIRBUF
+        ld      b, 16
 fe_lp:
         ld      a, (hl)
         or      a
@@ -370,7 +377,21 @@ fe_lp:
 fe_cmp:
         ld      a, (de)
         cp      (hl)
+        jr      z, fe_eq
+        ld      a, (fe_fold)
+        or      a
+        jr      z, fe_dif                ; exact pass
+        ld      a, (de)
+        xor     (hl)
+        cp      32
         jr      nz, fe_dif
+        ld      a, (de)                 ; xor was 32: a
+        and     0dfh                    ; letter either case
+        cp      'A'                     ; means (hl) is the
+        jr      c, fe_dif               ; opposite case
+        cp      'Z' + 1
+        jr      nc, fe_dif
+fe_eq:
         inc     hl
         inc     de
         djnz    fe_cmp
@@ -395,8 +416,16 @@ fe_nx:
         ret     c
         jr      fe_blk
 fe_nf:
+        ld      a, (fe_fold)
+        or      a
+        jr      nz, fe_fail
+        inc     a                       ; folded pass: legacy
+        ld      (fe_fold), a            ; upper-case volumes
+        jr      fe_pass                 ; stay reachable
+fe_fail:
         scf
         ret
+fe_fold: db     0
 
 
 ; ---------------------------------------------------------------
@@ -468,11 +497,7 @@ ENDIF
         add     hl, de
         ex      de, hl
         ld      hl, SECBUF
-IF DEFINED TBI_BUILD
-        call    d_read                  ; session drive (roadmap 144)
-ELSE
-        call    C_DREAD
-ENDIF
+        call    d_read                  ; session drive
         ld      hl, (src_recno)
         inc     hl
         ld      (src_recno), hl

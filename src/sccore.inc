@@ -467,20 +467,16 @@ pdv_skip:
 ; ---------------------------------------------------------------
 
 ; name_copy: copy the GETLIN input at HL into the 11-byte
-; name field at DE: upper-case, truncate to 10 chars,
-; pad with spaces, NUL after char 10.
+; name field at DE: case preserved (case-preserving
+; file names; find_entry resolves exact-then-folded),
+; truncate to 10 chars, pad with spaces, NUL after
+; char 10.
 name_copy:
         ld      b, 10
 nc_lp:
         ld      a, (hl)
         cp      021h                    ; NUL..space end the token
         jr      c, nc_pad               ; (spec 3.4: TAB too)
-        cp      'a'
-        jr      c, nc_st
-        cp      'z' + 1
-        jr      nc, nc_st
-        sub     020h
-nc_st:
         ld      (de), a
         inc     de
         inc     hl
@@ -567,6 +563,9 @@ dir_begin:
 ; dir_begin has run).
 find_entry:
         xor     a
+        ld      (fe_fold), a            ; pass 0: exact
+fe_pass:
+        xor     a
         ld      (dirblk), a
         call    dir_load_n
         ret     c
@@ -596,7 +595,21 @@ fe_lp:
 fe_cmp:
         ld      a, (de)
         cp      (hl)
+        jr      z, fe_eq
+        ld      a, (fe_fold)
+        or      a
+        jr      z, fe_dif                ; exact pass
+        ld      a, (de)
+        xor     (hl)
+        cp      32
         jr      nz, fe_dif
+        ld      a, (de)                 ; xor was 32: a
+        and     0dfh                    ; letter either case
+        cp      'A'                     ; means (hl) is the
+        jr      c, fe_dif               ; opposite case
+        cp      'Z' + 1
+        jr      nc, fe_dif
+fe_eq:
         inc     hl
         inc     de
         djnz    fe_cmp
@@ -621,8 +634,16 @@ fe_nx:
         ret     c
         jr      fe_blk
 fe_nf:
+        ld      a, (fe_fold)
+        or      a
+        jr      nz, fe_fail
+        inc     a                       ; folded pass: legacy
+        ld      (fe_fold), a            ; upper-case volumes
+        jr      fe_pass                 ; stay reachable
+fe_fail:
         scf
         ret
+fe_fold: db     0
 
 
 ; ---------------------------------------------------------------
@@ -972,7 +993,8 @@ xp_big:
 ; ---------------------------------------------------------------
 ; ovl2_ensure: make sure the struct/preprocessor
 ; overlay (sccovl.z80) is resident at OVL2BASE, loading
-; it from the current disk when the magic is absent
+; it from the current drive (FD fallback in ov2_load)
+; when the magic is absent
 ; (first compile, or after SCMCORE/CFIO pool loading
 ; destroyed it).  The registry pool lives in the table
 ; area, so a reload loses no registered tags.  Called
@@ -1006,13 +1028,30 @@ ELSE
 ENDIF
 ov2_load:
         ; load the file named by (find_name) to
-        ; (ov2_dest), at most (ov2_cap) bytes.  The SCC
-        ; driver reuses this for the .SCCOBJ writer
-        ; overlay at 0d600h.
+        ; (ov2_dest), at most (ov2_cap) bytes, from the
+        ; current drive with an FD fallback (the
+        ; language disk may still be in the drive while
+        ; the work area is the RAMDISK, and vice versa).
+        ; The SCC driver reuses this for the .SCCOBJ
+        ; writer overlay at 0d600h. cur_drv is restored
+        ; on every exit.
+        ld      a, (K_CURDRV)
+        ld      (ov2_drv), a
         call    dir_begin
-        jr      c, ov2_err
+        jr      c, ov2_fb
         call    find_entry
-        jr      c, ov2_err
+        jr      nc, ov2_found
+ov2_fb:
+        ld      a, (ov2_drv)
+        or      a
+        jp      z, ov2_err              ; FD already tried
+        xor     a
+        ld      (K_CURDRV), a           ; FD fallback
+        call    dir_begin
+        jp      c, ov2_err
+        call    find_entry
+        jp      c, ov2_err
+ov2_found:
         call    ent_start
         ld      (ov2_rec), de
         inc     hl
@@ -1030,7 +1069,7 @@ ov2_lp:
         ld      hl, (ov2_size)
         ld      a, h
         or      l
-        ret     z
+        jr      z, ov2_done
         ld      de, 256
         or      a
         sbc     hl, de
@@ -1057,10 +1096,16 @@ ov2_tail:
         ld      de, (ov2_ptr)
         ld      bc, (ov2_size)
         ldir
+ov2_done:
+        ld      a, (ov2_drv)
+        ld      (K_CURDRV), a           ; current drive back
         ret
 ov2_err:
+        ld      a, (ov2_drv)
+        ld      (K_CURDRV), a
         ld      a, E_FILE
         jp      err
+ov2_drv: db     0
 IF DEFINED SCI_BUILD
 name_ovl2: db   ".SCIOVL6  "
 ELSE

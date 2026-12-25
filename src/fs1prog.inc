@@ -655,10 +655,31 @@ fe_p2:
         ld      b, 16
         ret
 
-; find_entry: NAMEBUF vs the directory entries, all blocks.
-; Requires fs_begin. -> hl = entry address (in DIRBUF) and
+; find_entry: NAMEBUF vs the directory entries, all blocks,
+; exact match only (creation / existence judgements: case
+; variants coexist). find_entry_fold is the read-side
+; form: exact match first, then case-folded, so legacy
+; upper-case volumes stay reachable from a lower-case
+; name and a stored lower-case name from an upper-case
+; one (the nucleus find_entry semantics). Requires
+; fs_begin. -> hl = entry address (in DIRBUF) and
 ; (dirblk) = its block, carry clear; or carry set.
+; find_entry_fold is included only when the program
+; defines FS1_FOLD (several includers sit at their
+; seat caps; CFIO among them).
+        IF      DEFINED FS1_FOLD
+find_entry_fold:
+        ld      a, 1
+        db      001h                    ; skip next ld a,n
+        ENDIF
 find_entry:
+        IF      DEFINED FS1_FOLD
+        ld      a, 0
+        ld      (fe_fold), a            ; 1 = two-pass
+        xor     a
+        ld      (fe_pass), a            ; pass 0: exact
+        ENDIF
+fe_scan:
         xor     a
         ld      (dirblk), a
 fe_blk:
@@ -676,7 +697,25 @@ fe_lp:
 fe_cmp:
         ld      a, (de)
         cp      (hl)
+        IF      DEFINED FS1_FOLD
+        jr      z, fe_eq
+        ld      a, (fe_pass)
+        or      a
+        jr      z, fe_dif               ; exact pass
+        ld      a, (de)
+        xor     (hl)
+        cp      32
         jr      nz, fe_dif
+        ld      a, (de)                 ; xor was 32: a
+        and     0dfh                    ; letter either case
+        cp      'A'                     ; means (hl) is the
+        jr      c, fe_dif               ; opposite case
+        cp      'Z' + 1
+        jr      nc, fe_dif
+fe_eq:
+        ELSE
+        jr      nz, fe_dif
+        ENDIF
         inc     hl
         inc     de
         djnz    fe_cmp
@@ -699,9 +738,24 @@ fe_next:
         ld      a, (dirblk)
         cp      b
         jp      c, fe_blk
+        IF      DEFINED FS1_FOLD
+        ld      a, (fe_fold)
+        or      a
+        jr      z, fe_fail               ; exact only
+        ld      a, (fe_pass)
+        or      a
+        jr      nz, fe_fail             ; folded pass done
+        inc     a
+        ld      (fe_pass), a
+        jr      fe_scan
+        ENDIF
 fe_fail:
         scf
         ret
+        IF      DEFINED FS1_FOLD
+fe_fold: db     0
+fe_pass: db     0
+        ENDIF
 
 ; find_free: -> hl = first free entry (in DIRBUF) and
 ; (dirblk) = its block, or carry set.

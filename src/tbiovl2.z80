@@ -360,9 +360,17 @@ w2l_blk:
         ld      a, (w2_blk)
         ld      (dirblk), a
         call    dir_load_n
-        ld      hl, DIRBUF + 16
-        ld      (w2_ep), hl
+        ld      a, (w2_blk)
+        or      a
+        jr      nz, w2l_p2
+        ld      hl, DIRBUF + 16         ; block 0: header
         ld      b, 15
+        jr      w2l_set
+w2l_p2:
+        ld      hl, DIRBUF              ; later: 16 entries
+        ld      b, 16
+w2l_set:
+        ld      (w2_ep), hl
 w2l_ent:
         push    bc
         ld      hl, (w2_ep)
@@ -630,9 +638,10 @@ w2o_fail:
 ; name at SWB+32 (empty stays empty: the driver's
 ; TBI default is FE1.SCM), the caller name at
 ; SWB+56, save the resident's variable block
-; (frag_len..0xD500) at VARSAVE, force the FD
-; (drv_cur = 0; rp_scheme restores /u afterwards),
-; refresh the directory state, load TBIOVL3 and call
+; (frag_len..0xD500) at VARSAVE, refresh the
+; directory state on the session drive (load_ovl
+; falls back to the FD; the driver's own file search
+; picks the RAMDISK up), load TBIOVL3 and call
 ; its exec entry.  The driver's back path
 ; (scdrvaux aux_back) reloads TBIOVL, restores its
 ; variables from VARSAVE and discards this call's
@@ -679,8 +688,6 @@ w2s_cpd:
         ld      de, W2_VARSAVE
         ld      bc, 0d500h - frag_len
         ldir
-        xor     a
-        ld      (drv_cur), a            ; FD fixed (159)
         call    dir_begin
         jr      c, w2s_reload
         ld      hl, w2_nm_drv

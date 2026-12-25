@@ -632,7 +632,8 @@ xsc_ok:
 
 ; ---------------------------------------------------------------
 ; 22: x_scmload -- load the embedded Tiny Scheme core
-; (the TOSD file "SCMCORE") from the current disk into
+; (the TOSD file "SCMCORE") by media search (RAMDISK
+; before FD; see the loader body) into
 ; 09000h and initialise it through its gate.  No
 ; arguments: the runtime entry calls it once when the
 ; program uses SEVAL/SCALL (their dependency anchors pull
@@ -640,7 +641,8 @@ xsc_ok:
 ; here: the magic stays clear and SCMERR reports 0fbh.
 ; The records are read straight into the core area (the
 ; tail of the last record lands in the not-yet-initialised
-; arena and is reset by gate_init).  Uses DIRBUF (06a00h).
+; arena and is reset by gate_init).  Uses DIRBUF (06a00h)
+; as the service-table scratch.
 ; Roadmap 105: this routine is also the shared 09000h
 ; pool loader for x_cfload (A=1 with HL=name, DE=pool
 ; ID; A=0 from the entry hook loads SCMCORE).  The
@@ -702,107 +704,86 @@ xpl_p1:
 xpl_p0:
         xor     a
 xpl_load:
-        ld      (069f4h), a             ; destructive flag
+        ld      (069f0h+4), a             ; destructive flag
         ld      hl, 0
         ld      (09000h), hl            ; clear any stale magic
-        xor     a                       ; MINFO: drive FD0
-        ld      hl, 06a00h              ; DIRBUF (tbcore map)
-        call    C_MINFO                 ; descriptor first (3.6)
-        ret     c                       ; not TOSD: no module
-        ld      a, (06a00h + 5)
-        ld      (069f5h), a             ; directory blocks
+        ; The directory walk / record read copy that used
+        ; to live here (FD only) is absorbed into the
+        ; nucleus FS_LOAD service: it resolves the name
+        ; on ver.0 / FS0 / FS1 ver.1 volumes alike, and
+        ; the drive search picks the RAMDISK up before
+        ; the FD (media search order RAMDISK > FD, spec
+        ; 8-18; RD0, then RD1, then FD0). The shell's
+        ; current drive is restored either way, so a
+        ; program running from RD0 with .SCMCORE only on
+        ; RD0 (language disk swapped out) now loads it,
+        ; and a copy left on the RAMDISK shadows the FD
+        ; one by design. Registration through SHLSVC
+        ; keeps an old core a defined failure (magic
+        ; stays clear), as before.
+        ld      hl, (069f0h)              ; name (10 bytes)
+        ld      de, 0e358h              ; NAMEBUF
+        ld      bc, 10
+        ldir
+        ld      hl, 06a00h              ; service table scratch
+        ld      a, 4                    ; need table v4
+        ld      b, 19                   ; entry capacity
+        call    0e463h                  ; SHLSVC
+        ret     c                       ; core too old
+        ld      hl, (06a00h + 3 + 3 * 1 + 1)
+        ld      (069f0h+8), hl            ; SVC_FS_LOAD target
+        ld      a, (0e904h)             ; shell cur_drv
+        ld      (069f0h+5), a             ; saved
         xor     a
-        ld      (069f6h), a             ; current block
-xpl_blk:
-        ld      a, (069f6h)
-        add     a, 32
+        ld      (069f0h+7), a             ; drive try index
+xpl_try:
+        ld      a, (069f0h+7)
         ld      e, a
-        ld      d, 0                    ; de = directory record
-        ld      hl, 06a00h
-        call    C_DREAD
-        ret     c
-        ld      a, (069f6h)
-        or      a
-        ld      hl, 06a00h + 16
-        ld      b, 15
-        jr      z, xpl_lp
-        ld      hl, 06a00h
-        ld      b, 16
-xpl_lp:
+        ld      d, 0
+        ld      hl, xpl_drvs            ; self-ref (diff)
+        add     hl, de
         ld      a, (hl)
-        or      a
-        jr      z, xpl_nx
-        push    hl
-        push    bc
-        ld      de, (069f0h)
-        ld      b, 10
-xpl_cmp:
-        ld      a, (de)
-        cp      (hl)
-        jr      nz, xpl_dif
-        inc     hl
-        inc     de
-        djnz    xpl_cmp
-        pop     bc
-        pop     hl
-        jr      xpl_fd
-xpl_dif:
-        pop     bc
-        pop     hl
-xpl_nx:
-        ld      de, 16
-        add     hl, de
-        djnz    xpl_lp
-        ld      a, (069f6h)             ; next directory block
+        ld      (0e904h), a             ; cur_drv = try drive
+        ld      hl, 09000h
+        ld      (0e922h), hl            ; fr_ovr: load here
+        ld      hl, (069f0h+8)
+        call    xpl_jp                  ; SVC_FS_LOAD
+        jr      nc, xpl_got
+        ld      a, (069f0h+7)
         inc     a
-        ld      (069f6h), a
-        ld      hl, 069f5h
-        cp      (hl)
-        jr      c, xpl_blk
-        ret                             ; not found
-xpl_fd:
-        ld      de, 10
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                 ; DE = first record
-        inc     hl
-        ld      c, (hl)
-        inc     hl
-        ld      b, (hl)                 ; BC = size in bytes
-        ld      a, c
-        or      a
-        jr      z, xpl_nc
-        inc     b                       ; B = record count
-xpl_nc:
-        ld      hl, 09000h              ; destination
-xpl_rd:
-        push    bc
-        push    de
-        push    hl
-        call    C_DREAD                 ; DE = record, HL = dest
-        pop     hl
-        pop     de
-        pop     bc
-        inc     de                      ; next record
-        inc     h                       ; dest += 256
-        djnz    xpl_rd
+        ld      (069f0h+7), a
+        cp      3
+        jr      c, xpl_try
+        ld      a, (069f0h+5)
+        ld      (0e904h), a             ; cur_drv back
+        ld      hl, 0
+        ld      (0e922h), hl            ; fr_ovr clear
+        ret                             ; not found anywhere
+xpl_got:
+        ld      a, (069f0h+5)
+        ld      (0e904h), a             ; cur_drv back
+        ld      hl, 0
+        ld      (0e922h), hl            ; fr_ovr clear
         ld      hl, 09000h              ; verify legacy magic
-        ld      de, (069f2h)
+        ld      de, (069f0h+2)
         ld      b, 2
         call    xpl_cmpn
         ret     nz
         ld      a, (0901dh)             ; pool header?
         dec     a
         jr      nz, xpl_done            ; legacy: no flag
-        ld      a, (069f4h)
+        ld      a, (069f0h+4)
         ld      (0901ch), a             ; destructive flag
 xpl_done:
-        ld      hl, (069f2h)            ; SCMCORE gate_init,
+        ld      hl, (069f0h+2)            ; SCMCORE gate_init,
         ld      a, (hl)                 ; CFIO just returns
         cp      'S'
         ret     nz
         jp      09004h                  ; gate_init (tail call)
+xpl_jp:
+        jp      (hl)
+xpl_drvs:
+        db      1, 2, 0                 ; RD0, RD1, FD0
 xpl_cmp4:
         ld      b, 4
 xpl_cmpn:
@@ -1030,7 +1011,7 @@ xfp_none:
 
 ; ---------------------------------------------------------------
 ; 31: x_cfload -- load the CFIO common file-service
-; module (the TOSD file "CFIO") from the current disk
+; module (the TOSD file "CFIO") by the same media search
 ; into 09000h (roadmap 117). The runtime entry calls
 ; it once when the program uses the file functions
 ; (their dependency anchors pull it in). CFIO and

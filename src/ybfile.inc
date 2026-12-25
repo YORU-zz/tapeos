@@ -90,7 +90,9 @@ emit_flush:
         jr      nz, ef_rd
         call    C_DWRITE
         jr      ef_adv
-ef_rd:  call    C_RWRITE
+ef_rd:  call    rd_pre                  ; unit from fs_drv
+        call    C_RWRITE
+        call    rd_post
 ef_adv: ld      hl, (sv_rec)
         inc     hl
         ld      (sv_rec), hl
@@ -186,7 +188,8 @@ ebuf:   ds 8
 
 ; ---- filename handling ----
 ; fname_from_str: HL = ptr, BC = len -> fnamebuf (NUL-term,
-; uppercase), (file_drv) from an optional "0:"/"1:" prefix.
+; case preserved), (file_drv) from an optional drive
+; prefix "0:" (FD) / "1:" (RD0) / "2:" (RD1).
 fname_from_str:
         xor     a
         ld      (file_drv), a
@@ -198,32 +201,22 @@ fname_from_str:
         jr      c, ff_copy
         push    hl
         ld      a, (hl)
-        cp      '0'
-        jr      z, ff_d0
-        cp      '1'
-        jr      z, ff_d1
-        pop     hl
-        jr      ff_copy
-ff_d0:  inc     hl
-        ld      a, (hl)
-        cp      ':'
-        jr      nz, ff_back
-        inc     hl
-        pop     de                  ; discard saved ptr
-        dec     c
-        dec     c
-        jr      ff_copy
-ff_d1:  ld      a, 1
-        ld      (file_drv), a
+        sub     '0'
+        cp      3
+        jr      nc, ff_back             ; not 0/1/2
+        ld      (file_drv), a           ; tentative
         inc     hl
         ld      a, (hl)
         cp      ':'
-        jr      nz, ff_back
+        jr      nz, ff_back2
         inc     hl
-        pop     de
+        pop     de                      ; discard saved ptr
         dec     c
         dec     c
         jr      ff_copy
+ff_back2:
+        xor     a
+        ld      (file_drv), a           ; not a prefix
 ff_back:
         pop     hl
 ff_copy:
@@ -359,7 +352,7 @@ lp_tosd:
         ld      hl, fnamebuf
         call    parse_name
         jp      c, err_disk
-        call    find_entry
+        call    find_entry_fold         ; read side
         jp      c, err_disk
         ; entry: +10 start, +12 units
         push    hl                  ; entry
@@ -465,7 +458,9 @@ ld_fill:
         jr      nz, lf_rd
         call    C_DREAD
         jr      lf_adv
-lf_rd:  call    C_RREAD
+lf_rd:  call    rd_pre                  ; unit from fs_drv
+        call    C_RREAD
+        call    rd_post
 lf_adv: ld      hl, (ld_rec)
         inc     hl
         ld      (ld_rec), hl
@@ -1730,17 +1725,39 @@ tapebuf: ds 32
 ; ===============================================================
 ; Scheme gate (roadmap 61 gate, loaded lazily)
 ; ===============================================================
+; scm_probe: locate .SCMCORE by media search (RAMDISK
+; before FD, spec 8-18: RD0, then RD1, then FD0), with
+; the Hu-BASIC FD form as the last fallback. A copy on
+; the RAMDISK therefore loads with the language disk
+; swapped out, and shadows the FD copy by design.
 scm_probe:
         xor     a
         ld      (scm_avail), a
+        ld      (scp_try), a
+scp_lp:
+        ld      a, (scp_try)
+        ld      e, a
+        ld      d, 0
+        ld      hl, scp_drvs
+        add     hl, de
+        ld      a, (hl)
         ld      (fs_drv), a
+        ld      (scm_drv), a
         call    fs_begin
-        jr      c, scp_hub
+        jr      c, scp_next
         ld      hl, scp_name
         call    parse_name
         jr      c, scp_ret
-        call    find_entry
-        jr      c, scp_ret
+        call    find_entry_fold
+        jr      nc, scp_found
+scp_next:
+        ld      a, (scp_try)
+        inc     a
+        ld      (scp_try), a
+        cp      3
+        jr      c, scp_lp
+        jr      scp_hub
+scp_found:
         ld      de, 10
         add     hl, de                  ; entry +10: start
         ld      e, (hl)                 ; record, +12: size
@@ -1779,6 +1796,9 @@ scp_hub:
 scp_ret:
         ret
 scp_name: db ".SCMCORE", 0
+scp_drvs: db 1, 2, 0                   ; RD0, RD1, FD0
+scp_try: db 0
+scm_drv: db 0
 scm_avail: db 0
 scm_src: db 0
 scm_start: dw 0
@@ -1846,8 +1866,18 @@ sce_rk: ld      (sce_recs), a
 sce_tl: push    bc
         ld      de, (ld_rec)
         ld      hl, iobuf
+        ld      a, (scm_drv)
+        or      a
+        jr      z, sce_fd
+        ld      (fs_drv), a
+        call    rd_pre                  ; unit from fs_drv
+        call    C_RREAD
+        call    rd_post
+        jr      sce_got
+sce_fd:
         xor     a
         call    C_DREAD
+sce_got:
         ld      hl, (ld_rec)
         inc     hl
         ld      (ld_rec), hl

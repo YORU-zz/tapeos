@@ -1339,6 +1339,16 @@ python3 tools/genstub tools/stub-template.bin build/stub.inc
 "$PASMO" -I src -I build src/tbc.z80 build/tbc.bin build/tbc.lst
 "$PASMO" --equ YAHBC_BUILD=1 -I src -I build src/tbc.z80 build/yahbc.bin build/yahbc.lst
 "$PASMO" -I src -I build src/tbi.z80 build/tbi.bin build/tbi.lst
+python3 - <<'PYEOF'
+# tbcore scratch (DIRBUF=SECBUF) sits at 06b00h; the
+# TBC/YAHBC/TBI images load at 04000h and must end
+# below it (B26: growth past 06a00h silently corrupted
+# the interactive overlay prompt)
+for name in ("tbc", "yahbc", "tbi"):
+    n = len(open(f"build/{name}.bin", "rb").read())
+    assert n <= 0x2b00, f"{name}.bin too big: {n} > 11008"
+    print(f"{name}.bin: {n} bytes (cap 11008) PASS")
+PYEOF
 python3 tools/mkovlbase --tbi build/tbi.lst build/ovlbase.inc
 "$PASMO" -I src -I build src/tbiovl.z80 build/tbiovl.bin build/tbiovl.lst
 python3 tools/mkovlbase --ovl2 build/tbiovl.lst build/ovl2base.inc
@@ -1576,6 +1586,14 @@ python3 tools/mksccclib build/clibtab.inc build/sccclib.a
 python3 tools/mkfemsclib "$PASMO" src/femsc.z80 build/sccclib.a
 "$PASMO" -I src -I build src/scc.z80 build/scc.bin build/scc.lst
 "$PASMO" -I src -I build src/sci.z80 build/sci.bin build/sci.lst
+python3 - <<'PYEOF'
+# sccore symbol tables (gtab) sit at 07880h; the SCC/SCI
+# images load at 04000h and must end below it
+for name in ("scc", "sci"):
+    n = len(open(f"build/{name}.bin", "rb").read())
+    assert n <= 0x3880, f"{name}.bin too big: {n} > 14464"
+    print(f"{name}.bin: {n} bytes (cap 14464) PASS")
+PYEOF
 python3 tools/mkovlbase build/sci.lst build/ovlbase.inc
 # struct/preprocessor overlay (2026-12-21): one source,
 # two images against the SCC / SCI bases, loaded by

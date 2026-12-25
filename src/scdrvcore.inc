@@ -489,11 +489,24 @@ sv_bad:
 
 ; ---------------------------------------------------------------
 ; File layer (driver-side; the host base is swapped out
-; while the front end runs, so the driver carries its
-; own directory walk -- the same shape as the base's).
+; while the front end runs, but the nucleus is resident,
+; so the directory walk copy that used to live here is
+; absorbed into the nucleus FS_BEGIN / FS_FIND
+; services: ver.0 / FS0 / FS1 ver.1 volumes resolve
+; alike, names resolve exact-then-folded, and the
+; drive search picks the RAMDISK up before the FD
+; (media search order RAMDISK > FD, spec 8-18; RD0,
+; then RD1, then FD0). SCMCORE, the definition chunks
+; and the caller overlay reload therefore work with
+; the language disk swapped out when the set was
+; copied to the RAMDISK, and a RAMDISK copy shadows
+; the FD one by design. The shell's current drive is
+; restored either way. Registration through SHLSVC
+; keeps an old core a defined failure.
 ; ---------------------------------------------------------------
 ; file_find: HL = NUL-terminated name (<= 10 chars).
-; Sets find_rec / find_size.  Carry = not found.
+; Sets find_rec / find_size / find_drv.  Carry = not
+; found.
 file_find:
         ld      de, name_buf
         ld      b, 10
@@ -505,53 +518,60 @@ ff_cp:
         inc     hl
         inc     de
         djnz    ff_cp
-        jr      ff_dir
+        jr      ff_reg
 ff_pad:
         ld      a, ' '
         ld      (de), a
         inc     de
         djnz    ff_pad
-ff_dir:
-        xor     a                       ; MINFO drive FD
-        ld      hl, DRV_DIRBUF
-        call    C_MINFO
-        ret     c
-        ld      a, (DRV_DIRBUF + 5)
-        ld      (dir_nblk), a
+ff_reg:
+        ld      hl, name_buf
+        ld      de, 0e358h              ; NAMEBUF
+        ld      bc, 10
+        ldir
+        ld      hl, DRV_DIRBUF          ; service table scratch
+        ld      a, 4                    ; need table v4
+        ld      b, 19                   ; entry capacity
+        call    0e463h                  ; SHLSVC
+        ret     c                       ; core too old
+        ld      hl, (DRV_DIRBUF + 3 + 3 * 2 + 1)
+        ld      (ff_begin_fn), hl       ; SVC_FS_BEGIN
+        ld      hl, (DRV_DIRBUF + 3 + 3 * 7 + 1)
+        ld      (ff_find_fn), hl        ; SVC_FS_FIND
+        ld      a, (0e904h)             ; shell cur_drv
+        push    af                      ; saved
         xor     a
-        ld      (dir_blk), a
-ff_blk:
-        ld      a, (dir_blk)
-        add     a, 32                   ; directory record
+        ld      (ff_try), a             ; drive try index
+ff_try_lp:
+        ld      a, (ff_try)
         ld      e, a
-        xor     a
-        ld      d, a
-        ld      hl, DRV_DIRBUF
-        call    C_DREAD
-        ret     c
-        ld      a, (dir_blk)
-        or      a
-        jr      nz, ff_p2
-        ld      hl, DRV_DIRBUF + 16
-        ld      b, 15
-        jr      ff_lp
-ff_p2:
-        ld      hl, DRV_DIRBUF
-        ld      b, 16
-ff_lp:
-        push    hl
-        push    bc
-        ld      de, name_buf
-        ld      b, 10
-ff_cmp:
-        ld      a, (de)
-        cp      (hl)
-        jr      nz, ff_dif
-        inc     hl
-        inc     de
-        djnz    ff_cmp
-        pop     bc
-        pop     hl
+        ld      d, 0
+        ld      hl, ff_drvs
+        add     hl, de
+        ld      a, (hl)
+        ld      (find_drv), a
+        ld      (0e904h), a             ; cur_drv = try drive
+        ld      hl, name_buf            ; NAMEBUF may have been
+        ld      de, 0e358h              ; rewritten by a failed
+        ld      bc, 10                  ; begin on another drive
+        ldir
+        ld      hl, (ff_begin_fn)
+        call    ff_jp                   ; SVC_FS_BEGIN
+        jr      c, ff_next
+        ld      hl, (ff_find_fn)
+        call    ff_jp                   ; SVC_FS_FIND
+        jr      nc, ff_found
+ff_next:
+        ld      a, (ff_try)
+        inc     a
+        ld      (ff_try), a
+        cp      3
+        jr      c, ff_try_lp
+        pop     af                      ; saved cur_drv
+        ld      (0e904h), a
+        scf
+        ret
+ff_found:
         ld      de, 10
         add     hl, de
         ld      e, (hl)
@@ -563,23 +583,14 @@ ff_cmp:
         inc     hl
         ld      d, (hl)
         ld      (find_size), de
+        pop     af                      ; saved cur_drv
+        ld      (0e904h), a
         or      a
         ret
-ff_dif:
-        pop     bc
-        pop     hl
-ff_nx:
-        ld      de, 16
-        add     hl, de
-        djnz    ff_lp
-        ld      a, (dir_blk)
-        inc     a
-        ld      (dir_blk), a
-        ld      hl, dir_nblk
-        cp      (hl)
-        jr      c, ff_blk
-        scf
-        ret
+ff_jp:
+        jp      (hl)
+ff_drvs:
+        db      1, 2, 0                 ; RD0, RD1, FD0
 
 ; file_read: HL = dest, BC = capacity.  Reads the
 ; file_find result.  Carry = too large or read error.
@@ -621,11 +632,31 @@ fr_rec:
         dec     b
         jr      fr_lp
 
+; fr_dread: one record from the drive file_find found
+; the file on (RREAD selects the RAMDISK unit from
+; cur_drv, so point it at find_drv for the call and
+; put the shell's back). Preserves BC / DE / HL.
 fr_dread:
         push    bc
         push    hl
         push    de
+        ld      a, (find_drv)
+        or      a
+        jr      z, fr_fd
+        ld      a, (0e904h)
+        push    af                      ; saved cur_drv
+        ld      a, (find_drv)
+        ld      (0e904h), a
+        call    0e448h                  ; RREAD
+        pop     bc                      ; B = saved cur_drv
+        push    af
+        ld      a, b
+        ld      (0e904h), a
+        pop     af
+        jr      fr_out
+fr_fd:
         call    C_DREAD
+fr_out:
         pop     de
         pop     hl
         pop     bc

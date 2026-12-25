@@ -298,12 +298,18 @@ set_exit:
         ret
 
 ; ---------------------------------------------------------------
-; CFIO loading (the tblib x_scmload pattern): find the
-; TOSD file CFIO in the FD directory and read its
-; records to 0x9000. A resident live copy is reused
-; (9000H pool header ID or legacy magic, spec 2.13);
-; a load over a different recognised occupant sets
-; the destructive-load flag. carry = unavailable.
+; CFIO loading: find the TOSD file .CFIO by media
+; search (RAMDISK before FD, spec 8-18: RD0, then
+; RD1, then FD0) through the nucleus FS_LOAD service
+; and read it to 0x9000. The embedded directory walk
+; copy (FD only, with its own FS1 ver.1 branch) is
+; absorbed into the service, which resolves ver.0 /
+; FS0 / FS1 ver.1 volumes alike. A resident live copy
+; is reused (9000H pool header ID or legacy magic,
+; spec 2.13); a load over a different recognised
+; occupant sets the destructive-load flag. The
+; shell's current drive is restored either way.
+; carry = unavailable.
 ; ---------------------------------------------------------------
 cfio_ensure:
         ld      hl, cfe_id
@@ -316,125 +322,43 @@ cfe_load:
         xor     a
         ld      (CFIO_BASE), a
         ld      (CFIO_BASE + 1), a
-        xor     a                       ; drive 0 = FD
-        ld      hl, DIRBUF
-        call    C_MINFO
-        ret     c
-        ld      a, (DIRBUF + 4)         ; FS1 ver.1?
-        cp      3
-        jr      nz, cfe_legacy
-        ld      a, (DIRBUF + 14)
-        and     2
-        jr      z, cfe_legacy
-        ; ver.1: .CFIO sits in the root (bootstrap
-        ; exception); resolve it with FS2_PATH and
-        ; read its extent, instead of scanning the
-        ; legacy directory records that a ver.1
-        ; volume does not have.
-        ld      hl, 0e9c0h              ; FSMPB
-        ld      b, 64
+        ld      hl, cfe_name
+        ld      de, 0e358h              ; NAMEBUF
+        ld      bc, 10
+        ldir
+        ld      a, (0e904h)             ; shell cur_drv
+        push    af                      ; saved
         xor     a
-cfe_pbclr:
-        ld      (hl), a
-        inc     hl
-        djnz    cfe_pbclr
-        ld      hl, cfe_v1name
-        ld      (0e9c0h + 36), hl       ; PB path ptr
-        rst     008h
-        db      059h                    ; FS2_PATH
-        ret     c
-        ld      a, (0e9c0h + 1)         ; PB flags
-        and     2                       ; directory?
-        jp      nz, cfe_bad
-        ld      de, (0e9c0h + 22)       ; start block
-        ld      bc, (0e9c0h + 26)       ; size
-        jp      cfe_have
-cfe_legacy:
-        ld      a, (DIRBUF + 5)
-        ld      (cfe_nblk), a
-        xor     a
-        ld      (cfe_cur), a
-cfe_blk:
-        ld      a, (cfe_cur)
+        ld      (cfe_try), a
+cfe_lp:
+        ld      a, (cfe_try)
         ld      e, a
         ld      d, 0
-        ld      hl, 32
+        ld      hl, cfe_drvs
         add     hl, de
-        ex      de, hl
-        ld      hl, DIRBUF
-        call    C_DREAD
-        ret     c
-        ld      hl, DIRBUF + 16
-        ld      b, 15
-        ld      a, (cfe_cur)
-        or      a
-        jr      z, cfe_lp
-        ld      hl, DIRBUF
-        ld      b, 16
-cfe_lp:
         ld      a, (hl)
-        or      a
-        jr      z, cfe_nx
-        push    hl
-        push    bc
-        ld      de, cfe_name
-        ld      b, 10
-cfe_cmp:
-        ld      a, (de)
-        cp      (hl)
-        jr      nz, cfe_dif
-        inc     hl
-        inc     de
-        djnz    cfe_cmp
-        pop     bc
-        pop     hl
-        jr      cfe_fd
-cfe_dif:
-        pop     bc
-        pop     hl
-cfe_nx:
-        ld      de, 16
-        add     hl, de
-        djnz    cfe_lp
-        ld      a, (cfe_cur)
+        ld      (0e904h), a             ; cur_drv = try drive
+        ld      hl, CFIO_BASE
+        ld      (0e922h), hl            ; fr_ovr: load here
+        rst     008h
+        db      041h                    ; FS_LOAD
+        jr      nc, cfe_got
+        ld      a, (cfe_try)
         inc     a
-        ld      (cfe_cur), a
-        ld      hl, cfe_nblk
-        cp      (hl)
-        jr      c, cfe_blk
+        ld      (cfe_try), a
+        cp      3
+        jr      c, cfe_lp
+        pop     af
+        ld      (0e904h), a
+        ld      hl, 0
+        ld      (0e922h), hl            ; fr_ovr clear
         scf
         ret
-cfe_fd:
-        ld      de, 10
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                  ; de = first record
-        inc     hl
-        ld      c, (hl)
-        inc     hl
-        ld      b, (hl)                  ; bc = size
-cfe_have:
-        ld      a, c
-        or      a
-        ld      a, b
-        jr      z, cfe_nc
-        inc     a
-cfe_nc:
-        ld      b, a                    ; b = record count
-        ld      hl, CFIO_BASE
-cfe_rd:
-        push    bc
-        push    de
-        push    hl
-        call    C_DREAD
-        pop     hl
-        pop     de
-        pop     bc
-        ret     c
-        inc     de
-        inc     h
-        djnz    cfe_rd
+cfe_got:
+        pop     af
+        ld      (0e904h), a             ; cur_drv back
+        ld      hl, 0
+        ld      (0e922h), hl            ; fr_ovr clear
         ld      hl, cfe_id
         call    pool_resident
         jr      c, cfe_bad
@@ -451,12 +375,10 @@ cfe_dflag:
         db      0
 cfe_name:
         db      ".CFIO     "
-cfe_v1name:
-        db      "/.CFIO", 0
-cfe_nblk:
+cfe_try:
         db      0
-cfe_cur:
-        db      0
+cfe_drvs:
+        db      1, 2, 0                 ; RD0, RD1, FD0
 
         include "src/poolhdr.inc"
 
