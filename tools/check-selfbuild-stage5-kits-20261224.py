@@ -21,9 +21,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.chdir(ROOT)
 KITS = ["COBASE","TUPL","LINT","PROF","SDBG","RGEDIT",
         "TPYTHON","TPJS","TFORTH","THSP","TIAD",
-        "TCOBOL","TFORT","TPASCAL","CPP"]
+        "TCOBOL","TFORT","TPASCAL","CPP",
+        "TCASL","TLUCID"]
 CRT = {"CCRT.OBJ": "build/cc/obj/ccrt.obj",
-       "CCRTCC.OBJ": "build/cc/obj/ccrt_cc.obj",
+       "CCRTCC.OBJ": "build/cc/CCRTCC.OBJ",
        "CPPRT.OBJ": "build/cc/obj/ccrt_cpp.obj"}
 fail = []
 for name in KITS:
@@ -109,10 +110,20 @@ OVLKITS = [
     ("TPERL", "TP", "123456789ABCDEFGHIJKL",
      ".TP%s.OVL"),
     ("TPROLOG", "TQ", "12345678", ".TQ%s.OVL"),
+    ("TLUA", "TL", "12345678", ".TL%s.OVL"),
+    ("TERL", "TE", "1234567", ".TE%s.OVL"),
+    ("TOZ", "TO", "123456789", ".TO%s.OVL"),
+    ("TGO", "TG", "123456789AB", ".TG%s.OVL"),
+    ("TRUST", "TR", "123456789AB", ".TR%s.OVL"),
 ]
 KITOBJ = {"CCRTTP.OBJ", "TAMGR.OBJ", "TASTUB.OBJ",
           "TAEXEC.OBJ", "TPMGR.OBJ", "TPSTUB.OBJ",
-          "TQMGR.OBJ", "TQSTUB.OBJ"}
+          "TQMGR.OBJ", "TQSTUB.OBJ", "CCRTTL.OBJ",
+          "TLMGR.OBJ", "TLSTUB.OBJ", "CCRTE.OBJ",
+          "TEMGR.OBJ", "TESTUB.OBJ", "CCROZ.OBJ",
+          "TOMGR.OBJ", "TOSTUB.OBJ", "CCRTTG.OBJ",
+          "TGMGR.OBJ", "TGSTUB.OBJ", "CCRTR.OBJ",
+          "TRMGR.OBJ", "TRSTUB.OBJ", "CCOSRT.OBJ"}
 for _prog, _pre, _tags, _img in OVLKITS:
     for _t in _tags:
         KITOBJ.add(f"{_pre}ABS{_t}.OBJ")
@@ -124,7 +135,8 @@ for prog, pre, tags, img in OVLKITS:
                  open(f"src/{lst}.LST") if l.strip()]
         inputs = []
         for line in lines:
-            if line in KITOBJ:
+            if line in KITOBJ or os.path.exists(
+                    f"build/cc/{line}"):
                 inputs.append(f"build/cc/{line}")
             elif line.endswith(".OBJ"):
                 tu = line[:-4].lower()

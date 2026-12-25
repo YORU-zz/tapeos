@@ -9,9 +9,12 @@
 |---|---|---|
 | COBASE／LINT／PROF／SDBG／RGEDIT | `src/COBASE.LST` 等 | `CCRT.OBJ` |
 | TUPL／TPYTHON／TPJS／TFORTH／THSP／TIAD／TCOBOL／TFORT／TPASCAL | `src/TUPL.LST` 等 | `CCRTCC.OBJ`（切詰め＋自前スタック） |
-| TLUA | `src/TLUA.LST`＋`src/TL1.LST`〜`src/TL8.LST` | `CCRTTP.OBJ`＋`CCOSRT.OBJ`（常駐＋オーバーレイ、機上実証は未実施） |
+| TLUA | `src/TLUA.LST`＋`src/TL1.LST`〜`src/TL8.LST` | `CCRTTL.OBJ`＋`CCOSRT.OBJ`（常駐＋オーバーレイ） |
 | TERL | `src/TERL.LST`＋`src/TE1.LST`〜`src/TE7.LST` | `CCRTE.OBJ`＋`CCOSRT.OBJ`（常駐＋オーバーレイ、機上実証は未実施） |
 | TOZ | `src/TOZ.LST`＋`src/TO1.LST`〜`src/TO9.LST` | `CCROZ.OBJ`＋`CCOSRT.OBJ`（常駐＋オーバーレイ、機上実証は未実施） |
+| TGO | `src/TGO.LST`＋`src/TG1.LST`〜`src/TGB.LST` | `CCRTTG.OBJ`＋`CCOSRT.OBJ`（常駐＋オーバーレイ11群） |
+| TRUST | `src/TRUST.LST`＋`src/TR1.LST`〜`src/TRB.LST` | `CCRTR.OBJ`＋`CCOSRT.OBJ`（常駐＋オーバーレイ11群） |
+| TCASL／TLUCID | `src/TCASL.LST`／`src/TLUCID.LST` | `CCRTCC.OBJ`（平坦） |
 | CPP | `src/CPP.LST` | `CPPRT.OBJ` |
 | M4（第4段、cdev.d88 併録） | `src/M4.LST` | `CCRTM4.OBJ` |
 
@@ -44,7 +47,7 @@ TPYTHON 35,236B、TPJS 34,725B、TFORTH 38,281B）。
 引き込みメンバーが無いため、空の TOSAR を同名で置いて
 リンクしました。フルアーカイブ一式は 2D 作業盤＋RD0 に
 収まらないため、実アーカイブ引き込みの機上実証は
-空きセルです。
+2026-12-25 に実施済みです（末尾参照）。
 
 オーバーレイ形の CC は 2026-12-25 にキット化しました。
 常駐像は `src/CC.LST`（配置開始 0x4000）、13本の
@@ -114,10 +117,62 @@ LST 側も合わせます（MODULE 名は不変）。
 `.TAn.OVL`／`.TPn.OVL`／`.TQn.OVL` 別ファイル
 形式はマネージャのフォールバックで読めます。
 
+実アーカイブ引き込みは 2026-12-25 に機上
+（xmil）実証済みです。printf 等を使う試験
+プログラムを機上 CPP→CC し、実 CLIB2.A／
+CLIB.A／MATHLIB.A を機上 TLINK でリンクすると
+必要なメンバーだけが推移的に引き込まれ
+（STDIO/PRINTF/STRING/MALLOC/CTYPE/FCORE2 等）、
+像 17,211B はホスト参照像とバイト完全一致し
+実行も確認しました。フル一式は 2D 作業盤＋RD0 に
+収まらないため、コンパイル盤とリンク専用盤に
+分けるのが手順です。
+
+マネージャ／スタブ／ABS と `tashexec` の
+機上生成は現行キットではできません。欠落は
+アセンブラではなく、TU OBJ のシンボル表から
+所有者・群・配置・ABS 集合を導出する生成器と、
+絶対 BASE＋SYM 付き TOSOBJ へ包む mkobj 相当の
+2つです（マネージャのアセンブル自体は NEWASM
+制限内で見込み可・未実証）。生成済み OBJ を
+crt と同格でキット同梱する現行代替が正解で、
+将来埋めるなら生成器の新規プログラムが要ります。
+
+小群6本 COBASE／TUPL／LINT／PROF／SDBG／RGEDIT は
+2026-12-25 に機上（xmil）再実証済みです。全15 TU の
+CPP→CC OBJ と機上 TLINK 像6本（13,149／15,010／
+20,208／18,065／18,244／17,945B）が全て出荷像と
+バイト完全一致しました。作業盤のファイルは
+case-preserving 化以降、小文字名で置き LST 内も
+小文字にしないと TLINK が NOT FOUND になります。
+
+新 Tiny 言語群 TLUA／TGO／TERL／TOZ／TRUST
+（常駐＋オーバーレイ）と TCASL／TLUCID（平坦）は
+キット LST を揃え、ホスト再リンク全像バイト一致を
+`tools/check-selfbuild-stage5-kits-20261224.py` で
+検査します。機上（xmil）では各本代表 TU 7本の
+CPP→CC OBJ 一致と、常駐＋代表オーバーレイ／平坦
+11像の機上 TLINK 一致を確認済みです（全94 TU の
+機上実証は空きセル。TLUCID は tlucid4.obj が
+67,903B で FS0 上限を超えるため平坦機上リンク未達）。TCASL／TLUCID はアーカイブから
+CCOSRT を引くため、機上では実アーカイブ配置が
+前提です（空 TOSAR 形は不可）。TJULIA（66 TU）と
+YAHBC（Z80 アセンブリ、NEWASM 互換未実証）は
+キット未整備の空きセルです。
+
+SCCSELF（SmallC で書いた5段コンパイラ）は
+2026-12-25 に全体読み `fread`→`fload` へ追随し、
+現行 SCC（hostscc）で全5段が生成できます
+（12,301／12,883／12,168／12,240／10,828B）。
+ただし SCCSELF 生成コードは旧呼び出し規約で、
+現行 SCC 生成物とのバイト一致（固定点）は
+成り立ちません。long は int へ潰す形、float は
+無しで、保証範囲外です。
+
 空きセル: マネージャ／スタブ／ABS と
-`tashexec` の機上生成、OVLA 単一ファイル化の
-機上実行です。SCC 向け書き換えは M4 と同判断で
-未実施です。
+`tashexec` の機上生成（生成器＋mkobj 相当が要る）、
+OVLA 単一ファイル化の機上実行、TJULIA／YAHBC
+キット、新 Tiny 言語群の全 TU 機上実証です。
 
 注意: 機上 TLINK は 2026-12-24 に拡張済みです
 （32モジュール／1,024グローバル／768シンボル／

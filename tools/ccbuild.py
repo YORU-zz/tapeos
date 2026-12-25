@@ -2570,7 +2570,7 @@ crt_main_call:
            SEAT_CAP))
     # TGO overlay self-build kit staging
     # (stage 5 shape, like TPROLOG):
-    # (kit LST files are a later empty cell).
+    # Kit LSTs: src/TGO.LST+TG1..TGB (2026-12-25).
     shutil.copy(f"{OBJ}/ccrt_tl.obj",
                 os.path.join(OUT, "CCRTTG.OBJ"))
     shutil.copy(f"{OBJ}/tgovl_mgr.obj",
@@ -2760,7 +2760,7 @@ crt_main_call:
            SEAT_CAP))
     # TERL overlay self-build kit staging
     # (stage 5 shape, like TPROLOG):
-    # (kit LST files are a later empty cell).
+    # Kit LSTs: src/TERL.LST+TE1..TE7.
     shutil.copy(f"{OBJ}/ccrt_tl.obj",
                 os.path.join(OUT, "CCRTE.OBJ"))
     shutil.copy(f"{OBJ}/teovl_mgr.obj",
@@ -2952,7 +2952,7 @@ crt_main_call:
            SEAT_CAP))
     # TOZ overlay self-build kit staging
     # (stage 5 shape, like TPROLOG):
-    # (kit LST files are a later empty cell).
+    # Kit LSTs: src/TOZ.LST+TO1..TO9.
     shutil.copy(f"{OBJ}/ccrt_tl.obj",
                 os.path.join(OUT, "CCROZ.OBJ"))
     shutil.copy(f"{OBJ}/tzovl_mgr.obj",
@@ -3147,7 +3147,7 @@ crt_main_call:
            SEAT_CAP))
     # TRUST overlay self-build kit staging
     # (stage 5 shape, like TPROLOG):
-    # (kit LST files are a later empty cell).
+    # Kit LSTs: src/TRUST.LST+TR1..TRB (2026-12-25).
     shutil.copy(f"{OBJ}/ccrt_tl.obj",
                 os.path.join(OUT, "CCRTR.OBJ"))
     shutil.copy(f"{OBJ}/teovl_mgr.obj",
