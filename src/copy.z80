@@ -120,7 +120,15 @@
 ; the swap path, NO TOSD DISK (SOURCE), and the
 ; ver.0-destination DIR SKIPPED notice are likewise
 ; printed once per run, with failures still counted
-; per file/directory.
+; per file/directory.  DISK FULL / DIRECTORY FULL
+; is fatal to the run (2026-12-25 root-disk report:
+; a bulk copy to a 40KB RD0 printed DISK FULL once
+; per remaining file): the message prints once, the
+; run stops at once, and unattempted bulk entries
+; count as failed in the summary.  A source operand
+; of the FD0:* form is bulk shorthand (S = FD0:,
+; NAME = *), and a too-small raw-copy destination
+; says so instead of a bare RAW COPY ERROR.
 ;
 ; FD -> FD file copy swaps disks: the file is staged
 ; in main memory (0x8000..0xBFFF, so at most 16KB)
@@ -184,6 +192,8 @@ copy_main:
         ld      (cp_dst_shown), a
         ld      (cp_src_shown), a
         ld      (cp_skip_shown), a
+        ld      (cp_fatal), a
+        ld      (cp_sstar), a
         call    cp_prescan              ; -v / arg mode?
         ld      hl, msg_banner          ; arg form: silent
         call    prt_verb                ; unless -v
@@ -209,6 +219,8 @@ copy_main:
         ld      (cp_src), a
         ld      a, (cp_op_on)
         ld      (cp_sdir_on), a
+        ld      a, (cp_op_star)
+        ld      (cp_sstar), a
         ld      a, (cp_argc)
         ld      hl, cp_base
         sub     (hl)
@@ -248,6 +260,9 @@ cp_raw_sure:
         ld      a, 1
         ld      (cp_sure), a
 cp_maybe_raw:
+        ld      a, (cp_sstar)
+        or      a
+        jp      nz, cp_names_form       ; FD0:* shorthand
         ld      a, (cp_rec)
         or      a
         jp      nz, cp_usage            ; -r needs NAME/*
@@ -266,6 +281,17 @@ cp_names_go:
         ; no upfront same-drive refusal: a NAME prefix
         ; may move a file to other effective drives
         ; "*" as the first name = bulk
+        ld      a, (cp_sstar)
+        or      a
+        jr      z, cp_names_star_arg
+        xor     a
+        ld      (cp_sdir_on), a         ; FD0:* = root bulk
+        ld      (cp_srcdir), a
+        ld      a, (cp_rec)
+        or      a
+        jp      nz, cp_rec_bulk_arg
+        jp      cp_bulk
+cp_names_star_arg:
         ld      a, (cp_base)
         add     a, 2
         call    arg_nth
@@ -308,6 +334,9 @@ cp_an_bad:
 cp_an_ng:
         ld      hl, cp_ng
         inc     (hl)
+        ld      a, (cp_fatal)
+        or      a
+        jp      nz, cp_summary          ; DISK FULL: stop
 cp_an_next:
         ld      a, (cp_idx)
         inc     a
@@ -463,6 +492,7 @@ cp_parse_op:
         ld      (cp_op_dir), de
         xor     a
         ld      (cp_op_on), a
+        ld      (cp_op_star), a
         ld      (de), a
         ld      a, (hl)
         cp      '0'
@@ -508,6 +538,19 @@ cpo_cp:
         xor     a
         ld      (de), a
 cpo_ok:
+        xor     a
+        ld      (cp_op_star), a
+        ld      de, (cp_op_dir)
+        ld      a, (de)
+        cp      '*'
+        jr      nz, cpo_done
+        inc     de
+        ld      a, (de)
+        or      a
+        jr      nz, cpo_done
+        ld      a, 1
+        ld      (cp_op_star), a         ; FD0:* bulk form
+cpo_done:
         ld      a, b
         or      a
         ret
@@ -930,6 +973,18 @@ cb_loop:
 cb_ng:
         ld      hl, cp_ng
         inc     (hl)
+        ld      a, (cp_fatal)
+        or      a
+        jr      z, cb_adv
+        ; fatal: unattempted entries count as failed
+        ld      a, (list_count)
+        ld      hl, cp_idx
+        sub     (hl)
+        dec     a                       ; remaining after this
+        ld      hl, cp_ng
+        add     a, (hl)
+        ld      (cp_ng), a
+        ret
 cb_adv:
         ld      a, (cp_idx)
         inc     a
@@ -1193,9 +1248,13 @@ co_e_damaged:
         ld      hl, msg_damaged
         jp      co_e_print
 co_e_dirfull:
+        ld      a, 1
+        ld      (cp_fatal), a
         ld      hl, msg_dirfull
         jp      co_e_print
 co_e_diskfull:
+        ld      a, 1
+        ld      (cp_fatal), a
         ld      hl, msg_diskfull
 co_e_print:
         call    C_PRTMSG
@@ -1874,6 +1933,17 @@ cv_bc_pend:
 cv_bc_ng:
         ld      hl, cp_ng
         inc     (hl)
+        ld      a, (cp_fatal)
+        or      a
+        jr      z, cv_bc_adv
+        ld      a, (list_count)
+        ld      hl, cp_idx
+        sub     (hl)
+        dec     a
+        ld      hl, cp_ng
+        add     a, (hl)
+        ld      (cp_ng), a
+        ret
 cv_bc_adv:
         ld      a, (cp_idx)
         inc     a
@@ -2265,6 +2335,9 @@ rw_frame:
         call    rec_frame_byte
         ld      (hl), a
 rw_loop:
+        ld      a, (cp_fatal)
+        or      a
+        ret     nz                      ; fatal: unwind
         ; resolve the source directory afresh (the PB
         ; and SECBUF are clobbered by every entry)
         ld      hl, rec_spath
@@ -2357,6 +2430,9 @@ rw_entry:
 rw_ng:
         ld      hl, cp_ng
         inc     (hl)
+        ld      a, (cp_fatal)
+        or      a
+        ret     nz                      ; unwind the walk
         jp      rw_loop
 rw_dir:
         ld      hl, rec_spath
@@ -3142,7 +3218,7 @@ cp_raw_copy:
         ld      de, (cp_raw_n)
         or      a
         sbc     hl, de
-        jp      c, cp_raw_err           ; dst too small
+        jp      c, cp_raw_small         ; dst too small
         ld      a, (cp_sure)
         or      a
         jr      nz, cpr_go
@@ -3179,8 +3255,12 @@ cpr_loop:
         inc     hl
         ld      (cp_raw_rec), hl
         jr      cpr_loop
+cp_raw_small:
+        ld      hl, msg_rawsmall
+        jr      cp_raw_print
 cp_raw_err:
         ld      hl, msg_rawerr
+cp_raw_print:
         call    C_PRTMSG
         ld      a, 1
         ld      (cp_ng), a
@@ -3215,6 +3295,7 @@ cpriw_rd:
 cp_raw_n:       dw      0
 cp_raw_rec:     dw      0
 msg_rawerr:     db      "RAW COPY ERROR", 0dh, 0ah, 0
+msg_rawsmall:   db      "DEST TOO SMALL FOR RAW COPY", 13, 10, 0
 
 
 disk_copy:
@@ -3485,6 +3566,9 @@ cp_ng:          db      0
 cp_dst_shown:   db      0
 cp_src_shown:   db      0
 cp_skip_shown:  db      0
+cp_fatal:       db      0
+cp_op_star:     db      0
+cp_sstar:       db      0
 cp_chunk:       db      0
 list_count:     db      0
 dst_mode:       db      0

@@ -193,3 +193,4 @@
 | 2026-12-25 13:39 JST | B | Muse | 1 | tscore overlay gate v9 shell L fetch: IOCS template offset 8012->8059 in tapeos-4800 |
 | 2026-12-25 JST | B | asa2yoru | 1 | PM nested-2 STOP B fix q-20261225-131244-736: TISH caller stack fragment snapshot/restore (0xDFE0-0xDFFF via seat capbuf tail), help/spool-error text shortened for seat room; tshell.bin HASH refresh. Real hardware unverified. |
 | 2026-12-25 14:04 JST | B | asa2yoru | 1 | named pipe CFIO v13: overlay dispatch generalized, cfddovl rebuilt against new equ |
+| 2026-12-25 JST | B | asa2yoru | 1 | COPY DISK FULL fatal abort q-20261225-142415-776: bulk/recursive/named copy stops at first DISK FULL / DIRECTORY FULL (root-disk report, DISK FULL repeated per remaining file), FD0:* bulk shorthand, DEST TOO SMALL FOR RAW COPY message; copy.bin HASH refresh. Real hardware unverified. |
