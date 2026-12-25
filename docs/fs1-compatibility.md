@@ -13,15 +13,15 @@
 
 | 分類 | 件数 | 意味 |
 |---|---:|---|
-| A 両対応・階層 | 46 | FS2 階層パス/16文字と ver.0 ルートの両方 |
+| A 両対応・階層 | 47 | FS2 階層パス/16文字と ver.0 ルートの両方 |
 | B 両対応・ルート互換 | 42 | 両形式で動くがルート10文字まで |
 | C FS2のみ | 4 | ver.0 に対応物なし。非v1 は明示拒否 |
-| D ver.0のみ・安全 | 10 | FS2 では拒否/空/意図的整形。無言破壊なし |
+| D ver.0のみ・安全 | 9 | FS2 では拒否/空/意図的整形。無言破壊なし |
 | M 混在 | 6 | 副機能ごとに A/B/D が割れる |
 | E FS操作なし | 55 | 表示・ドライバ・診断・テープ・メモリのみ |
 | 合計 | 163 | docs/programs の文書単位（1文書に複数コマンドを含む場合がある） |
 
-## A 両対応・階層（46）
+## A 両対応・階層（47）
 
 FS2 階層パス/16文字と ver.0 ルートの両方。
 
@@ -45,6 +45,7 @@ FS2 階層パス/16文字と ver.0 ルートの両方。
 | [grep](programs/grep.md) | 記述子対応 |
 | [head](programs/head.md) | 記述子対応 |
 | [init](programs/init.md) | INITRC/SHELL= は階層解決 |
+| [jcon](programs/jcon.md) | フォント/辞書はFS2_PATH /SHARE+ルート、旧形式検索も |
 | [man](programs/man.md) | 記述子対応 |
 | [mced](programs/mced.md) |  |
 | [mdv](programs/mdv.md) |  |
@@ -134,7 +135,7 @@ ver.0 に対応物なし。非v1 は明示拒否。
 | [fsutil](programs/fsutil.md) | mkdir/rmdir/deldir/link。cd/pwd は v0 ルートでも可 |
 | [mkdir](programs/mkdir.md) | FSUTIL 標準名版。v0 は明示拒否 |
 
-## D ver.0のみ・安全（10）
+## D ver.0のみ・安全（9）
 
 FS2 では拒否/空/意図的整形。無言破壊なし。
 
@@ -142,7 +143,6 @@ FS2 では拒否/空/意図的整形。無言破壊なし。
 |---|---|
 | [fdir](programs/fdir.md) | 外来一覧。TOSD v1 は判定して案内 |
 | [fnew](programs/fnew.md) | 外来整形。TOSD v1 は拒否 |
-| [jcon](programs/jcon.md) | フォント/辞書ファイル読込未結線 |
 | [kanji](programs/kanji.md) | 旧目次走査。v1 では見つからない |
 | [mktape](programs/mktape.md) | テープ像作成。v0 前提 |
 | [mktosd](programs/mktosd.md) | v0 整形（意図的破壊操作） |

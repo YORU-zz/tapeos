@@ -51,7 +51,10 @@
 ; segment (segment tiers, not a fixed EMM home).
 ; The font is the shared MDVFONT EMM allocation
 ; (MISAKI8) and the optional GAIJI8 allocation,
-; reused by name when present; without them pairs
+; reused by name when present and loaded from the
+; .MISAKI8 / GAIJI8 / .KJDICT files by the
+; installer when absent or stale (B13); without
+; them pairs
 ; draw the built-in geta pattern and input / storage
 ; stay SJIS. The kanji ROM is NOT used: the novel's
 ; protagonist machine carries one, and this
@@ -594,57 +597,134 @@ emm_setbase:
         out     (c), a
         ret
 
-; jc_font / jc_dict: reuse named EMM allocations by
-; name when present (MDV/KSCED load them). Absence
-; is degradation, not an install failure.
+; jc_font / jc_dict: reuse the named EMM allocations
+; when present (MDV/KSCED load them); when absent or
+; stale (magic mismatch), load the file ourselves
+; (B13): /SHARE/<file> then /<file> via FS2_PATH,
+; then the legacy root find, current drive first
+; then FD0 (the kjovl search shape). The loaded
+; allocation keeps the shared name, so MDV/KSCED
+; reuse it afterwards and vice versa. Absence is
+; degradation (geta / kana-only), not an install
+; failure. Loader code is installer-only; the
+; resident body is unchanged.
 jc_font:
         xor     a
         ld      (jc_font_ok), a
         ld      hl, font_name
-        ld      a, 1
-        call    nm_find
+        ld      (ja_alloc), hl
+        ld      hl, font_file
+        ld      (ja_file), hl
+        ld      hl, font_share
+        ld      (ja_share), hl
+        ld      hl, font_root
+        ld      (ja_root), hl
+        ld      hl, font_magic
+        ld      (ja_magic), hl
+        ld      hl, 63184
+        ld      (ja_min), hl
+        ld      (ja_stream), hl
+        ld      hl, 0
+        ld      (ja_max), hl
+        ld      a, JC_FONT
+        ld      (ja_off), a
+        ld      a, 002h
+        ld      (ja_bit), a
+        call    jc_asset
         jr      c, jf_gaiji
-        call    emm_setbase
-        ld      hl, (jc_base)
-        ld      de, JC_FONT
-        add     hl, de
-        ex      de, hl
-        ld      hl, jc_emmbase
-        ld      bc, 3
-        ldir
-        ld      hl, (jc_base)
-        ld      de, JC_FLAGS
-        add     hl, de
-        set     1, (hl)
         ld      a, 1
         ld      (jc_font_ok), a
 jf_gaiji:
         ld      hl, gaiji_name
-        ld      a, 1
-        call    nm_find
-        ret     c
-        call    emm_setbase
-        ld      hl, (jc_base)
-        ld      de, JC_GAIJI
-        add     hl, de
-        ex      de, hl
-        ld      hl, jc_emmbase
-        ld      bc, 3
-        ldir
-        ld      hl, (jc_base)
-        ld      de, JC_FLAGS
-        add     hl, de
-        set     3, (hl)
-        ret
+        ld      (ja_alloc), hl
+        ld      hl, gaiji_name
+        ld      (ja_file), hl
+        ld      hl, gaiji_share
+        ld      (ja_share), hl
+        ld      hl, gaiji_root
+        ld      (ja_root), hl
+        ld      hl, gaiji_magic
+        ld      (ja_magic), hl
+        ld      hl, 7536
+        ld      (ja_min), hl
+        ld      (ja_stream), hl
+        ld      hl, 0
+        ld      (ja_max), hl
+        ld      a, JC_GAIJI
+        ld      (ja_off), a
+        ld      a, 008h
+        ld      (ja_bit), a
+        jp      jc_asset
 
 jc_dict:
         ld      hl, dict_name
+        ld      (ja_alloc), hl
+        ld      (ja_file), hl
+        ld      hl, dict_share
+        ld      (ja_share), hl
+        ld      hl, dict_root
+        ld      (ja_root), hl
+        ld      hl, dict_magic
+        ld      (ja_magic), hl
+        ld      hl, 64
+        ld      (ja_min), hl
+        ld      hl, 0
+        ld      (ja_stream), hl          ; whole file
+        ld      hl, 61439
+        ld      (ja_max), hl
+        ld      a, JC_DICT
+        ld      (ja_off), a
+        ld      a, 010h
+        ld      (ja_bit), a
+        jp      jc_asset
+
+; jc_asset: parameters in ja_* (see callers).
+; -> carry clear: body base/flag recorded.
+;    carry set: degrade (nothing recorded).
+jc_asset:
+        xor     a
+        ld      (ja_created), a
+        ld      hl, (ja_alloc)
         ld      a, 1
         call    nm_find
+        jr      c, ja_new
+        ld      (ja_head), hl
+        ld      (ja_blocks), de
+        call    ja_magic_ok
+        jp      z, ja_record            ; live: reuse
+        ; stale content: reload from file if the
+        ; extent is big enough for the stream
+        call    ja_find
         ret     c
+        call    ja_need_blocks          ; de = needed
+        ld      hl, (ja_blocks)
+        or      a
+        sbc     hl, de
+        ret     c                       ; extent too small
+        jr      ja_load
+ja_new:
+        call    ja_find                 ; file first: a
+        ret     c                       ; fileless disk
+                                        ; leaves pool alone
+        call    ja_need_blocks
+        ld      hl, (ja_alloc)
+        ld      a, 1
+        call    nm_ensure               ; hl=head, a=created
+        ret     c
+        ld      (ja_head), hl
+        ld      (ja_created), a
+ja_load:
+        call    ja_stream_file
+        jr      c, ja_fail
+        call    ja_magic_ok
+        jr      nz, ja_fail
+ja_record:
+        ld      hl, (ja_head)
         call    emm_setbase
+        ld      a, (ja_off)
+        ld      e, a
+        ld      d, 0
         ld      hl, (jc_base)
-        ld      de, JC_DICT
         add     hl, de
         ex      de, hl
         ld      hl, jc_emmbase
@@ -653,8 +733,299 @@ jc_dict:
         ld      hl, (jc_base)
         ld      de, JC_FLAGS
         add     hl, de
-        set     4, (hl)
+        ld      a, (ja_bit)
+        or      (hl)
+        ld      (hl), a
+        or      a
         ret
+ja_fail:
+        ld      a, (ja_created)
+        or      a
+        jr      z, ja_fail2             ; not ours: keep
+        ld      hl, (ja_alloc)
+        ld      a, 1
+        call    nm_free
+ja_fail2:
+        scf
+        ret
+
+; ja_need_blocks: de = 256B blocks for the stream.
+ja_need_blocks:
+        ld      hl, (ja_stream)
+        ld      a, h
+        or      l
+        jr      nz, janb_1
+        ld      hl, (ja_size)
+janb_1:
+        ld      de, 255
+        add     hl, de
+        ld      e, h
+        ld      d, 0
+        ret
+
+; ja_magic_ok: Z when the extent payload head (ja_head)
+; reads the 4 magic bytes at (ja_magic).
+ja_magic_ok:
+        ld      hl, (ja_head)
+        call    emm_setbase
+        ld      bc, 00d03h
+        ld      hl, ja_mbuf
+        ld      e, 4
+jam_rd:
+        in      a, (c)
+        ld      (hl), a
+        inc     hl
+        dec     e
+        jr      nz, jam_rd
+        ld      hl, ja_mbuf
+        ld      de, (ja_magic)
+        ld      b, 4
+jam_cp:
+        ld      a, (de)
+        cp      (hl)
+        ret     nz
+        inc     hl
+        inc     de
+        djnz    jam_cp
+        xor     a
+        ret
+
+; ja_find: locate the file. Current drive (0..2)
+; first, then FD0. Per drive: FS2_PATH /SHARE/<file>,
+; FS2_PATH /<file>, legacy root find. On success
+; (ja_drv)/(ja_start)/(ja_size) are set and the size
+; is within [ja_min, ja_max] (ja_max 0 = no cap).
+ja_find:
+        ld      a, (0e904h)             ; cur_drv
+        ld      (ja_sdrv), a
+        cp      3
+        jr      c, jaf_cur
+        xor     a                       ; HD/LO: FD0 only
+jaf_cur:
+        ld      (ja_drv), a
+        call    ja_find_drv
+        ret     nc
+        ld      a, (ja_drv)
+        or      a
+        scf
+        ret     z                       ; already FD0
+        xor     a
+        ld      (ja_drv), a
+        jp      ja_find_drv
+
+ja_find_drv:
+        ld      hl, (ja_share)
+        call    ja_path
+        ret     nc
+        ld      hl, (ja_root)
+        call    ja_path
+        ret     nc
+        jp      ja_legacy
+
+; ja_path: hl = absolute path on (ja_drv) via
+; FS2_PATH (RST 08h 59h, PB at 0E9C0h).
+ja_path:
+        ld      (ja_pptr), hl
+        ld      hl, 0e9c0h
+        ld      b, 64
+        xor     a
+jap_clr:
+        ld      (hl), a
+        inc     hl
+        djnz    jap_clr
+        ld      a, (ja_drv)
+        ld      (0e9c0h), a              ; PB drive
+        ld      hl, (ja_pptr)
+        ld      (0e9c0h + 36), hl        ; PB pointer
+        rst     008h
+        db      059h                    ; FS2_PATH
+        ret     c
+        ld      a, (0e9c0h + 1)          ; PB flags
+        bit     0, a
+        jr      z, jap_no               ; not exists
+        bit     1, a
+        jr      nz, jap_no              ; directory
+        ld      a, (0e9c0h + 24)         ; start LE32 hi
+        ld      hl, 0e9c0h + 25
+        or      (hl)
+        jr      nz, jap_no
+        ld      a, (0e9c0h + 28)         ; size LE32 hi
+        ld      hl, 0e9c0h + 29
+        or      (hl)
+        jr      nz, jap_no
+        ld      hl, (0e9c0h + 22)
+        ld      (ja_start), hl
+        ld      hl, (0e9c0h + 26)
+        ld      (ja_size), hl
+        jp      ja_size_ok
+jap_no:
+        scf
+        ret
+
+; ja_legacy: root find on (ja_drv) via the legacy
+; FS services (FS_BEGIN 42h / FS_FIND 47h, NAMEBUF
+; at 0E358h, cur_drv cell 0E904h restored after).
+ja_legacy:
+        ld      hl, (ja_file)
+        ld      de, 0e358h
+        ld      bc, 10
+        ldir
+        ld      a, (ja_drv)
+        ld      (0e904h), a
+        rst     008h
+        db      042h                    ; FS_BEGIN
+        jr      c, jal_fail
+        rst     008h
+        db      047h                    ; FS_FIND
+        jr      c, jal_fail
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (ja_start), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (ja_size), de
+        ld      a, (ja_sdrv)
+        ld      (0e904h), a
+        jp      ja_size_ok
+jal_fail:
+        ld      a, (ja_sdrv)
+        ld      (0e904h), a
+        scf
+        ret
+
+ja_size_ok:
+        ld      hl, (ja_size)
+        ld      de, (ja_min)
+        or      a
+        sbc     hl, de
+        ret     c                       ; too small
+        ld      hl, (ja_max)
+        ld      a, h
+        or      l
+        ret     z                       ; no cap
+        ld      de, (ja_size)
+        or      a
+        sbc     hl, de
+        ret                             ; carry = over cap
+
+; ja_stream_file: copy the stream bytes from
+; (ja_drv)/(ja_start) into the extent payload.
+; Record by record through ja_bounce; the EMM data
+; port auto-increments from the payload base.
+ja_stream_file:
+        ld      hl, (ja_head)
+        call    emm_setbase
+        ld      hl, (ja_stream)
+        ld      a, h
+        or      l
+        jr      nz, jas_1
+        ld      hl, (ja_size)
+jas_1:
+        ld      (ja_rem), hl
+        ld      hl, (ja_start)
+        ld      (ja_unit), hl
+jas_lp:
+        ld      hl, (ja_rem)
+        ld      a, h
+        or      l
+        jr      z, jas_ok
+        ld      de, 256
+        or      a
+        sbc     hl, de
+        jr      nc, jas_256
+        add     hl, de
+        ld      (ja_sent), hl
+        jr      jas_rd
+jas_256:
+        ld      hl, 256
+        ld      (ja_sent), hl
+jas_rd:
+        ld      de, (ja_unit)
+        ld      hl, ja_bounce
+        ld      a, (ja_drv)
+        or      a
+        jr      nz, jas_ram
+        call    IOCS_BASE + 3 * 15      ; DREAD
+        jr      c, jas_fail
+        jr      jas_out
+jas_ram:
+        ld      (0e904h), a             ; select RD unit
+        call    IOCS_BASE + 3 * 24      ; RREAD
+        push    af
+        ld      a, (ja_sdrv)
+        ld      (0e904h), a
+        pop     af
+        jr      c, jas_fail
+jas_out:
+        ld      hl, (ja_sent)
+        ld      (ja_ocnt), hl
+        ld      hl, ja_bounce
+        ld      bc, 00d03h
+jas_ol:
+        ld      a, (hl)
+        out     (c), a
+        inc     hl
+        ld      de, (ja_ocnt)
+        dec     de
+        ld      (ja_ocnt), de
+        ld      a, d
+        or      e
+        jr      nz, jas_ol
+        ld      hl, (ja_rem)
+        ld      de, (ja_sent)
+        or      a
+        sbc     hl, de
+        ld      (ja_rem), hl
+        ld      hl, (ja_unit)
+        inc     hl
+        ld      (ja_unit), hl
+        jr      jas_lp
+jas_ok:
+        or      a
+        ret
+jas_fail:
+        scf
+        ret
+
+font_file:      db      ".MISAKI8  "
+font_share:     db      "/SHARE/.MISAKI8", 0
+font_root:      db      "/.MISAKI8", 0
+font_magic:     db      "MSK8"
+gaiji_share:    db      "/SHARE/GAIJI8", 0
+gaiji_root:     db      "/GAIJI8", 0
+gaiji_magic:    db      "GAI8"
+dict_share:     db      "/SHARE/.KJDICT", 0
+dict_root:      db      "/.KJDICT", 0
+dict_magic:     db      "KJDC"
+ja_alloc:       dw      0
+ja_file:        dw      0
+ja_share:       dw      0
+ja_root:        dw      0
+ja_magic:       dw      0
+ja_min:         dw      0
+ja_max:         dw      0
+ja_stream:      dw      0
+ja_off:         db      0
+ja_bit:         db      0
+ja_created:     db      0
+ja_head:        dw      0
+ja_blocks:      dw      0
+ja_drv:         db      0
+ja_sdrv:        db      0
+ja_start:       dw      0
+ja_size:        dw      0
+ja_rem:         dw      0
+ja_unit:        dw      0
+ja_sent:        dw      0
+ja_ocnt:        dw      0
+ja_pptr:        dw      0
+ja_mbuf:        ds      4
+ja_bounce:      ds      256
 
 ; jc_register: CONOUT stage priority 50 + GETLIN
 ; ownership. Duplicate registration (re-install)

@@ -128,7 +128,7 @@
 | `SEDRV` | 効果音ドライバ（MMLとは別系統、後勝ち上書き、BGM共存仲裁）と実証（[個別文書](programs/sedrv.md)） | [fd.d88](disk-overview.md#fd-d88):`BIN/SEDRV` |
 | `SETST` | 効果音ドライバ（MMLとは別系統、後勝ち上書き、BGM共存仲裁）と実証（[個別文書](programs/sedrv.md)） | [fd.d88](disk-overview.md#fd-d88):`BIN/SETST` |
 | `SORT` | 行の並べ替え（[個別文書](programs/sort.md)） | [root.d88](disk-overview.md#root-d88):`BIN/SORT`、[shell.d88](disk-overview.md#shell-d88):`BIN/SORT`、[tools.d88](disk-overview.md#tools-d88):`BIN/SORT`、[uni.d88](disk-overview.md#uni-d88):`BIN/SORT` |
-| `SOSCRN` | S-OS画面・キーコールのTOS実装（[個別文書](programs/soscrn.md)） | [shell.d88](disk-overview.md#shell-d88):`BIN/SOSCRN`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/SOSCRN` |
+| `SOSCRN` | S-OS画面・キーコールのTOS実装（[個別文書](programs/soscrn.md)） | [shell.d88](disk-overview.md#shell-d88):`BIN/SOSCRN` |
 | `SOSFIL` | S-OSファイルコールのTOS実装（[個別文書](programs/sosfil.md)） | [shell.d88](disk-overview.md#shell-d88):`BIN/SOSFIL`、[uni3.d88](disk-overview.md#uni3-d88):`BIN/SOSFIL` |
 | `SOSGST` | SOSWRAP 検証用 S-OS ゲスト | [fd.d88](disk-overview.md#fd-d88):`BIN/SOSGST` |
 | `SOSMTST` | S-OS 外来形式の破壊的 FD 検証プログラム（スクラッチ像専用） | [fd.d88](disk-overview.md#fd-d88):`BIN/SOSMTST` |

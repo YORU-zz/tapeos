@@ -3758,7 +3758,6 @@ build/rgcs.bin /BIN/RGCS 0x4000
 build/disasm.bin /BIN/DISASM 0x4000
 build/gramon.bin /BIN/GRAMON 0x4000
 build/gramoff.bin /BIN/GRAMOFF 0x4000
-build/soscrn.bin /BIN/SOSCRN 0x4000
 build/sosfil.bin /BIN/SOSFIL 0x4000
 build/soswrap.bin /BIN/SOSWRAP 0x4000
 build/prt.bin /BIN/PRT 0x4000
@@ -3770,6 +3769,9 @@ build/scmcore.bin /SHARE/.SCMCORE 0x9000
 build/scmcore2.bin /SHARE/.SCMCORE2 0xc800
 build/edis.bin /SHARE/.EDIS 0x9000
 EOF
+# SOSCRN came off uni3.d88 on 2026-12-25 (B13: JCON
+# font/dict file loader +4 records; SOSCRN remains
+# on the tools disk).
 # SOSTST/SOSGST came off uni3.d88 on 2026-12-25
 # (LO0: file layer grew FS2 modules/CFIO/DIFF/PATCH/
 # TOUCH/FSUTIL; proofs remain on fd.d88).
