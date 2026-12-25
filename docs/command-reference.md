@@ -218,6 +218,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | USE | ドライバの組み込み／切り離し（INITRC 統一インターフェース） | tos.d88、ddmap.d88、tools.d88 `/BIN` | [programs/use.md](programs/use.md) |
 | DEVCTRL | 統一デバイス管理（`/dev/<name> <sub>` 入口、MT／USE／USELOOP へ委譲） | ddmap.d88 | [programs/devctrl.md](programs/devctrl.md) |
 | DTERM | シリアル・ダム端末（CON⇔SE直結、Ctrl-]終了） | ddmap.d88 | [programs/dterm.md](programs/dterm.md) |
+| SXFER | シリアル・ファイル転送（X/Y/ZMODEM・Kermit） | ddmap.d88 | [programs/sxfer.md](programs/sxfer.md) |
 | DD | ブロックコピー（if=/of=/bs=/count=/skip=/seek=） | ddmap.d88 | [programs/dd.md](programs/dd.md) |
 | TAR | ustar アーカイブの作成・一覧・展開（LZRC 圧縮対応） | shell.d88、fd.d88 | [programs/tar.md](programs/tar.md) |
 | COPY | TOSD ファイルのドライブ間複写・再帰複写と FD 丸ごと複写 | root.d88、tools.d88、cc2.d88、cc3.d88（`/BIN`） | [programs/copy.md](programs/copy.md) |
@@ -484,6 +485,11 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 
 - ローカルのキーボード／画面（`/DEV/CON` の顔）をシリアル線（`/DEV/SE` の顔、IOCS SIN／SOUT／SPOLL）へ直結します（2026-12-19 ユーザー依頼、原作に明示なし、再現側の味付け）。引数形式は `g 4000 [-e]`（`-e` ローカルエコー、既定はリモートエコー前提）、`-h` は usage、`-V` はバナーのみです。終了は Ctrl-] で、ESC を含む他のキーは線へ送り、受信バイトは生表示します。`.SEROVL` が無い環境はエラー＋終了コード 1 です。逆方向（外部ターミナルから TapeOS を操作）は `DEVCTRL /dev/pty bind se` です。ddmap.d88 に収録。X1 専用。
 - 詳細：[programs/dterm.md](programs/dterm.md)
+
+### SXFER：シリアル・ファイル転送
+
+- XMODEM（チェックサム／CRC、128B／1K）／YMODEM（バッチ、名前＋サイズ）／ZMODEM（ZRPOS 再開、CRC-16／32 受信）／Kermit（型1チェックサム、制御クォート）の4プロトコルで送受信します（2026-12-25 ユーザー依頼、原作に明示なし、再現側の味付け）。引数形式は `SXFER [-v] send|recv xmodem|ymodem|zmodem|kermit [-k] [FILE...]`、成功時無言（`-v` 進捗）、`-h` usage、`-V` バナーのみ、終了コード 0／1 です。9600bps 8N1 固定、`.SEROVL` が無い環境はエラー＋1。ddmap.d88 に収録。X1 専用。
+- 詳細：[programs/sxfer.md](programs/sxfer.md)
 
 ### DD：ブロックコピー
 

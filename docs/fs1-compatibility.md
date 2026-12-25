@@ -13,15 +13,15 @@
 
 | 分類 | 件数 | 意味 |
 |---|---:|---|
-| A 両対応・階層 | 45 | FS2 階層パス/16文字と ver.0 ルートの両方 |
+| A 両対応・階層 | 46 | FS2 階層パス/16文字と ver.0 ルートの両方 |
 | B 両対応・ルート互換 | 42 | 両形式で動くがルート10文字まで |
 | C FS2のみ | 4 | ver.0 に対応物なし。非v1 は明示拒否 |
 | D ver.0のみ・安全 | 10 | FS2 では拒否/空/意図的整形。無言破壊なし |
 | M 混在 | 6 | 副機能ごとに A/B/D が割れる |
 | E FS操作なし | 55 | 表示・ドライバ・診断・テープ・メモリのみ |
-| 合計 | 162 | docs/programs の文書単位（1文書に複数コマンドを含む場合がある） |
+| 合計 | 163 | docs/programs の文書単位（1文書に複数コマンドを含む場合がある） |
 
-## A 両対応・階層（45）
+## A 両対応・階層（46）
 
 FS2 階層パス/16文字と ver.0 ルートの両方。
 
@@ -63,6 +63,7 @@ FS2 階層パス/16文字と ver.0 ルートの両方。
 | [sed](programs/sed.md) | 記述子対応 |
 | [shell-f](programs/shell-f.md) | ENUM 一覧 |
 | [sort](programs/sort.md) | 記述子対応 |
+| [sxfer](programs/sxfer.md) | CFIO stdio 経由、SE 直結 |
 | [tail](programs/tail.md) | 記述子対応 |
 | [tar](programs/tar.md) |  |
 | [tlink](programs/tlink.md) |  |

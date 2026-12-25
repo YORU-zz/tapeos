@@ -339,7 +339,7 @@ def main():
     # C versions of the small filter tools, beside
     # the Z80 and WICS versions (docs/programs/
     # c-tools.md); linked below once CLIB.A exists.
-    for tu in ["ccat", "cwc", "cgrep", "scmsamp",
+    for tu in ["ccat", "cwc", "cgrep", "sxfer", "sxferx", "sxferz", "sxferk", "scmsamp",
                "cobase", "cobase2", "m4", "m4b",
                "m4c", "m4d", "m4e", "m4f", "m4g", "m4h",
                "rgedit", "rgedit2", "rgedit3",
@@ -765,6 +765,13 @@ crt_main_call:
     mkobj(f"{OUT}/femasm.bin", f"{OUT}/femasm.lst",
           f"{OBJ}/femasm.obj", "femasm",
           srcpath=f"{SRC}/fem.z80")
+    # sxferser: SXFER serial face (src/sxferser.z80),
+    # linked only into SXFER.
+    run([PASMO, f"{SRC}/sxferser.z80",
+         f"{OUT}/sxferser.bin", f"{OUT}/sxferser.lst"])
+    mkobj(f"{OUT}/sxferser.bin", f"{OUT}/sxferser.lst",
+          f"{OBJ}/sxferser.obj", "sxferser",
+          srcpath=f"{SRC}/sxferser.z80")
 
     objs = {tu: parse_obj(f"{OBJ}/{tu}.obj")
             for tu in tus + ["ccrt_cc", "ccrt",
@@ -1102,6 +1109,7 @@ crt_main_call:
                      ("fmt", "FMT"),
                      ("cfiler", "CFILER"),
                      ("devctrl", "DEVCTRL"),
+                     ("sxfer", "SXFER"),
                      ("prof", "PROF"),
                      ("kprof", "KPROF"),
                      ("sdbg", "SDBG"),
@@ -1164,6 +1172,10 @@ crt_main_call:
             if tu == "cfiler" else \
             [f"{OBJ}/devctrl2.obj"] \
             if tu == "devctrl" else \
+            [f"{OBJ}/sxferx.obj", f"{OBJ}/sxferz.obj",
+             f"{OBJ}/sxferk.obj",
+             f"{OBJ}/sxferser.obj"] \
+            if tu == "sxfer" else \
             [f"{OBJ}/{tu}2.obj",
              f"{OBJ}/toolio.obj"] \
             if tu in ("lint", "prof", "sdbg") \
@@ -1227,6 +1239,11 @@ crt_main_call:
             # 0xE000, so the image must leave at
             # least 2KB below it (a 497-byte margin
             # crashed mes 1+2 on xmil, 2026-12-21).
+            assert tool_sizes[name] < 0x9800, \
+                name + " leaves under 2KB of stack"
+        if tu == "sxfer":
+            # C stack grows down from 0xE000; leave
+            # at least 2KB below it (THSP precedent).
             assert tool_sizes[name] < 0x9800, \
                 name + " leaves under 2KB of stack"
         if tu in ("m4", "rgedit", "cobase"):

@@ -1,0 +1,53 @@
+; sxferser.z80 - serial face helpers for SXFER
+; (src/sxfer.c): IOCS SIN/SOUT/SPOLL (28-30,
+; .SEROVL on demand) wrapped in the CC calling
+; convention, beside __cc_keyin/__cc_conout in
+; ccrt.z80 but linked only into SXFER so other
+; C images do not grow.
+;   __cc_spoll() -> 1 ready / 0 none / -1 no
+;                   .SEROVL (SPOLL carry)
+;   __cc_sin()   -> byte (blocks)
+;   __cc_sout(c) -> c
+IOCS_BASE       equ     0e400h
+C_SIN           equ     IOCS_BASE + 3 * 28
+C_SOUT          equ     IOCS_BASE + 3 * 29
+C_SPOLL         equ     IOCS_BASE + 3 * 30
+
+        org     04000h
+__cc_spoll:
+        push    ix
+        push    iy
+        call    C_SPOLL
+        pop     iy
+        pop     ix
+        jr      c, sp_none
+        ld      l, a
+        ld      h, 0
+        ret
+sp_none:
+        ld      hl, 0ffffh
+        ret
+__cc_sin:
+        push    ix
+        push    iy
+        call    C_SIN
+        pop     iy
+        pop     ix
+        ld      l, a
+        ld      h, 0
+        ret
+__cc_sout:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        ld      a, (ix + 4)
+        push    ix
+        push    iy
+        call    C_SOUT
+        pop     iy
+        pop     ix
+        ld      l, (ix + 4)
+        ld      h, 0
+        ld      sp, ix
+        pop     ix
+        ret

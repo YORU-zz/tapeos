@@ -2258,6 +2258,7 @@ python3 tools/putfiles build/ddmap.d88 --fs0 \
     build/mt.bin MT 0x4000 \
     build/pipe.bin PIPE 0x4000 \
     build/dterm.bin DTERM 0x4000 \
+    build/cc/SXFER SXFER 0x4000 \
     build/cc/DEVCTRL DEVCTRL 0x4000 \
     build/dd.bin DD 0x4000 \
     build/lotst.bin LOTST 0x4000 \
