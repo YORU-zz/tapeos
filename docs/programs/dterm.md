@@ -8,9 +8,7 @@ DTERM は、ローカルのキーボード／画面（`/DEV/CON` の顔：INKEY�
 
 逆方向（外部ターミナルから TapeOS を操作する）は
 `DEVCTRL /dev/pty bind se` です。DTERM はこちらから外の機械へ
-端末として入る側です。配線（XMIL_SERIAL／PTY ペア）を含む
-両方向の手順は [シリアル／PTY 外部ターミナル接続手順](../serial-pty-terminal.md)
-にあります。
+端末として入る側です。
 
 ## 起動と引数
 
