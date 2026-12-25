@@ -1249,7 +1249,7 @@ ce_nx:
         add     hl, de
         ld      (cd_ptr), hl
         dec     b
-        jp      nz, ce_scan
+        jr      nz, ce_scan
         jr      ce_got
 ce_nx2:
         pop     bc
@@ -1733,7 +1733,7 @@ fat_begin:
         ; bpb_check records it in fmt_fat16typed).
         ld      a, (fmt_fat16typed)
         or      a
-        jp      nz, fb_bad
+        jr      nz, fb_bad
         ld      hl, (fmt_bps)
         ld      de, 256
         or      a
@@ -2838,7 +2838,7 @@ fs_read2:
         IF      DEFINED FMT_HDIO
         cp      3
         ld      a, 1
-        jp      z, hd_rec_io            ; HD0: (fs1prog.inc)
+        jr      nc, fs_xio              ; HD0:/LO0:
         ENDIF
         jp      C_RREAD
 
@@ -2849,9 +2849,18 @@ fs_write2:
         IF      DEFINED FMT_HDIO
         cp      3
         ld      a, 2
-        jp      z, hd_rec_io
+        jr      nc, fs_xio
         ENDIF
         jp      C_RWRITE
+        IF      DEFINED FMT_HDIO
+fs_xio:
+        ld      b, a                    ; rw (pop af would
+        ld      a, (fs_drv)              ; restore flags)
+        cp      4
+        ld      a, b
+        jp      z, lo_rec_io
+        jp      hd_rec_io
+        ENDIF
 
 ; tsd_read_open: NAMEBUF + (fs_drv) set by the caller.
 ; -> (t_start)/(t_size)/(tsd_load) loaded, position 0.

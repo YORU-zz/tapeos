@@ -65,6 +65,7 @@ IDXBUF          equ     06900h
         org     04000h
         jp      del_main
 
+FS1_MIGRATE     equ     1       ; fs_migrate body
 FS1_HDIO        equ     1       ; HD0: record route
         include "src/fs1prog.inc"
 F2_HDIO         equ     1       ; HD0: path route
@@ -345,6 +346,8 @@ dl_pfx:
         jr      z, dlp_fd
         cp      'H'
         jr      z, dlp_hd
+        cp      'L'
+        jr      z, dlp_lo
         cp      'R'
         jr      nz, dlp_bad
         ld      b, 1
@@ -352,13 +355,19 @@ dl_pfx:
 dlp_hd:
         ld      b, 3
         jr      dlp_rest
+dlp_lo:
+        ld      b, 4
+        ld      c, 'O'
+        jr      dlp_rest2
 dlp_fd:
         ld      b, 0
 dlp_rest:
+        ld      c, 'D'
+dlp_rest2:
         inc     hl
         ld      a, (hl)
         call    upcase
-        cp      'D'
+        cp      c
         jr      nz, dlp_bad
         inc     hl
         ld      a, (hl)
@@ -428,6 +437,8 @@ ask_drive:
         jr      z, ad_rd1
         cp      '3'
         jr      z, ad_hd
+        cp      '4'
+        jr      z, ad_lo
         scf
         ret
 ad_fd:
@@ -444,6 +455,10 @@ ad_rd1:
         ret
 ad_hd:
         ld      a, 3
+        ld      (fs_drv), a
+        ret
+ad_lo:
+        ld      a, 4
         ld      (fs_drv), a
         ret
 
@@ -541,6 +556,12 @@ da_drivechk:
         cp      '0'
         jr      z, da_maybedrv
         cp      '1'
+        jr      z, da_maybedrv
+        cp      '2'
+        jr      z, da_maybedrv
+        cp      '3'
+        jr      z, da_maybedrv
+        cp      '4'
         jr      nz, da_done
 da_maybedrv:
         push    af                      ; the digit
@@ -579,7 +600,7 @@ msg_verb_long:  db      "--verbose", 0
 msg_banner:
         db      "DEL - FS1 DELETE UTILITY", 13, 10, 0
 msg_driveq:
-        db      "DRIVE (0=FD, 1=RD0, 2=RD1)? ", 0
+        db      "DRIVE (0=FD, 1=RD0, 2=RD1, 3=HD0, 4=LO0)? ", 0
 msg_fileq:
         db      "FILE? ", 0
 msg_confirm:

@@ -115,7 +115,7 @@ dp_main:
         ld      a, 1
         ld      (dp_on), a
         call    dp_parse_args
-        jp      c, dp_usage
+        jr      c, dp_usage
         ld      hl, msg_banner
         call    prt_verb
         jp      dp_run
@@ -123,7 +123,7 @@ dp_usage:
         ld      hl, msg_usage
         call    C_PRTMSG
         ld      a, 2
-        jp      dp_exit
+        jr      dp_exit
 
 ; dp_exit: A = exit code -> ARGBUF+63 (spec 1.6)
 dp_exit:
@@ -168,11 +168,11 @@ dpa_lp:
         or      a
         jp      z, dpa_pos              ; "-" alone: a name
         cp      'v'
-        jp      z, dpa_verb
+        jr      z, dpa_verb
         cp      'u'
-        jp      z, dpa_u
+        jr      z, dpa_u
         cp      'o'
-        jp      z, dpa_out
+        jr      z, dpa_out
         cp      '-'
         jp      nz, dpa_bad
         inc     hl
@@ -192,7 +192,7 @@ dpa_verb:
         call    arg_nth
         ld      de, msg_verb_short
         call    vc_eq
-        jp      z, dpa_verbset
+        jr      z, dpa_verbset
         ld      a, (dp_idx)
         call    arg_nth
         ld      de, msg_verb_long
@@ -222,49 +222,53 @@ dpa_out:
         ld      a, (dp_idx)
         ld      hl, dp_argc
         cp      (hl)
-        jp      nc, dpa_bad
+        jr      nc, dpa_bad
         call    arg_nth
         ret     c
         ld      de, name_out
         call    opp_copy_text
-        jp      c, dpa_bad
+        jr      c, dpa_bad
         ld      a, 1
         ld      (dp_outgiven), a
-        jp      dpa_next
+        jr      dpa_next
 dpa_pos:
         ; drive token? "0"/"1" before any positional
         ld      a, (dp_poscnt)
         or      a
-        jp      nz, dpa_name
+        jr      nz, dpa_name
         ld      a, (dp_idx)
         call    arg_nth
         ld      a, (hl)
         cp      '0'
-        jp      z, dpa_maybedrv
+        jr      z, dpa_maybedrv
         cp      '1'
-        jp      z, dpa_maybedrv
+        jr      z, dpa_maybedrv
         cp      '2'
-        jp      nz, dpa_name
+        jr      z, dpa_maybedrv
+        cp      '3'
+        jr      z, dpa_maybedrv
+        cp      '4'
+        jr      nz, dpa_name
 dpa_maybedrv:
         push    af
         inc     hl
         ld      a, (hl)
         or      a
-        jp      nz, dpa_notdrv
+        jr      nz, dpa_notdrv
         pop     af
         sub     '0'
         ld      (dp_drv), a
-        jp      dpa_next
+        jr      dpa_next
 dpa_notdrv:
         pop     af
 dpa_name:
         ld      a, (dp_poscnt)
         cp      2
-        jp      nc, dpa_bad
+        jr      nc, dpa_bad
         ld      a, (dp_poscnt)
         or      a
         ld      de, name_a
-        jp      z, dpa_cpname
+        jr      z, dpa_cpname
         ld      de, name_b
 dpa_cpname:
         push    de
@@ -272,7 +276,7 @@ dpa_cpname:
         call    arg_nth
         pop     de
         call    opp_copy_text
-        jp      c, dpa_bad
+        jr      c, dpa_bad
         ld      hl, dp_poscnt
         inc     (hl)
 dpa_next:
@@ -283,7 +287,7 @@ dpa_next:
 dpa_done:
         ld      a, (dp_poscnt)
         cp      2
-        jp      nz, dpa_bad
+        jr      nz, dpa_bad
         or      a
         ret
 dpa_bad:
@@ -309,8 +313,13 @@ dp_inter:
         cp      '1'
         jr      z, dpi_drv1
         cp      '2'
+        jr      z, dpi_drv24
+        cp      '3'
+        jr      z, dpi_drv24
+        cp      '4'
         jp      nz, dp_usage
-        ld      a, 2
+dpi_drv24:
+        sub     '0'
         ld      (dp_drv), a
         jr      dpi_names
 dpi_drv1:
@@ -386,13 +395,13 @@ load_file:
         inc     hl
         ld      a, (hl)                 ; exists?
         or      a
-        jp      z, lf_notfound
+        jr      z, lf_notfound
         ld      hl, (ld_desc)
         ld      de, 30
         add     hl, de
         ld      a, (hl)                 ; big flag
         or      a
-        jp      nz, lf_toobig
+        jr      nz, lf_toobig
         ld      hl, (ld_desc)
         ld      a, (hl)
         ld      (t_drv), a
@@ -416,7 +425,7 @@ load_file:
         ld      de, MAXSIZE + 1
         or      a
         sbc     hl, de
-        jp      nc, lf_toobig
+        jr      nc, lf_toobig
         ld      hl, (ld_size)
         call    units_of
         ld      (ld_units), hl
@@ -427,20 +436,20 @@ load_file:
         ld      a, (ld_units)
         ld      (t_chunk), a            ; units <= 32
         call    move_chunk_read
-        jp      c, lf_ioerr
+        jr      c, lf_ioerr
         or      a
         ret
 lf_reserr:                              ; a = opp error
         cp      1
-        jp      z, lf_notosd
+        jr      z, lf_notosd
         cp      3
         ld      a, 7
-        jp      z, lf_err
+        jr      z, lf_err
         cp      6
         ld      a, 8
-        jp      z, lf_err
+        jr      z, lf_err
         cp      7
-        jp      z, lf_ioerr
+        jr      z, lf_ioerr
         ld      a, 6
         jr      lf_err
 lf_notosd:
@@ -559,18 +568,28 @@ t_advance:
         ret
 sec_read:
         cp      3
-        jr      nz, sec_read_fd
+        jr      nz, sec_read_lo
         ld      a, 1
         jp      hd_rec_io
+sec_read_lo:
+        cp      4
+        jr      nz, sec_read_fd
+        ld      a, 1
+        jp      lo_rec_io
 sec_read_fd:
         or      a
         jp      nz, C_RREAD
         jp      C_DREAD
 sec_write:
         cp      3
-        jr      nz, sec_write_fd
+        jr      nz, sec_write_lo
         ld      a, 2
         jp      hd_rec_io
+sec_write_lo:
+        cp      4
+        jr      nz, sec_write_fd
+        ld      a, 2
+        jp      lo_rec_io
 sec_write_fd:
         or      a
         jp      nz, C_RWRITE
@@ -1039,7 +1058,7 @@ dp_commit_v1:
         ld      (F2PB + F2_LOAD), hl
         rst     008h
         db      055h                    ; FS2_COMMIT
-        jp      c, dc_err
+        jr      c, dc_err
         xor     a
         ld      (wr_active), a
         or      a
@@ -1115,7 +1134,7 @@ opp_sp:
         ld      hl, (opp_text)
         ld      a, (opp_pfx)
         or      a
-        jp      z, opp_v0_root
+        jr      z, opp_v0_root
         ld      de, 4                   ; skip "FD0:"/"RD0:"
         add     hl, de
 opp_v0_root:
@@ -1129,11 +1148,11 @@ opp_v0_scan:
 opp_v0_lp:
         ld      a, (hl)
         or      a
-        jp      z, opp_v0_go
+        jr      z, opp_v0_go
         cp      ' '
-        jp      z, opp_v0_go
+        jr      z, opp_v0_go
         cp      09h
-        jp      z, opp_v0_go
+        jr      z, opp_v0_go
         cp      '/'
         jp      z, opp_notv1
         cp      05ch
@@ -1163,7 +1182,7 @@ opp_v0_go:
         ld      bc, 10
         ldir
         call    find_entry
-        jp      c, opp_v0_absent
+        jr      c, opp_v0_absent
         ; exists: entry at HL (in DIRBUF)
         push    hl
         ld      hl, (opp_desc)
@@ -1261,7 +1280,7 @@ opp_v1_go:
         ld      a, (hl)                 ; drive
         ld      hl, (opp_text)
         call    f2_path
-        jp      nc, opp_v1_have
+        jr      nc, opp_v1_have
         or      a
         jr      z, opp_v1_absent
         cp      5                       ; exists + slash
@@ -1317,7 +1336,7 @@ opp_v1_have:
         or      (hl)
         inc     hl
         or      (hl)
-        jp      z, opp_v1_attr
+        jr      z, opp_v1_attr
         ld      hl, (opp_desc)
         ld      de, 30
         add     hl, de
@@ -1384,60 +1403,69 @@ opp_prefix:
         ld      a, (hl)
         call    upcase
         cp      'F'
-        jp      z, opp_p_fd
+        jr      z, opp_p_fd
         cp      'H'
-        jp      z, opp_p_hd
+        jr      z, opp_p_hd
+        cp      'L'
+        jr      z, opp_p_lo
         cp      'R'
-        jp      z, opp_p_rd
+        jr      z, opp_p_rd
         jr      opp_p_chk
 opp_p_fd:
         inc     hl
         ld      a, (hl)
         call    upcase
         cp      'D'
-        jp      nz, opp_p_chk
+        jr      nz, opp_p_chk
         inc     hl
         ld      a, (hl)
         cp      '0'
-        jp      nz, opp_p_chk
+        jr      nz, opp_p_chk
         inc     hl
         ld      a, (hl)
         cp      ':'
-        jp      nz, opp_p_chk
+        jr      nz, opp_p_chk
         ld      a, 1
         ld      (opp_pfx), a
         xor     a                       ; FD = drive 0
         ret
+opp_p_lo:
+        ld      c, 'O'
+        ld      b, 4
+        jr      opp_p_hl
 opp_p_hd:
+        ld      c, 'D'
+        ld      b, 3
+opp_p_hl:
         inc     hl
         ld      a, (hl)
         call    upcase
-        cp      'D'
-        jp      nz, opp_p_chk
+        cp      c
+        jr      nz, opp_p_chk
         inc     hl
         ld      a, (hl)
         cp      '0'
-        jp      nz, opp_p_chk
+        jr      nz, opp_p_chk
         inc     hl
         ld      a, (hl)
         cp      ':'
-        jp      nz, opp_p_chk
+        jr      nz, opp_p_chk
         ld      a, 1
         ld      (opp_pfx), a
-        ld      a, 3                    ; HD0: = drive 3
+        ld      a, b                    ; HD0: 3 / LO0: 4
         ret
 opp_p_rd:
         inc     hl
         ld      a, (hl)
         call    upcase
         cp      'D'
-        jp      nz, opp_p_chk
+        jr      nz, opp_p_chk
         inc     hl
         ld      a, (hl)
         cp      '0'
         jr      z, opp_p_r0
         cp      '1'
-        jp      nz, opp_p_chk
+        jr      nz, opp_p_chk
         ld      c, 2                     ; RD1: = drive 2
         jr      opp_p_rset
 opp_p_r0:
@@ -1446,7 +1474,7 @@ opp_p_rset:
         inc     hl
         ld      a, (hl)
         cp      ':'
-        jp      nz, opp_p_chk
+        jr      nz, opp_p_chk
         ld      a, 1
         ld      (opp_pfx), a
         ld      a, c
@@ -1456,21 +1484,21 @@ opp_p_chk:
         ld      hl, (opp_text)
         ld      a, (hl)
         call    opp_isalpha
-        jp      c, opp_p_def
+        jr      c, opp_p_def
         inc     hl
         ld      a, (hl)
         call    opp_isalpha
-        jp      c, opp_p_def
+        jr      c, opp_p_def
         inc     hl
         ld      a, (hl)
         cp      '0'
-        jp      c, opp_p_def
+        jr      c, opp_p_def
         cp      '9' + 1
-        jp      nc, opp_p_def
+        jr      nc, opp_p_def
         inc     hl
         ld      a, (hl)
         cp      ':'
-        jp      nz, opp_p_def
+        jr      nz, opp_p_def
         scf
         ret
 opp_p_def:
@@ -1494,11 +1522,11 @@ opp_copy_text:
 opp_ct_lp:
         ld      a, (hl)
         or      a
-        jp      z, opp_ct_end
+        jr      z, opp_ct_end
         cp      ' '
-        jp      z, opp_ct_end
+        jr      z, opp_ct_end
         cp      09h
-        jp      z, opp_ct_end
+        jr      z, opp_ct_end
         ld      (de), a
         inc     hl
         inc     de
@@ -1506,17 +1534,17 @@ opp_ct_lp:
         djnz    opp_ct_lp
         ld      a, (hl)                 ; 64th char?
         or      a
-        jp      z, opp_ct_end
+        jr      z, opp_ct_end
         cp      ' '
-        jp      z, opp_ct_end
+        jr      z, opp_ct_end
         cp      09h
-        jp      nz, opp_ct_bad
+        jr      nz, opp_ct_bad
 opp_ct_end:
         xor     a
         ld      (de), a
         ld      a, c
         or      a
-        jp      z, opp_ct_bad
+        jr      z, opp_ct_bad
         or      a
         ret
 opp_ct_bad:
@@ -1532,7 +1560,7 @@ opp_name10_ok:
 opp_n10_lp:
         ld      a, (hl)
         cp      ' '
-        jp      nz, opp_n10_bad
+        jr      nz, opp_n10_bad
         inc     hl
         djnz    opp_n10_lp
         or      a
@@ -1815,7 +1843,7 @@ emit_dec:
         call    ed_digit
         ld      a, l
         add     a, '0'
-        jp      emit_byte
+        jr      emit_byte
 ed_digit:
         ld      a, '0' - 1
 ed_lp:
@@ -1904,7 +1932,7 @@ diff_run:
         ld      hl, BTAB
         ld      (ix_tab), hl
         call    index_lines
-        jp      c, dp_toomany
+        jr      c, dp_toomany
         ld      hl, (ix_n)
         ld      (nb), hl
         ld      a, (ix_noeol)
@@ -1941,7 +1969,7 @@ df_emit:
         call    diff_emit
         ld      a, (out_err)
         or      a
-        jp      nz, dp_outfull
+        jr      nz, dp_outfull
         ld      a, (dp_outgiven)
         or      a
         jr      z, df_exit1
@@ -2104,7 +2132,7 @@ df_mid_coarse:
 df_suf_ops:
         ld      hl, (df_s)
         ld      a, ' '
-        jp      ops_fill
+        jr      ops_fill
 
 ; ops_fill: append A, HL times
 ops_fill:
@@ -2789,7 +2817,7 @@ pa_maybe_hunk:
         cp      '@'
         jr      nz, pa_loop
         call    pa_hunk
-        jp      c, pa_failed
+        jr      c, pa_failed
         ld      hl, (pa_hunks)
         inc     hl
         ld      (pa_hunks), hl
@@ -2797,7 +2825,7 @@ pa_maybe_hunk:
 pa_eof:
         ld      a, (pa_hunks)
         or      a
-        jp      z, pa_failed            ; no hunks at all
+        jr      z, pa_failed            ; no hunks at all
         ; append the rest of A
 pa_rest:
         ld      hl, (pa_cur)
@@ -2814,7 +2842,7 @@ pa_rest:
 pa_write:
         ld      a, (out_err)
         or      a
-        jp      nz, dp_outfull
+        jr      nz, dp_outfull
         ld      hl, (out_ptr)
         ld      de, OUTBUF
         or      a
@@ -3191,7 +3219,7 @@ pa_expect_atat:
         call    pa_expect
         ret     c
         ld      a, '@'
-        jp      pa_expect
+        jr      pa_expect
 ; pa_expect: A = char at (pa_p); advance. carry=bad
 pa_expect:
         ld      b, a
@@ -3313,7 +3341,7 @@ msg_banner:     db      "PATCH - APPLY UNIFIED DIFF", 13, 10, 0
 msg_usage:      db      "USAGE: G 4000 [-v] [0|1] FILE PATCHFILE [-o OUT]"
                 db      13, 10, 0
         ENDIF
-msg_driveq:     db      "DRIVE (0=FD, 1=RAMDISK)? ", 0
+msg_driveq:     db      "DRIVE (0=FD, 1=RD0, 2=RD1, 3=HD0, 4=LO0)? ", 0
 msg_oldq:       db      "OLD? ", 0
 msg_newq:       db      "NEW? ", 0
 msg_fileq:      db      "FILE? ", 0

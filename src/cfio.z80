@@ -316,6 +316,11 @@ cf_ctl_tramp:
         jp      cf_ctl
 
 FS1_HDIO        equ     1       ; HD0: record route
+LO_NO_CHECKVOL  equ     1       ; fingerprint is
+                                        ; probe-side (FS2)
+FS1_LO_LEGACY_OFF equ   1       ; CFIO LO0: is ver.1
+                                        ; only (seat; legacy
+                                        ; LO0: via DIR/COPY)
         include "src/fs1prog.inc"
         include "src/hubsig.inc"
         include "src/fmtprog.inc"
@@ -586,7 +591,7 @@ cfo_rd:
         or      a                       ; MINFO failed: the
         ld      a, 2                    ; RAMDISK is no TOSD
         jr      nz, cf_open_err         ; volume at all
-        jp      cfo_tosd
+        jr      cfo_tosd
 cfo_tosdchk:
         ; a ver.1 FD classifies as kind 1 above (its
         ; index sector is TOSG, not TOSF); the MINFO
@@ -710,7 +715,7 @@ cfo_tparse:
         jr      nz, cf_open_err
         call    tsd_read_open
         ld      a, 3                    ; not found / error
-        jp      c, cf_open_err
+        jr      c, cf_open_err
         jp      cfo_ok
 
 ; cf_prefix: SRCNAM -> (cf_drv) = drive to open on
@@ -729,18 +734,22 @@ cfp_cur:
         ld      hl, SRCNAM
         ld      a, (hl)
         call    upcase
-        ld      (cf_alt), a             ; F / R / H candidate
+        ld      (cf_alt), a             ; F / R / H / L
+        ld      c, 'D'
         cp      'F'
-        jr      z, cfp_d
+        jr      z, cfp_2nd
         cp      'H'
-        jr      z, cfp_d
+        jr      z, cfp_2nd
         cp      'R'
+        jr      z, cfp_2nd
+        cp      'L'
         jr      nz, cfp_no
-cfp_d:
+        ld      c, 'O'                  ; LO0:
+cfp_2nd:
         inc     hl
         ld      a, (hl)
         call    upcase
-        cp      'D'
+        cp      c
         jr      nz, cfp_no
         inc     hl
         ld      a, (hl)
@@ -759,10 +768,15 @@ cfp_digit:
         cp      ':'
         jr      nz, cfp_no
         ld      a, (cf_alt)
+        ld      b, a
         cp      'H'
         ld      a, 3                    ; HD0: = drive 3
         jr      z, cfp_set
-        ld      a, (cf_alt)
+        ld      a, b
+        cp      'L'
+        ld      a, 4                    ; LO0: = drive 4
+        jr      z, cfp_set
+        ld      a, b
         cp      'R'
         ld      a, 0
         jr      nz, cfp_set
@@ -793,18 +807,25 @@ cfp_no:
 cf_v1chk:
         ld      a, (cf_drv)
         cp      3
-        jr      z, cfv1_hd
+        jr      nc, cfv1_hd             ; HD0:/LO0:
         ld      hl, DIRBUF
         call    C_MINFO
         jr      c, cfv1_fail
         jr      cfv1_got
 cfv1_hd:
-        ; HD0:: descriptor block 0 through HDDRV
-        ; (MINFO has no drive 3, spec 2.17)
+        ; HD0:/LO0: descriptor block 0 (MINFO has
+        ; no drive 3/4, spec 2.17)
         ld      de, 0
         ld      hl, DIRBUF
+        ld      a, (cf_drv)
+        cp      4
         ld      a, 1
+        jr      z, cfv1_lord
         call    hd_rec_io
+        jr      cfv1_rd
+cfv1_lord:
+        call    lo_rec_io
+cfv1_rd:
         jr      c, cfv1_fail
         ld      a, (DIRBUF)
         cp      'T'
@@ -823,6 +844,10 @@ cfv1_got:
         or      a
         ret
 cfv1_no:
+        ld      a, (cf_drv)
+        cp      4
+        jr      z, cfv1_fail            ; legacy LO0: is
+                                        ; DIR/COPY only
         xor     a
         scf
         ret
@@ -2251,7 +2276,7 @@ cf_ctl_seek:
         cp      15
         jp      nc, cf_ctl_err          ; AUX/PIPE/SE: no seek
         cp      13
-        jp      nc, cfsk_ovl            ; HD0 / LO0
+        jr      nc, cfsk_ovl            ; HD0 / LO0
         jp      cf_ctl_err              ; dd raw / tape
 cfsk_ovl:
         call    cfsk_prep
@@ -2400,7 +2425,7 @@ cf_ctl_ovl15:
 ; cf_ctl 17: HL = 32-byte PTY descriptor buffer.
 cf_ctl_ptyquery:
         ld      a, 18
-        jp      cf_ctl_qgo
+        jr      cf_ctl_qgo
 ; cf_ctl 18: HL = PTY backend (0 CON, 1 JCON,
 ; 2 SE) -> HL = old backend.  cf_ctl 19: HL =
 ; 0/1 non-blocking for the current PTY/SE handle
@@ -2421,7 +2446,7 @@ cf_ctl_ptyctl:
         ld      a, (cf_name10)
         ld      (cf_seek_blk + 2), a
         ld      a, 18
-        jp      cf_ctl_ovl15
+        jr      cf_ctl_ovl15
 
 ; -------------------------------------------------
 ; named devices (/DEV/NAME, spec 3.7.7)

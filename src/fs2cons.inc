@@ -39,6 +39,8 @@ f2_is_ver1:
         IF      DEFINED F2_HDIO
         cp      3
         jr      z, f2v_hd
+        cp      4
+        jr      z, f2v_lo
         ENDIF
         ld      hl, DIRBUF
         call    C_MINFO
@@ -61,9 +63,15 @@ f2v_no:
 ; superblock and the index; HDDRV absent or a blank /
 ; foreign disk fails defined).  PB is clobbered, as
 ; DIRBUF is on the MINFO path.
+f2v_lo:
+        ld      a, 4
+        jr      f2v_claim
 f2v_hd:
-        call    f2_pb_clear
         ld      a, 3
+f2v_claim:
+        push    af
+        call    f2_pb_clear
+        pop     af
         ld      (F2PB + F2_DRV), a
         ld      hl, f2v_root
         ld      (F2PB + F2_PTR), hl
@@ -106,6 +114,8 @@ f2_path:
         IF      DEFINED F2_HDIO
         cp      'H'
         jr      z, f2p_hd
+        cp      'L'
+        jr      z, f2p_lo
         ENDIF
         cp      'R'
         jr      nz, f2p_go
@@ -134,10 +144,17 @@ f2p_rset:
         jr      f2p_go
         IF      DEFINED F2_HDIO
 f2p_hd:
+        ld      c, 'D'
+        ld      b, 3
+        jr      f2p_hl
+f2p_lo:
+        ld      c, 'O'
+        ld      b, 4
+f2p_hl:
         inc     hl
         ld      a, (hl)
         call    upcase
-        cp      'D'
+        cp      c
         jr      nz, f2p_go
         inc     hl
         ld      a, (hl)
@@ -147,7 +164,7 @@ f2p_hd:
         ld      a, (hl)
         cp      ':'
         jr      nz, f2p_go
-        ld      a, 3
+        ld      a, b
         ld      (f2p_drv), a
         jr      f2p_go
         ENDIF

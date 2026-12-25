@@ -585,6 +585,8 @@ cp_pfx:
         jr      z, cpp_fd
         cp      'H'
         jr      z, cpp_hd
+        cp      'L'
+        jr      z, cpp_lo
         cp      'R'
         jr      nz, cpp_bad
         ld      b, 1
@@ -592,13 +594,19 @@ cp_pfx:
 cpp_hd:
         ld      b, 3
         jr      cpp_rest
+cpp_lo:
+        ld      b, 4
+        ld      c, 'O'
+        jr      cpp_rest2
 cpp_fd:
         ld      b, 0
 cpp_rest:
+        ld      c, 'D'
+cpp_rest2:
         inc     hl
         ld      a, (hl)
         call    upcase
-        cp      'D'
+        cp      c
         jr      nz, cpp_bad
         inc     hl
         ld      a, (hl)
@@ -2838,18 +2846,28 @@ t_advance:
 ; HL = buffer.  carry = error.
 sec_read:
         cp      3
-        jr      nz, sec_read_fd
+        jr      nz, sec_read_lo
         ld      a, 1
         jp      hd_rec_io
+sec_read_lo:
+        cp      4
+        jr      nz, sec_read_fd
+        ld      a, 1
+        jp      lo_rec_io
 sec_read_fd:
         or      a
         jp      nz, C_RREAD
         jp      C_DREAD
 sec_write:
         cp      3
-        jr      nz, sec_write_fd
+        jr      nz, sec_write_lo
         ld      a, 2
         jp      hd_rec_io
+sec_write_lo:
+        cp      4
+        jr      nz, sec_write_fd
+        ld      a, 2
+        jp      lo_rec_io
 sec_write_fd:
         or      a
         jp      nz, C_RWRITE
@@ -3196,10 +3214,10 @@ cpro_no:
 cp_raw_copy:
         ld      a, (cp_src)
         cp      3
-        jp      z, cp_raw_err            ; HD geometry differs
+        jp      nc, cp_raw_err           ; HD/LO geometry
         ld      a, (cp_dst)
         cp      3
-        jp      z, cp_raw_err
+        jp      nc, cp_raw_err
         ld      a, (cp_src)
         ld      hl, cp_dst
         cp      (hl)

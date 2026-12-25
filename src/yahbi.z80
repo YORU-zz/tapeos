@@ -139,6 +139,7 @@ VT_STR    equ 2
 
         include "ybfp.inc"
         include "ybfp2.inc"
+FS1_MIGRATE     equ     1       ; fs_migrate body
         include "src/fs1prog.inc"
 
 ; ===============================================================

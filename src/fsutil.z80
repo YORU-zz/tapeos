@@ -6,12 +6,12 @@
 ; parent/name pairs).
 ;
 ; Run: R FSUTIL, then
-;   G 4000 [-v] [0|1|2|3] mkdir PATH
-;   G 4000 [-v] [0|1|2|3] rmdir PATH
-;   G 4000 [-v] [0|1|2|3] link OLD NEW
-;   G 4000 [-v] [0|1|2|3] cd PATH   set cwd (spec 3.7.4)
-;   G 4000 [-v] [0|1|2|3] pwd       print cwd path
-;   G 4000 [-v] [0|1|2|3] format FS1|FS2
+;   G 4000 [-v] [0|1|2|3|4] mkdir PATH
+;   G 4000 [-v] [0|1|2|3|4] rmdir PATH
+;   G 4000 [-v] [0|1|2|3|4] link OLD NEW
+;   G 4000 [-v] [0|1|2|3|4] cd PATH   set cwd (spec 3.7.4)
+;   G 4000 [-v] [0|1|2|3|4] pwd       print cwd path
+;   G 4000 [-v] [0|1|2|3|4] format FS1|FS2
 ;                           erase-format the drive in
 ;                           that form (the explicit
 ;                           RD0/RD1 hierarchy-volume
@@ -49,7 +49,7 @@
 ; the same body the standalone PWD (1) / CWD (2, also
 ; packed as CD) / MKDIR (3) / DELDIR (4) command: the
 ; subcommand is baked in and the arguments are just
-; [-v] [0|1|2|3] [PATH].  PWD and CWD with no PATH print
+; [-v] [0|1|2|3|4] [PATH].  PWD and CWD with no PATH print
 ; the current directory; MKDIR / DELDIR with no PATH
 ; print usage (no interactive prompt in preset form).
 ; DELDIR is also accepted as an FSUTIL subcommand, the
@@ -118,8 +118,11 @@ fu_inter:
         cp      '2'
         jr      z, fu_drv2
         cp      '3'
+        jr      z, fu_drv34
+        cp      '4'
         jp      nz, fu_usage
-        ld      a, 3
+fu_drv34:
+        sub     '0'
         jp      fu_drvset
 fu_drv2:
         ld      a, 2
@@ -511,10 +514,31 @@ fcf_root:
 ; flat FS0/FS1 (ver.0) TOSD volume (MINFO answers and
 ; the descriptor generation is not 3/FS2).
 fu_is_flat:
-        ld      hl, DIRBUF
         ld      a, (fs_drv)
+        cp      3
+        jr      z, fif_hd
+        cp      4
+        jr      z, fif_lo
+        ld      hl, DIRBUF
         call    C_MINFO
         ret     c
+        jr      fif_chk
+fif_lo:
+        call    lo_check_vol
+        ret     c
+        ld      de, 0
+        ld      hl, DIRBUF
+        ld      a, 1
+        call    lo_rec_io
+        ret     c
+        jr      fif_chk
+fif_hd:
+        ld      de, 0
+        ld      hl, DIRBUF
+        ld      a, 1
+        call    hd_rec_io
+        ret     c
+fif_chk:
         ld      a, (DIRBUF + 4)
         cp      3
         jr      z, fif_no
@@ -823,6 +847,8 @@ fu_pfx:
         jr      z, fup_fd
         cp      'H'
         jr      z, fup_hd
+        cp      'L'
+        jr      z, fup_lo
         cp      'R'
         jr      nz, fup_bad
         ld      b, 1
@@ -830,13 +856,19 @@ fu_pfx:
 fup_hd:
         ld      b, 3
         jr      fup_rest
+fup_lo:
+        ld      b, 4
+        ld      c, 'O'
+        jr      fup_rest2
 fup_fd:
         ld      b, 0
 fup_rest:
+        ld      c, 'D'
+fup_rest2:
         inc     hl
         ld      a, (hl)
         call    upcase
-        cp      'D'
+        cp      c
         jr      nz, fup_bad
         inc     hl
         ld      a, (hl)
@@ -994,6 +1026,8 @@ fa_drvchk:
         cp      '2'
         jp      z, fa_maybedrv
         cp      '3'
+        jp      z, fa_maybedrv
+        cp      '4'
         jp      nz, fa_cmd
         ; preset MKDIR/DELDIR: a lone 2 is a path name,
         ; 2 with a following argument is the RD1 drive
@@ -1164,30 +1198,30 @@ msg_verb_long:  db      "--verbose", 0
         IF      DEFINED FSUTIL_PRESET
         IF      FSUTIL_PRESET = 1
 msg_banner:     db      "PWD - PRINT CURRENT DIRECTORY", 13, 10, 0
-msg_usage:      db      "G 4000 [-v] [0|1|2|3] [FD0:|RD0:|RD1:|HD0:]", 13, 10, 0
+msg_usage:      db      "G 4000 [-v] [0|1|2|3|4] [FD0:|RD0:|RD1:|HD0:|LO0:]", 13, 10, 0
 msg_preset_cmd: db      "PWD", 0
         ENDIF
         IF      FSUTIL_PRESET = 2
 msg_banner:     db      "CWD - CHANGE CURRENT DIRECTORY", 13, 10, 0
-msg_usage:      db      "G 4000 [-v] [0|1|2|3] [PATH]", 13, 10, 0
+msg_usage:      db      "G 4000 [-v] [0|1|2|3|4] [PATH]", 13, 10, 0
 msg_preset_cmd: db      "CWD", 0
         ENDIF
         IF      FSUTIL_PRESET = 3
 msg_banner:     db      "MKDIR - MAKE DIRECTORY", 13, 10, 0
-msg_usage:      db      "G 4000 [-v] [0|1|2|3] PATH", 13, 10, 0
+msg_usage:      db      "G 4000 [-v] [0|1|2|3|4] PATH", 13, 10, 0
 msg_preset_cmd: db      "MKDIR", 0
         ENDIF
         IF      FSUTIL_PRESET = 4
 msg_banner:     db      "DELDIR - DELETE EMPTY DIRECTORY", 13, 10, 0
-msg_usage:      db      "G 4000 [-v] [0|1|2|3] PATH", 13, 10, 0
+msg_usage:      db      "G 4000 [-v] [0|1|2|3|4] PATH", 13, 10, 0
 msg_preset_cmd: db      "DELDIR", 0
         ENDIF
         ELSE
 msg_banner:     db      "FSUTIL - FS1/FS2 DIRECTORY/LINK/PATH", 13, 10, 0
-msg_usage:      db      "G 4000 [-v] [0|1|2|3] MKDIR|RMDIR|DELDIR|CD|CWD PATH", 13, 10
-                db      "G 4000 [-v] [0|1|2|3] FORMAT FS1|FS2 (ERASES)", 13, 10
-                db      "G 4000 [-v] [0|1|2|3] LINK OLD NEW", 13, 10
-                db      "G 4000 [-v] [0|1|2|3] PWD|WHICH NAME|LWHICH NAME", 13, 10
+msg_usage:      db      "G 4000 [-v] [0|1|2|3|4] MKDIR|RMDIR|DELDIR|CD|CWD PATH", 13, 10
+                db      "G 4000 [-v] [0|1|2|3|4] FORMAT FS1|FS2 (ERASES)", 13, 10
+                db      "G 4000 [-v] [0|1|2|3|4] LINK OLD NEW", 13, 10
+                db      "G 4000 [-v] [0|1|2|3|4] PWD|WHICH NAME|LWHICH NAME", 13, 10
                 db      "G 4000 [-v] PATH|LIBPATH [VALUE]", 13, 10, 0
 msg_preset_cmd: db      "PWD", 0
         ENDIF

@@ -53,6 +53,12 @@ FS_CURDRV         equ     0e904h          ; kernel drive cell:
 hd_rec_io:
         jp      hb_iface
         include "src/hdbody.inc"
+LO_C_DREAD      equ     C_DREAD
+LO_C_DWRITE     equ     C_DWRITE
+LO_C_RREAD      equ     C_RREAD
+LO_C_RWRITE     equ     C_RWRITE
+LO_C_MINFO      equ     C_MINFO
+        include "src/lobody.inc"
         ENDIF
 
 ; rd_pre / rd_post: the kernel picks the RAMDISK unit
@@ -88,10 +94,18 @@ dir_load_n:
 dln_rd:
         IF      DEFINED FS1_HDIO
         cp      3
-        jr      nz, dln_ram
+        jr      nz, dln_lo
         ld      hl, DIRBUF
         ld      a, 1
         jp      hd_rec_io
+dln_lo:
+        IF      NOT DEFINED FS1_LO_LEGACY_OFF
+        cp      4
+        jr      nz, dln_ram
+        ld      hl, DIRBUF
+        ld      a, 1
+        jp      lo_rec_io
+        ENDIF
 dln_ram:
         ENDIF
         ld      hl, DIRBUF
@@ -99,11 +113,13 @@ dln_ram:
         call    C_RREAD
         jp      rd_post
 
+        IF      NOT DEFINED FMT_MINIMAL
 ; dir_load0: DIRBUF <- directory block 0 of (fs_drv)
 dir_load0:
         xor     a
         ld      (dirblk), a
         jr      dir_load_n
+        ENDIF
 
 ; dir_save_n: DIRBUF -> directory block (dirblk) of (fs_drv)
 dir_save_n:
@@ -121,10 +137,18 @@ dir_save_n:
 dsn_rd:
         IF      DEFINED FS1_HDIO
         cp      3
-        jr      nz, dsn_ram
+        jr      nz, dsn_lo
         ld      hl, DIRBUF
         ld      a, 2
         jp      hd_rec_io
+dsn_lo:
+        IF      NOT DEFINED FS1_LO_LEGACY_OFF
+        cp      4
+        jr      nz, dsn_ram
+        ld      hl, DIRBUF
+        ld      a, 2
+        jp      lo_rec_io
+        ENDIF
 dsn_ram:
         ENDIF
         ld      hl, DIRBUF
@@ -141,8 +165,17 @@ idx_load:
         jp      z, C_DREAD
         IF      DEFINED FS1_HDIO
         cp      3
+        jr      nz, idxl_lo
         ld      a, 1
-        jp      z, hd_rec_io
+        jp      hd_rec_io
+idxl_lo:
+        IF      NOT DEFINED FS1_LO_LEGACY_OFF
+        cp      4
+        jr      nz, idxl_ram
+        ld      a, 1
+        jp      lo_rec_io
+        ENDIF
+idxl_ram:
         ENDIF
         call    rd_pre
         call    C_RREAD
@@ -156,8 +189,17 @@ idx_save:
         jp      z, C_DWRITE
         IF      DEFINED FS1_HDIO
         cp      3
+        jr      nz, idxs_lo
         ld      a, 2
-        jp      z, hd_rec_io
+        jp      hd_rec_io
+idxs_lo:
+        IF      NOT DEFINED FS1_LO_LEGACY_OFF
+        cp      4
+        jr      nz, idxs_ram
+        ld      a, 2
+        jp      lo_rec_io
+        ENDIF
+idxs_ram:
         ENDIF
         call    rd_pre
         call    C_RWRITE
@@ -171,10 +213,32 @@ fs_begin:
         ld      a, (fs_drv)
         cp      3
         jr      z, fsb_hd
+        IF      NOT DEFINED FS1_LO_LEGACY_OFF
+        cp      4
+        jr      z, fsb_lo
+        ENDIF
         ld      hl, DIRBUF
         call    C_MINFO
         ret     c
         jr      fs_setup
+        IF      NOT DEFINED FS1_LO_LEGACY_OFF
+fsb_lo:
+        IF      NOT DEFINED FS1_HDIO
+        scf                             ; no LO route here
+        ret
+        ELSE
+        IF      NOT DEFINED LO_NO_CHECKVOL
+        call    lo_check_vol            ; bound + medium
+        ret     c                       ; fingerprint
+        ENDIF
+        ld      de, 0
+        ld      hl, DIRBUF
+        ld      a, 1
+        call    lo_rec_io
+        ret     c
+        jr      fsb_mgchk
+        ENDIF
+        ENDIF
 fsb_hd:
         IF      NOT DEFINED FS1_HDIO
         scf                             ; no HD route here
@@ -189,6 +253,7 @@ fsb_hd:
         ld      a, 1
         call    hd_rec_io
         ret     c
+fsb_mgchk:
         ld      hl, DIRBUF
         ld      de, dir_magic2
         ld      b, 4
@@ -463,7 +528,7 @@ ixc_enx:
         ld      b, a
         ld      a, (dirblk)
         cp      b
-        jp      c, ixc_blk
+        jr      c, ixc_blk
         or      a
         ret
 
@@ -483,6 +548,7 @@ flush_fd:
         ld      hl, IDXBUF
         jp      C_DREAD
 
+        IF      DEFINED FS1_MIGRATE
 ; fs_migrate: legacy FD -> FS1 in place (spec 3.7).
 ; (fs_drv) must be 0 and fs_begin must have run: the
 ; total comes from (fs_cap), i.e. MINFO's media-driven
@@ -575,6 +641,7 @@ fm_built:
         or      a
         ret
 
+        ENDIF
 ; fe_ptrs: hl = first entry of block (dirblk), b = its count
 fe_ptrs:
         ld      a, (dirblk)

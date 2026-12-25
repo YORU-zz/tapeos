@@ -28,8 +28,7 @@ cc.d88 には CPP、CC（2026-12-24 に OVLA 単一ファイルへ移行し、�
 （`STDIO.H`。`STRING.H`／`STDLIB.H` は CCRT.OBJ の
 RELB 化と TLINK の TOSR `-r` 化で cc.d88 が溢れたため
 cc3.d88 へ移りました、2026-12-18）、
-.FSMVEN／.FS2MOD（FS1 目録走査）、.EPOOL、
-.CFIO が入っています。SAR／TMAKE／`MATH.H` は
+.FSMVEN／.FS2MOD（FS1 目録走査）、.CFIO が入っています（.EPOOL は LO0: ファイル層の成長で cc.d88／cc3.d88 から外れました、2026-12-25。オーバーレイ切替えは FD セクタ読みへフォールバックします）。SAR／TMAKE／`MATH.H` は
 `-S` 用オーバーレイの収録のため cc.d88 から外し、
 cc2.d88 側に残してあります（2026-12-17）。CPP の
 収録場所を確保するため、`CLIB2.A`（`STDLIB.OBJ`／`MALLOC.OBJ` と標準関数の

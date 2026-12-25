@@ -695,6 +695,8 @@ rn_pfx:
         jr      z, rnp_fd
         cp      'H'
         jr      z, rnp_hd
+        cp      'L'
+        jr      z, rnp_lo
         cp      'R'
         jr      nz, rnp_bad
         ld      b, 1
@@ -702,13 +704,19 @@ rn_pfx:
 rnp_hd:
         ld      b, 3
         jr      rnp_rest
+rnp_lo:
+        ld      b, 4
+        ld      c, 'O'
+        jr      rnp_rest2
 rnp_fd:
         ld      b, 0
 rnp_rest:
+        ld      c, 'D'
+rnp_rest2:
         inc     hl
         ld      a, (hl)
         call    upcase
-        cp      'D'
+        cp      c
         jr      nz, rnp_bad
         inc     hl
         ld      a, (hl)
@@ -953,8 +961,11 @@ rn_interactive:
         cp      '2'
         jr      z, rn_i_drv2
         cp      '3'
+        jr      z, rn_i_drv34
+        cp      '4'
         jp      nz, rn_abort
-        ld      a, 3
+rn_i_drv34:
+        sub     '0'
         ld      (rn_drv), a
         jr      rn_i_old
 rn_i_drv2:
@@ -1061,7 +1072,7 @@ msg_notosd:     db      "NO TOSD DISK", 13, 10, 0
 msg_damaged:    db      "INDEX DAMAGED - RUN REBUILD", 13, 10, 0
 msg_ioerr:      db      "DISK ERROR", 13, 10, 0
 msg_abort:      db      "ABORTED", 13, 10, 0
-msg_usage:      db      "USAGE: G 4000 [-v] [0|1|2|3] OLD NEW [Y]", 13, 10, 0
+msg_usage:      db      "USAGE: G 4000 [-v] [0|1|2|3|4] OLD NEW [Y]", 13, 10, 0
 
 rn_on:          db      0
 rn_verb:        db      0

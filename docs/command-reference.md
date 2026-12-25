@@ -468,7 +468,7 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 
 ### USELOOP：ループデバイス LO0: の束縛
 
-- 通常ファイルを `LO0:`（`/DEV/LO0`）に束縛し、ディスクデバイスとして扱えるようにします（一瞬のマウント。原作に明示なし、再現側の味付け。interface-spec §3.7.7、CFIO 版9）。引数形式は `g 4000 [-v] [-r] LO0: FILE`（束縛、`-r` は読取り専用、FS2 読取り専用属性は自動で読取り専用）、`g 4000 [-v] -d LO0:`（解除）、`g 4000 [LO0:]`（状態表示、常時出力）、引数なしは対話形式、成功時は無言（`-v` で状態行）、`-V` はバナーのみです。FILE は `FD0:`／`RD0:`／`RD1:` 接頭辞または裸の名前（cwd 相対／ルート10文字名）。デバイスは LO0: のみで、束縛中の裏付けファイルの書換え・改名・削除と、解除なしの媒体交換は禁止です（open 時の媒体指紋照合あり）。LO0: 上のファイル層消費者（DIR／COPY）は後続で、現状は DD 等のセクタコピーが消費者です。ddmap.d88 に収録（`.CFLOOVL` は fd.d88／tools.d88 `/SHARE` にも）。
+- 通常ファイルを `LO0:`（`/DEV/LO0`）に束縛し、ディスクデバイスとして扱えるようにします（一瞬のマウント。原作に明示なし、再現側の味付け。interface-spec §3.7.7、CFIO 版9）。引数形式は `g 4000 [-v] [-r] LO0: FILE`（束縛、`-r` は読取り専用、FS2 読取り専用属性は自動で読取り専用）、`g 4000 [-v] -d LO0:`（解除）、`g 4000 [LO0:]`（状態表示、常時出力）、引数なしは対話形式、成功時は無言（`-v` で状態行）、`-V` はバナーのみです。FILE は `FD0:`／`RD0:`／`RD1:` 接頭辞または裸の名前（cwd 相対／ルート10文字名）。デバイスは LO0: のみで、束縛中の裏付けファイルの書換え・改名・削除と、解除なしの媒体交換は禁止です（open 時の媒体指紋照合あり）。束縛区間はファイル層でも開けます（2026-12-25、ドライブ4。`FSUTIL 4 FORMAT FS2` で整形し DIR／COPY 等が `LO0:/PATH` を扱います）。ddmap.d88 に収録（`.CFLOOVL` は fd.d88／tools.d88 `/SHARE` にも）。
 - 詳細：[programs/useloop.md](programs/useloop.md)
 
 ### USE：ドライバの組み込み／停止／切り離し
@@ -1035,7 +1035,7 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 以下は現行実装の対象範囲と制限の記録であり、規約との差は
 後続項目で解消します。
 
-対象コマンド（CAT／MORE／LESS、GREP、WC、SED、AWK、HEAD、TAIL、SORT、MAN、TOUCH、DIR、COPY、REN、DEL、FSUTIL、TAR、RCS、DIFF、PATCH、SAR、NEWFILE、MDV、TVI、SCED、MCED、EDAS、NEWASM、TLINK、TMAKE、CC、CPP）のファイル／ディレクトリ指定は `FD0:/BIN/FOO`、`RD0:/BIN/FOO` のデバイス記述子形式を受け付けます。接頭辞がドライブを決定します。接頭辞が無い指定は現在のドライブのカレントディレクトリ相対です。FS2 では階層パスと16文字までのコンポーネント名が使えます。ver.0／旧形式では `FD0:/FOO` のようなルート表記までで、階層指定は拒否されます。`RD1:`（X1 classic の第2 RAMDISK ユニット）も受け付けます。`FD1:` など未対応の記述子はエラーになります。`HD0:` はファイル層のパス解決（`HD0:/FOO` 形式、FS2 ボリューム）に対応します（DIR/COPY/DEL/REN/FSUTIL/TOUCH と CFIO 経由のフィルター系。エディタ・NEWASM・RCS・SAR・TAR 等の自前接頭辞解析は定義済み拒否）。`LO0:` は CFIO の生デバイス（§3.7.7）としては開けますが、ファイル層のパス解決は未対応です。
+対象コマンド（CAT／MORE／LESS、GREP、WC、SED、AWK、HEAD、TAIL、SORT、MAN、TOUCH、DIR、COPY、REN、DEL、FSUTIL、TAR、RCS、DIFF、PATCH、SAR、NEWFILE、MDV、TVI、SCED、MCED、EDAS、NEWASM、TLINK、TMAKE、CC、CPP）のファイル／ディレクトリ指定は `FD0:/BIN/FOO`、`RD0:/BIN/FOO` のデバイス記述子形式を受け付けます。接頭辞がドライブを決定します。接頭辞が無い指定は現在のドライブのカレントディレクトリ相対です。FS2 では階層パスと16文字までのコンポーネント名が使えます。ver.0／旧形式では `FD0:/FOO` のようなルート表記までで、階層指定は拒否されます。`RD1:`（X1 classic の第2 RAMDISK ユニット）も受け付けます。`FD1:` など未対応の記述子はエラーになります。`HD0:` はファイル層のパス解決（`HD0:/FOO` 形式、FS2 ボリューム）に対応します（DIR/COPY/DEL/REN/FSUTIL/TOUCH と CFIO 経由のフィルター系。エディタ・NEWASM・RCS・SAR・TAR 等の自前接頭辞解析は定義済み拒否）。`LO0:` は CFIO の生デバイス（§3.7.7）に加え、2026-12-25 からファイル層のパス解決（`LO0:/FOO` 形式、束縛区間上の FS2 ボリューム、ドライブ4）に対応します（DIR/COPY/DEL/REN/FSUTIL/TOUCH/DIFF/PATCH と CFIO 経由のフィルター系。整形は `FSUTIL 4 FORMAT FS2`。ENV cwd・PATH 検索・直接実行は空きセル）。
 
 引数バッファは64バイトのため、長い記述子を複数並べると入り切らないことがあります。その場合は `FSUTIL cd FD0:/SAMPLE` のようにカレントディレクトリを移して短い相対名で指定してください。
 

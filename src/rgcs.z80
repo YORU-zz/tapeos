@@ -101,25 +101,25 @@ rg_main:
         ldir
         call    get_argc
         or      a
-        jp      z, rg_load
+        jr      z, rg_load
         ld      (argc), a
         xor     a
         ld      (argi), a
         ld      a, (argc)
         cp      2
-        jp      c, rg_argname
+        jr      c, rg_argname
         xor     a
         call    arg_nth                 ; argv[0]
         ld      a, (hl)
         cp      '0'
-        jp      z, rg_argdrv
+        jr      z, rg_argdrv
         cp      '1'
-        jp      nz, rg_argname
+        jr      nz, rg_argname
 rg_argdrv:
         inc     hl
         ld      a, (hl)
         or      a
-        jp      nz, rg_argname          ; not exactly 0/1
+        jr      nz, rg_argname          ; not exactly 0/1
         dec     hl
         ld      a, (hl)
         sub     '0'
@@ -128,26 +128,26 @@ rg_argdrv:
         ld      (argi), a
         ld      a, (argc)
         cp      2
-        jp      c, rg_load               ; drive only
+        jr      c, rg_load               ; drive only
 rg_argname:
         ld      a, (argi)
         call    arg_nth                 ; hl = name
         call    parse_name
-        jp      c, rg_badname
+        jr      c, rg_badname
         ld      hl, NAMEBUF
         ld      de, fname
         ld      bc, 10
         ldir
 rg_load:
         call    load_file
-        jp      c, rg_loaderr           ; message printed
+        jr      c, rg_loaderr           ; message printed
 rg_loop:
         call    redraw
         call    C_KEYIN
         call    handle_key
         ld      a, (quit)
         or      a
-        jp      z, rg_loop
+        jr      z, rg_loop
         call    C_CLRSCR
         ret
 rg_badname:
@@ -209,7 +209,7 @@ pb_lp:
         dec     b
         ret     z
         rrca
-        jp      pb_lp
+        jr      pb_lp
 
 ; snapshot: current glyph -> undobuf (before a change)
 snapshot:
@@ -307,10 +307,10 @@ handle_key:
 hk_quit:
         ld      a, (dirty)
         or      a
-        jp      z, hk_quit_go
+        jr      z, hk_quit_go
         ld      a, (quit_arm)
         or      a
-        jp      nz, hk_quit_go
+        jr      nz, hk_quit_go
         ld      a, 1
         ld      (quit_arm), a
         ld      hl, msg_dirty_q
@@ -386,7 +386,7 @@ hk_clear_px:
 hk_next:
         ld      a, (ten)
         cp      TEN_MAX
-        jp      z, hk_next_ku
+        jr      z, hk_next_ku
         inc     a
         ld      (ten), a
         ret
@@ -402,7 +402,7 @@ hk_next_ku:
 hk_prev:
         ld      a, (ten)
         cp      1
-        jp      z, hk_prev_ku
+        jr      z, hk_prev_ku
         dec     a
         ld      (ten), a
         ret
@@ -487,7 +487,7 @@ skip_sp:
         cp      ' '
         ret     nz
         inc     hl
-        jp      skip_sp
+        jr      skip_sp
 
 ; parse_dec: HL = text -> A = value (0..255),
 ; HL past the digits. carry = no digit / overflow.
@@ -497,9 +497,9 @@ parse_dec:
 pd_lp:
         ld      a, (hl)
         cp      '0'
-        jp      c, pd_done
+        jr      c, pd_done
         cp      '9' + 1
-        jp      nc, pd_done
+        jr      nc, pd_done
         sub     '0'
         ld      e, a
         ld      a, c
@@ -520,16 +520,16 @@ pd_lp:
         ld      a, h
         or      a
         pop     hl
-        jp      nz, pd_bad
+        jr      nz, pd_bad
         ld      a, l
         ld      c, a
         inc     hl
         inc     b
-        jp      pd_lp
+        jr      pd_lp
 pd_done:
         ld      a, b
         or      a
-        jp      z, pd_bad
+        jr      z, pd_bad
         ld      a, c
         or      a
         ret
@@ -651,7 +651,7 @@ hk_save:
         ld      hl, GSIZE
         ld      (sv_len), hl
         call    save_buffer
-        jp      c, hk_save_err
+        jr      c, hk_save_err
         xor     a
         ld      (dirty), a
         ld      hl, msg_saved
@@ -667,7 +667,7 @@ hk_export:
         ld      hl, RAW_SIZE
         ld      (sv_len), hl
         call    save_buffer
-        jp      c, hk_save_err
+        jr      c, hk_save_err
         ld      hl, msg_exported
         ld      (msgptr), hl
         ret
@@ -708,7 +708,7 @@ puts:
         call    putc
         pop     hl
         inc     hl
-        jp      puts
+        jr      puts
 
 ; prt_dec2: A = 0..99 as two digits
 prt_dec2:
@@ -716,13 +716,13 @@ prt_dec2:
 pd2_lp:
         inc     b
         sub     10
-        jp      nc, pd2_lp
+        jr      nc, pd2_lp
         add     a, 10 + '0'
         push    af
         ld      a, b
         call    putc
         pop     af
-        jp      putc
+        jr      putc
 
 ; prt_dec: HL = value, decimal, no padding
 prt_dec:
@@ -734,13 +734,13 @@ prt_dec:
         call    prt_digit
         ld      a, l
         add     a, '0'
-        jp      putc
+        jr      putc
 ; prt_digit: HL, DE = place; prints one digit when
 ; the value reaches the place or a digit was printed
 prt_digit:
         ld      a, (dec_started)
         or      a
-        jp      nz, prd_go
+        jr      nz, prd_go
         push    hl
         or      a
         sbc     hl, de
@@ -754,7 +754,7 @@ prd_lp:
         inc     b
         or      a
         sbc     hl, de
-        jp      nc, prd_lp
+        jr      nc, prd_lp
         add     hl, de
         ld      a, b
         push    hl
@@ -773,12 +773,12 @@ prt_hex2:
 prt_hex1:
         and     00fh
         cp      10
-        jp      c, ph_num
+        jr      c, ph_num
         add     a, 'A' - 10
-        jp      putc
+        jr      putc
 ph_num:
         add     a, '0'
-        jp      putc
+        jr      putc
 
 ; held_count: -> HL = slots with a non-zero glyph
 held_count:
@@ -797,7 +797,7 @@ hc_row:
         pop     hl
         pop     bc
         or      a
-        jp      z, hc_next
+        jr      z, hc_next
         inc     de
 hc_next:
         push    bc
@@ -807,7 +807,7 @@ hc_next:
         dec     bc
         ld      a, b
         or      c
-        jp      nz, hc_lp
+        jr      nz, hc_lp
         ex      de, hl
         ret
 
@@ -820,7 +820,7 @@ redraw:
         call    prt_name10
         ld      a, (dirty)
         or      a
-        jp      z, rd_nodirty
+        jr      z, rd_nodirty
         ld      hl, msg_dirty_mark
         call    puts
 rd_nodirty:
@@ -875,18 +875,18 @@ rd_cell:
         ld      b, a
         ld      a, (cx)
         cp      b
-        jp      nz, rd_nocur
+        jr      nz, rd_nocur
         ld      a, (draw_y)
         ld      b, a
         ld      a, (cy)
         cp      b
-        jp      nz, rd_nocur
+        jr      nz, rd_nocur
         ld      a, '<'
         call    putc
         call    rd_pixel
         ld      a, '>'
         call    putc
-        jp      rd_cell_next
+        jr      rd_cell_next
 rd_nocur:
         ld      a, ' '
         call    putc
@@ -898,7 +898,7 @@ rd_cell_next:
         inc     a
         ld      (draw_x), a
         cp      8
-        jp      nz, rd_cell
+        jr      nz, rd_cell
         ; preview at x=30: 8 pixels, 1 char each
         ld      h, 30
         ld      a, (draw_y)
@@ -912,9 +912,9 @@ rd_pv:
         ld      a, (tmpbyte)
         rlca
         ld      (tmpbyte), a
-        jp      c, rd_pv_on
+        jr      c, rd_pv_on
         ld      a, '.'
-        jp      rd_pv_put
+        jr      rd_pv_put
 rd_pv_on:
         ld      a, '#'
 rd_pv_put:
@@ -992,14 +992,14 @@ rd_pixel:
         inc     b
 rdp_lp:
         dec     b
-        jp      z, rdp_test
+        jr      z, rdp_test
         rrca
-        jp      rdp_lp
+        jr      rdp_lp
 rdp_test:
         ld      b, a
         ld      a, (rowbyte)
         and     b
-        jp      z, rdp_off
+        jr      z, rdp_off
         ld      a, '#'
         jp      putc
 rdp_off:
@@ -1035,7 +1035,7 @@ name_str:
 ns_lp:
         ld      a, (hl)
         cp      ' '
-        jp      z, ns_done
+        jr      z, ns_done
         ld      (de), a
         inc     hl
         inc     de
@@ -1076,7 +1076,7 @@ load_file:
         ld      (fload), hl
         ld      a, (fs_drv)
         call    f2_is_ver1
-        jp      nc, lf_ver1
+        jr      nc, lf_ver1
         ; ver.0 / legacy path
         call    fs_begin
         jp      c, lf_notosd
@@ -1107,13 +1107,13 @@ load_file:
         inc     hl
         ld      d, (hl)
         ld      (fload), de
-        jp      lf_check_size
+        jr      lf_check_size
 lf_ver1:
         call    name_str
         ld      hl, namestr
         ld      a, (fs_drv)
         call    f2_path
-        jp      c, lf_v1_absent
+        jr      c, lf_v1_absent
         ld      a, (F2PB + F2_FLAG)
         and     2
         jp      nz, lf_badfmt           ; directory
@@ -1134,7 +1134,7 @@ lf_ver1:
         ld      de, v1dir
         ld      bc, 4
         ldir
-        jp      lf_check_size
+        jr      lf_check_size
 lf_v1_absent:
         or      a                       ; A=0 absent, 1 error
         jp      nz, lf_ioerr
@@ -1149,7 +1149,7 @@ lf_check_size:
         ld      de, GSIZE
         or      a
         sbc     hl, de
-        jp      z, lf_read
+        jr      z, lf_read
         ld      hl, (fsize)
         ld      de, RAW_SIZE
         or      a
@@ -1169,14 +1169,14 @@ lf_rd:
         ld      hl, (units)
         ld      a, h
         or      l
-        jp      z, lf_done
+        jr      z, lf_done
         dec     hl
         ld      (units), hl
         ld      de, (t_rec)
         ld      hl, (t_buf)
         ld      a, (fs_drv)
         call    sec_read
-        jp      c, lf_ioerr
+        jr      c, lf_ioerr
         ld      hl, (t_rec)
         inc     hl
         ld      (t_rec), hl
@@ -1184,13 +1184,13 @@ lf_rd:
         ld      de, 256
         add     hl, de
         ld      (t_buf), hl
-        jp      lf_rd
+        jr      lf_rd
 lf_done:
         ld      hl, (fsize)
         ld      de, RAW_SIZE
         or      a
         sbc     hl, de
-        jp      z, lf_raw
+        jr      z, lf_raw
         ; GAIJI8 form: check the magic
         ld      hl, GBUF
         ld      de, gai8_hdr
@@ -1198,7 +1198,7 @@ lf_done:
 lf_mg:
         ld      a, (de)
         cp      (hl)
-        jp      nz, lf_badfmt
+        jr      nz, lf_badfmt
         inc     hl
         inc     de
         djnz    lf_mg
@@ -1228,13 +1228,13 @@ lf_new:
         ret
 lf_notosd:
         ld      hl, msg_notosd
-        jp      lf_err
+        jr      lf_err
 lf_damaged:
         ld      hl, msg_damaged
-        jp      lf_err
+        jr      lf_err
 lf_badfmt:
         ld      hl, msg_badfmt
-        jp      lf_err
+        jr      lf_err
 lf_ioerr:
         ld      hl, msg_ioerr
 lf_err:
@@ -1270,7 +1270,7 @@ save_buffer:
         ld      bc, 10
         ldir
         call    find_entry
-        jp      c, sf_slot
+        jr      c, sf_slot
         ld      a, 1
         ld      (wr_old_exists), a
         ld      de, 10
@@ -1284,7 +1284,7 @@ save_buffer:
         inc     hl
         ld      d, (hl)
         ld      (wr_old_size), de
-        jp      sf_reserve
+        jr      sf_reserve
 sf_slot:
         call    find_free
         jp      c, sf_dirfull
@@ -1292,7 +1292,7 @@ sf_reserve:
         ld      hl, (units)
         ld      a, (dst_mode)
         cp      1
-        jp      z, sf_fs1
+        jr      z, sf_fs1
         ; legacy: append at next-free
         call    dir_load0
         jp      c, sf_ioerr
@@ -1326,7 +1326,7 @@ sf_scan:
         ld      de, (units)
         or      a
         sbc     hl, de
-        jp      nc, sf_found
+        jr      nc, sf_found
         ld      hl, (dp_ptr)
         ld      de, 4
         add     hl, de
@@ -1334,7 +1334,7 @@ sf_scan:
         ld      a, (dp_left)
         dec     a
         ld      (dp_left), a
-        jp      nz, sf_scan
+        jr      nz, sf_scan
         jp      sf_diskfull
 sf_found:
         ld      hl, (dp_ptr)
@@ -1349,7 +1349,7 @@ sf_found:
         ld      hl, (units)
         or      a
         sbc     hl, de                  ; units - len
-        jp      z, sf_remove
+        jr      z, sf_remove
         ; split the extent
         ld      hl, (dp_ptr)
         push    hl
@@ -1376,7 +1376,7 @@ sf_found:
         ld      (hl), e
         inc     hl
         ld      (hl), d
-        jp      sf_idxsave
+        jr      sf_idxsave
 sf_remove:
         ld      hl, (dp_ptr)
         ld      a, (dp_left)
@@ -1398,9 +1398,9 @@ sf_commit:
         ld      bc, 10
         ldir
         call    find_entry
-        jp      nc, sf_cslot
+        jr      nc, sf_cslot
         call    find_free
-        jp      c, sf_abort_io
+        jr      c, sf_abort_io
 sf_cslot:
         ld      (dp_ptr), hl
         ex      de, hl
@@ -1425,14 +1425,14 @@ sf_cslot:
         inc     hl
         ld      (hl), a
         call    dir_save_n
-        jp      c, sf_abort_io
+        jr      c, sf_abort_io
         xor     a
         ld      (wr_active), a
         ld      a, (dst_mode)
         cp      1
-        jp      z, sf_freeold
+        jr      z, sf_freeold
         call    dir_load0
-        jp      c, sf_ioerr2
+        jr      c, sf_ioerr2
         ld      hl, (wr_start)
         ld      de, (units)
         add     hl, de
@@ -1440,16 +1440,16 @@ sf_cslot:
         xor     a
         ld      (dirblk), a
         call    dir_save_n
-        jp      c, sf_ioerr2
-        jp      sf_done
+        jr      c, sf_ioerr2
+        jr      sf_done
 sf_freeold:
         ld      a, (wr_old_exists)
         or      a
-        jp      z, sf_done
+        jr      z, sf_done
         ld      hl, (wr_old_size)
         ld      a, h
         or      l
-        jp      z, sf_done
+        jr      z, sf_done
         call    units_of
         ex      de, hl                  ; de = old units
         ld      hl, (wr_old_start)
@@ -1462,19 +1462,19 @@ sf_abort_io:
         call    save_abort
 sf_ioerr2:
         ld      hl, msg_ioerr
-        jp      sf_fail
+        jr      sf_fail
 sf_notosd:
         ld      hl, msg_notosd
-        jp      sf_fail
+        jr      sf_fail
 sf_damaged:
         ld      hl, msg_damaged
-        jp      sf_fail
+        jr      sf_fail
 sf_dirfull:
         ld      hl, msg_dirfull
-        jp      sf_fail
+        jr      sf_fail
 sf_diskfull:
         ld      hl, msg_diskfull
-        jp      sf_fail
+        jr      sf_fail
 sf_ioerr:
         ld      hl, msg_ioerr
 sf_fail:
@@ -1531,7 +1531,7 @@ sv_pad:
         ld      de, fname
         or      a
         sbc     hl, de
-        jp      nz, sv_v1_dir_done
+        jr      nz, sv_v1_dir_done
         ld      hl, v1dir
         ld      de, F2PB + F2_DIR
         ld      bc, 4
@@ -1552,7 +1552,7 @@ sv_v1_dir_done:
         ld      a, 1
         ld      (wr_active), a
         call    write_sectors
-        jp      c, sv_v1_abort
+        jr      c, sv_v1_abort
         ; PB still holds the ALLOC pending state
         ld      hl, (sv_len)
         ld      (F2PB + F2_SIZE), hl
@@ -1617,7 +1617,7 @@ ws_wr:
         ld      de, 256
         add     hl, de
         ld      (t_buf), hl
-        jp      ws_wr
+        jr      ws_wr
 
 sec_read:
         or      a
@@ -1633,7 +1633,7 @@ units_of:
         ld      a, l
         or      a
         ld      a, h
-        jp      z, uo_exact
+        jr      z, uo_exact
         inc     a
 uo_exact:
         ld      l, a

@@ -2507,7 +2507,6 @@ build/gtledit-x1.bin /.GTLEDIT 0xe180
 build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
 build/fs2wrt.bin /.FS2WRT 0xd000
-build/epool.bin /.EPOOL 0xd000
 build/pathrun.bin /PATHRUN 0x4000
 build/cc/LINK.LST /LINK.LST 0
 build/cc/CPP /BIN/CPP 0x4000
@@ -2543,6 +2542,10 @@ EOF
 # SAR/TMAKE/MATH.H moved off cc.d88 (still on cc2.d88):
 # the -S disassembler overlays needed their records.
 # NEWASM itself stays on uni.d88.
+# .EPOOL moved off cc.d88 (2026-12-25: LO0: file
+# layer grew FS2MOD/FS2WRT by 2 blocks and MATHLIB.A
+# no longer fit; without EPOOL overlay switching
+# falls back to FD sector loads, cc.md).
 # ECHO/TRUE moved off cc.d88 (RAMDISK limit lift + RD1:
 # front growth overflowed the cap); they remain on
 # shell.d88, the UNI# set and tools.d88.
@@ -2652,6 +2655,9 @@ EOF
 # CLIBTST2.C came off cc3.d88 on 2026-12-21 (DIR
 # grew by the -r recursive listing; the sample
 # source remains in src/).
+# .EPOOL came off cc3.d88 on 2026-12-25 (LO0: file
+# layer grew FS2MOD/FS2WRT/FS2UTL/COPY/DIR; overlay
+# switching falls back to FD sector loads).
 # TUPL came off cc3.d88 on 2026-12-24 (FEM joined
 # CLIB4.A and FEM.H joined /LIB; TUPL remains on
 # tiad.d88).
@@ -2672,7 +2678,6 @@ build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
 build/fs2wrt.bin /.FS2WRT 0xd000
 build/fs2utl.bin /.FS2UTL 0xd000
-build/epool.bin /.EPOOL 0xd000
 build/pathrun.bin /PATHRUN 0x4000
 build/histmod.bin /.HISTMOD 0x9000
 build/cc/CCAT /BIN/CCAT 0x4000
@@ -3755,9 +3760,7 @@ build/gramon.bin /BIN/GRAMON 0x4000
 build/gramoff.bin /BIN/GRAMOFF 0x4000
 build/soscrn.bin /BIN/SOSCRN 0x4000
 build/sosfil.bin /BIN/SOSFIL 0x4000
-build/sostst.bin /BIN/SOSTST 0x8000
 build/soswrap.bin /BIN/SOSWRAP 0x4000
-build/sosgst.bin /BIN/SOSGST 0x8000
 build/prt.bin /BIN/PRT 0x4000
 build/mktape.bin /BIN/MKTAPE 0x4000
 build/edas.bin /BIN/EDAS 0x4000
@@ -3767,6 +3770,9 @@ build/scmcore.bin /SHARE/.SCMCORE 0x9000
 build/scmcore2.bin /SHARE/.SCMCORE2 0xc800
 build/edis.bin /SHARE/.EDIS 0x9000
 EOF
+# SOSTST/SOSGST came off uni3.d88 on 2026-12-25
+# (LO0: file layer grew FS2 modules/CFIO/DIFF/PATCH/
+# TOUCH/FSUTIL; proofs remain on fd.d88).
 # WGREP.WIC came off uni3.d88 on 2026-12-23
 # (CFIO/DIR/COPY grew by the embedded SASI body
 # on a full disk; the sample remains in src/).
@@ -3966,7 +3972,6 @@ build/cfhdovl.bin /SHARE/.CFHDOVL 0xc800
 build/cfloovl.bin /SHARE/.CFLOOVL 0xc800
 build/cfauovl.bin /SHARE/.CFAUOVL 0xc800
 build/cfpiovl.bin /SHARE/.CFPIOVL 0xc800
-build/epool.bin /.EPOOL 0xd000
 build/use.bin /BIN/USE 0x4000
 build/tscm.bin /BIN/TSCM 0x4000
 build/tscmovl.bin /SHARE/.TSCMOVL 0
@@ -4010,6 +4015,8 @@ EOF
 # .CFSEOVL is not on tools.d88: the disk is full
 # (COPY growth, 2026-12-25) and it has no .SEROVL,
 # so /DEV/SE is a defined failure there anyway.
+# .EPOOL came off tools.d88 on 2026-12-25 (LO0:
+# file layer growth; FD sector-load fallback).
 # WAVTAPE came off tools.d88 on 2026-12-24 (TLINK
 # span expansion growth on a full disk; WAVTAPE
 # remains on uni2.d88).

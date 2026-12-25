@@ -102,8 +102,8 @@ v_read:
         or      a
         jp      z, C_DREAD2
         cp      3
-        ld      a, 1                    ; HDDRV read
-        jr      z, hd_io
+        ld      a, 1
+        jr      nc, v_xio               ; HD0:/LO0:
         xor     a
         jr      v_rdio
 v_write:
@@ -111,9 +111,17 @@ v_write:
         or      a
         jp      z, C_DWRITE2
         cp      3
-        ld      a, 2                    ; HDDRV write
-        jr      z, hd_io
+        ld      a, 2
+        jr      nc, v_xio
         ld      a, 1
+        jr      v_rdio
+v_xio:
+        ld      b, a                    ; rw (pop af would
+        ld      a, (v_drv)              ; restore flags)
+        cp      4
+        ld      a, b
+        jp      z, lo_rec_io
+        jr      hd_io
 ; The kernel picks the RAMDISK unit from cur_drv
 ; (1 = RD0, 2 = RD1), so select v_drv around the
 ; transfer and restore the caller's drive.
@@ -163,8 +171,17 @@ wr_idx:
 ; info returns hl = capacity capped at 65535.
 ; Carry + A = 1 when no device answers.
 hd_io:
-        jp      hb_iface
+        jr      hb_iface
         include "src/hdbody.inc"
+LO_C_DREAD      equ     C_DREAD2
+LO_C_DWRITE     equ     C_DWRITE2
+LO_C_RREAD      equ     C_RREAD2
+LO_C_RWRITE     equ     C_RWRITE2
+LO_C_MINFO      equ     C_MINFO2
+        IF      DEFINED FS2_WRT OR DEFINED FS2_UTL
+LO_NO_CHECKVOL  equ     1       ; probe-side check only
+        ENDIF
+        include "src/lobody.inc"
 
 ; magic_ok: hl = buffer, de = 4-byte magic.  Carry = mismatch.
 magic_ok:
@@ -181,18 +198,6 @@ mg_lp:
 mg_bad:
         scf
         ret
-
-        IF      DEFINED FS2_UTL
-; zero256: hl = buffer -> zeroed.  Preserves hl.
-; (FORMAT's directory-area zeroing; the hot module
-; inlines the same sequence in zero_stamp below.)
-zero256:
-        push    hl
-        ld      b, 0
-        call    zero_hl_b
-        pop     hl
-        ret
-        ENDIF
 
 ; zero_stamp: hl = buffer, de = 4-byte magic: zero the
 ; 256-byte buffer and stamp the magic at its head.
@@ -254,11 +259,13 @@ rd_scan:
         ret     c
         jr      ent_scan
 
+        IF      NOT DEFINED FS2_UTL
 ; ent_isdir: z = entcopy is not a directory.
 ent_isdir:
         ld      a, (entcopy + 16)
         and     ATTR_DIR
         ret
+        ENDIF
 
 ; ent_scan: hl = first entry of DIRBUF, b = 7 entries.
 ent_scan:
@@ -334,9 +341,17 @@ v_open:
         xor     a
         ld      (v_claim), a
         ld      a, (FS2PB + PB_DRV)
-        cp      4
+        cp      5
         jr      nc, vo_bad
         ld      (v_drv), a
+        IF      NOT DEFINED FS2_WRT AND NOT DEFINED FS2_UTL
+        cp      4
+        jr      nz, vo_drvok
+        call    lo_check_vol            ; bound + medium
+        jr      c, vo_bad               ; fingerprint
+        ld      a, (v_drv)
+vo_drvok:
+        ENDIF
         or      a
         ld      de, 32                  ; FD descriptor record
         jr      z, vo_rd
@@ -384,7 +399,7 @@ vo_rd:
         ld      hl, IDXBUF
         ld      de, mg_tos1
         call    magic_ok
-        jr      c, vo_bad
+        jp      c, vo_bad
         ld      a, (IDXBUF + 4)
         cp      1
         jp      nz, vo_bad
@@ -872,6 +887,7 @@ idx_load_w:
         ld      de, mg_tosg
         jp      magic_ok
 
+        IF      DEFINED FS2_WRT
 load_tail:                              ; IDXBUF <- (t_tailblk)
         ld      hl, (t_tailblk)
         ; fall into load_blk
@@ -879,6 +895,7 @@ load_tail:                              ; IDXBUF <- (t_tailblk)
 load_blk:
         ld      (w_blk), hl
         jr      idx_load_w
+        ENDIF
 
 ; idx_next: advance (w_blk) along the chain from the block
 ; in IDXBUF.  Carry set = no further block (or corrupt).
@@ -2203,7 +2220,7 @@ fl_bad:
 
         IF      NOT DEFINED FS2_UTL AND NOT DEFINED FS2_WRT
 ; fs2_path: resolve the NUL-terminated path at PB_PTR.
-; Grammar: [FD0:|RD0:|RD1:|HD0:] [/] component {/ component}; the
+; Grammar: [FD0:|RD0:|RD1:|HD0:|LO0:] [/] component {/ component}; the
 ; separator is '/' only (D5), backslash is malformed.  PB_DRV/PB_DIR give the
 ; starting drive and cwd head (0 = root); a drive prefix
 ; overrides the drive, a leading slash restarts at that
@@ -2227,10 +2244,17 @@ fs2_path:
         ; as a malformed component, as before)
         ld      hl, (p_ptr)
         call    upcase_hl
-        ld      c, a                    ; F / R candidate
+        ld      c, a                    ; F / R / H / L
         inc     hl
         call    upcase_hl
-        cp      'D'
+        ld      b, 'D'
+        ld      a, c
+        cp      'L'
+        jr      nz, fp_2nd
+        ld      b, 'O'                  ; LO0:
+fp_2nd:
+        call    upcase_hl
+        cp      b
         jr      nz, fp_nodrive
         inc     hl
         ld      a, (hl)
@@ -2247,6 +2271,8 @@ fs2_path:
         jr      z, fp_rd
         cp      'H'
         jr      z, fp_hd
+        cp      'L'
+        jr      z, fp_lo
         cp      'F'
         jp      nz, fp_bad              ; unknown device
         ld      a, e
@@ -2259,6 +2285,12 @@ fp_hd:
         or      a
         jp      nz, fp_bad              ; HD1: no device
         ld      a, 3                    ; HD0: = drive 3
+        jr      fp_setdrv
+fp_lo:
+        ld      a, e
+        or      a
+        jp      nz, fp_bad              ; LO1: no device
+        ld      a, 4                    ; LO0: = drive 4
         jr      fp_setdrv
 fp_rd:
         ld      a, e
@@ -2474,9 +2506,17 @@ pc_bad:
 ; only ver.1 formatting path: the default initialisation
 ; (FS_INIT / the I command) keeps writing ver.0, and
 ; system disks stay ver.0 (spec 3.7.2).
+; ff_descblk: de = descriptor block (FD 32, else 0).
+ff_descblk:
+        ld      a, (v_drv)
+        or      a
+        ld      de, 32
+        ret     z
+        ld      e, 0
+        ret
 fs2_format:
         ld      a, (FS2PB + PB_DRV)
-        cp      4
+        cp      5
         jp      nc, ff_bad
         ld      (v_drv), a
         call    norm_name
@@ -2493,6 +2533,8 @@ ff_label:
         ld      a, (v_drv)
         cp      3
         jr      z, ff_hdtot
+        cp      4
+        jr      z, ff_lotot
         ld      hl, DIRBUF
         call    C_MINFO2                ; total at +10 even when
         ld      hl, (DIRBUF + 10)       ; the FD read failed
@@ -2508,6 +2550,19 @@ ff_hdtot:
         xor     a                       ; HDDRV info: capacity
         call    hd_io                   ; capped at 65535
         jp      c, ff_bad               ; no HDDRV / no device
+        ld      a, h
+        or      l
+        jp      z, ff_bad
+        jr      ff_total
+ff_lotot:
+        ; unbound / read-only is refused by the first
+        ; wr_dir below (lo_rec_io), before any write
+        ld      hl, (LOOPREC + LO_BLOCKS + 2)
+        ld      a, h
+        or      l
+        ld      hl, 0ffffh              ; cap 65535
+        jr      nz, ff_total
+        ld      hl, (LOOPREC + LO_BLOCKS)
         ld      a, h
         or      l
         jp      z, ff_bad
@@ -2536,18 +2591,15 @@ ff_geom:
         ; zero the old directory area (8 blocks), then write
         ; the descriptor into its first block; the rest stays
         ; zero so old tools see an empty directory.
-        ld      a, (v_drv)
-        or      a
-        ld      de, 32
-        jr      z, ff_zdir
-        ld      e, 0
+        call    ff_descblk
 ff_zdir:
         ld      (t_blk), de
         ld      b, 8
 ff_zlp:
         push    bc
         ld      hl, DIRBUF
-        call    zero256
+        ld      b, 0
+        call    zero_hl_b
         ld      de, (t_blk)
         call    wr_dir
         pop     bc
@@ -2573,11 +2625,7 @@ ff_zlp:
         ld      (DIRBUF + 12), hl
         ld      a, 3
         ld      (DIRBUF + 14), a        ; bit0 index + bit1 ver.1
-        ld      a, (v_drv)
-        or      a
-        ld      de, 32
-        jr      z, ff_wdesc
-        ld      e, 0
+        call    ff_descblk
 ff_wdesc:
         call    wr_dir
         ret     c
@@ -2591,7 +2639,8 @@ ff_wdesc:
 ff_zres:
         push    bc
         ld      hl, DIRBUF
-        call    zero256
+        ld      b, 0
+        call    zero_hl_b
         ld      de, (t_blk)
         call    wr_dir
         pop     bc
@@ -2762,7 +2811,7 @@ cl_go:
         jr      nz, cl_lp
         ld      a, (v_drv)
         cp      3
-        jr      z, cl_bad               ; HD seat load: the
+        jr      nc, cl_bad               ; HD/LO seat load: the
                                         ; stub's hd_io would be
                                         ; overwritten mid-load;
                                         ; copy via FD/RD first

@@ -15,7 +15,7 @@
 ; paging choices live in the argument form below.
 ;
 ; Argument form (roadmap 82 argument service):
-; G 4000 [-v] [-p] [-r] [0|1|2|3] [PATTERN]. The
+; G 4000 [-v] [-p] [-r] [0|1|2|3|4] [PATTERN]. The
 ; -v/--verbose, -p/--page and -r/-R/--recursive
 ; options may lead in any order.  -r (TOS standard
 ; set, 2026-12-21) lists an FS2 directory tree
@@ -222,7 +222,7 @@ dir_beg_go:
         ld      a, (fs_drv)
         cp      3
         ld      a, 3
-        jr      z, dir_beg_flags
+        jr      nc, dir_beg_flags       ; HD0:/LO0: FS2
         ld      a, (DIRBUF + 14)
 dir_beg_flags:
         ld      (dv_flags), a
@@ -746,9 +746,14 @@ tj_read:
         or      a
         jp      z, C_DREAD
         cp      3
-        jr      nz, tj_read_ram
+        jr      nz, tj_read_lo
         ld      a, 1
         jp      hd_rec_io
+tj_read_lo:
+        cp      4
+        jr      nz, tj_read_ram
+        ld      a, 1
+        jp      lo_rec_io
 tj_read_ram:
         call    rd_pre                  ; select RD unit
         call    C_RREAD
@@ -1577,6 +1582,8 @@ da_drivechk:
         cp      '2'
         jr      z, da_maybedrv
         cp      '3'
+        jr      z, da_maybedrv
+        cp      '4'
         jr      nz, da_pattern
 da_maybedrv:
         push    af
@@ -1662,6 +1669,8 @@ dr_pfx:
         jr      z, drp_fd
         cp      'H'
         jr      z, drp_hd
+        cp      'L'
+        jr      z, drp_lo
         cp      'R'
         jr      nz, drp_bad
         ld      b, 1
@@ -1669,13 +1678,19 @@ dr_pfx:
 drp_hd:
         ld      b, 3
         jr      drp_rest
+drp_lo:
+        ld      b, 4
+        ld      c, 'O'
+        jr      drp_rest2
 drp_fd:
         ld      b, 0
 drp_rest:
+        ld      c, 'D'
+drp_rest2:
         inc     hl
         ld      a, (hl)
         call    upcase
-        cp      'D'
+        cp      c
         jr      nz, drp_bad
         inc     hl
         ld      a, (hl)
