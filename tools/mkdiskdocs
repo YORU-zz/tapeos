@@ -90,6 +90,8 @@ DISKS = {
                  "TLUA と HELLO.LUA サンプルを収めた起動盤です。"),
     "tforth.d88": ("Tiny Forth 専用盤",
                    "TFORTH と HELLO.FTH サンプルを収めた起動盤です。"),
+    "terl.d88": ("Tiny Erlang 専用盤",
+                "TERL（Tiny Erlang、プロセス／receive 中心）と HELLO.ERL サンプルを収めた起動盤です。"),
     "tgo.d88": ("Tiny Go 専用盤",
                 "TGO（Tiny Go、goroutine／channel 中心）と HELLO.GO サンプルを収めた起動盤です。"),
     "casl.d88": ("CASLⅡ／COMETⅡ専用盤",

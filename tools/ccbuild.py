@@ -396,6 +396,10 @@ def main():
                "tgo7", "tgo8", "tgo9", "tgo10", "tgo11",
                "tgo12", "tgo13", "tgo14", "tgo15", "tgo16",
                "tgo17", "tgo18", "tgo19", "tgoovl",
+               "terl", "terl2", "terl3", "terl4", "terl5",
+               "terl6", "terl7", "terl8", "terl9",
+               "terl10", "terl11", "terl12", "terl13",
+               "terlovl", "terl14",
                "tclas", "tclas2",
                "tclas3", "tclas4", "tclas5", "tclas6",
                "tcobol", "tfort", "tpascal",
@@ -415,6 +419,7 @@ def main():
                    or tu.startswith("tlua")
                    or tu.startswith("tcasl")
                    or tu.startswith("tgo")
+                   or tu.startswith("terl")
                    else None)
     # ccrt full (library) and truncated (CC resident:
     # cut the CFIO/signal/exec tail, library-only)
@@ -1078,6 +1083,9 @@ crt_main_call:
             [f"{OBJ}/tcasl2.obj", f"{OBJ}/tcasl3.obj",
              f"{OBJ}/tcasl4.obj"] \
             if tu == "tcasl" else \
+            [f"{OBJ}/terl{i}.obj" for i in
+             range(2, 14)] \
+            if tu == "terl" else \
             [f"{OBJ}/thsp{c}.obj" for c in "2345678"] \
             if tu == "thsp" else \
             [f"{OBJ}/tpjs{c}.obj" for c in "23456"] \
@@ -1107,7 +1115,7 @@ crt_main_call:
             if tu in ("lint", "prof", "sdbg") \
             else []
         crt = "ccrt_m4" if tu == "m4" else \
-            "ccrt_cc" if tu in ("tpython", "tforth", "tcasl", "thsp", "tpjs",
+            "ccrt_cc" if tu in ("tpython", "tforth", "tcasl", "terl", "thsp", "tpjs",
                                 "tiad", "tupl",
                                 "tcobol", "tfort",
                                 "tpascal", "cfiler") \
@@ -1149,7 +1157,7 @@ crt_main_call:
             # rexec_alloc reloads EPOOL there.
             assert tool_sizes[name] < 0x8000, \
                 name + " over the driver seat budget"
-        if tu in ("tpython", "tforth", "tcasl", "thsp", "tpjs", "tiad",
+        if tu in ("tpython", "tforth", "tcasl", "terl", "thsp", "tpjs", "tiad",
                   "tupl",
                   "tcobol", "tfort",
                   "tpascal"):
@@ -2518,6 +2526,196 @@ crt_main_call:
     for gi in range(1, len(tg_groups) + 1):
         shutil.copy(f"{OBJ}/tgabs{gi}.obj",
                     os.path.join(OUT, f"TGABS{gi}.OBJ"))
+
+    # TERL (Tiny Erlang): resident (ccrt_tl +
+    # ccosrt + main/common + resident state +
+    # overlay init + manager + stubs) below
+    # the 0xC000 overlay seat; lexer, parser,
+    # statements, VM and package builtins in
+    # .TEn.OVL overlays (manual groups, seat
+    # cap 6144).  All mutable state lives in
+    # the resident TUs so overlay reloads do
+    # not lose it.
+    te_groups = [["terl2"],
+                 ["terl6", "terl7"],
+                 ["terl8", "terl10"],
+                 ["terl9"],
+                 ["terl4", "terl5"],
+                 ["terl11", "terl12"],
+                 ["terl13", "terl14"]]
+    te_tus = [tu for grp in te_groups for tu in grp]
+    te_resident = ["ccrt_tl", "ccosrt", "terl",
+                   "terl3", "terlovl"]
+    te_objs = {tu: parse_obj(f"{OBJ}/{tu}.obj")
+               for tu in te_tus + te_resident}
+    te_owner = {}
+    for tu, (size, pub, ext) in te_objs.items():
+        for sym in pub:
+            te_owner[sym] = tu
+    te_group_of = {}
+    for gi, grp in enumerate(te_groups, 1):
+        for tu in grp:
+            te_group_of[tu] = gi
+    te_cross = {}
+    def te_scan(tu, mygroup):
+        for sym in te_objs[tu][2]:
+            o = te_owner.get(sym)
+            if o in te_group_of and \
+                    te_group_of[o] != mygroup:
+                te_cross[sym] = te_group_of[o]
+    for tu in te_resident:
+        te_scan(tu, 0)
+    for tu, gi in te_group_of.items():
+        te_scan(tu, gi)
+    te_addr = 0x4000
+    te_layout = {}
+    for mod in te_resident:
+        te_layout[mod] = te_addr
+        te_addr += te_objs[mod][0]
+    te_manager_org = te_addr
+    te_tmpl = open(TMPL).read()
+    te_gen = te_tmpl.replace(
+        "@ORG@", "0%04xh" % te_manager_org).replace(
+        "@SEAT@", "0%04xh" % SEAT).replace(
+"@NOVL@", str(len(te_groups))).replace(
+        "@SELF@", "TERL      ").replace("@SELFTRIM@", "TERL")
+    te_gen = te_gen.replace(
+        "__ovl_rec:      ds      32",
+        "__ovl_rec:      ds      24")
+    te_gen = te_gen.replace(
+        "__ovl_size:     ds      32",
+        "__ovl_size:     ds      24")
+    te_gen = te_gen.replace(
+        "__ovl_emm_addr: ds      48",
+        "__ovl_emm_addr: ds      36")
+    te_gen = te_gen.replace(
+        "OVL_DEPTH       equ     128",
+        "OVL_DEPTH       equ     192")
+    te_gen = te_gen.replace('db      "CCOV"',
+                            'db      "TERLV"')
+    open(f"{OUT}/teovl_gen.z80", "w").write(te_gen)
+    run([PASMO, f"{OUT}/teovl_gen.z80",
+         f"{OUT}/teovl_gen.bin",
+         f"{OUT}/teovl_gen.lst"])
+    te_mgr_size = os.path.getsize(
+        f"{OUT}/teovl_gen.bin")
+    te_stub_org = te_manager_org + te_mgr_size
+    te_stub_size = 8 * len(te_cross)
+    te_resident_end = te_stub_org + te_stub_size
+    assert te_resident_end <= SEAT, \
+        "TERL resident 0x%04x over seat" % \
+        te_resident_end
+    mkobj(f"{OUT}/teovl_gen.bin",
+          f"{OUT}/teovl_gen.lst",
+          f"{OBJ}/teovl_mgr.obj", "teovl_mgr",
+          base=te_manager_org, extra=mgr_syms_list)
+    te_mgr_syms = lst_syms(f"{OUT}/teovl_gen.lst")
+    te_ovl_call = te_mgr_syms["__ovl_call"]
+    te_func_addr = {}
+    te_group_sizes = []
+    for gi, grp in enumerate(te_groups, 1):
+        off = SEAT
+        for tu in grp:
+            for sym, o in te_objs[tu][1].items():
+                te_func_addr[sym] = off + o
+            off += te_objs[tu][0]
+        te_group_sizes.append(off - SEAT)
+        assert off - SEAT <= SEAT_CAP, \
+            "TERL overlay %d over seat" % gi
+    te_stub_names = sorted(te_cross)
+    te_stub_addr = {sym: te_stub_org + 8 * i
+                    for i, sym in
+                    enumerate(te_stub_names)}
+    with open(f"{OUT}/testubs.z80", "w") as f:
+        f.write("        org     0%04xh\n" %
+                te_stub_org)
+        for sym in te_stub_names:
+            f.write("stub_%s:\n" % sym)
+            f.write("        ld      a, %d\n" %
+                    te_cross[sym])
+            f.write("        ld      hl, 0%04xh\n" %
+                    te_func_addr[sym])
+            f.write("        jp      0%04xh\n" %
+                    te_ovl_call)
+    run([PASMO, f"{OUT}/testubs.z80",
+         f"{OUT}/testubs.bin", f"{OUT}/testubs.lst"])
+    tl_data = open(f"{OUT}/testubs.bin", "rb").read()
+    tl_lines = ["TOSOBJ 1", "MODULE testubs",
+                "BASE 0x%04x" % te_stub_org,
+                "SIZE %d" % len(tl_data)]
+    for i in range(0, len(tl_data), 32):
+        tl_lines.append(
+            "DATA " + tl_data[i:i+32].hex().upper())
+    for sym in te_stub_names:
+        tl_lines.append(
+            "SYM %s %d PUB" %
+            (sym, te_stub_addr[sym] - te_stub_org))
+    tl_lines.append("END")
+    open(f"{OBJ}/testubs.obj", "w").write(
+        "\n".join(tl_lines) + "\n")
+    run([sys.executable, TLINK, "--out",
+         f"{OUT}/TERL", "--map",
+         f"{OUT}/terl-resident.map", "--sym",
+         f"{OUT}/terl-resident.sym", "--base",
+         "0x4000", f"{OBJ}/ccrt_tl.obj",
+         f"{OBJ}/ccosrt.obj", "--base",
+         hex(te_layout["terl"]),
+         f"{OBJ}/terl.obj",
+         f"{OBJ}/terl3.obj",
+         f"{OBJ}/terlovl.obj",
+         "--at", hex(te_manager_org),
+         f"{OBJ}/teovl_mgr.obj", "--at",
+         hex(te_stub_org), f"{OBJ}/testubs.obj"])
+    te_res_syms = {}
+    for mod in te_resident:
+        for sym, o in te_objs[mod][1].items():
+            te_res_syms[sym] = te_layout[mod] + o
+    for sym in mgr_syms_list:
+        te_res_syms[sym] = te_mgr_syms[sym]
+    for gi, grp in enumerate(te_groups, 1):
+        abs_syms = dict(te_res_syms)
+        for sym in te_stub_names:
+            if te_cross[sym] != gi:
+                abs_syms[sym] = te_stub_addr[sym]
+        for tu in grp:
+            for sym in te_objs[tu][1]:
+                abs_syms.pop(sym, None)
+        lines = ["TOSOBJ 1", "MODULE teabs%d" % gi,
+                 "BASE REL", "SIZE 0"]
+        for sym in sorted(abs_syms):
+            lines.append("SYM %s %d ABS" %
+                         (sym, abs_syms[sym]))
+        lines.append("END")
+        open(f"{OBJ}/teabs{gi}.obj", "w").write(
+            "\n".join(lines) + "\n")
+        name = ".TE%s.OVL" % (
+            str(gi) if gi < 10 else chr(55 + gi))
+        run([sys.executable, TLINK, "--out",
+             f"{OUT}/{name}", "--map",
+             f"{OUT}/te-ovl{gi}.map", "--at",
+             hex(SEAT), f"{OBJ}/teabs{gi}.obj",
+             "--base", hex(SEAT)] +
+            [f"{OBJ}/{tu}.obj" for tu in grp])
+    tool_sizes["TERL"] = os.path.getsize(
+        f"{OUT}/TERL")
+    print("terl: resident %d (end 0x%04x), "
+          "overlays %d files, max %d/%d" %
+          (te_resident_end - 0x4000,
+           te_resident_end,
+           len(te_groups), max(te_group_sizes),
+           SEAT_CAP))
+    # TERL overlay self-build kit staging
+    # (stage 5 shape, like TPROLOG):
+    # (kit LST files are a later empty cell).
+    shutil.copy(f"{OBJ}/ccrt_tl.obj",
+                os.path.join(OUT, "CCRTE.OBJ"))
+    shutil.copy(f"{OBJ}/teovl_mgr.obj",
+                os.path.join(OUT, "TEMGR.OBJ"))
+    shutil.copy(f"{OBJ}/testubs.obj",
+                os.path.join(OUT, "TESTUB.OBJ"))
+    for gi in range(1, len(te_groups) + 1):
+        shutil.copy(f"{OBJ}/teabs{gi}.obj",
+                    os.path.join(OUT, f"TEABS{gi}.OBJ"))
 
     # size table + size checks (resident cap, seat cap)
     with open(f"{OUT}/cc-sizes.txt", "w") as f:

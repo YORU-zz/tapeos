@@ -49,6 +49,7 @@
 | [tpjs.md](tpjs.md) | TPJS：Tiny PocketJS（関数・配列・console.log） |
 | [tlua.md](tlua.md) | TLUA：Tiny Lua（テーブル・第一級関数・多値返却） |
 | [tgo.md](tgo.md) | TGO：Tiny Go（goroutine・channel・クロージャ） |
+| [terl.md](terl.md) | TERL：Tiny Erlang（プロセス・パターンマッチ・receive） |
 | [tclas.md](tclas.md) | TCOBOL / TFORT / TPASCAL：Tiny古典言語 |
 | [sed.md](sed.md) | SED：ストリームエディタ |
 | [grep.md](grep.md) | GREP：テキスト検索 |

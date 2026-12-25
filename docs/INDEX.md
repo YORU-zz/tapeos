@@ -114,6 +114,7 @@ TapeOS の公開文書の一覧です。目的別に並べています。
 - [Tiny PocketJS 言語仕様](lang-tinypocketjs.md)
 - [Tiny Lua 言語仕様](lang-tinylua.md)
 - [Tiny Go 言語仕様](lang-tinygo.md)
+- [Tiny Erlang 言語仕様](lang-tinyerlang.md)
 - [Tiny Prolog 言語仕様](lang-tinyprolog.md)
 - [Tiny Forth 言語仕様](lang-tinyforth.md)
 - [CASLⅡ言語仕様](lang-casl.md)

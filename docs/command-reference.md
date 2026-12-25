@@ -398,6 +398,11 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 - `r tgo` → `g 4000 SCRIPT.GO [ARGS...]`（`-V` でバナーのみ、`-c` 一行実行）。Go の核（goroutine と channel、クロージャ、defer、select、スライス、fmt/strings/strconv ライブラリ）を持つ互換サブセットで、整数のみ。協調スケジューリングで同時 goroutine は最大4、全停止は deadlock エラーです。引数形式ではプログラムの出力以外は表示しません。スクリプト上限 2,048 バイト。常駐 32,523 バイト＋オーバーレイ `.TG1.OVL`〜`.TGB.OVL`（席 0xC000）が起動ドライブのルートに必要です。収録は専用盤 `images/tgo.d88`（サンプル HELLO.GO 入り）です。
 - 詳細：[programs/tgo.md](programs/tgo.md)、言語仕様：[lang-tinygo.md](lang-tinygo.md)
 
+### TERL：Tiny Erlang
+
+- `r terl` → `g 4000 SCRIPT.ERL [ARGS...]`（`-V` でバナーのみ、`-eval` 一行実行、引数なしでシェル）。Erlang の核（プロセス spawn／!／receive・選択的受信・リンク、パターンマッチ関数節とガード、リスト／タプル／アトム、fun クロージャ、io:format／lists: BIF）を持つ互換サブセットで、整数のみ。協調スケジューリングで同時プロセスは最大4、全停止は deadlock エラーです。引数形式ではプログラムの出力以外は表示しません。スクリプト上限 1,536 バイト。常駐 31,620 バイト＋オーバーレイ `.TE1.OVL`〜`.TE7.OVL`（席 0xC000）が起動ドライブのルートに必要です。収録は専用盤 `images/terl.d88`（サンプル HELLO.ERL 入り）です。
+- 詳細：[programs/terl.md](programs/terl.md)、言語仕様：[lang-tinyerlang.md](lang-tinyerlang.md)
+
 ### TASH：Tiny ash
 
 - `r tash` → `g 4000 SCRIPT.SH [ARGS...]`（`-V` でバナーのみ、`-c CODE [NAME [ARGS...]]` 一行実行、引数なし対話形式）。POSIX sh（ash 系）の互換サブセットで、クォート・変数／算術／コマンド置換・パイプ・リダイレクト・ヒアドキュメント・if/while/until/for/case・関数・test・組み込み（echo/printf/read/eval/./set/export/shift 等）を持ちます。関数・組み込みに当たらない名前は外部コマンドとして PATHRUN `-x` 経由で実行して戻ります（平坦／平坦ラップ／TOSR／RREL／`#!`、要 EMM と PATHRUN。キャプチャ・リダイレクト下では 126 で拒否。グロブは空きセル。理由は言語仕様のマトリクス）。引数形式ではスクリプトの出力以外は表示しません。常駐 20,477 バイト＋オーバーレイ `.TA1.OVL`〜`.TA8.OVL`（席 0xC000）が起動ドライブのルートに必要です。スクリプト上限 1,024 バイト。収録は専用盤 `images/tash.d88`（サンプル HELLO.SH、PATHRUN、DDHELLO 入り）です。

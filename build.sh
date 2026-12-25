@@ -241,6 +241,8 @@
 #   tprolog.d88       bootable shell disk with TPROLOG
 #   tgo.d88           bootable shell disk with TGO
 #                     (Tiny Go) and HELLO.GO
+#   terl.d88          bootable shell disk with TERL
+#                     (Tiny Erlang) and HELLO.ERL
 #   casl.d88          bootable shell disk with TCASL
 #                     (CASL II / COMET II) and the
 #                     HELLO.CASL sample
@@ -2740,6 +2742,36 @@ python3 tools/putfiles build/casl.d88 --fs0 \
     build/cfio.bin .CFIO 0x9000 \
     build/cc/TCASL TCASL 0x4000 \
     src/HELLO.CASL HELLO.CASL 0 \
+    build/dir.bin DIR 0x4000 \
+    build/echo.bin ECHO 0x4000 \
+    build/true.bin TRUE 0x4000 \
+    build/false.bin FALSE 0x4000
+# TERL disk: shell + TERL + HELLO.ERL sample.
+# Script reading uses the legacy FS services,
+# so no .CFIO is needed for TERL itself; the
+# shell set matches tforth.d88.
+python3 tools/mkd88 build/bootstub.bin build/terl.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/terl.d88 --fs0 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
+    build/dbgovl.bin .DBGOVL 0xefa0 \
+    build/fsmven.bin .FSMVEN 0xefa0 \
+    build/fs2mod.bin .FS2MOD 0xd000 \
+    build/fs2wrt.bin .FS2WRT 0xd000 \
+    build/fs2utl.bin .FS2UTL 0xd000 \
+    build/epool.bin .EPOOL 0xd000 \
+    build/histmod.bin .HISTMOD 0x9000 \
+    build/cfio.bin .CFIO 0x9000 \
+    build/cc/TERL TERL 0x4000 \
+    build/cc/.TE1.OVL .TE1.OVL 0xc000 \
+    build/cc/.TE2.OVL .TE2.OVL 0xc000 \
+    build/cc/.TE3.OVL .TE3.OVL 0xc000 \
+    build/cc/.TE4.OVL .TE4.OVL 0xc000 \
+    build/cc/.TE5.OVL .TE5.OVL 0xc000 \
+    build/cc/.TE6.OVL .TE6.OVL 0xc000 \
+    build/cc/.TE7.OVL .TE7.OVL 0xc000 \
+    src/HELLO.ERL HELLO.ERL 0 \
     build/dir.bin DIR 0x4000 \
     build/echo.bin ECHO 0x4000 \
     build/true.bin TRUE 0x4000 \

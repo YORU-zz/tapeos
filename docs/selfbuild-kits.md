@@ -10,6 +10,7 @@
 | COBASE／LINT／PROF／SDBG／RGEDIT | `src/COBASE.LST` 等 | `CCRT.OBJ` |
 | TUPL／TPYTHON／TPJS／TFORTH／THSP／TIAD／TCOBOL／TFORT／TPASCAL | `src/TUPL.LST` 等 | `CCRTCC.OBJ`（切詰め＋自前スタック） |
 | TLUA | `src/TLUA.LST`＋`src/TL1.LST`〜`src/TL8.LST` | `CCRTTP.OBJ`＋`CCOSRT.OBJ`（常駐＋オーバーレイ、機上実証は未実施） |
+| TERL | `src/TERL.LST`＋`src/TE1.LST`〜`src/TE7.LST` | `CCRTE.OBJ`＋`CCOSRT.OBJ`（常駐＋オーバーレイ、機上実証は未実施） |
 | CPP | `src/CPP.LST` | `CPPRT.OBJ` |
 | M4（第4段、cdev.d88 併録） | `src/M4.LST` | `CCRTM4.OBJ` |
 
