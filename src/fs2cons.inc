@@ -222,7 +222,7 @@ f2rd_bad:
         ret
 
 ; f2_name16: hl = text, de = 16-byte destination.
-; Space-pad + upper-case one name component (no path
+; Space-pad one name component (case preserved) (no path
 ; separators).  Carry = empty / over 16 / bad char.
 ; hl ends past the token.
 f2_name16:
@@ -257,7 +257,6 @@ f2n_lp:
         cp      16
         jr      nc, f2n_bad
         ld      a, (hl)
-        call    upcase
         ld      (de), a
         inc     hl
         inc     de

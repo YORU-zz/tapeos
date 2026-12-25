@@ -217,7 +217,7 @@ cur_restore:
         ret
 
 ; set_namebuf: hl = name text -> NAMEBUF (10, space
-; pad, upper-cased). Carry = bad (empty / too long /
+; pad, case preserved). Carry = bad (empty / too long /
 ; path separator).
 set_namebuf:
         ld      de, NAMEBUF
@@ -230,7 +230,6 @@ sn_lp:
         jr      z, sn_bad
         cp      ':'
         jr      z, sn_bad
-        call    upcase
         ld      (de), a
         inc     hl
         inc     de

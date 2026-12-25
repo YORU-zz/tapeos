@@ -663,7 +663,6 @@ pna_cl:
         ld      a, (hl)
         or      a
         jr      z, pna_ok
-        call    upcase
         ld      (de), a
         inc     hl
         inc     de

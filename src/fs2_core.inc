@@ -54,7 +54,7 @@
 ;        PATH out: bit0 exists, bit1 directory, bit2
 ;        trailing slash was present;
 ;        compat LOAD in: bit3 load-address override
-;   +2   name, 16 bytes space-padded (stored upper-case)
+;   +2   name, 16 bytes space-padded (case preserved)
 ;   +18  directory head block LE32 (0 = root; PATH: cwd in,
 ;        parent directory out)
 ;   +22  start block LE32 out
@@ -466,8 +466,8 @@ set_pb_dir:
         ret
 
 ; ---------------------------------------------------------------
-; Name handling.  norm_name: normalise PB_NAME in place
-; (upper-case, space-pad) and validate the character rules
+; Name handling.  norm_name: validate PB_NAME in place
+; (case preserved, space-pad) and validate the character rules
 ; (0x21-0x7E and 0x80-0xFF except / \ : ; a space ends the
 ; name).  Carry = bad / empty name.  "." and ".." pass here
 ; (PATH and FIND need them); create paths reject them with
@@ -484,8 +484,7 @@ nn_lp:
         ld      a, c
         or      a
         jr      nz, nn_bad              ; junk after the padding
-        call    upcase_hl
-        ld      (hl), a
+        ld      a, (hl)
 nn_chk:
         cp      021h
         jr      c, nn_bad
@@ -561,13 +560,32 @@ nr_ok:
 
 ; ---------------------------------------------------------------
 ; Directory chain walking.  w_head = directory head block.
-; find_in_dir: PB_NAME in (w_head).  Found: carry clear,
+; find_in_dir: PB_NAME in (w_head), exact match first,
+; then a case-folded match (legacy upper-case volumes
+; stay reachable, case variants coexist, exact wins).
+; Found: carry clear,
 ; (e_blk)/(e_slot) locate the entry, entcopy holds it, and
 ; the PB start/size/load/attr/mtime fields are filled.
 ; Absent: carry set, A = 0.  Corrupt chain: carry set,
 ; A = 1.  DIRBUF ends holding the block that decided it.
 ; ---------------------------------------------------------------
 find_in_dir:
+        ld      a, (f_fold)
+        cp      2
+        jr      z, fid_exact_only      ; preset: creation
+        xor     a
+        ld      (f_fold), a            ; pass 0: exact
+        call    fid_scan
+        ret     nc
+        or      a
+        ret     nz                     ; corrupt (A = 1)
+        ld      a, 1
+        ld      (f_fold), a            ; pass 1: folded
+        jr      fid_scan
+fid_exact_only:
+        xor     a
+        ld      (f_fold), a
+fid_scan:
         call    walk_head
 fid_blk:
         call    rd_scan
@@ -583,7 +601,18 @@ fid_lp:
 fid_cmp:
         ld      a, (de)
         cp      (hl)
+        jr      z, fid_eq
+        ld      a, (f_fold)
+        cp      1
         jr      nz, fid_dif
+        ld      a, (de)
+        call    upcase_a
+        ld      c, a
+        ld      a, (hl)
+        call    upcase_a
+        cp      c
+        jr      nz, fid_dif
+fid_eq:
         inc     hl
         inc     de
         djnz    fid_cmp
@@ -1582,6 +1611,8 @@ svc_open_dir:
 ; find_absent: find_in_dir, carry clear only when the
 ; name is absent (not corrupt, not present).
 find_absent:
+        ld      a, 2                   ; creation: exact only,
+        ld      (f_fold), a            ; case variants coexist
         call    find_in_dir
         jr      nc, fa_present
         or      a
@@ -1756,8 +1787,14 @@ fa_max:
         jp      z, fa_bad               ; disk full
         ld      (st_rsec), hl           ; as above (reserve-max)
 fa_find:
+        ld      a, 2                   ; creation: exact only
+        ld      (f_fold), a
         call    find_in_dir
         jr      c, fa_new
+        ; existing entry: keep its stored case on replace
+        ld      hl, entcopy
+        ld      de, FS2PB + PB_NAME
+        call    ldir16
         ; existing entry (entcopy, e_blk/e_slot)
         ld      a, (entcopy + 16)
         and     ATTR_DIR | ATTR_RO
@@ -2344,7 +2381,7 @@ fp_scf:
 
 
 ; path_component: copy the next component at (p_ptr) into
-; PB_NAME (space-padded, upper-cased, validated), advance
+; PB_NAME (space-padded, case preserved, validated), advance
 ; p_ptr past it and any separators, and set (p_trail) when
 ; the path ended with a separator.  Carry set = no more
 ; components (end of string).  A malformed component
@@ -2378,7 +2415,7 @@ pc_copy:
         ld      a, b
         or      a
         jr      z, pc_toolong
-        call    upcase_hl
+        ld      a, (hl)
         ld      (de), a
         inc     hl
         inc     de
@@ -2944,6 +2981,7 @@ t_pushhl        equ     FSMSCR + 118
 p_ptr           equ     FSMSCR + 112
 p_trail         equ     FSMSCR + 114
 p_bad           equ     FSMSCR + 115
+f_fold          equ     FSMSCR + 119 ; 0 exact / 1 folded / 2 preset exact-only
 ; ALLOC pending state lives directly in the PB (it must
 ; survive module eviction between ALLOC and COMMIT).
 st_kind         equ     FS2PB + PB_STATE + 1

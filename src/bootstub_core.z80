@@ -414,6 +414,48 @@ cmp_str:
         djnz    cmp_str
         ret
 
+; cmp_name: 10-byte name compare, exact on pass 0,
+; case-folded on pass 1 ((v1_fold)).  Z iff equal.
+cmp_name:
+        ld      a, (de)
+        cp      (hl)
+        jr      z, cn_eq
+        ld      a, (v1_fold)
+        or      a
+        jr      nz, cn_fold
+        inc     a                       ; nz: differ
+        ret
+cn_fold:
+        ld      a, (de)
+        xor     (hl)
+        cp      32
+        ret     nz
+        ld      a, (de)
+        cp      'a'
+        jr      c, cn_up1
+        cp      'z' + 1
+        jr      nc, cn_up1
+        sub     32
+cn_up1:
+        cp      (hl)
+        jr      z, cn_eq
+        ld      a, (hl)
+        cp      'a'
+        jr      c, cn_up2
+        cp      'z' + 1
+        jr      nc, cn_up2
+        sub     32
+cn_up2:
+        ex      de, hl
+        cp      (hl)
+        ex      de, hl
+        ret     nz
+cn_eq:
+        inc     hl
+        inc     de
+        djnz    cmp_name
+        ret
+
 ; ---------------------------------------------------------------
 ; dread: read one 256-byte FD sector.  de = record number,
 ; hl = buffer.  carry set on error.  destroys af, bc, de, hl.
@@ -642,7 +684,7 @@ v1_super:
         xor     a
         ld      (v1_wantdir), a
         ld      hl, (v1_root)
-        call    v1_chain
+        call    v1_chain2
         jr      nc, v1_found
         ; dot-name: /SHARE then /LIB fallback
         ; (FHS layout, spec 3.7.6; /LIB kept for
@@ -664,14 +706,14 @@ v1_dirhave:
         ld      a, 1
         ld      (v1_wantdir), a
         ld      hl, (v1_root)
-        call    v1_chain
+        call    v1_chain2
         jr      c, v1_dirnext
         ld      hl, NAMEBUF
         ld      (v1_want), hl
         xor     a
         ld      (v1_wantdir), a
         ld      hl, (v1_fstart)  ; directory head
-        call    v1_chain
+        call    v1_chain2
         jr      nc, v1_found
 v1_dirnext:
         ld      a, (v_diridx)
@@ -718,6 +760,17 @@ v1_bad:
 ; -> carry clear with (v1_fstart/fsize/fload/fattr) set;
 ; carry set = absent or broken (bad magic, chain over
 ; 128 blocks, 32-bit fields past the old limits).
+; v1_chain2: exact pass, then case-folded pass.
+v1_chain2:
+        push    hl
+        xor     a
+        ld      (v1_fold), a
+        call    v1_chain
+        pop     hl
+        ret     nc
+        ld      a, 1
+        ld      (v1_fold), a
+        jp      v1_chain
 v1_chain:
         ld      (v1_head), hl
         ld      a, 128
@@ -748,7 +801,7 @@ v1c_ent:
         push    bc
         ld      de, (v1_want)
         ld      b, 10
-        call    cmp_str
+        call    cmp_name
         pop     bc
         pop     hl
         jr      nz, v1c_next
@@ -918,6 +971,8 @@ v1_isv1:
 v1_runtime:
         db      0
 v1_wantdir:
+        db      0
+v1_fold:
         db      0
 v1_left:
         db      0

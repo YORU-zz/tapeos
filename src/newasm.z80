@@ -344,7 +344,7 @@ na_go:
         ret
 
 ; name_copy: copy the GETLIN input at HL into the 11-byte
-; name field at DE: upper-case, truncate to 10 chars,
+; name field at DE: case preserved, truncate to 10 chars,
 ; pad with spaces, NUL after char 10.
 name_copy:
         ld      b, 10
@@ -352,7 +352,6 @@ nc_lp:
         ld      a, (hl)
         cp      021h                    ; NUL..space end the token
         jr      c, nc_pad               ; (spec 3.4: TAB too)
-        call    upcase
 nc_st:
         ld      (de), a
         inc     hl

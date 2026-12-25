@@ -216,12 +216,12 @@ HOOK_KIND_DECLARED equ  3
 ; nucleus, a JP called once per CONOUT character.
 ; This is the assembled (2000h-base) ledger address;
 ; product disks relocate the nucleus to 1C00h, so
-; the runtime seat is 0400h lower (03330h). The
+; the runtime seat is 0400h lower (0333eh). The
 ; HOOKSV installer probes both and registers the
 ; runtime address as resource 4 - consumers should
 ; query resource 4 for the address, not assume this
 ; constant is the runtime seat.
-HOOK_CURSOR_SEAT equ    0370ah
+HOOK_CURSOR_SEAT equ    0373eh
 
 hook_name:
         db      "HOOKSV    "            ; 10 bytes

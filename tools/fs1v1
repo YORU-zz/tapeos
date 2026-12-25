@@ -42,8 +42,10 @@ file mtime, so a built image is byte-reproducible (build.sh
 uses this for images/tools.d88).
 
 PATH is /-separated from the root (a leading / is optional);
-components are stored upper-case, at most 16 characters, and may
-not contain / \\ : or control characters.  put replaces an
+components preserve case, at most 16 characters, and may
+not contain / \\ : or control characters.  Lookup is exact
+first, then case-folded (legacy upper-case volumes stay
+reachable; case variants coexist, exact wins).  put replaces an
 existing file copy-on-write: if another entry hard-links the
 same extent, the other entry keeps the old contents.
 """
@@ -98,7 +100,12 @@ def check_name(name):
         o = ord(ch)
         if o <= 0x20 or o == 0x7F or ch in "/\\:":
             raise SystemExit("bad character %r in name %r" % (ch, name))
-    return name.upper()
+    return name
+
+
+def _fold(name):
+    return "".join(chr(ord(c) - 32) if "a" <= c <= "z" else c
+                   for c in name)
 
 
 def pad_name(name):
@@ -334,11 +341,14 @@ class Volume:
             sec[o:o + 32] = self.pack_entry(ent)
         self.write(blk, sec)
 
-    def find(self, head, name):
+    def find(self, head, name, exact=False):
+        folded = None
         for blk, slot, ent in self.entries(head):
             if ent["name"] == name:
                 return blk, slot, ent
-        return None
+            if not exact and folded is None and _fold(ent["name"]) == _fold(name):
+                folded = (blk, slot, ent)
+        return folded
 
     def free_slot(self, head):
         """(blk, slot) of a free slot, extending the chain."""
@@ -374,7 +384,7 @@ class Volume:
             self.write_entry(blk, slot, ent)
 
     # -- path resolution ------------------------------------------
-    def resolve(self, path):
+    def resolve(self, path, exact_last=False):
         """-> (parent_head, name, found-or-None, head_of_target).
         head_of_target is the directory head when the target is a
         directory (or the root for '/' / '')."""
@@ -391,7 +401,8 @@ class Volume:
                 name = None
                 continue
             name = check_name(part)
-            got = self.find(head, name)
+            got = self.find(head, name,
+                            exact=exact_last and i == len(parts) - 1)
             if i == len(parts) - 1:
                 return head, name, got, (got[2]["start"]
                                          if got and got[2]["attr"] & ATTR_DIR
@@ -482,7 +493,7 @@ class Volume:
                 self.write(rec, bytearray(BLK))
 
     def mkdir(self, path):
-        parent, name, got, _ = self.resolve(path)
+        parent, name, got, _ = self.resolve(path, exact_last=True)
         if name is None:
             raise SystemExit("mkdir: bad path")
         if got:
@@ -551,7 +562,9 @@ class Volume:
         self.write_entry(blk, slot, ent)
 
     def put(self, data, path, load, mtime):
-        parent, name, got, _ = self.resolve(path)
+        # creation is exact-only: case variants coexist;
+        # reads (get/resolve) fold as a fallback
+        parent, name, got, _ = self.resolve(path, exact_last=True)
         if name is None:
             raise SystemExit("put: bad path")
         nblk = (len(data) + BLK - 1) // BLK
@@ -569,7 +582,7 @@ class Volume:
                 # reuse in place; return the tail
                 start = ent["start"]
                 self.write_data(start, data)
-                newent = {"name": name, "attr": ent["attr"],
+                newent = {"name": ent["name"], "attr": ent["attr"],
                           "load": load,
                           "start": start if len(data) else 0,
                           "size": len(data), "mtime": fat_pack(mtime)}
@@ -582,7 +595,8 @@ class Volume:
         if nblk:
             self.write_data(start, data)
         attr = old[2]["attr"] if old else 0
-        newent = {"name": name, "attr": attr, "load": load,
+        newent = {"name": old[2]["name"] if old else name,
+                  "attr": attr, "load": load,
                   "start": start, "size": len(data),
                   "mtime": fat_pack(mtime)}
         if old:

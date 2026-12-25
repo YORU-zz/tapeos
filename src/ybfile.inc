@@ -232,7 +232,6 @@ ff_copy:
         or      a
         jr      z, ff_end
 ff_l:   ld      a, (hl)
-        call    upcase_a
         ld      (de), a
         inc     hl
         inc     de
@@ -1712,7 +1711,6 @@ tn_str: call    eval_expr
         or      c
         jr      z, tn_sd
 tn_sl:  ld      a, (hl)
-        call    upcase_a
         ld      (de), a
         inc     hl
         inc     de

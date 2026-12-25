@@ -212,6 +212,21 @@ def validate(p):
     return "fs1" if p.get("hier") else "fs0"
 
 
+def _fold(name):
+    return "".join(chr(ord(c) - 32) if "a" <= c <= "z" else c
+                   for c in name)
+
+
+def _find(entries, want):
+    folded = None
+    for ent in entries:
+        if ent[0] == want:
+            return ent
+        if folded is None and _fold(ent[0]) == _fold(want):
+            folded = ent
+    return folded
+
+
 def main():
     img, offs = load_image(sys.argv[1])
     cmd = sys.argv[2]
@@ -235,23 +250,23 @@ def main():
         raise SystemExit(
             "FS2 volume: use tools/fs1v1 or tostools")
     elif cmd == "file":
-        want = sys.argv[3].upper()
-        for name, start, size, load, blk in p["entries"]:
-            if name == want:
-                print(f"{name} start={start} size={size} load=0x{load:04x} blk={blk}")
-                sys.exit(0)
-        sys.exit(1)
+        want = sys.argv[3]
+        ent = _find(p["entries"], want)
+        if ent is None:
+            sys.exit(1)
+        name, start, size, load, blk = ent
+        print(f"{name} start={start} size={size} load=0x{load:04x} blk={blk}")
     elif cmd == "data":
-        want = sys.argv[3].upper()
-        for name, start, size, load, blk in p["entries"]:
-            if name == want:
-                out = bytearray()
-                n = (size + 255) // 256
-                for i in range(n):
-                    out += rec(img, offs, start + i)
-                open(sys.argv[4], "wb").write(bytes(out[:size]))
-                sys.exit(0)
-        sys.exit(1)
+        want = sys.argv[3]
+        ent = _find(p["entries"], want)
+        if ent is None:
+            sys.exit(1)
+        name, start, size, load, blk = ent
+        out = bytearray()
+        n = (size + 255) // 256
+        for i in range(n):
+            out += rec(img, offs, start + i)
+        open(sys.argv[4], "wb").write(bytes(out[:size]))
     else:
         raise SystemExit(f"unknown command {cmd}")
 

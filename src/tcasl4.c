@@ -30,7 +30,7 @@ int load_file(char *file, char *buf, int cap)
     while (file[i]) {
         c = file[i] & 255;
         if (i >= 10 || c <= 32 || c == '/' || c == ':') return -1;
-        name10[i] = upcase1(c);
+        name10[i] = c;
         i++;
     }
     if (i == 0) return -1;

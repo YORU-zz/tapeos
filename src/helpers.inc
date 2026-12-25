@@ -76,7 +76,7 @@ ph_end:
 ; builds and the fronts keep them.
         IF      NOT DEFINED NUCLEUS
 ; parse_name: hl = text -> NAMEBUF (10 chars, space padded,
-; uppercased). hl advanced past the token.
+; case preserved). hl advanced past the token.
 ; carry set if the token is empty or longer than 10 chars.
 parse_name:
         push    hl
@@ -106,7 +106,6 @@ pn_lp:
         cp      10
         jr      nc, pn_bad              ; token too long
         ld      a, (hl)
-        call    upcase
         ld      (de), a
         inc     hl
         inc     de
@@ -123,7 +122,7 @@ pn_bad:
         ret
 
 ; parse_tname: hl = text -> TNAMEBUF (13 chars, space padded,
-; uppercased). Used by T (load by name) and S/A (save).
+; case preserved). Used by T (load by name) and S/A (save).
 ;   T form: carry set when no token is present.
 ;   S/A form: call parse_tname_d, which substitutes the
 ;   default name TAPEOS when no token is present.
@@ -149,7 +148,6 @@ pt_lp:
         cp      13
         jr      nc, pt_bad
         ld      a, (hl)
-        call    upcase
         ld      (de), a
         inc     hl
         inc     de

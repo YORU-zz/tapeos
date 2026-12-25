@@ -46,7 +46,7 @@ static void copy_name(char *s)
 {
     int i;
     for (i = 0; i < 15 && s[i]; i++)
-        vs_name[i] = upcase(s[i]);
+        vs_name[i] = s[i];
     vs_name[i] = 0;
 }
 

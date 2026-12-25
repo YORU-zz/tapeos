@@ -896,7 +896,7 @@ ffr_done:
         ret
 
 ; parse_name: hl = line text -> NAMEBUF (10 bytes, space
-; padded, uppercased). Token ends at space, TAB or NUL
+; padded, case preserved). Token ends at space, TAB or NUL
 ; (spec 3.4: TAB terminates, as in EDAS); control bytes
 ; and DEL inside the token are an error, as is an empty
 ; or over-long token. carry = error. hl ends past the
@@ -929,7 +929,6 @@ pn_lp:
         cp      10
         jr      nc, pn_bad              ; token too long
         ld      a, (hl)
-        call    upcase
         ld      (de), a
         inc     hl
         inc     de

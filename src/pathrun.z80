@@ -574,7 +574,6 @@ pr_ok_nm:
         ld      a, (hl)
         or      a
         jr      z, pr_ok_msg
-        call    pl_upcase
         inc     hl
         push    hl
         call    C_CONOUT

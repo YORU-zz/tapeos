@@ -1924,8 +1924,8 @@ cfio_version10:
 cfv_bad:
         scf
         ret
-; set_namebuf: hl = name -> NAMEBUF 10-char padded
-; upper-case.  Carry = empty / over 10 chars.
+; set_namebuf: hl = name -> NAMEBUF 10-char padded,
+; case preserved.  Carry = empty / over 10 chars.
 set_namebuf:
         ld      de, NAMEBUF
         ld      b, 10
@@ -1935,7 +1935,6 @@ sn_loop:
         jr      z, sn_pad
         cp      ' '
         jr      z, sn_pad
-        call    upcase
         ld      (de), a
         inc     hl
         inc     de

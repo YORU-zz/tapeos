@@ -158,7 +158,7 @@ int load_script(char *file, char *buf, int cap)
         if (i >= 10 || c <= 32 || c == '/' ||
             c == ':')
             return -1;
-        name10[i] = upcase(c);
+        name10[i] = c;
         i++;
     }
     if (i == 0)

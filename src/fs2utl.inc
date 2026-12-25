@@ -241,10 +241,26 @@ fs2_rename:
         ld      de, (u_ren_olddir)
         or      a
         sbc     hl, de
-        jr      nz, urn_bad
+        jp      nz, urn_bad
 urn_absent:
-        call    find_absent
-        ret     c                       ; present / corrupt
+        call    find_in_dir
+        jr      nc, urn_present
+        or      a
+        ret     nz                      ; corrupt
+        jr      urn_parent              ; absent: proceed
+urn_present:
+        ; case-only rename: the folded match is the
+        ; entry itself (same slot) -> allow
+        ld      hl, (e_blk)
+        ld      de, (u_ren_blk)
+        or      a
+        sbc     hl, de
+        jp      nz, urn_bad
+        ld      a, (e_slot)
+        ld      hl, u_ren_slot
+        cp      (hl)
+        jp      nz, urn_bad
+urn_parent:
         ; same parent: rewrite in place; across parents
         ; (files only): write into a free slot of the new
         ; parent first, then clear the old slot

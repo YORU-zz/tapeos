@@ -92,7 +92,6 @@ cfdd_ncopy:
         jr      z, cfdd_named
         cp      '/'
         jr      z, cfdd_badname
-        call    upcase
         ld      (de), a
         inc     hl
         inc     de

@@ -534,7 +534,7 @@ pl_res_name:
         ld      a, (hl)
         or      a
         jp      z, pl_res_no
-        ; PL_NAMEBUF = component, 10 space-padded upper
+        ; PL_NAMEBUF = component, 10 space-padded, case preserved
         ld      de, PL_NAMEBUF
         ld      b, 10
 pl_res_npad:
@@ -549,7 +549,6 @@ pl_res_ncopy:
         ld      a, (hl)
         or      a
         jp      z, pl_res_find
-        call    pl_upcase
         ld      (de), a
         inc     hl
         inc     de

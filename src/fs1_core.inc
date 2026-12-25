@@ -113,6 +113,7 @@ t_dirblk        equ     FSMSCR + 134 ; blocks in the
                                         ; directory last
                                         ; scanned (root 8)
 t_svblk         equ     FSMSCR + 130 ; saved slot block:
+f_fold          equ     FSMSCR + 133 ; 0 exact / 1 folded / 2 preset exact-only
 t_svoff         equ     FSMSCR + 132 ; survives alloc /
                                         ; scan / index calls
                                         ; (t_tmp/t_tmp2 do not)
@@ -406,7 +407,7 @@ mg_tsd1:        db      "TSD1"
 mg_tosf:        db      "TOSF"
 
 ; ---- names ----
-; norm_name: PB_NAME in place: upper-case, validate.
+; norm_name: PB_NAME in place: case preserved, validate.
 ; The name is at most 10 characters; bytes 11..16 of
 ; the PB field must be spaces (a longer name is an
 ; explicit error, never truncated).  Carry = bad.
@@ -430,8 +431,6 @@ nn_lp:
         or      a
         jr      nz, nn_bad
         ld      a, (hl)
-        call    upcase_a
-        ld      (hl), a
         cp      021h
         jr      c, nn_bad
         cp      07fh
@@ -646,7 +645,8 @@ sdb_stop:
         scf
         ret
 
-; cb_find: stop when the entry name matches PB_NAME.
+; cb_find: stop when the entry name matches PB_NAME
+; (exact on pass 0, case-folded on pass 1: f_fold).
 cb_find:
         ld      a, (hl)
         or      a
@@ -657,7 +657,18 @@ cb_find:
 cbf_cmp:
         ld      a, (de)
         cp      (hl)
+        jr      z, cbf_eq
+        ld      a, (f_fold)
+        cp      1
         jr      nz, cbf_dif
+        ld      a, (de)
+        call    upcase_a
+        ld      c, a
+        ld      a, (hl)
+        call    upcase_a
+        cp      c
+        jr      nz, cbf_dif
+cbf_eq:
         inc     hl
         inc     de
         djnz    cbf_cmp
@@ -688,14 +699,16 @@ cb_count:
         or      a
         ret
 
-; find_in_dir: PB_NAME in (w_dir).  Found: carry
+; find_in_dir: PB_NAME in (w_dir), exact match first,
+; then case-folded (legacy volumes stay reachable,
+; case variants coexist, exact wins).  Found: carry
 ; clear, ent16/ent32 + PB fields filled, (e_blk)/
 ; (e_off) locate the slot.  Absent: carry, A = 0.
 ; Corrupt: carry, A = 1.  "." / ".." resolve to the
 ; directory / its parent synthetically.
 find_in_dir:
         call    is_dotname
-        jr      nz, fid_scan
+        jr      nz, fid_passes
         ; synthetic dot entry
         push    af
         ld      hl, ent16
@@ -723,6 +736,22 @@ fid_dotset:
         xor     a
         ld      (e_off), a
         jr      ent_to_pb
+fid_passes:
+        ld      a, (f_fold)
+        cp      2
+        jr      z, fid_exact_only      ; preset: creation
+        xor     a
+        ld      (f_fold), a            ; pass 0: exact
+        call    fid_scan
+        ret     nc
+        or      a
+        ret     nz                     ; corrupt (A = 1)
+        ld      a, 1
+        ld      (f_fold), a            ; pass 1: folded
+        jr      fid_scan
+fid_exact_only:
+        xor     a
+        ld      (f_fold), a
 fid_scan:
         ld      hl, cb_find
         ld      (t_ptr), hl
@@ -1774,7 +1803,10 @@ f1_alloc:
         ld      a, (FS2PB + PB_ATTR)
         and     1
         jp      nz, fa_bad              ; use MKDIR
-        ; existing entry?
+        ; existing entry? (creation: exact only, so
+        ; case variants coexist; reads fold instead)
+        ld      a, 2
+        ld      (f_fold), a
         call    find_in_dir
         jr      nc, fa_old
         inc     a                       ; test A keeping
@@ -1787,6 +1819,11 @@ f1_alloc:
         ld      (t_oldsec), hl
         jr      fa_size
 fa_old:
+        ; keep the stored case on replace
+        ld      hl, ent16
+        ld      de, FS2PB + PB_NAME
+        ld      bc, 10
+        ldir
         call    ent_isdir
         jp      nz, fa_bad              ; a directory
         ld      hl, (e_blk)
@@ -2095,6 +2132,8 @@ f1_mkdir:
         ld      a, h
         or      l
         jp      nz, fa_bad              ; second level
+        ld      a, 2                   ; creation: exact only
+        ld      (f_fold), a
         call    find_in_dir
         jp      nc, fa_bad              ; exists
         inc     a                       ; test A keeping
@@ -2414,7 +2453,7 @@ fp_bad:
         ret
 
 ; path_component: next component at (p_ptr) into
-; PB_NAME (10 chars max, upper-cased, validated);
+; PB_NAME (10 chars max, case preserved, validated);
 ; (p_ptr) advances past it and any slashes, (p_trail)
 ; records a trailing slash at end of string.  Carry
 ; set = no component (end) or malformed ((p_bad) = 1).
@@ -2444,7 +2483,6 @@ pc_copy:
         or      a
         jr      z, pc_bad                ; over 10 chars
         ld      a, (hl)
-        call    upcase_a
         ld      (de), a
         inc     hl
         inc     de
@@ -2653,10 +2691,23 @@ f1_rename:
         jp      nz, fa_bad
 fr_file:
         call    find_in_dir
-        jp      nc, fa_bad              ; new name exists
+        jr      c, fr_absent
+        ; case-only rename: folded match is itself
+        ld      hl, (e_blk)
+        ld      de, (t_svblk)
+        or      a
+        sbc     hl, de
+        jp      nz, fa_bad              ; new name exists
+        ld      a, (e_off)
+        ld      hl, t_svoff
+        cp      (hl)
+        jp      nz, fa_bad
+        jr      fr_destok
+fr_absent:
         inc     a                       ; test A keeping
         dec     a                       ; the carry (corrupt)
         ret     nz
+fr_destok:
         call    free_slot
         jr      nc, fr_write
         inc     a                       ; test A keeping

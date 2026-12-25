@@ -196,3 +196,5 @@
 | 2026-12-25 JST | B | asa2yoru | 1 | COPY DISK FULL fatal abort q-20261225-142415-776: bulk/recursive/named copy stops at first DISK FULL / DIRECTORY FULL (root-disk report, DISK FULL repeated per remaining file), FD0:* bulk shorthand, DEST TOO SMALL FOR RAW COPY message; copy.bin HASH refresh. Real hardware unverified. |
 | 2026-12-25 15:04 JST | B | asa2yoru | 3 | GTLEDIT history fix: init/TISH ensure .HISTMOD, HISTMOD direct EMM ledger access and key-code preservation |
 | 2026-12-25 14:20 JST | B | asa2yoru | 1 | serial /DEV/SE CFIO v14: query stubs generalized, cfddovl rebuilt against new equ |
+| 2026-12-25 15:38 JST | B | asa2yoru | 39 | case-preserving filenames q-20261219-140540-273: stored case preserved, exact-then-folded lookup, exact-only creation; cursor_hook seat 0x370e->0x373e; HASH/IOCS refresh. Real hardware unverified. |
+| 2026-12-25 15:38 JST | B | asa2yoru | 1 | case-preserving filenames: tapeos-4800 IOCS template offset 8059->8104 (kernel growth), hash refresh |

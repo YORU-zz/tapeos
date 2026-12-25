@@ -263,7 +263,6 @@ pm_na_lp:
         ld      a, (hl)
         or      a
         jr      z, pm_na_done
-        call    pl_upcase
         ld      (de), a
         inc     hl
         inc     de

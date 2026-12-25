@@ -855,7 +855,7 @@ u_child_code:
         ret
 
 ; u_set_name: hl = text -> drv_name (10, padded,
-; upper case).  Carry = empty / too long.
+; case preserved).  Carry = empty / too long.
 u_set_name:
         ld      de, drv_name
         ld      b, 10
@@ -863,7 +863,6 @@ u_sn_lp:
         ld      a, (hl)
         or      a
         jp      z, u_sn_pad
-        call    pl_upcase
         ld      (de), a
         inc     hl
         inc     de

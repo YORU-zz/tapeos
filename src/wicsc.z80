@@ -303,7 +303,7 @@ ct_done:
         ret
 
 ; name_copy: HL = string -> 11-byte field at DE:
-; upper-case, truncate to 10, space pad, NUL after
+; case preserved, truncate to 10, space pad, NUL after
 ; (the tbcore.inc form, for SVC_FS_WRITE).
 name_copy:
         ld      b, 10
@@ -311,7 +311,6 @@ nc_lp:
         ld      a, (hl)
         cp      021h
         jr      c, nc_pad
-        call    upcase
         ld      (de), a
         inc     hl
         inc     de
@@ -329,7 +328,7 @@ nc_dn:
         ret
 
 ; derive_out: name_out = src_name without extension
-; (up to the first '.'), upper-case, space padded.
+; (up to the first '.'), case preserved, space padded.
 derive_out:
         ld      hl, src_name
         ld      de, name_out
@@ -342,7 +341,6 @@ do_lp:
         jr      z, do_pad
         cp      021h
         jr      c, do_pad
-        call    upcase
         ld      (de), a
         inc     hl
         inc     de

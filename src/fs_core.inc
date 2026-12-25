@@ -713,7 +713,9 @@ fe_p2:
         ld      b, 16
         ret
 
-; find_entry: NAMEBUF vs the directory entries, all blocks.
+; find_entry: NAMEBUF vs the directory entries, all blocks
+; (exact match first, then case-folded: legacy upper-case
+; volumes stay reachable, case variants coexist).
 ; Requires fs_begin. -> hl = entry address (in DIRBUF) and
 ; (dirblk) = its block, carry clear; or carry set.
 find_entry:
@@ -745,6 +747,11 @@ fe_old:
         ret     nc              ; synthetic entry, DIRBUF+16
 fe_scan:
         ENDIF
+        ld      a, (fe_exact)           ; 0 two-pass / 2 exact
+        ld      c, a
+        xor     a
+        ld      (fe_exact), a
+fe_pass:
         xor     a
         ld      (dirblk), a
 fe_blk:
@@ -762,7 +769,19 @@ fe_lp:
 fe_cmp:
         ld      a, (de)
         cp      (hl)
+        jr      z, fe_eq
+        ld      a, c
+        cp      1
         jr      nz, fe_dif
+        ld      a, (de)
+        xor     (hl)
+        cp      32
+        jr      nz, fe_dif
+        ld      a, (de)
+        call    fe_upcase
+        cp      (hl)
+        jr      nz, fe_dif
+fe_eq:
         inc     hl
         inc     de
         djnz    fe_cmp
@@ -779,8 +798,27 @@ fe_next:
         djnz    fe_lp
         call    dir_advance
         jr      c, fe_blk
+        ld      a, c
+        or      a
+        jr      nz, fe_fail
+        inc     c                       ; folded pass
+        jr      fe_pass
 fe_fail:
         scf
+        ret
+; find_entry_exact: creation lookup (case variants
+; coexist; reads use the two-pass find_entry).
+find_entry_exact:
+        ld      a, 2
+        ld      (fe_exact), a
+        jp      find_entry
+fe_exact: db    0
+fe_upcase:
+        cp      'a'
+        ret     c
+        cp      'z' + 1
+        ret     nc
+        sub     32
         ret
 
 ; find_free: -> hl = first free entry (in DIRBUF) and
@@ -904,7 +942,7 @@ fw_have0:
         cp      3
         jp      nc, fsm_compat_fw       ; module root (3.7.3)
         ENDIF
-        call    find_entry
+        call    find_entry_exact
         jr      nc, fw_found
         IF      NOT DEFINED TARGET_MZ80K
         ld      a, (fw_op)              ; no old file: a no-reuse

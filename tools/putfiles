@@ -43,12 +43,9 @@ usage: putfiles <image.d88> [--fs0|--fs1] [--append] [--rawname]
                     <file> <NAME> <loadaddr>
                     [<file> <NAME> <loadaddr> ...]
 
-Names are stored upper-case by default.  With --rawname the
-name is stored exactly as given; note that TOS name lookup
-folds to upper case on several paths, so a lower-case name
-may not be reachable by name from the shell - --rawname is
-an escape hatch for consumers that scan the directory for an
-exact match (e.g. the SCMCORE loader).
+Names preserve case.  --rawname is accepted for
+compatibility and is now the only behaviour; lookup on the
+guest is exact first, then case-folded.
 
 With --append the image must already carry a TOSD directory
 (e.g. a two-stage shell disk holding .TOSBODY): the files are
@@ -364,7 +361,7 @@ def main():
     specs = []
     assert len(args) % 3 == 0, "arguments must be file/NAME/load triples"
     for i in range(0, len(args), 3):
-        specs.append((args[i], args[i + 1] if rawname else args[i + 1].upper(),
+        specs.append((args[i], args[i + 1],
                       int(args[i + 2], 0)))
     hier = form == "fs1"
     # append decides hierarchy from the existing descriptor

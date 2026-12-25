@@ -518,8 +518,8 @@ nfp_pad:
         ret
 
 ; copy_path: hl = name/path token, de = 128-byte
-; destination. Uppercased like bare names (INITRC has
-; always been case-insensitive; FS2 stores uppercase),
+; destination. Case preserved (lookup is exact first,
+; then case-folded, so INITRC stays case-insensitive),
 ; a missing leading '/' is supplied (root-relative),
 ; NUL-terminated. PATHMODE records whether the token
 ; itself contained '/'. -> hl = rest, carry = empty /
@@ -548,7 +548,6 @@ cp_lp:
         ld      (PATHMODE), a
         ld      a, '/'
 cp_up:
-        call    upcase_a
         ld      (de), a
         inc     hl
         inc     de

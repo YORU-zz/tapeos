@@ -19,7 +19,7 @@ from +16: name 10 space-padded / start record LE16 / size
 LE16 / load address LE16); file data starts at record 48.
 
 usage: putfile <image.d88> <file.bin> <NAME> <loadaddr> [--fs1] [--rawname]
-       (NAME: 1..10 chars, stored upper-case, space padded;
+       (NAME: 1..10 chars, case preserved, space padded;
         loadaddr: e.g. 0x4000; --fs1 as the 5th argument writes
         the FS1 form - first file on a blank disk only, use
         putfiles for several files or appending; --rawname
@@ -59,8 +59,6 @@ def main():
     fs1 = "--fs1" in flags
     if not set(flags) <= {"--fs1", "--rawname"}:
         raise SystemExit("unknown flag(s): " + " ".join(flags))
-    if "--rawname" not in flags:
-        name = name.upper()
     assert 1 <= len(name) <= 10, "name must be 1..10 chars"
     img = bytearray(open(img_path, "rb").read())
     # total from image geometry (roadmap 181): 2HD -> 2464

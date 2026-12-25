@@ -43,8 +43,8 @@
 | [tjulia.d88](#tjulia-d88) | Tiny Julia 専用盤 | FS2 | 可 | 18 | 492 レコード |
 | [tlua.d88](#tlua-d88) | Tiny Lua 専用盤 | FS2 | 可 | 18 | 714 レコード |
 | [tlucid.d88](#tlucid-d88) | Tiny Lucid 専用盤 | FS0 | 可 | 17 | 837 レコード |
-| [tools.d88](#tools-d88) | ツール盤（データ盤） | FS2 | 不可（データ盤） | 53 | 1 レコード |
-| [tos.d88](#tos-d88) | TOS 標準セット盤 | FS1 | 可 | 38 | 470 レコード |
+| [tools.d88](#tools-d88) | ツール盤（データ盤） | FS2 | 不可（データ盤） | 53 | 2 レコード |
+| [tos.d88](#tos-d88) | TOS 標準セット盤 | FS1 | 可 | 38 | 469 レコード |
 | [toz.d88](#toz-d88) | Tiny Oz 専用盤 | FS0 | 可 | 26 | 738 レコード |
 | [tperl.d88](#tperl-d88) | Tiny Perl 専用盤 | FS2 | 可 | 15 | 586 レコード |
 | [tpjs.d88](#tpjs-d88) | Tiny PocketJS 専用盤 | FS0 | 可 | 17 | 859 レコード |
@@ -73,15 +73,15 @@ CALC／CALCCFG と拡張モジュール、サンプルシートを収めた起�
 | `.EXCSFX` | 1533 | 0x0000 | CALC 副作用系特殊形式モジュール |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 678 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `CALC` | 12293 | 0x4000 | 表計算（[個別文書](programs/calc.md)） |
-| `CALCCFG` | 11898 | 0x4000 | CALC 設定プログラム（[個別文書](programs/calccfg.md)） |
+| `CALCCFG` | 11895 | 0x4000 | CALC 設定プログラム（[個別文書](programs/calccfg.md)） |
 
 ### サンプル・文書・設定
 
@@ -105,26 +105,26 @@ TCASL（CASLⅡアセンブラ＋COMETⅡエミュレータ）と HELLO.CASL サ
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
-| `.FS2MOD` | 2378 | 0xD000 | FS2 主モジュール |
-| `.FS2UTL` | 3707 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
-| `.FS2WRT` | 3503 | 0xD000 | システム用モジュール（ドット名） |
+| `.FS2MOD` | 2425 | 0xD000 | FS2 主モジュール |
+| `.FS2UTL` | 3785 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
+| `.FS2WRT` | 3566 | 0xD000 | システム用モジュール（ドット名） |
 | `.FSMVEN` | 1644 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 678 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
+| `DIR` | 7549 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `TCASL` | 32096 | 0x4000 | CASLⅡ＋COMETⅡエミュレータ（[個別文書](programs/tcasl.md)） |
+| `TCASL` | 32092 | 0x4000 | CASLⅡ＋COMETⅡエミュレータ（[個別文書](programs/tcasl.md)） |
 | `TRUE` | 136 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 
 ### データ
@@ -144,20 +144,20 @@ CPP／CC、CC オーバーレイ、ランタイムと基本ライブラリ、TLI
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
-| `.FS2MOD` | 2378 | 0xD000 | FS2 主モジュール |
-| `.FS2WRT` | 3503 | 0xD000 | システム用モジュール（ドット名） |
+| `.FS2MOD` | 2425 | 0xD000 | FS2 主モジュール |
+| `.FS2WRT` | 3566 | 0xD000 | システム用モジュール（ドット名） |
 | `.FSMVEN` | 1644 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
-| `PATHRUN` | 4086 | 0x4000 | PATH／LIBPATH 検索ローダー |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `PATHRUN` | 4080 | 0x4000 | PATH／LIBPATH 検索ローダー |
 
 ### コマンド・プログラム
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `BIN/CC` | 107520 | 0x4000 | フル K&R C コンパイラ（専用盤 cc.d88）（[個別文書](programs/cc.md)） |
-| `BIN/CPP` | 31206 | 0x4000 | C プリプロセッサ（CC の前段、専用盤 cc.d88）（[個別文書](programs/cpp.md)） |
+| `BIN/CPP` | 31202 | 0x4000 | C プリプロセッサ（CC の前段、専用盤 cc.d88）（[個別文書](programs/cpp.md)） |
 
 ### ライブラリ（/LIB）
 
@@ -171,7 +171,7 @@ CPP／CC、CC オーバーレイ、ランタイムと基本ライブラリ、TLI
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `SHARE/.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `SHARE/.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 
 ### サンプル・文書・設定
 
@@ -191,31 +191,31 @@ CLIB2.A／MATHLIB2.A／SCHEME.A、M4、SAR／TMAKE、サンプル等、cc.d88 �
 |---|---:|---|---|
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
-| `.FS2MOD` | 2378 | 0xD000 | FS2 主モジュール |
-| `.FS2UTL` | 3707 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
-| `.FS2WRT` | 3503 | 0xD000 | システム用モジュール（ドット名） |
+| `.FS2MOD` | 2425 | 0xD000 | FS2 主モジュール |
+| `.FS2UTL` | 3785 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
+| `.FS2WRT` | 3566 | 0xD000 | システム用モジュール（ドット名） |
 | `.FSMVEN` | 1644 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 678 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
-| `PATHRUN` | 4086 | 0x4000 | PATH／LIBPATH 検索ローダー |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `PATHRUN` | 4080 | 0x4000 | PATH／LIBPATH 検索ローダー |
 
 ### コマンド・プログラム
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `BIN/COPY` | 9631 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
-| `BIN/DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
-| `BIN/SAR` | 7699 | 0x4000 | オブジェクトアーカイブ（Small AR、TOSAR 1）（[個別文書](programs/sar.md)） |
-| `BIN/TLINK` | 9902 | 0x4000 | 機上リンカー（TOSOBJ 1／TOSAR 1 アーカイブ）（[個別文書](programs/tlink.md)） |
-| `BIN/TMAKE` | 14838 | 0x4000 | Tiny Make（依存関係による再ビルド）（[個別文書](programs/tmake.md)） |
+| `BIN/COPY` | 9625 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
+| `BIN/DIR` | 7549 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
+| `BIN/SAR` | 7693 | 0x4000 | オブジェクトアーカイブ（Small AR、TOSAR 1）（[個別文書](programs/sar.md)） |
+| `BIN/TLINK` | 9899 | 0x4000 | 機上リンカー（TOSOBJ 1／TOSAR 1 アーカイブ）（[個別文書](programs/tlink.md)） |
+| `BIN/TMAKE` | 14835 | 0x4000 | Tiny Make（依存関係による再ビルド）（[個別文書](programs/tmake.md)） |
 
 ### ライブラリ（/LIB）
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `LIB/CLIB2.A` | 61862 | 0x0000 | CC ライブラリ第2アーカイブ（stdlib／malloc 等） |
+| `LIB/CLIB2.A` | 61825 | 0x0000 | CC ライブラリ第2アーカイブ（stdlib／malloc 等） |
 | `LIB/MATH.H` | 2062 | 0x0000 | C ヘッダファイル |
 | `LIB/MATHLIB2.A` | 63754 | 0x0000 | CC 数学関数ライブラリ |
 | `LIB/REXEC.H` | 3472 | 0x0000 | C ヘッダファイル |
@@ -228,7 +228,7 @@ CLIB2.A／MATHLIB2.A／SCHEME.A、M4、SAR／TMAKE、サンプル等、cc.d88 �
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `SHARE/.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `SHARE/.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 | `SHARE/.SCMCORE` | 12072 | 0x9000 | Scheme エンジン ABI（SCMCORE） |
 
 ### サンプル・文書・設定
@@ -251,15 +251,15 @@ CLIB3.A／CLIB4.A、新規ヘッダ一式、自己検査サンプル、C版ツ�
 |---|---:|---|---|
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
-| `.FS2MOD` | 2378 | 0xD000 | FS2 主モジュール |
-| `.FS2UTL` | 3707 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
-| `.FS2WRT` | 3503 | 0xD000 | システム用モジュール（ドット名） |
+| `.FS2MOD` | 2425 | 0xD000 | FS2 主モジュール |
+| `.FS2UTL` | 3785 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
+| `.FS2WRT` | 3566 | 0xD000 | システム用モジュール（ドット名） |
 | `.FSMVEN` | 1644 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 678 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
-| `PATHRUN` | 4086 | 0x4000 | PATH／LIBPATH 検索ローダー |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `PATHRUN` | 4080 | 0x4000 | PATH／LIBPATH 検索ローダー |
 
 ### コマンド・プログラム
 
@@ -267,11 +267,11 @@ CLIB3.A／CLIB4.A、新規ヘッダ一式、自己検査サンプル、C版ツ�
 |---|---:|---|---|
 | `BIN/CCAT` | 23893 | 0x4000 | C版ツール CCAT／CWC／CGREP（[個別文書](programs/c-tools.md)） |
 | `BIN/CGREP` | 24597 | 0x4000 | C版ツール CCAT／CWC／CGREP（[個別文書](programs/c-tools.md)） |
-| `BIN/COPY` | 9631 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
+| `BIN/COPY` | 9625 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
 | `BIN/CWC` | 24389 | 0x4000 | C版ツール CCAT／CWC／CGREP（[個別文書](programs/c-tools.md)） |
-| `BIN/DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
-| `BIN/SAR` | 7699 | 0x4000 | オブジェクトアーカイブ（Small AR、TOSAR 1）（[個別文書](programs/sar.md)） |
-| `BIN/TLINK` | 9902 | 0x4000 | 機上リンカー（TOSOBJ 1／TOSAR 1 アーカイブ）（[個別文書](programs/tlink.md)） |
+| `BIN/DIR` | 7549 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
+| `BIN/SAR` | 7693 | 0x4000 | オブジェクトアーカイブ（Small AR、TOSAR 1）（[個別文書](programs/sar.md)） |
+| `BIN/TLINK` | 9899 | 0x4000 | 機上リンカー（TOSOBJ 1／TOSAR 1 アーカイブ）（[個別文書](programs/tlink.md)） |
 
 ### ライブラリ（/LIB）
 
@@ -301,7 +301,7 @@ CLIB3.A／CLIB4.A、新規ヘッダ一式、自己検査サンプル、C版ツ�
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `SHARE/.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `SHARE/.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 
 ## cdev.d88
 
@@ -313,18 +313,18 @@ LINT／PROF／SDBG とそのサンプルを収めた起動盤です。
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
-| `.FS2MOD` | 2378 | 0xD000 | FS2 主モジュール |
-| `.FS2UTL` | 3707 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
-| `.FS2WRT` | 3503 | 0xD000 | システム用モジュール（ドット名） |
+| `.FS2MOD` | 2425 | 0xD000 | FS2 主モジュール |
+| `.FS2UTL` | 3785 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
+| `.FS2WRT` | 3566 | 0xD000 | システム用モジュール（ドット名） |
 | `.FSMVEN` | 1644 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 678 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
-| `PATHRUN` | 4086 | 0x4000 | PATH／LIBPATH 検索ローダー |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `PATHRUN` | 4080 | 0x4000 | PATH／LIBPATH 検索ローダー |
 
 ### コマンド・プログラム
 
@@ -333,9 +333,9 @@ LINT／PROF／SDBG とそのサンプルを収めた起動盤です。
 | `CAPDET` | 359 | 0x4000 | 能力サマリ／詳細表ドライバ（[個別文書](programs/capability.md)） |
 | `CAPSUM` | 342 | 0x4000 | 能力サマリ／詳細表ドライバ（[個別文書](programs/capability.md)） |
 | `CAT` | 1046 | 0x4000 | テキストファイル表示（[個別文書](programs/pager.md)） |
-| `CFILER` | 28243 | 0x4000 | C 実装の簡易ファイルマネージャー（戻る exec 基盤 rexec）（[個別文書](programs/cfiler.md)） |
-| `COPY` | 9631 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
-| `DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
+| `CFILER` | 28239 | 0x4000 | C 実装の簡易ファイルマネージャー（戻る exec 基盤 rexec）（[個別文書](programs/cfiler.md)） |
+| `COPY` | 9625 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
+| `DIR` | 7549 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `FMT` | 12110 | 0x4000 | ソースフォーマッタ（[個別文書](programs/fmt.md)） |
@@ -346,7 +346,7 @@ LINT／PROF／SDBG とそのサンプルを収めた起動盤です。
 | `PROF` | 18065 | 0x4000 | プロファイラ（サンプル集計＋静的）（[個別文書](programs/prof.md)） |
 | `SCED` | 9957 | 0x4000 | モーダル tiny-vim 風エディタ（[個別文書](programs/sced.md)） |
 | `SDBG` | 18244 | 0x4000 | シンボリックデバッガ（[個別文書](programs/sdbg.md)） |
-| `TMAKE` | 14838 | 0x4000 | Tiny Make（依存関係による再ビルド）（[個別文書](programs/tmake.md)） |
+| `TMAKE` | 14835 | 0x4000 | Tiny Make（依存関係による再ビルド）（[個別文書](programs/tmake.md)） |
 | `TRUE` | 136 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 
 ### ライブラリ（/LIB）
@@ -391,27 +391,27 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `.CFDDOVL` | 1869 | 0xC800 | CFIO の dd: ストリーム・オーバーレイ |
+| `.CFDDOVL` | 1866 | 0xC800 | CFIO の dd: ストリーム・オーバーレイ |
 | `.CFHDOVL` | 776 | 0xC800 | CFIO の HD 系ストリーム・オーバーレイ |
-| `.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 | `.CFLOOVL` | 584 | 0xC800 | CFIO の LO0: ループデバイス・オーバーレイ |
 | `.CFPIOVL` | 996 | 0xC800 | CFIO の /DEV/PIPE 名前付きパイプ・オーバーレイ |
 | `.CFSEOVL` | 265 | 0xC800 | CFIO の /DEV/SE シリアル・オーバーレイ |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
-| `.FS2MOD` | 2378 | 0xD000 | FS2 主モジュール |
-| `.FS2UTL` | 3707 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
-| `.FS2WRT` | 3503 | 0xD000 | システム用モジュール（ドット名） |
+| `.FS2MOD` | 2425 | 0xD000 | FS2 主モジュール |
+| `.FS2UTL` | 3785 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
+| `.FS2WRT` | 3566 | 0xD000 | システム用モジュール（ドット名） |
 | `.FSMVEN` | 1644 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 678 | 0x9000 | コマンドライン履歴モジュール |
-| `.INIT` | 1517 | 0x4000 | 外部 init（起動スクリプト INITRC の実行と初期シェル選択） |
+| `.INIT` | 1514 | 0x4000 | 外部 init（起動スクリプト INITRC の実行と初期シェル選択） |
 | `.SEROVL` | 184 | 0xEFA0 | システム用モジュール（ドット名） |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `DDOVL` | 1280 | 0x0000 | dd-mmap 用オーバーレイ |
 | `INITRC` | 232 | 0x0000 | 起動スクリプト（常駐読み込み・初期シェル指定） |
-| `PATHRUN` | 4086 | 0x4000 | PATH／LIBPATH 検索ローダー |
+| `PATHRUN` | 4080 | 0x4000 | PATH／LIBPATH 検索ローダー |
 
 ### コマンド・プログラム
 
@@ -420,20 +420,20 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 | `CFIOTST` | 11239 | 0x4000 | CFIO の検証プログラム |
 | `DD` | 2480 | 0x4000 | ブロックコピー（[個別文書](programs/dd.md)） |
 | `DDHELLO` | 411 | 0xBC00 | dd-mmap 実行サンプル（TOSR） |
-| `DDMAP` | 14314 | 0x4000 | デバイス直結 mmap（dd-mmap）（[個別文書](programs/ddmap.md)） |
+| `DDMAP` | 14311 | 0x4000 | デバイス直結 mmap（dd-mmap）（[個別文書](programs/ddmap.md)） |
 | `DDTST` | 2030 | 0x4000 | dd-mmap の検証プログラム |
 | `DEVCTRL` | 17403 | 0x4000 | 統一デバイス管理（/dev/<name> 入口）（[個別文書](programs/devctrl.md)） |
 | `HDDRV` | 2583 | 0x4000 | SASI HDD ブロックドライバと実証（[個別文書](programs/hddrv.md)） |
 | `LOTST` | 1800 | 0x4000 | ループデバイス LO0: の検証プログラム |
 | `MT` | 2454 | 0x4000 | テープ操作（mt 相当）（[個別文書](programs/mt.md)） |
 | `OVLDEMO` | 1536 | 0x4000 | OVLA オーバーレイ付き単一ファイルの実証（本体＋DDHELLO／OVLHELLO） |
-| `OVLMGR` | 4246 | 0x4000 | OVLS オーバーレイ容器／OVLA 単一ファイルの差し替え・呼び出し（席は MM0: 高位ピン確保。本体実行は PATHRUN `-x` が本体のみ読込）（[個別文書](programs/ovlmgr.md)） |
+| `OVLMGR` | 4243 | 0x4000 | OVLS オーバーレイ容器／OVLA 単一ファイルの差し替え・呼び出し（席は MM0: 高位ピン確保。本体実行は PATHRUN `-x` が本体のみ読込）（[個別文書](programs/ovlmgr.md)） |
 | `PIPE` | 1284 | 0x4000 | 名前付きパイプ管理（/DEV/PIPE/<署名><順>）（[個別文書](programs/pipe.md)） |
-| `PROCMGR` | 4048 | 0x4000 | プロセスイメージのファイル化と簡易マルチタスク受け皿（[個別文書](programs/procmgr.md)） |
+| `PROCMGR` | 4042 | 0x4000 | プロセスイメージのファイル化と簡易マルチタスク受け皿（[個別文書](programs/procmgr.md)） |
 | `PROCSAMP` | 662 | 0x4000 | PROCMGR 用サンプル・プロセスイメージ |
 | `RRELDEMO` | 1267 | 0x4000 | RREL 形式の実証プログラム |
-| `USE` | 4889 | 0x4000 | ドライバの組み込み／切り離し（[個別文書](programs/use.md)） |
-| `USELOOP` | 3352 | 0x4000 | ループデバイス LO0: の束縛（[個別文書](programs/useloop.md)） |
+| `USE` | 4883 | 0x4000 | ドライバの組み込み／切り離し（[個別文書](programs/use.md)） |
+| `USELOOP` | 3346 | 0x4000 | ループデバイス LO0: の束縛（[個別文書](programs/useloop.md)） |
 
 ### データ
 
@@ -453,8 +453,8 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 |---|---:|---|---|
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
@@ -475,14 +475,14 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.EDIS` | 6341 | 0x9000 | EDAS 内蔵逆アセンブラ・モジュール |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `EDAS` | 9210 | 0x4000 | 行エディタ＋アセンブラ（[個別文書](programs/edas.md)） |
+| `EDAS` | 9207 | 0x4000 | 行エディタ＋アセンブラ（[個別文書](programs/edas.md)） |
 
 ## ep56.d88
 
@@ -500,8 +500,8 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 | `.SCMCORE` | 12072 | 0x9000 | Scheme エンジン ABI（SCMCORE） |
 | `.SCMCORE2` | 2004 | 0xC800 | SCMCORE 数値塔モジュール |
 | `.SEROVL` | 184 | 0xEFA0 | システム用モジュール（ドット名） |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
@@ -511,7 +511,7 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 | `HELP` | 955 | 0x4000 | 詳細ヘルプ（[個別文書](programs/help.md)） |
 | `KANJI` | 975 | 0x4000 | 漢字表示（[個別文書](programs/kanji.md)） |
 | `RHDEMO` | 97 | 0x8F00 | 二層リモートデバッガの自己書き換え検証デモ |
-| `RHFMT` | 73 | 0x3711 | 二層リモートデバッガの16進ダンプ整形ヘルパ |
+| `RHFMT` | 73 | 0x3741 | 二層リモートデバッガの16進ダンプ整形ヘルパ |
 | `RHIO` | 217 | 0xD000 | 二層リモートデバッガの機械語 I/O ヘルパ |
 | `RSTUB` | 1992 | 0x4000 | 二層リモートデバッガのターゲット側最小スタブ |
 | `TBI` | 10741 | 0x4000 | TinyBASIC インタープリタ |
@@ -537,15 +537,15 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 | `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
 | `.FATMOD` | 3951 | 0xD000 | DOS-FAT16 外来形式主モジュール |
 | `.FATUTL` | 2606 | 0xD000 | DOS-FAT16 ユーティリティ・オーバーレイ |
-| `.FS1MOD` | 2252 | 0xD000 | FS1 主モジュール |
-| `.FS1UTL` | 3545 | 0xD000 | FS1 ユーティリティ・モジュール |
-| `.FS1WRT` | 3394 | 0xD000 | FS1 書込みモジュール |
-| `.FS2MOD` | 2378 | 0xD000 | FS2 主モジュール |
-| `.FS2UTL` | 3707 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
-| `.FS2WRT` | 3503 | 0xD000 | システム用モジュール（ドット名） |
+| `.FS1MOD` | 2292 | 0xD000 | FS1 主モジュール |
+| `.FS1UTL` | 3612 | 0xD000 | FS1 ユーティリティ・モジュール |
+| `.FS1WRT` | 3458 | 0xD000 | FS1 書込みモジュール |
+| `.FS2MOD` | 2425 | 0xD000 | FS2 主モジュール |
+| `.FS2UTL` | 3785 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
+| `.FS2WRT` | 3566 | 0xD000 | システム用モジュール（ドット名） |
 | `.FSMVEN` | 1644 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
-| `.INIT` | 1517 | 0x4000 | 外部 init（起動スクリプト INITRC の実行と初期シェル選択） |
+| `.INIT` | 1514 | 0x4000 | 外部 init（起動スクリプト INITRC の実行と初期シェル選択） |
 | `.MNXCMT` | 3940 | 0xD000 | minix-fs 確定オーバーレイ |
 | `.MNXDEL` | 2895 | 0xD000 | minix-fs 削除オーバーレイ |
 | `.MNXFMT` | 2375 | 0xD000 | minix-fs 整形オーバーレイ |
@@ -556,13 +556,13 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 | `.MNXWRT` | 2828 | 0xD000 | minix-fs 書込みオーバーレイ |
 | `.SCHOVL` | 378 | 0xEFA0 | システム用モジュール（ドット名） |
 | `.SEROVL` | 184 | 0xEFA0 | システム用モジュール（ドット名） |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.SOSMOD` | 3961 | 0xD000 | S-OS／Hu-BASIC 外来形式主モジュール |
 | `.SOSUTL` | 2454 | 0xD000 | S-OS／Hu-BASIC ユーティリティ・オーバーレイ |
 | `.SYSOVL` | 1620 | 0xEFA0 | 核サービス用オーバーレイ（PCG ライタ等） |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `ETC/INITRC` | 232 | 0x0000 | 起動スクリプト（常駐読み込み・初期シェル指定） |
-| `PATHRUN` | 4086 | 0x4000 | PATH／LIBPATH 検索ローダー |
+| `PATHRUN` | 4080 | 0x4000 | PATH／LIBPATH 検索ローダー |
 
 ### コマンド・プログラム
 
@@ -571,14 +571,14 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 | `BIN/CAL` | 1165 | 0x4000 | 日時・カレンダー（[個別文書](programs/datetime.md)） |
 | `BIN/CPMTST` | 759 | 0x4000 | CP/M 外来形式の破壊的 FD 検証プログラム（スクラッチ像専用） |
 | `BIN/DATE` | 794 | 0x4000 | 日時・カレンダー（[個別文書](programs/datetime.md)） |
-| `BIN/DIFF` | 7899 | 0x4000 | 差分作成と適用（unified diff）（[個別文書](programs/diffpatch.md)） |
+| `BIN/DIFF` | 7893 | 0x4000 | 差分作成と適用（unified diff）（[個別文書](programs/diffpatch.md)） |
 | `BIN/FATTST` | 1021 | 0x4000 | DOS-FAT16 外来形式の破壊的 FD 検証プログラム（スクラッチ像専用） |
-| `BIN/FCOPY` | 12277 | 0x4000 | 外来形式⇔TOSD のファイル複写（[個別文書](programs/fcopy.md)） |
-| `BIN/FDIR` | 10157 | 0x4000 | 外来形式ディスクの一覧（[個別文書](programs/fdir.md)） |
-| `BIN/FNEW` | 9173 | 0x4000 | 外来ディスクの新規フォーマット（[個別文書](programs/fnew.md)） |
-| `BIN/FS1T` | 7451 | 0x4000 | テープ・ブロックデバイス（FS2 をテープへ）（[個別文書](programs/fs1t.md)） |
+| `BIN/FCOPY` | 12274 | 0x4000 | 外来形式⇔TOSD のファイル複写（[個別文書](programs/fcopy.md)） |
+| `BIN/FDIR` | 10154 | 0x4000 | 外来形式ディスクの一覧（[個別文書](programs/fdir.md)） |
+| `BIN/FNEW` | 9170 | 0x4000 | 外来ディスクの新規フォーマット（[個別文書](programs/fnew.md)） |
+| `BIN/FS1T` | 7476 | 0x4000 | テープ・ブロックデバイス（FS2 をテープへ）（[個別文書](programs/fs1t.md)） |
 | `BIN/FS2TST` | 3384 | 0x4000 | FS2 の検証プログラム（破壊的スイート含む） |
-| `BIN/FSUTIL` | 6445 | 0x4000 | FS2 ディレクトリ／リンク操作（[個別文書](programs/fsutil.md)） |
+| `BIN/FSUTIL` | 6436 | 0x4000 | FS2 ディレクトリ／リンク操作（[個別文書](programs/fsutil.md)） |
 | `BIN/GGTST` | 1879 | 0x4000 | ゲーム専用グラフィックドライバ（PCGテキスト面ダブルバッファ＋差分描画＋表示リスト）と実証（[個別文書](programs/ggdrv.md)） |
 | `BIN/GWTST` | 1318 | 0x4000 | GRAM 窓ドライバと実証（[個別文書](programs/gwdrv.md)） |
 | `BIN/HDDTST` | 1776 | 0x4000 | SASI HDD ブロックドライバと実証（[個別文書](programs/hddrv.md)） |
@@ -586,31 +586,31 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 | `BIN/HOOKTST` | 2969 | 0x4000 | フック管理者（KEYIN／CONOUT チェーン＋GETLIN 単一所有）と実証（[個別文書](programs/hooksv.md)） |
 | `BIN/JCONTST` | 927 | 0x4000 | 日本語コンソールドライバ（全角2セル表示＋SKK変換）と実証（[個別文書](programs/jcon.md)） |
 | `BIN/KEYMON` | 2530 | 0x4000 | キー監視サンプル常駐モジュール（RMM 上） |
-| `BIN/MKTAPE` | 3528 | 0x4000 | 起動可能テープの作成（[個別文書](programs/mktape.md)） |
-| `BIN/MKTOSD` | 3710 | 0x4000 | 起動可能FDの作成（[個別文書](programs/mktosd.md)） |
+| `BIN/MKTAPE` | 3525 | 0x4000 | 起動可能テープの作成（[個別文書](programs/mktape.md)） |
+| `BIN/MKTOSD` | 3707 | 0x4000 | 起動可能FDの作成（[個別文書](programs/mktosd.md)） |
 | `BIN/MMLDRV` | 4598 | 0x4000 | MML音楽ドライバ（PSG 3チャンネル、CTC割込み／ポーリング）と実証（[個別文書](programs/mmldrv.md)） |
 | `BIN/MMLTST` | 1996 | 0x4000 | MML音楽ドライバ（PSG 3チャンネル、CTC割込み／ポーリング）と実証（[個別文書](programs/mmldrv.md)） |
 | `BIN/MNXTST` | 3113 | 0x4000 | minix-fs 外来形式の破壊的 FD 検証プログラム（スクラッチ像専用） |
 | `BIN/MT` | 2454 | 0x4000 | テープ操作（mt 相当）（[個別文書](programs/mt.md)） |
-| `BIN/NEWFILE` | 3323 | 0x4000 | サイズ0ファイルの作成（[個別文書](programs/newfile.md)） |
-| `BIN/PATCH` | 7427 | 0x4000 | 差分作成と適用（unified diff）（[個別文書](programs/diffpatch.md)） |
-| `BIN/REBUILD` | 3007 | 0x4000 | 空き目次の再構築（[個別文書](programs/rebuild.md)） |
-| `BIN/RGEDIT` | 17950 | 0x4000 | RGCS エディタ群（マップ／シナリオ／ミュージック／マップチップ／効果音、原作第25話）（[個別文書](programs/rgedit.md)） |
+| `BIN/NEWFILE` | 3317 | 0x4000 | サイズ0ファイルの作成（[個別文書](programs/newfile.md)） |
+| `BIN/PATCH` | 7421 | 0x4000 | 差分作成と適用（unified diff）（[個別文書](programs/diffpatch.md)） |
+| `BIN/REBUILD` | 3001 | 0x4000 | 空き目次の再構築（[個別文書](programs/rebuild.md)） |
+| `BIN/RGEDIT` | 17945 | 0x4000 | RGCS エディタ群（マップ／シナリオ／ミュージック／マップチップ／効果音、原作第25話）（[個別文書](programs/rgedit.md)） |
 | `BIN/RMM` | 3016 | 0x4000 | 常駐モジュール基盤と BLINK／KEYMON（[個別文書](programs/rmm.md)） |
-| `BIN/SAR` | 7699 | 0x4000 | オブジェクトアーカイブ（Small AR、TOSAR 1）（[個別文書](programs/sar.md)） |
+| `BIN/SAR` | 7693 | 0x4000 | オブジェクトアーカイブ（Small AR、TOSAR 1）（[個別文書](programs/sar.md)） |
 | `BIN/SEDRV` | 2697 | 0x4000 | 効果音ドライバ（MMLとは別系統、後勝ち上書き、BGM共存仲裁）と実証（[個別文書](programs/sedrv.md)） |
 | `BIN/SETST` | 2040 | 0x4000 | 効果音ドライバ（MMLとは別系統、後勝ち上書き、BGM共存仲裁）と実証（[個別文書](programs/sedrv.md)） |
 | `BIN/SOSGST` | 207 | 0x8000 | SOSWRAP 検証用 S-OS ゲスト |
 | `BIN/SOSMTST` | 885 | 0x4000 | S-OS 外来形式の破壊的 FD 検証プログラム（スクラッチ像専用） |
 | `BIN/SOSTST` | 36 | 0x8000 | SOSFIL 検証対象サンプル |
-| `BIN/TAR` | 14295 | 0x4000 | ustar アーカイバ（LZRC 圧縮対応）（[個別文書](programs/tar.md)） |
+| `BIN/TAR` | 14286 | 0x4000 | ustar アーカイバ（LZRC 圧縮対応）（[個別文書](programs/tar.md)） |
 | `BIN/TIME` | 680 | 0x4000 | 日時・カレンダー（[個別文書](programs/datetime.md)） |
 | `BIN/TISH` | 6562 | 0x4000 | 小さいシェル（[個別文書](programs/tshell.md)） |
-| `BIN/TLINK` | 9902 | 0x4000 | 機上リンカー（TOSOBJ 1／TOSAR 1 アーカイブ）（[個別文書](programs/tlink.md)） |
-| `BIN/TOUCH` | 3618 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `BIN/TLINK` | 9899 | 0x4000 | 機上リンカー（TOSOBJ 1／TOSAR 1 アーカイブ）（[個別文書](programs/tlink.md)） |
+| `BIN/TOUCH` | 3612 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/TSHELL` | 6562 | 0x4000 | TISH（小さいシェル）の旧ファイル名 |
-| `BIN/TVI` | 7055 | 0x4000 | 小さい vi 風スクリーンエディタ（[個別文書](programs/tvi.md)） |
-| `BIN/VSHOOT` | 10736 | 0x4000 | 縦スクロールシューティング（原作第21話、GGDRV＋SEDRV消費者、2本目の展示ゲーム）（[個別文書](programs/vshoot.md)） |
+| `BIN/TVI` | 7046 | 0x4000 | 小さい vi 風スクリーンエディタ（[個別文書](programs/tvi.md)） |
+| `BIN/VSHOOT` | 10730 | 0x4000 | 縦スクロールシューティング（原作第21話、GGDRV＋SEDRV消費者、2本目の展示ゲーム）（[個別文書](programs/vshoot.md)） |
 
 ### 共有モジュール・データ（/SHARE）
 
@@ -661,10 +661,10 @@ MAN 本体、全トピック索引 MANINDEX と、個別文書から生成した
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `.FS2MOD` | 2378 | 0xD000 | FS2 主モジュール |
-| `.FS2WRT` | 3503 | 0xD000 | システム用モジュール（ドット名） |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.FS2MOD` | 2425 | 0xD000 | FS2 主モジュール |
+| `.FS2WRT` | 3566 | 0xD000 | システム用モジュール（ドット名） |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
@@ -676,7 +676,7 @@ MAN 本体、全トピック索引 MANINDEX と、個別文書から生成した
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `SHARE/.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `SHARE/.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 
 ### man ページ・索引
 
@@ -742,10 +742,10 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `.FS2MOD` | 2378 | 0xD000 | FS2 主モジュール |
-| `.FS2WRT` | 3503 | 0xD000 | システム用モジュール（ドット名） |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.FS2MOD` | 2425 | 0xD000 | FS2 主モジュール |
+| `.FS2WRT` | 3566 | 0xD000 | システム用モジュール（ドット名） |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
@@ -757,7 +757,7 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `SHARE/.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `SHARE/.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 
 ### man ページ・索引
 
@@ -824,10 +824,10 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `.FS2MOD` | 2378 | 0xD000 | FS2 主モジュール |
-| `.FS2WRT` | 3503 | 0xD000 | システム用モジュール（ドット名） |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.FS2MOD` | 2425 | 0xD000 | FS2 主モジュール |
+| `.FS2WRT` | 3566 | 0xD000 | システム用モジュール（ドット名） |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
@@ -839,7 +839,7 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `SHARE/.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `SHARE/.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 
 ### man ページ・索引
 
@@ -905,10 +905,10 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `.FS2MOD` | 2378 | 0xD000 | FS2 主モジュール |
-| `.FS2WRT` | 3503 | 0xD000 | システム用モジュール（ドット名） |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.FS2MOD` | 2425 | 0xD000 | FS2 主モジュール |
+| `.FS2WRT` | 3566 | 0xD000 | システム用モジュール（ドット名） |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
@@ -920,7 +920,7 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `SHARE/.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `SHARE/.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 
 ### man ページ・索引
 
@@ -989,8 +989,8 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 |---|---:|---|---|
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
@@ -1016,8 +1016,8 @@ MDV／SCED／KSCED、漢字表示・SKK 変換の付随ファイルとサンプ�
 | `.KJOVL` | 7399 | 0x8000 | KSCED 漢字表示・SKK 変換オーバーレイ |
 | `.MDVOVL` | 2865 | 0x8000 | MDV 漢字描画オーバーレイ |
 | `.MISAKI8` | 63184 | 0x0000 | 美咲フォント由来の漢字グリフ |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `MDV.CFG` | 6 | 0x0000 | MDV チェーン先エディタ設定 |
 
 ### コマンド・プログラム
@@ -1026,7 +1026,7 @@ MDV／SCED／KSCED、漢字表示・SKK 変換の付随ファイルとサンプ�
 |---|---:|---|---|
 | `KSCED` | 10239 | 0x4000 | 漢字表示対応 SCED（[個別文書](programs/ksced.md)） |
 | `MDV` | 10230 | 0x4000 | Markdown ビューワー（[個別文書](programs/mdv.md)） |
-| `RGCS` | 5098 | 0x4000 | PCG／外字エディタ（GAIJI8 作成・編集）（[個別文書](programs/rgcs.md)） |
+| `RGCS` | 5092 | 0x4000 | PCG／外字エディタ（GAIJI8 作成・編集）（[個別文書](programs/rgcs.md)） |
 | `SCED` | 9957 | 0x4000 | モーダル tiny-vim 風エディタ（[個別文書](programs/sced.md)） |
 
 ### サンプル・文書・設定
@@ -1049,38 +1049,38 @@ PAGEBIN と 80KB 超のデモ容器 PGDEMO を収めた FS2 起動盤です。64
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `.CFDDOVL` | 1869 | 0xC800 | CFIO の dd: ストリーム・オーバーレイ |
-| `.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `.CFDDOVL` | 1866 | 0xC800 | CFIO の dd: ストリーム・オーバーレイ |
+| `.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
-| `.FS2MOD` | 2378 | 0xD000 | FS2 主モジュール |
-| `.FS2UTL` | 3707 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
-| `.FS2WRT` | 3503 | 0xD000 | システム用モジュール（ドット名） |
+| `.FS2MOD` | 2425 | 0xD000 | FS2 主モジュール |
+| `.FS2UTL` | 3785 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
+| `.FS2WRT` | 3566 | 0xD000 | システム用モジュール（ドット名） |
 | `.FSMVEN` | 1644 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 678 | 0x9000 | コマンドライン履歴モジュール |
-| `.INIT` | 1517 | 0x4000 | 外部 init（起動スクリプト INITRC の実行と初期シェル選択） |
+| `.INIT` | 1514 | 0x4000 | 外部 init（起動スクリプト INITRC の実行と初期シェル選択） |
 | `.PMOVL` | 1229 | 0xF700 | システム用モジュール（ドット名） |
 | `.SCHOVL` | 378 | 0xEFA0 | システム用モジュール（ドット名） |
 | `.SEROVL` | 184 | 0xEFA0 | システム用モジュール（ドット名） |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.SYSOVL` | 1620 | 0xEFA0 | 核サービス用オーバーレイ（PCG ライタ等） |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `INITRC` | 232 | 0x0000 | 起動スクリプト（常駐読み込み・初期シェル指定） |
-| `PATHRUN` | 4086 | 0x4000 | PATH／LIBPATH 検索ローダー |
+| `PATHRUN` | 4080 | 0x4000 | PATH／LIBPATH 検索ローダー |
 
 ### コマンド・プログラム
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `PAGEBIN` | 2400 | 0x4000 | ページングバイナリ実行（PGB1、2KBページ＋8KB窓＋協調ゲート、64KB超単一像）（[個別文書](programs/pagebin.md)） |
+| `PAGEBIN` | 2397 | 0x4000 | ページングバイナリ実行（PGB1、2KBページ＋8KB窓＋協調ゲート、64KB超単一像）（[個別文書](programs/pagebin.md)） |
 
 ### 共有モジュール・データ（/SHARE）
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `SHARE/.CFDDOVL` | 1869 | 0xC800 | CFIO の dd: ストリーム・オーバーレイ |
-| `SHARE/.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `SHARE/.CFDDOVL` | 1866 | 0xC800 | CFIO の dd: ストリーム・オーバーレイ |
+| `SHARE/.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 
 ### データ
 
@@ -1100,8 +1100,8 @@ PAGEBIN と 80KB 超のデモ容器 PGDEMO を収めた FS2 起動盤です。64
 |---|---:|---|---|
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
@@ -1128,8 +1128,8 @@ PAGEBIN と 80KB 超のデモ容器 PGDEMO を収めた FS2 起動盤です。64
 |---|---:|---|---|
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
@@ -1149,22 +1149,22 @@ Minix root disk 的な1枚完結起動盤です。dd-mmap 環境、TISH 初期�
 |---|---:|---|---|
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
-| `.FS1MOD` | 2252 | 0xD000 | FS1 主モジュール |
-| `.FS1WRT` | 3394 | 0xD000 | FS1 書込みモジュール |
-| `.FS2MOD` | 2378 | 0xD000 | FS2 主モジュール |
-| `.FS2UTL` | 3707 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
-| `.FS2WRT` | 3503 | 0xD000 | システム用モジュール（ドット名） |
+| `.FS1MOD` | 2292 | 0xD000 | FS1 主モジュール |
+| `.FS1WRT` | 3458 | 0xD000 | FS1 書込みモジュール |
+| `.FS2MOD` | 2425 | 0xD000 | FS2 主モジュール |
+| `.FS2UTL` | 3785 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
+| `.FS2WRT` | 3566 | 0xD000 | システム用モジュール（ドット名） |
 | `.FSMVEN` | 1644 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 678 | 0x9000 | コマンドライン履歴モジュール |
-| `.INIT` | 1517 | 0x4000 | 外部 init（起動スクリプト INITRC の実行と初期シェル選択） |
+| `.INIT` | 1514 | 0x4000 | 外部 init（起動スクリプト INITRC の実行と初期シェル選択） |
 | `.SHBODY` | 9145 | 0x0000 | TSCMSH シェル本体（Scheme スクリプト） |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.SYSOVL` | 1620 | 0xEFA0 | 核サービス用オーバーレイ（PCG ライタ等） |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `DDOVL` | 1280 | 0x0000 | dd-mmap 用オーバーレイ |
 | `ETC/INITRC` | 280 | 0x0000 | 起動スクリプト（常駐読み込み・初期シェル指定） |
-| `PATHRUN` | 4086 | 0x4000 | PATH／LIBPATH 検索ローダー |
+| `PATHRUN` | 4080 | 0x4000 | PATH／LIBPATH 検索ローダー |
 
 ### コマンド・プログラム
 
@@ -1173,22 +1173,22 @@ Minix root disk 的な1枚完結起動盤です。dd-mmap 環境、TISH 初期�
 | `BIN/BLINK` | 3054 | 0x4000 | カーソル点滅の常駐モジュール（RMM 上） |
 | `BIN/CAL` | 1165 | 0x4000 | 日時・カレンダー（[個別文書](programs/datetime.md)） |
 | `BIN/CAT` | 1046 | 0x4000 | テキストファイル表示（[個別文書](programs/pager.md)） |
-| `BIN/COPY` | 9631 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
+| `BIN/COPY` | 9625 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
 | `BIN/DATE` | 794 | 0x4000 | 日時・カレンダー（[個別文書](programs/datetime.md)） |
 | `BIN/DD` | 2480 | 0x4000 | ブロックコピー（[個別文書](programs/dd.md)） |
-| `BIN/DDMAP` | 14314 | 0x4000 | デバイス直結 mmap（dd-mmap）（[個別文書](programs/ddmap.md)） |
-| `BIN/DEL` | 3426 | 0x4000 | ファイルの削除（[個別文書](programs/del.md)） |
-| `BIN/DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
+| `BIN/DDMAP` | 14311 | 0x4000 | デバイス直結 mmap（dd-mmap）（[個別文書](programs/ddmap.md)） |
+| `BIN/DEL` | 3420 | 0x4000 | ファイルの削除（[個別文書](programs/del.md)） |
+| `BIN/DIR` | 7549 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `BIN/FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `BIN/FCOPY` | 12277 | 0x4000 | 外来形式⇔TOSD のファイル複写（[個別文書](programs/fcopy.md)） |
-| `BIN/FDIR` | 10157 | 0x4000 | 外来形式ディスクの一覧（[個別文書](programs/fdir.md)） |
-| `BIN/FNEW` | 9173 | 0x4000 | 外来ディスクの新規フォーマット（[個別文書](programs/fnew.md)） |
-| `BIN/FSUTIL` | 6445 | 0x4000 | FS2 ディレクトリ／リンク操作（[個別文書](programs/fsutil.md)） |
+| `BIN/FCOPY` | 12274 | 0x4000 | 外来形式⇔TOSD のファイル複写（[個別文書](programs/fcopy.md)） |
+| `BIN/FDIR` | 10154 | 0x4000 | 外来形式ディスクの一覧（[個別文書](programs/fdir.md)） |
+| `BIN/FNEW` | 9170 | 0x4000 | 外来ディスクの新規フォーマット（[個別文書](programs/fnew.md)） |
+| `BIN/FSUTIL` | 6436 | 0x4000 | FS2 ディレクトリ／リンク操作（[個別文書](programs/fsutil.md)） |
 | `BIN/GREP` | 2945 | 0x4000 | テキスト検索（[個別文書](programs/grep.md)） |
 | `BIN/HEAD` | 2716 | 0x4000 | 先頭行・先頭バイトの表示（[個別文書](programs/head.md)） |
 | `BIN/LESS` | 2005 | 0x4000 | テキストファイル表示（[個別文書](programs/pager.md)） |
-| `BIN/OVLMGR` | 4246 | 0x4000 | OVLS オーバーレイ容器／OVLA 単一ファイルの差し替え・呼び出し（席は MM0: 高位ピン確保。本体実行は PATHRUN `-x` が本体のみ読込）（[個別文書](programs/ovlmgr.md)） |
-| `BIN/REN` | 11232 | 0x4000 | ファイル名変更（[個別文書](programs/ren.md)） |
+| `BIN/OVLMGR` | 4243 | 0x4000 | OVLS オーバーレイ容器／OVLA 単一ファイルの差し替え・呼び出し（席は MM0: 高位ピン確保。本体実行は PATHRUN `-x` が本体のみ読込）（[個別文書](programs/ovlmgr.md)） |
+| `BIN/REN` | 11226 | 0x4000 | ファイル名変更（[個別文書](programs/ren.md)） |
 | `BIN/RESCTL` | 4357 | 0x4000 | リソース管理（標準シェル i／n／z の外部コマンド版）（[個別文書](programs/resctl.md)） |
 | `BIN/RMM` | 3016 | 0x4000 | 常駐モジュール基盤と BLINK／KEYMON（[個別文書](programs/rmm.md)） |
 | `BIN/SCED` | 9957 | 0x4000 | モーダル tiny-vim 風エディタ（[個別文書](programs/sced.md)） |
@@ -1197,12 +1197,12 @@ Minix root disk 的な1枚完結起動盤です。dd-mmap 環境、TISH 初期�
 | `BIN/TAIL` | 2856 | 0x4000 | 末尾行・末尾バイトの表示（[個別文書](programs/tail.md)） |
 | `BIN/TIME` | 680 | 0x4000 | 日時・カレンダー（[個別文書](programs/datetime.md)） |
 | `BIN/TISH` | 6562 | 0x4000 | 小さいシェル（[個別文書](programs/tshell.md)） |
-| `BIN/TOUCH` | 3618 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `BIN/TOUCH` | 3612 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/TRUE` | 136 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `BIN/TSCM` | 17303 | 0x4000 | 単体版 Tiny Scheme（[個別文書](programs/tscm.md)） |
-| `BIN/TSCMSH` | 17303 | 0x4000 | 拡張シェル（TSCMSH＋.SHBODY）（[個別文書](programs/tscmsh.md)） |
-| `BIN/TVI` | 7055 | 0x4000 | 小さい vi 風スクリーンエディタ（[個別文書](programs/tvi.md)） |
-| `BIN/USELOOP` | 3352 | 0x4000 | ループデバイス LO0: の束縛（[個別文書](programs/useloop.md)） |
+| `BIN/TSCM` | 17300 | 0x4000 | 単体版 Tiny Scheme（[個別文書](programs/tscm.md)） |
+| `BIN/TSCMSH` | 17300 | 0x4000 | 拡張シェル（TSCMSH＋.SHBODY）（[個別文書](programs/tscmsh.md)） |
+| `BIN/TVI` | 7046 | 0x4000 | 小さい vi 風スクリーンエディタ（[個別文書](programs/tvi.md)） |
+| `BIN/USELOOP` | 3346 | 0x4000 | ループデバイス LO0: の束縛（[個別文書](programs/useloop.md)） |
 | `BIN/WC` | 2260 | 0x4000 | 行数・文字数・バイト数カウント（[個別文書](programs/wc.md)） |
 | `BIN/WIDTH` | 350 | 0x4000 | テキスト桁数の切替（40／80）（[個別文書](programs/width.md)） |
 
@@ -1210,8 +1210,8 @@ Minix root disk 的な1枚完結起動盤です。dd-mmap 環境、TISH 初期�
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `SHARE/.CFDDOVL` | 1869 | 0xC800 | CFIO の dd: ストリーム・オーバーレイ |
-| `SHARE/.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `SHARE/.CFDDOVL` | 1866 | 0xC800 | CFIO の dd: ストリーム・オーバーレイ |
+| `SHARE/.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 | `SHARE/.SCMCORE` | 12072 | 0x9000 | Scheme エンジン ABI（SCMCORE） |
 | `SHARE/.TSCMOVL` | 18432 | 0x0000 | TSCM オーバーレイ原始手続き群 |
 
@@ -1236,15 +1236,15 @@ TMSH 標準シェルを中心に、TSCM／TSCMSH、フィルター系、外来�
 | `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
 | `.FATMOD` | 3951 | 0xD000 | DOS-FAT16 外来形式主モジュール |
 | `.FATUTL` | 2606 | 0xD000 | DOS-FAT16 ユーティリティ・オーバーレイ |
-| `.FS1MOD` | 2252 | 0xD000 | FS1 主モジュール |
-| `.FS1WRT` | 3394 | 0xD000 | FS1 書込みモジュール |
-| `.FS2MOD` | 2378 | 0xD000 | FS2 主モジュール |
-| `.FS2UTL` | 3707 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
-| `.FS2WRT` | 3503 | 0xD000 | システム用モジュール（ドット名） |
+| `.FS1MOD` | 2292 | 0xD000 | FS1 主モジュール |
+| `.FS1WRT` | 3458 | 0xD000 | FS1 書込みモジュール |
+| `.FS2MOD` | 2425 | 0xD000 | FS2 主モジュール |
+| `.FS2UTL` | 3785 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
+| `.FS2WRT` | 3566 | 0xD000 | システム用モジュール（ドット名） |
 | `.FSMVEN` | 1644 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 678 | 0x9000 | コマンドライン履歴モジュール |
-| `.INIT` | 1517 | 0x4000 | 外部 init（起動スクリプト INITRC の実行と初期シェル選択） |
+| `.INIT` | 1514 | 0x4000 | 外部 init（起動スクリプト INITRC の実行と初期シェル選択） |
 | `.MNXCMT` | 3940 | 0xD000 | minix-fs 確定オーバーレイ |
 | `.MNXDEL` | 2895 | 0xD000 | minix-fs 削除オーバーレイ |
 | `.MNXFMT` | 2375 | 0xD000 | minix-fs 整形オーバーレイ |
@@ -1257,13 +1257,13 @@ TMSH 標準シェルを中心に、TSCM／TSCMSH、フィルター系、外来�
 | `.SCHOVL` | 378 | 0xEFA0 | システム用モジュール（ドット名） |
 | `.SEROVL` | 184 | 0xEFA0 | システム用モジュール（ドット名） |
 | `.SHBODY` | 9145 | 0x0000 | TSCMSH シェル本体（Scheme スクリプト） |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.SOSMOD` | 3961 | 0xD000 | S-OS／Hu-BASIC 外来形式主モジュール |
 | `.SOSUTL` | 2454 | 0xD000 | S-OS／Hu-BASIC ユーティリティ・オーバーレイ |
 | `.SYSOVL` | 1620 | 0xEFA0 | 核サービス用オーバーレイ（PCG ライタ等） |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `ETC/INITRC` | 232 | 0x0000 | 起動スクリプト（常駐読み込み・初期シェル指定） |
-| `PATHRUN` | 4086 | 0x4000 | PATH／LIBPATH 検索ローダー |
+| `PATHRUN` | 4080 | 0x4000 | PATH／LIBPATH 検索ローダー |
 
 ### コマンド・プログラム
 
@@ -1272,17 +1272,17 @@ TMSH 標準シェルを中心に、TSCM／TSCMSH、フィルター系、外来�
 | `BIN/AWK` | 12934 | 0x4000 | TinyAWK（小さい AWK）（[個別文書](programs/awk.md)） |
 | `BIN/CAT` | 1046 | 0x4000 | テキストファイル表示（[個別文書](programs/pager.md)） |
 | `BIN/CPMGST` | 1044 | 0x0100 | CPMWRAP 検証用 CP/M ゲスト |
-| `BIN/CPMWRAP` | 10565 | 0x4000 | TapeOS用CP/Mラッパー（互換レイヤ＋ローダー）（[個別文書](programs/cpmwrap.md)） |
+| `BIN/CPMWRAP` | 10562 | 0x4000 | TapeOS用CP/Mラッパー（互換レイヤ＋ローダー）（[個別文書](programs/cpmwrap.md)） |
 | `BIN/DATE` | 794 | 0x4000 | 日時・カレンダー（[個別文書](programs/datetime.md)） |
-| `BIN/FSUTIL` | 6445 | 0x4000 | FS2 ディレクトリ／リンク操作（[個別文書](programs/fsutil.md)） |
+| `BIN/FSUTIL` | 6436 | 0x4000 | FS2 ディレクトリ／リンク操作（[個別文書](programs/fsutil.md)） |
 | `BIN/GRAMOFF` | 147 | 0x4000 | グラフィック面の表示切替（[個別文書](programs/gramon.md)） |
 | `BIN/GRAMON` | 147 | 0x4000 | グラフィック面の表示切替（[個別文書](programs/gramon.md)） |
 | `BIN/GREP` | 2945 | 0x4000 | テキスト検索（[個別文書](programs/grep.md)） |
 | `BIN/HEAD` | 2716 | 0x4000 | 先頭行・先頭バイトの表示（[個別文書](programs/head.md)） |
 | `BIN/IME` | 4157 | 0x4000 | ローマ字→半角カタカナ入力（[個別文書](programs/ime.md)） |
 | `BIN/LESS` | 2005 | 0x4000 | テキストファイル表示（[個別文書](programs/pager.md)） |
-| `BIN/MKTAPE` | 3528 | 0x4000 | 起動可能テープの作成（[個別文書](programs/mktape.md)） |
-| `BIN/MKTOSD` | 3710 | 0x4000 | 起動可能FDの作成（[個別文書](programs/mktosd.md)） |
+| `BIN/MKTAPE` | 3525 | 0x4000 | 起動可能テープの作成（[個別文書](programs/mktape.md)） |
+| `BIN/MKTOSD` | 3707 | 0x4000 | 起動可能FDの作成（[個別文書](programs/mktosd.md)） |
 | `BIN/MORE` | 1532 | 0x4000 | テキストファイル表示（[個別文書](programs/pager.md)） |
 | `BIN/RESCTL` | 4357 | 0x4000 | リソース管理（標準シェル i／n／z の外部コマンド版）（[個別文書](programs/resctl.md)） |
 | `BIN/RMM` | 3016 | 0x4000 | 常駐モジュール基盤と BLINK／KEYMON（[個別文書](programs/rmm.md)） |
@@ -1293,9 +1293,9 @@ TMSH 標準シェルを中心に、TSCM／TSCMSH、フィルター系、外来�
 | `BIN/SOSWRAP` | 4378 | 0x4000 | TapeOS用S-OSラッパー（互換レイヤ＋ローダー）（[個別文書](programs/soswrap.md)） |
 | `BIN/TAIL` | 2856 | 0x4000 | 末尾行・末尾バイトの表示（[個別文書](programs/tail.md)） |
 | `BIN/TISH` | 6562 | 0x4000 | 小さいシェル（[個別文書](programs/tshell.md)） |
-| `BIN/TSCM` | 17303 | 0x4000 | 単体版 Tiny Scheme（[個別文書](programs/tscm.md)） |
-| `BIN/TSCMSH` | 17303 | 0x4000 | 拡張シェル（TSCMSH＋.SHBODY）（[個別文書](programs/tscmsh.md)） |
-| `BIN/TVI` | 7055 | 0x4000 | 小さい vi 風スクリーンエディタ（[個別文書](programs/tvi.md)） |
+| `BIN/TSCM` | 17300 | 0x4000 | 単体版 Tiny Scheme（[個別文書](programs/tscm.md)） |
+| `BIN/TSCMSH` | 17300 | 0x4000 | 拡張シェル（TSCMSH＋.SHBODY）（[個別文書](programs/tscmsh.md)） |
+| `BIN/TVI` | 7046 | 0x4000 | 小さい vi 風スクリーンエディタ（[個別文書](programs/tvi.md)） |
 | `BIN/WC` | 2260 | 0x4000 | 行数・文字数・バイト数カウント（[個別文書](programs/wc.md)） |
 | `BIN/WIDTH` | 350 | 0x4000 | テキスト桁数の切替（40／80）（[個別文書](programs/width.md)） |
 | `GWDRV` | 5156 | 0x9000 | GRAM 窓ドライバ（プール席モジュール） |
@@ -1304,7 +1304,7 @@ TMSH 標準シェルを中心に、TSCM／TSCMSH、フィルター系、外来�
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `SHARE/.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `SHARE/.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 | `SHARE/.SCMCORE` | 12072 | 0x9000 | Scheme エンジン ABI（SCMCORE） |
 | `SHARE/.SCMCORE2` | 2004 | 0xC800 | SCMCORE 数値塔モジュール |
 | `SHARE/.TSCMOVL` | 18432 | 0x0000 | TSCM オーバーレイ原始手続き群 |
@@ -1326,7 +1326,7 @@ SCC／SCI とサンプル、Scheme フロントエンド一式を収めた起動
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
@@ -1342,8 +1342,8 @@ SCC／SCI とサンプル、Scheme フロントエンド一式を収めた起動
 | `.SCMCOLD` | 1584 | 0xEFA0 | システム用モジュール（ドット名） |
 | `.SCMCORE` | 12072 | 0x9000 | Scheme エンジン ABI（SCMCORE） |
 | `.SCMCORE2` | 2004 | 0xC800 | SCMCORE 数値塔モジュール |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
@@ -1352,7 +1352,7 @@ SCC／SCI とサンプル、Scheme フロントエンド一式を収めた起動
 | `HOOKSV` | 3962 | 0x4000 | フック管理者（KEYIN／CONOUT チェーン＋GETLIN 単一所有）と実証（[個別文書](programs/hooksv.md)） |
 | `SCC` | 14300 | 0x4000 | SmallC コンパイラ |
 | `SCI` | 14307 | 0x4000 | SmallC インタープリタ |
-| `USE` | 4889 | 0x4000 | ドライバの組み込み／切り離し（[個別文書](programs/use.md)） |
+| `USE` | 4883 | 0x4000 | ドライバの組み込み／切り離し（[個別文書](programs/use.md)） |
 
 ### ライブラリ（/LIB）
 
@@ -1403,24 +1403,24 @@ Tiny ash（POSIX sh サブセット）とオーバーレイ、HELLO.SH サンプ
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
-| `.FS2MOD` | 2378 | 0xD000 | FS2 主モジュール |
-| `.FS2UTL` | 3707 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
-| `.FS2WRT` | 3503 | 0xD000 | システム用モジュール（ドット名） |
+| `.FS2MOD` | 2425 | 0xD000 | FS2 主モジュール |
+| `.FS2UTL` | 3785 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
+| `.FS2WRT` | 3566 | 0xD000 | システム用モジュール（ドット名） |
 | `.FSMVEN` | 1644 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 678 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
-| `PATHRUN` | 4086 | 0x4000 | PATH／LIBPATH 検索ローダー |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `PATHRUN` | 4080 | 0x4000 | PATH／LIBPATH 検索ローダー |
 
 ### コマンド・プログラム
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `BIN/DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
+| `BIN/DIR` | 7549 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `BIN/ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/TASH` | 54528 | 0x4000 | Tiny ash（POSIX sh サブセット） |
@@ -1443,23 +1443,23 @@ TCOBOL／TFORT／TPASCAL と HELLO サンプルを収めた起動盤です。
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
-| `.FS2MOD` | 2378 | 0xD000 | FS2 主モジュール |
-| `.FS2UTL` | 3707 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
-| `.FS2WRT` | 3503 | 0xD000 | システム用モジュール（ドット名） |
+| `.FS2MOD` | 2425 | 0xD000 | FS2 主モジュール |
+| `.FS2UTL` | 3785 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
+| `.FS2WRT` | 3566 | 0xD000 | システム用モジュール（ドット名） |
 | `.FSMVEN` | 1644 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 678 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
+| `DIR` | 7549 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `TCOBOL` | 27570 | 0x4000 | Tiny古典言語（[個別文書](programs/tclas.md)） |
@@ -1485,30 +1485,30 @@ TERL（Tiny Erlang、プロセス／receive 中心）と HELLO.ERL サンプル�
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
-| `.FS2MOD` | 2378 | 0xD000 | FS2 主モジュール |
-| `.FS2UTL` | 3707 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
-| `.FS2WRT` | 3503 | 0xD000 | システム用モジュール（ドット名） |
+| `.FS2MOD` | 2425 | 0xD000 | FS2 主モジュール |
+| `.FS2UTL` | 3785 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
+| `.FS2WRT` | 3566 | 0xD000 | システム用モジュール（ドット名） |
 | `.FSMVEN` | 1644 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 678 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TE1.OVL` | 3151 | 0xC000 | 言語処理系のオーバーレイ |
 | `.TE2.OVL` | 5232 | 0xC000 | 言語処理系のオーバーレイ |
 | `.TE3.OVL` | 4483 | 0xC000 | 言語処理系のオーバーレイ |
 | `.TE4.OVL` | 4358 | 0xC000 | 言語処理系のオーバーレイ |
-| `.TE5.OVL` | 5915 | 0xC000 | 言語処理系のオーバーレイ |
+| `.TE5.OVL` | 5911 | 0xC000 | 言語処理系のオーバーレイ |
 | `.TE6.OVL` | 4869 | 0xC000 | 言語処理系のオーバーレイ |
 | `.TE7.OVL` | 4495 | 0xC000 | 言語処理系のオーバーレイ |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
+| `DIR` | 7549 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `TERL` | 31637 | 0x4000 | Tiny Erlang（プロセス・パターンマッチ・receive）（[個別文書](programs/terl.md)） |
@@ -1530,26 +1530,26 @@ TFORTH と HELLO.FTH サンプルを収めた起動盤です。
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
-| `.FS2MOD` | 2378 | 0xD000 | FS2 主モジュール |
-| `.FS2UTL` | 3707 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
-| `.FS2WRT` | 3503 | 0xD000 | システム用モジュール（ドット名） |
+| `.FS2MOD` | 2425 | 0xD000 | FS2 主モジュール |
+| `.FS2UTL` | 3785 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
+| `.FS2WRT` | 3566 | 0xD000 | システム用モジュール（ドット名） |
 | `.FSMVEN` | 1644 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 678 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
+| `DIR` | 7549 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `TFORTH` | 38298 | 0x4000 | Tiny Forth（スタック・コロン定義・制御構造）（[個別文書](programs/tforth.md)） |
+| `TFORTH` | 38294 | 0x4000 | Tiny Forth（スタック・コロン定義・制御構造）（[個別文書](programs/tforth.md)） |
 | `TRUE` | 136 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 
 ### データ
@@ -1568,16 +1568,16 @@ TGO（Tiny Go、goroutine／channel 中心）と HELLO.GO サンプルを収め�
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
-| `.FS2MOD` | 2378 | 0xD000 | FS2 主モジュール |
-| `.FS2UTL` | 3707 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
-| `.FS2WRT` | 3503 | 0xD000 | システム用モジュール（ドット名） |
+| `.FS2MOD` | 2425 | 0xD000 | FS2 主モジュール |
+| `.FS2UTL` | 3785 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
+| `.FS2WRT` | 3566 | 0xD000 | システム用モジュール（ドット名） |
 | `.FSMVEN` | 1644 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 678 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TG1.OVL` | 3537 | 0xC000 | 言語処理系のオーバーレイ |
 | `.TG2.OVL` | 3813 | 0xC000 | 言語処理系のオーバーレイ |
 | `.TG3.OVL` | 5418 | 0xC000 | 言語処理系のオーバーレイ |
@@ -1589,16 +1589,16 @@ TGO（Tiny Go、goroutine／channel 中心）と HELLO.GO サンプルを収め�
 | `.TG9.OVL` | 6010 | 0xC000 | 言語処理系のオーバーレイ |
 | `.TGA.OVL` | 5607 | 0xC000 | 言語処理系のオーバーレイ |
 | `.TGB.OVL` | 3125 | 0xC000 | 言語処理系のオーバーレイ |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
+| `DIR` | 7549 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `TGO` | 32540 | 0x4000 | Tiny Go（goroutine・channel・クロージャ）（[個別文書](programs/tgo.md)） |
+| `TGO` | 32536 | 0x4000 | Tiny Go（goroutine・channel・クロージャ）（[個別文書](programs/tgo.md)） |
 | `TRUE` | 136 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 
 ### データ
@@ -1617,26 +1617,26 @@ THSP と HELLO.HSP サンプルを収めた起動盤です。
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
-| `.FS2MOD` | 2378 | 0xD000 | FS2 主モジュール |
-| `.FS2UTL` | 3707 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
-| `.FS2WRT` | 3503 | 0xD000 | システム用モジュール（ドット名） |
+| `.FS2MOD` | 2425 | 0xD000 | FS2 主モジュール |
+| `.FS2UTL` | 3785 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
+| `.FS2WRT` | 3566 | 0xD000 | システム用モジュール（ドット名） |
 | `.FSMVEN` | 1644 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 678 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
+| `DIR` | 7549 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `THSP` | 38880 | 0x4000 | Tiny HSP（repeat・goto/gosub・deffunc）（[個別文書](programs/thsp.md)） |
+| `THSP` | 38876 | 0x4000 | Tiny HSP（repeat・goto/gosub・deffunc）（[個別文書](programs/thsp.md)） |
 | `TRUE` | 136 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 
 ### データ
@@ -1655,28 +1655,28 @@ TIAD（パッド GUI 環境）と TUPL、サンプルアプリを収めた起動
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
-| `.FS2MOD` | 2378 | 0xD000 | FS2 主モジュール |
-| `.FS2UTL` | 3707 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
-| `.FS2WRT` | 3503 | 0xD000 | システム用モジュール（ドット名） |
+| `.FS2MOD` | 2425 | 0xD000 | FS2 主モジュール |
+| `.FS2UTL` | 3785 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
+| `.FS2WRT` | 3566 | 0xD000 | システム用モジュール（ドット名） |
 | `.FSMVEN` | 1644 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 678 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
+| `DIR` | 7549 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `TIAD` | 40904 | 0x4000 | Tiny Intelligent Action Pad（テキストモードのパッドGUI）（[個別文書](programs/tiad.md)） |
+| `TIAD` | 40900 | 0x4000 | Tiny Intelligent Action Pad（テキストモードのパッドGUI）（[個別文書](programs/tiad.md)） |
 | `TRUE` | 136 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `TUPL` | 15014 | 0x4000 | Tiny Update Propagation Language（スロット伝播、旧TIAD）（[個別文書](programs/tupl.md)） |
+| `TUPL` | 15010 | 0x4000 | Tiny Update Propagation Language（スロット伝播、旧TIAD）（[個別文書](programs/tupl.md)） |
 
 ### データ
 
@@ -1695,7 +1695,7 @@ TBC／YAHBC／TBI とサンプル、.SCMCORE／.CFIO を収めた起動盤です
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
@@ -1703,12 +1703,12 @@ TBC／YAHBC／TBI とサンプル、.SCMCORE／.CFIO を収めた起動盤です
 | `.SCMCOLD` | 1584 | 0xEFA0 | システム用モジュール（ドット名） |
 | `.SCMCORE` | 12072 | 0x9000 | Scheme エンジン ABI（SCMCORE） |
 | `.SCMCORE2` | 2004 | 0xC800 | SCMCORE 数値塔モジュール |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TBIOVL` | 3316 | 0xC800 | TBI 対話基盤／Scheme フロントエンド用オーバーレイ |
 | `.TBIOVL2` | 1077 | 0x7000 | TBI 対話基盤／Scheme フロントエンド用オーバーレイ |
 | `.TBIOVL3` | 1692 | 0xC800 | TBI 対話基盤／Scheme フロントエンド用オーバーレイ |
 | `.TBIOVL4` | 719 | 0xD800 | TBI 対話基盤／Scheme フロントエンド用オーバーレイ |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
@@ -1741,24 +1741,24 @@ TJULIA と HELLO.JL サンプルを収めた起動盤です。
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
-| `.FS2MOD` | 2378 | 0xD000 | FS2 主モジュール |
-| `.FS2UTL` | 3707 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
-| `.FS2WRT` | 3503 | 0xD000 | システム用モジュール（ドット名） |
+| `.FS2MOD` | 2425 | 0xD000 | FS2 主モジュール |
+| `.FS2UTL` | 3785 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
+| `.FS2WRT` | 3566 | 0xD000 | システム用モジュール（ドット名） |
 | `.FSMVEN` | 1644 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 678 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
-| `PATHRUN` | 4086 | 0x4000 | PATH／LIBPATH 検索ローダー |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `PATHRUN` | 4080 | 0x4000 | PATH／LIBPATH 検索ローダー |
 
 ### コマンド・プログラム
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `BIN/DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
+| `BIN/DIR` | 7549 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `BIN/ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/TJULIA` | 122880 | 0x4000 | Tiny Julia（多重ディスパッチ・構造体・内包表記）（[個別文書](programs/tjulia.md)） |
@@ -1780,24 +1780,24 @@ TLUA と HELLO.LUA サンプルを収めた起動盤です。
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
-| `.FS2MOD` | 2378 | 0xD000 | FS2 主モジュール |
-| `.FS2UTL` | 3707 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
-| `.FS2WRT` | 3503 | 0xD000 | システム用モジュール（ドット名） |
+| `.FS2MOD` | 2425 | 0xD000 | FS2 主モジュール |
+| `.FS2UTL` | 3785 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
+| `.FS2WRT` | 3566 | 0xD000 | システム用モジュール（ドット名） |
 | `.FSMVEN` | 1644 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 678 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
-| `PATHRUN` | 4086 | 0x4000 | PATH／LIBPATH 検索ローダー |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `PATHRUN` | 4080 | 0x4000 | PATH／LIBPATH 検索ローダー |
 
 ### コマンド・プログラム
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `BIN/DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
+| `BIN/DIR` | 7549 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `BIN/ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/TLUA` | 66304 | 0x4000 | Tiny Lua（テーブル・第一級関数・多値返却）（[個別文書](programs/tlua.md)） |
@@ -1819,26 +1819,26 @@ TLUCID（Tiny Lucid、時系列ストリーム／fby・asa・upon・wvr 中心�
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
-| `.FS2MOD` | 2378 | 0xD000 | FS2 主モジュール |
-| `.FS2UTL` | 3707 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
-| `.FS2WRT` | 3503 | 0xD000 | システム用モジュール（ドット名） |
+| `.FS2MOD` | 2425 | 0xD000 | FS2 主モジュール |
+| `.FS2UTL` | 3785 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
+| `.FS2WRT` | 3566 | 0xD000 | システム用モジュール（ドット名） |
 | `.FSMVEN` | 1644 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 678 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
+| `DIR` | 7549 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `TLUCID` | 40042 | 0x4000 | Tiny Lucid（時系列ストリーム・fby・asa／upon／wvr）（[個別文書](programs/tlucid.md)） |
+| `TLUCID` | 40038 | 0x4000 | Tiny Lucid（時系列ストリーム・fby・asa／upon／wvr）（[個別文書](programs/tlucid.md)） |
 | `TRUE` | 136 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 
 ### データ
@@ -1851,20 +1851,20 @@ TLUCID（Tiny Lucid、時系列ストリーム／fby・asa・upon・wvr 中心�
 
 FS2 標準ディレクトリ配置のデータ盤です。単体では起動しません。起動盤で立ち上げてから FD0: へ交換し、PATH 経由で使います。詳細は tools-disk.md を参照してください。
 
-- 形式：FS2／ファイル数：53／空き：1 レコード（256 バイト）
+- 形式：FS2／ファイル数：53／空き：2 レコード（512 バイト）
 
 ### 起動・システム要素
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
-| `.FS2MOD` | 2378 | 0xD000 | FS2 主モジュール |
-| `.FS2UTL` | 3707 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
-| `.FS2WRT` | 3503 | 0xD000 | システム用モジュール（ドット名） |
+| `.FS2MOD` | 2425 | 0xD000 | FS2 主モジュール |
+| `.FS2UTL` | 3785 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
+| `.FS2WRT` | 3566 | 0xD000 | システム用モジュール（ドット名） |
 | `.FSMVEN` | 1644 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `ETC/INITRC` | 232 | 0x0000 | 起動スクリプト（常駐読み込み・初期シェル指定） |
-| `PATHRUN` | 4086 | 0x4000 | PATH／LIBPATH 検索ローダー |
+| `PATHRUN` | 4080 | 0x4000 | PATH／LIBPATH 検索ローダー |
 
 ### コマンド・プログラム
 
@@ -1872,28 +1872,28 @@ FS2 標準ディレクトリ配置のデータ盤です。単体では起動し�
 |---|---:|---|---|
 | `BIN/AWK` | 12934 | 0x4000 | TinyAWK（小さい AWK）（[個別文書](programs/awk.md)） |
 | `BIN/CAT` | 1046 | 0x4000 | テキストファイル表示（[個別文書](programs/pager.md)） |
-| `BIN/COPY` | 9631 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
-| `BIN/DEL` | 3426 | 0x4000 | ファイルの削除（[個別文書](programs/del.md)） |
-| `BIN/DIFF` | 7899 | 0x4000 | 差分作成と適用（unified diff）（[個別文書](programs/diffpatch.md)） |
-| `BIN/DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
-| `BIN/FSUTIL` | 6445 | 0x4000 | FS2 ディレクトリ／リンク操作（[個別文書](programs/fsutil.md)） |
+| `BIN/COPY` | 9625 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
+| `BIN/DEL` | 3420 | 0x4000 | ファイルの削除（[個別文書](programs/del.md)） |
+| `BIN/DIFF` | 7893 | 0x4000 | 差分作成と適用（unified diff）（[個別文書](programs/diffpatch.md)） |
+| `BIN/DIR` | 7549 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
+| `BIN/FSUTIL` | 6436 | 0x4000 | FS2 ディレクトリ／リンク操作（[個別文書](programs/fsutil.md)） |
 | `BIN/GREP` | 2945 | 0x4000 | テキスト検索（[個別文書](programs/grep.md)） |
 | `BIN/HEAD` | 2716 | 0x4000 | 先頭行・先頭バイトの表示（[個別文書](programs/head.md)） |
 | `BIN/LESS` | 2005 | 0x4000 | テキストファイル表示（[個別文書](programs/pager.md)） |
 | `BIN/MORE` | 1532 | 0x4000 | テキストファイル表示（[個別文書](programs/pager.md)） |
 | `BIN/MT` | 2454 | 0x4000 | テープ操作（mt 相当）（[個別文書](programs/mt.md)） |
-| `BIN/PATCH` | 7427 | 0x4000 | 差分作成と適用（unified diff）（[個別文書](programs/diffpatch.md)） |
-| `BIN/RCS` | 7436 | 0x4000 | 単一ファイルの版管理（ci/co/log）（[個別文書](programs/rcs.md)） |
-| `BIN/REN` | 11232 | 0x4000 | ファイル名変更（[個別文書](programs/ren.md)） |
-| `BIN/SAR` | 7699 | 0x4000 | オブジェクトアーカイブ（Small AR、TOSAR 1）（[個別文書](programs/sar.md)） |
+| `BIN/PATCH` | 7421 | 0x4000 | 差分作成と適用（unified diff）（[個別文書](programs/diffpatch.md)） |
+| `BIN/RCS` | 7430 | 0x4000 | 単一ファイルの版管理（ci/co/log）（[個別文書](programs/rcs.md)） |
+| `BIN/REN` | 11226 | 0x4000 | ファイル名変更（[個別文書](programs/ren.md)） |
+| `BIN/SAR` | 7693 | 0x4000 | オブジェクトアーカイブ（Small AR、TOSAR 1）（[個別文書](programs/sar.md)） |
 | `BIN/SED` | 4933 | 0x4000 | ストリームエディタ（[個別文書](programs/sed.md)） |
 | `BIN/SORT` | 3751 | 0x4000 | 行の並べ替え（[個別文書](programs/sort.md)） |
 | `BIN/TAIL` | 2856 | 0x4000 | 末尾行・末尾バイトの表示（[個別文書](programs/tail.md)） |
 | `BIN/TISH` | 6562 | 0x4000 | 小さいシェル（[個別文書](programs/tshell.md)） |
-| `BIN/TLINK` | 9902 | 0x4000 | 機上リンカー（TOSOBJ 1／TOSAR 1 アーカイブ）（[個別文書](programs/tlink.md)） |
-| `BIN/TOUCH` | 3618 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `BIN/TSCM` | 17303 | 0x4000 | 単体版 Tiny Scheme（[個別文書](programs/tscm.md)） |
-| `BIN/USE` | 4889 | 0x4000 | ドライバの組み込み／切り離し（[個別文書](programs/use.md)） |
+| `BIN/TLINK` | 9899 | 0x4000 | 機上リンカー（TOSOBJ 1／TOSAR 1 アーカイブ）（[個別文書](programs/tlink.md)） |
+| `BIN/TOUCH` | 3612 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `BIN/TSCM` | 17300 | 0x4000 | 単体版 Tiny Scheme（[個別文書](programs/tscm.md)） |
+| `BIN/USE` | 4883 | 0x4000 | ドライバの組み込み／切り離し（[個別文書](programs/use.md)） |
 | `BIN/WC` | 2260 | 0x4000 | 行数・文字数・バイト数カウント（[個別文書](programs/wc.md)） |
 
 ### ライブラリ（/LIB）
@@ -1917,9 +1917,9 @@ FS2 標準ディレクトリ配置のデータ盤です。単体では起動し�
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `SHARE/.CFAUOVL` | 262 | 0xC800 | CFIO の /DEV/AUX 音声ストリーム・オーバーレイ |
-| `SHARE/.CFDDOVL` | 1869 | 0xC800 | CFIO の dd: ストリーム・オーバーレイ |
+| `SHARE/.CFDDOVL` | 1866 | 0xC800 | CFIO の dd: ストリーム・オーバーレイ |
 | `SHARE/.CFHDOVL` | 776 | 0xC800 | CFIO の HD 系ストリーム・オーバーレイ |
-| `SHARE/.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `SHARE/.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 | `SHARE/.CFLOOVL` | 584 | 0xC800 | CFIO の LO0: ループデバイス・オーバーレイ |
 | `SHARE/.CFPIOVL` | 996 | 0xC800 | CFIO の /DEV/PIPE 名前付きパイプ・オーバーレイ |
 | `SHARE/.CFT1OVL` | 1158 | 0xC800 | CFIO のテープ系ストリーム・オーバーレイ |
@@ -1935,24 +1935,24 @@ FS2 標準ディレクトリ配置のデータ盤です。単体では起動し�
 
 root 盤の TOS 版です。INIT なし・常駐は明示ロードで、標準常駐 GTLEDIT／RMM／BLINK／MON と標準外部コマンド PWD／CWD／CD／DIR／COPY／DEL／REN／NEWFILE／MKDIR／DELDIR と FS1 モジュール .FS1MOD／.FS1UTL を収めた FS1（TOSD＋階層1段階）起動盤です。詳細は tos-disk.md を参照してください。
 
-- 形式：FS1／ファイル数：38／空き：470 レコード（120320 バイト）
+- 形式：FS1／ファイル数：38／空き：469 レコード（120064 バイト）
 
 ### 起動・システム要素
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
-| `.FS1MOD` | 2252 | 0xD000 | FS1 主モジュール |
-| `.FS1UTL` | 3545 | 0xD000 | FS1 ユーティリティ・モジュール |
-| `.FS1WRT` | 3394 | 0xD000 | FS1 書込みモジュール |
-| `.FS2MOD` | 2378 | 0xD000 | FS2 主モジュール |
-| `.FS2UTL` | 3707 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
-| `.FS2WRT` | 3503 | 0xD000 | システム用モジュール（ドット名） |
+| `.FS1MOD` | 2292 | 0xD000 | FS1 主モジュール |
+| `.FS1UTL` | 3612 | 0xD000 | FS1 ユーティリティ・モジュール |
+| `.FS1WRT` | 3458 | 0xD000 | FS1 書込みモジュール |
+| `.FS2MOD` | 2425 | 0xD000 | FS2 主モジュール |
+| `.FS2UTL` | 3785 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
+| `.FS2WRT` | 3566 | 0xD000 | システム用モジュール（ドット名） |
 | `.FSMVEN` | 1644 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.HISTMOD` | 678 | 0x9000 | コマンドライン履歴モジュール |
 | `.SEROVL` | 184 | 0xEFA0 | システム用モジュール（ドット名） |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `GTLEDIT` | 352 | 0xE180 | 行内編集エンジン（明示ロード用、ドット無し） |
 
 ### コマンド・プログラム
@@ -1960,30 +1960,30 @@ root 盤の TOS 版です。INIT なし・常駐は明示ロードで、標準�
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `BLINK` | 3054 | 0x4000 | カーソル点滅の常駐モジュール（RMM 上） |
-| `CD` | 6207 | 0x4000 | カレントディレクトリ変更（[個別文書](programs/cwd.md)） |
-| `COPY` | 9631 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
-| `CWD` | 6207 | 0x4000 | カレントディレクトリ変更（[個別文書](programs/cwd.md)） |
-| `DEL` | 3426 | 0x4000 | ファイルの削除（[個別文書](programs/del.md)） |
-| `DELDIR` | 6215 | 0x4000 | 空ディレクトリ削除（[個別文書](programs/deldir.md)） |
-| `DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
-| `FCOPY` | 12277 | 0x4000 | 外来形式⇔TOSD のファイル複写（[個別文書](programs/fcopy.md)） |
-| `FDIR` | 10157 | 0x4000 | 外来形式ディスクの一覧（[個別文書](programs/fdir.md)） |
-| `FNEW` | 9173 | 0x4000 | 外来ディスクの新規フォーマット（[個別文書](programs/fnew.md)） |
-| `FSUTIL` | 6445 | 0x4000 | FS2 ディレクトリ／リンク操作（[個別文書](programs/fsutil.md)） |
+| `CD` | 6198 | 0x4000 | カレントディレクトリ変更（[個別文書](programs/cwd.md)） |
+| `COPY` | 9625 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
+| `CWD` | 6198 | 0x4000 | カレントディレクトリ変更（[個別文書](programs/cwd.md)） |
+| `DEL` | 3420 | 0x4000 | ファイルの削除（[個別文書](programs/del.md)） |
+| `DELDIR` | 6206 | 0x4000 | 空ディレクトリ削除（[個別文書](programs/deldir.md)） |
+| `DIR` | 7549 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
+| `FCOPY` | 12274 | 0x4000 | 外来形式⇔TOSD のファイル複写（[個別文書](programs/fcopy.md)） |
+| `FDIR` | 10154 | 0x4000 | 外来形式ディスクの一覧（[個別文書](programs/fdir.md)） |
+| `FNEW` | 9170 | 0x4000 | 外来ディスクの新規フォーマット（[個別文書](programs/fnew.md)） |
+| `FSUTIL` | 6436 | 0x4000 | FS2 ディレクトリ／リンク操作（[個別文書](programs/fsutil.md)） |
 | `GRAMSV` | 495 | 0x9000 | GRAM リソース管理層（プール席モジュール） |
 | `GWDRV` | 5156 | 0x9000 | GRAM 窓ドライバ（プール席モジュール） |
-| `MKDIR` | 6205 | 0x4000 | ディレクトリ作成（[個別文書](programs/mkdir.md)） |
-| `MKTAPE` | 3528 | 0x4000 | 起動可能テープの作成（[個別文書](programs/mktape.md)） |
-| `MKTOSD` | 3710 | 0x4000 | 起動可能FDの作成（[個別文書](programs/mktosd.md)） |
+| `MKDIR` | 6196 | 0x4000 | ディレクトリ作成（[個別文書](programs/mkdir.md)） |
+| `MKTAPE` | 3525 | 0x4000 | 起動可能テープの作成（[個別文書](programs/mktape.md)） |
+| `MKTOSD` | 3707 | 0x4000 | 起動可能FDの作成（[個別文書](programs/mktosd.md)） |
 | `MON` | 7034 | 0x4000 | 単独機械語モニタ（標準シェル E／M の分離先、逆アセンブル付き）（[個別文書](programs/mon.md)） |
-| `NEWFILE` | 3323 | 0x4000 | サイズ0ファイルの作成（[個別文書](programs/newfile.md)） |
-| `PWD` | 6221 | 0x4000 | カレントディレクトリ表示（[個別文書](programs/pwd.md)） |
+| `NEWFILE` | 3317 | 0x4000 | サイズ0ファイルの作成（[個別文書](programs/newfile.md)） |
+| `PWD` | 6212 | 0x4000 | カレントディレクトリ表示（[個別文書](programs/pwd.md)） |
 | `RDGTST` | 275 | 0x4000 | GRAM 合成 RAMDISK の実証（[個別文書](programs/rdgtst.md)） |
-| `REBUILD` | 3007 | 0x4000 | 空き目次の再構築（[個別文書](programs/rebuild.md)） |
-| `REN` | 11232 | 0x4000 | ファイル名変更（[個別文書](programs/ren.md)） |
+| `REBUILD` | 3001 | 0x4000 | 空き目次の再構築（[個別文書](programs/rebuild.md)） |
+| `REN` | 11226 | 0x4000 | ファイル名変更（[個別文書](programs/ren.md)） |
 | `RMM` | 3016 | 0x4000 | 常駐モジュール基盤と BLINK／KEYMON（[個別文書](programs/rmm.md)） |
-| `TVI` | 7055 | 0x4000 | 小さい vi 風スクリーンエディタ（[個別文書](programs/tvi.md)） |
-| `USE` | 4889 | 0x4000 | ドライバの組み込み／切り離し（[個別文書](programs/use.md)） |
+| `TVI` | 7046 | 0x4000 | 小さい vi 風スクリーンエディタ（[個別文書](programs/tvi.md)） |
+| `USE` | 4883 | 0x4000 | ドライバの組み込み／切り離し（[個別文書](programs/use.md)） |
 
 ## toz.d88
 
@@ -1995,32 +1995,32 @@ TOZ（Tiny Oz、データフロー変数／thread／ポート・ストリーム�
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
-| `.FS2MOD` | 2378 | 0xD000 | FS2 主モジュール |
-| `.FS2UTL` | 3707 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
-| `.FS2WRT` | 3503 | 0xD000 | システム用モジュール（ドット名） |
+| `.FS2MOD` | 2425 | 0xD000 | FS2 主モジュール |
+| `.FS2UTL` | 3785 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
+| `.FS2WRT` | 3566 | 0xD000 | システム用モジュール（ドット名） |
 | `.FSMVEN` | 1644 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 678 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.TO1.OVL` | 4029 | 0xC000 | 言語処理系のオーバーレイ |
 | `.TO2.OVL` | 3458 | 0xC000 | 言語処理系のオーバーレイ |
 | `.TO3.OVL` | 4690 | 0xC000 | 言語処理系のオーバーレイ |
-| `.TO4.OVL` | 2197 | 0xC000 | 言語処理系のオーバーレイ |
+| `.TO4.OVL` | 2193 | 0xC000 | 言語処理系のオーバーレイ |
 | `.TO5.OVL` | 3130 | 0xC000 | 言語処理系のオーバーレイ |
 | `.TO6.OVL` | 3849 | 0xC000 | 言語処理系のオーバーレイ |
 | `.TO7.OVL` | 2417 | 0xC000 | 言語処理系のオーバーレイ |
 | `.TO8.OVL` | 3138 | 0xC000 | 言語処理系のオーバーレイ |
 | `.TO9.OVL` | 4281 | 0xC000 | 言語処理系のオーバーレイ |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
+| `DIR` | 7549 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `TOZ` | 32582 | 0x4000 | Tiny Oz（データフロー変数・thread・ポート／ストリーム）（[個別文書](programs/toz.md)） |
@@ -2042,18 +2042,18 @@ TPERL とオーバーレイ一式、サンプルを収めた起動盤です。
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
-| `.FS2MOD` | 2378 | 0xD000 | FS2 主モジュール |
-| `.FS2UTL` | 3707 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
-| `.FS2WRT` | 3503 | 0xD000 | システム用モジュール（ドット名） |
+| `.FS2MOD` | 2425 | 0xD000 | FS2 主モジュール |
+| `.FS2UTL` | 3785 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
+| `.FS2WRT` | 3566 | 0xD000 | システム用モジュール（ドット名） |
 | `.FSMVEN` | 1644 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 678 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
-| `PATHRUN` | 4086 | 0x4000 | PATH／LIBPATH 検索ローダー |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `PATHRUN` | 4080 | 0x4000 | PATH／LIBPATH 検索ローダー |
 
 ### コマンド・プログラム
 
@@ -2078,26 +2078,26 @@ TPJS と HELLO.JS サンプルを収めた起動盤です。
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
-| `.FS2MOD` | 2378 | 0xD000 | FS2 主モジュール |
-| `.FS2UTL` | 3707 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
-| `.FS2WRT` | 3503 | 0xD000 | システム用モジュール（ドット名） |
+| `.FS2MOD` | 2425 | 0xD000 | FS2 主モジュール |
+| `.FS2UTL` | 3785 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
+| `.FS2WRT` | 3566 | 0xD000 | システム用モジュール（ドット名） |
 | `.FSMVEN` | 1644 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 678 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
+| `DIR` | 7549 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `TPJS` | 34742 | 0x4000 | Tiny PocketJS（関数・配列・console.log）（[個別文書](programs/tpjs.md)） |
+| `TPJS` | 34738 | 0x4000 | Tiny PocketJS（関数・配列・console.log）（[個別文書](programs/tpjs.md)） |
 | `TRUE` | 136 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 
 ### サンプル・文書・設定
@@ -2116,24 +2116,24 @@ TPROLOG と FAMILY.PRO サンプルを収めた起動盤です。
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
-| `.FS2MOD` | 2378 | 0xD000 | FS2 主モジュール |
-| `.FS2UTL` | 3707 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
-| `.FS2WRT` | 3503 | 0xD000 | システム用モジュール（ドット名） |
+| `.FS2MOD` | 2425 | 0xD000 | FS2 主モジュール |
+| `.FS2UTL` | 3785 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
+| `.FS2WRT` | 3566 | 0xD000 | システム用モジュール（ドット名） |
 | `.FSMVEN` | 1644 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 678 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
-| `PATHRUN` | 4086 | 0x4000 | PATH／LIBPATH 検索ローダー |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `PATHRUN` | 4080 | 0x4000 | PATH／LIBPATH 検索ローダー |
 
 ### コマンド・プログラム
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `BIN/DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
+| `BIN/DIR` | 7549 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `BIN/ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/TPROLOG` | 69120 | 0x4000 | Tiny Prolog（単一化・バックトラッキング・カット）（[個別文書](programs/tprolog.md)） |
@@ -2155,26 +2155,26 @@ TPYTHON と HELLO.PY サンプルを収めた起動盤です。
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
-| `.FS2MOD` | 2378 | 0xD000 | FS2 主モジュール |
-| `.FS2UTL` | 3707 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
-| `.FS2WRT` | 3503 | 0xD000 | システム用モジュール（ドット名） |
+| `.FS2MOD` | 2425 | 0xD000 | FS2 主モジュール |
+| `.FS2UTL` | 3785 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
+| `.FS2WRT` | 3566 | 0xD000 | システム用モジュール（ドット名） |
 | `.FSMVEN` | 1644 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 678 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
+| `DIR` | 7549 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `TPYTHON` | 35253 | 0x4000 | Tiny Python（関数・リスト・インデントブロック）（[個別文書](programs/tpython.md)） |
+| `TPYTHON` | 35249 | 0x4000 | Tiny Python（関数・リスト・インデントブロック）（[個別文書](programs/tpython.md)） |
 | `TRUE` | 136 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 
 ### サンプル・文書・設定
@@ -2193,17 +2193,17 @@ TRUST（Tiny Rust、所有権・借用／let mut／match／Option・Result 中�
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
-| `.FS2MOD` | 2378 | 0xD000 | FS2 主モジュール |
-| `.FS2UTL` | 3707 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
-| `.FS2WRT` | 3503 | 0xD000 | システム用モジュール（ドット名） |
+| `.FS2MOD` | 2425 | 0xD000 | FS2 主モジュール |
+| `.FS2UTL` | 3785 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
+| `.FS2WRT` | 3566 | 0xD000 | システム用モジュール（ドット名） |
 | `.FSMVEN` | 1644 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 678 | 0x9000 | コマンドライン履歴モジュール |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `.TR1.OVL` | 3592 | 0xC000 | 言語処理系のオーバーレイ |
 | `.TR2.OVL` | 5322 | 0xC000 | 言語処理系のオーバーレイ |
 | `.TR3.OVL` | 5672 | 0xC000 | 言語処理系のオーバーレイ |
@@ -2220,11 +2220,11 @@ TRUST（Tiny Rust、所有権・借用／let mut／match／Option・Result 中�
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
+| `DIR` | 7549 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `TRUE` | 136 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `TRUST` | 32287 | 0x4000 | Tiny Rust（所有権・借用・match・Option／Result）（[個別文書](programs/trust.md)） |
+| `TRUST` | 32283 | 0x4000 | Tiny Rust（所有権・借用・match・Option／Result）（[個別文書](programs/trust.md)） |
 
 ### データ
 
@@ -2244,48 +2244,48 @@ TRUST（Tiny Rust、所有権・借用／let mut／match／Option・Result 中�
 |---|---:|---|---|
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
-| `.FS2MOD` | 2378 | 0xD000 | FS2 主モジュール |
-| `.FS2UTL` | 3707 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
-| `.FS2WRT` | 3503 | 0xD000 | システム用モジュール（ドット名） |
+| `.FS2MOD` | 2425 | 0xD000 | FS2 主モジュール |
+| `.FS2UTL` | 3785 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
+| `.FS2WRT` | 3566 | 0xD000 | システム用モジュール（ドット名） |
 | `.FSMVEN` | 1644 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 678 | 0x9000 | コマンドライン履歴モジュール |
-| `.INIT` | 1517 | 0x4000 | 外部 init（起動スクリプト INITRC の実行と初期シェル選択） |
+| `.INIT` | 1514 | 0x4000 | 外部 init（起動スクリプト INITRC の実行と初期シェル選択） |
 | `.SCHOVL` | 378 | 0xEFA0 | システム用モジュール（ドット名） |
 | `.SEROVL` | 184 | 0xEFA0 | システム用モジュール（ドット名） |
 | `.SHBODY` | 9145 | 0x0000 | TSCMSH シェル本体（Scheme スクリプト） |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.SYSOVL` | 1620 | 0xEFA0 | 核サービス用オーバーレイ（PCG ライタ等） |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `ETC/INITRC` | 232 | 0x0000 | 起動スクリプト（常駐読み込み・初期シェル指定） |
-| `PATHRUN` | 4086 | 0x4000 | PATH／LIBPATH 検索ローダー |
+| `PATHRUN` | 4080 | 0x4000 | PATH／LIBPATH 検索ローダー |
 
 ### コマンド・プログラム
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `BIN/AWK` | 12934 | 0x4000 | TinyAWK（小さい AWK）（[個別文書](programs/awk.md)） |
-| `BIN/FCOPY` | 12277 | 0x4000 | 外来形式⇔TOSD のファイル複写（[個別文書](programs/fcopy.md)） |
-| `BIN/FDIR` | 10157 | 0x4000 | 外来形式ディスクの一覧（[個別文書](programs/fdir.md)） |
-| `BIN/FNEW` | 9173 | 0x4000 | 外来ディスクの新規フォーマット（[個別文書](programs/fnew.md)） |
+| `BIN/FCOPY` | 12274 | 0x4000 | 外来形式⇔TOSD のファイル複写（[個別文書](programs/fcopy.md)） |
+| `BIN/FDIR` | 10154 | 0x4000 | 外来形式ディスクの一覧（[個別文書](programs/fdir.md)） |
+| `BIN/FNEW` | 9170 | 0x4000 | 外来ディスクの新規フォーマット（[個別文書](programs/fnew.md)） |
 | `BIN/GREP` | 2945 | 0x4000 | テキスト検索（[個別文書](programs/grep.md)） |
 | `BIN/HEAD` | 2716 | 0x4000 | 先頭行・先頭バイトの表示（[個別文書](programs/head.md)） |
 | `BIN/MDV` | 10230 | 0x4000 | Markdown ビューワー（[個別文書](programs/mdv.md)） |
-| `BIN/MKTOSD` | 3710 | 0x4000 | 起動可能FDの作成（[個別文書](programs/mktosd.md)） |
-| `BIN/NEWASM` | 11219 | 0x4000 | アセンブラ単体（[個別文書](programs/newasm.md)） |
-| `BIN/REN` | 11232 | 0x4000 | ファイル名変更（[個別文書](programs/ren.md)） |
+| `BIN/MKTOSD` | 3707 | 0x4000 | 起動可能FDの作成（[個別文書](programs/mktosd.md)） |
+| `BIN/NEWASM` | 11216 | 0x4000 | アセンブラ単体（[個別文書](programs/newasm.md)） |
+| `BIN/REN` | 11226 | 0x4000 | ファイル名変更（[個別文書](programs/ren.md)） |
 | `BIN/SCED` | 9957 | 0x4000 | モーダル tiny-vim 風エディタ（[個別文書](programs/sced.md)） |
 | `BIN/SED` | 4933 | 0x4000 | ストリームエディタ（[個別文書](programs/sed.md)） |
 | `BIN/SORT` | 3751 | 0x4000 | 行の並べ替え（[個別文書](programs/sort.md)） |
 | `BIN/TAIL` | 2856 | 0x4000 | 末尾行・末尾バイトの表示（[個別文書](programs/tail.md)） |
-| `BIN/TSCM` | 17303 | 0x4000 | 単体版 Tiny Scheme（[個別文書](programs/tscm.md)） |
-| `BIN/TSCMSH` | 17303 | 0x4000 | 拡張シェル（TSCMSH＋.SHBODY）（[個別文書](programs/tscmsh.md)） |
+| `BIN/TSCM` | 17300 | 0x4000 | 単体版 Tiny Scheme（[個別文書](programs/tscm.md)） |
+| `BIN/TSCMSH` | 17300 | 0x4000 | 拡張シェル（TSCMSH＋.SHBODY）（[個別文書](programs/tscmsh.md)） |
 
 ### 共有モジュール・データ（/SHARE）
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `SHARE/.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `SHARE/.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 | `SHARE/.MDVOVL` | 2865 | 0x8000 | MDV 漢字描画オーバーレイ |
 | `SHARE/.MISAKI8` | 63184 | 0x0000 | 美咲フォント由来の漢字グリフ |
 | `SHARE/.SCMCORE` | 12072 | 0x9000 | Scheme エンジン ABI（SCMCORE） |
@@ -2303,19 +2303,19 @@ TRUST（Tiny Rust、所有権・借用／let mut／match／Option・Result 中�
 |---|---:|---|---|
 | `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
 | `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
-| `.FS1MOD` | 2252 | 0xD000 | FS1 主モジュール |
-| `.FS2MOD` | 2378 | 0xD000 | FS2 主モジュール |
-| `.FS2UTL` | 3707 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
-| `.FS2WRT` | 3503 | 0xD000 | システム用モジュール（ドット名） |
+| `.FS1MOD` | 2292 | 0xD000 | FS1 主モジュール |
+| `.FS2MOD` | 2425 | 0xD000 | FS2 主モジュール |
+| `.FS2UTL` | 3785 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
+| `.FS2WRT` | 3566 | 0xD000 | システム用モジュール（ドット名） |
 | `.FSMVEN` | 1644 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 678 | 0x9000 | コマンドライン履歴モジュール |
 | `.SCHOVL` | 378 | 0xEFA0 | システム用モジュール（ドット名） |
 | `.SEROVL` | 184 | 0xEFA0 | システム用モジュール（ドット名） |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.SYSOVL` | 1620 | 0xEFA0 | 核サービス用オーバーレイ（PCG ライタ等） |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
-| `PATHRUN` | 4086 | 0x4000 | PATH／LIBPATH 検索ローダー |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `PATHRUN` | 4080 | 0x4000 | PATH／LIBPATH 検索ローダー |
 
 ### コマンド・プログラム
 
@@ -2330,16 +2330,16 @@ TRUST（Tiny Rust、所有権・借用／let mut／match／Option・Result 中�
 | `BIN/SCI` | 14307 | 0x4000 | SmallC インタープリタ |
 | `BIN/TBC` | 10538 | 0x4000 | TinyBASIC コンパイラ |
 | `BIN/TBI` | 10741 | 0x4000 | TinyBASIC インタープリタ |
-| `BIN/TSCM` | 17303 | 0x4000 | 単体版 Tiny Scheme（[個別文書](programs/tscm.md)） |
-| `BIN/WAVTAPE` | 5262 | 0x4000 | テープ音声と WAV の往復（/DEV/AUX）（[個別文書](programs/wavtape.md)） |
-| `BIN/YAHBI` | 20041 | 0x4000 | Hu-BASIC 互換インタープリタ（[個別文書](programs/yahbi.md)） |
+| `BIN/TSCM` | 17300 | 0x4000 | 単体版 Tiny Scheme（[個別文書](programs/tscm.md)） |
+| `BIN/WAVTAPE` | 5259 | 0x4000 | テープ音声と WAV の往復（/DEV/AUX）（[個別文書](programs/wavtape.md)） |
+| `BIN/YAHBI` | 20032 | 0x4000 | Hu-BASIC 互換インタープリタ（[個別文書](programs/yahbi.md)） |
 
 ### 共有モジュール・データ（/SHARE）
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `SHARE/.CFAUOVL` | 262 | 0xC800 | CFIO の /DEV/AUX 音声ストリーム・オーバーレイ |
-| `SHARE/.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `SHARE/.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 | `SHARE/.CFPIOVL` | 996 | 0xC800 | CFIO の /DEV/PIPE 名前付きパイプ・オーバーレイ |
 | `SHARE/.CFSEOVL` | 265 | 0xC800 | CFIO の /DEV/SE シリアル・オーバーレイ |
 | `SHARE/.EXCALC` | 1534 | 0x0000 | CALC 拡張オーバーレイ（[個別文書](programs/excalc.md)） |
@@ -2378,12 +2378,12 @@ TRUST（Tiny Rust、所有権・借用／let mut／match／Option・Result 中�
 | `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
 | `.FATMOD` | 3951 | 0xD000 | DOS-FAT16 外来形式主モジュール |
 | `.FATUTL` | 2606 | 0xD000 | DOS-FAT16 ユーティリティ・オーバーレイ |
-| `.FS1MOD` | 2252 | 0xD000 | FS1 主モジュール |
-| `.FS1UTL` | 3545 | 0xD000 | FS1 ユーティリティ・モジュール |
-| `.FS1WRT` | 3394 | 0xD000 | FS1 書込みモジュール |
-| `.FS2MOD` | 2378 | 0xD000 | FS2 主モジュール |
-| `.FS2UTL` | 3707 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
-| `.FS2WRT` | 3503 | 0xD000 | システム用モジュール（ドット名） |
+| `.FS1MOD` | 2292 | 0xD000 | FS1 主モジュール |
+| `.FS1UTL` | 3612 | 0xD000 | FS1 ユーティリティ・モジュール |
+| `.FS1WRT` | 3458 | 0xD000 | FS1 書込みモジュール |
+| `.FS2MOD` | 2425 | 0xD000 | FS2 主モジュール |
+| `.FS2UTL` | 3785 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
+| `.FS2WRT` | 3566 | 0xD000 | システム用モジュール（ドット名） |
 | `.FSMVEN` | 1644 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
 | `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
 | `.HISTMOD` | 678 | 0x9000 | コマンドライン履歴モジュール |
@@ -2397,12 +2397,12 @@ TRUST（Tiny Rust、所有権・借用／let mut／match／Option・Result 中�
 | `.MNXWRT` | 2828 | 0xD000 | minix-fs 書込みオーバーレイ |
 | `.SCHOVL` | 378 | 0xEFA0 | システム用モジュール（ドット名） |
 | `.SEROVL` | 184 | 0xEFA0 | システム用モジュール（ドット名） |
-| `.SHELL` | 9299 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.SHELL` | 9293 | 0x4000 | 標準シェル TMSH の CLI 前面 |
 | `.SOSMOD` | 3961 | 0xD000 | S-OS／Hu-BASIC 外来形式主モジュール |
 | `.SOSUTL` | 2454 | 0xD000 | S-OS／Hu-BASIC ユーティリティ・オーバーレイ |
 | `.SYSOVL` | 1620 | 0xEFA0 | 核サービス用オーバーレイ（PCG ライタ等） |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
-| `PATHRUN` | 4086 | 0x4000 | PATH／LIBPATH 検索ローダー |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `PATHRUN` | 4080 | 0x4000 | PATH／LIBPATH 検索ローダー |
 
 ### コマンド・プログラム
 
@@ -2412,10 +2412,10 @@ TRUST（Tiny Rust、所有権・借用／let mut／match／Option・Result 中�
 | `BIN/CAL` | 1165 | 0x4000 | 日時・カレンダー（[個別文書](programs/datetime.md)） |
 | `BIN/COBASE` | 13149 | 0x4000 | OUROBase 小さいデータベース C版（形式互換、2048バイト上限）（[個別文書](programs/cobase.md)） |
 | `BIN/DATE` | 794 | 0x4000 | 日時・カレンダー（[個別文書](programs/datetime.md)） |
-| `BIN/DIFF` | 7899 | 0x4000 | 差分作成と適用（unified diff）（[個別文書](programs/diffpatch.md)） |
+| `BIN/DIFF` | 7893 | 0x4000 | 差分作成と適用（unified diff）（[個別文書](programs/diffpatch.md)） |
 | `BIN/DISASM` | 7124 | 0x4000 | 逆アセンブラ（[個別文書](programs/disasm.md)） |
-| `BIN/EDAS` | 9210 | 0x4000 | 行エディタ＋アセンブラ（[個別文書](programs/edas.md)） |
-| `BIN/FSUTIL` | 6445 | 0x4000 | FS2 ディレクトリ／リンク操作（[個別文書](programs/fsutil.md)） |
+| `BIN/EDAS` | 9207 | 0x4000 | 行エディタ＋アセンブラ（[個別文書](programs/edas.md)） |
+| `BIN/FSUTIL` | 6436 | 0x4000 | FS2 ディレクトリ／リンク操作（[個別文書](programs/fsutil.md)） |
 | `BIN/GRAMOFF` | 147 | 0x4000 | グラフィック面の表示切替（[個別文書](programs/gramon.md)） |
 | `BIN/GRAMON` | 147 | 0x4000 | グラフィック面の表示切替（[個別文書](programs/gramon.md)） |
 | `BIN/HDDRV` | 2583 | 0x4000 | SASI HDD ブロックドライバと実証（[個別文書](programs/hddrv.md)） |
@@ -2425,15 +2425,15 @@ TRUST（Tiny Rust、所有権・借用／let mut／match／Option・Result 中�
 | `BIN/JCON` | 8309 | 0x4000 | 日本語コンソールドライバ（全角2セル表示＋SKK変換）と実証（[個別文書](programs/jcon.md)） |
 | `BIN/KANJI` | 975 | 0x4000 | 漢字表示（[個別文書](programs/kanji.md)） |
 | `BIN/MATCH3` | 7179 | 0x4000 | Match 3 tiles Unlimited（PCG／MML最初の消費者）（[個別文書](programs/match3.md)） |
-| `BIN/MKTAPE` | 3528 | 0x4000 | 起動可能テープの作成（[個別文書](programs/mktape.md)） |
+| `BIN/MKTAPE` | 3525 | 0x4000 | 起動可能テープの作成（[個別文書](programs/mktape.md)） |
 | `BIN/MMLDRV` | 4598 | 0x4000 | MML音楽ドライバ（PSG 3チャンネル、CTC割込み／ポーリング）と実証（[個別文書](programs/mmldrv.md)） |
-| `BIN/PATCH` | 7427 | 0x4000 | 差分作成と適用（unified diff）（[個別文書](programs/diffpatch.md)） |
+| `BIN/PATCH` | 7421 | 0x4000 | 差分作成と適用（unified diff）（[個別文書](programs/diffpatch.md)） |
 | `BIN/PRT` | 1952 | 0x4000 | 印刷（[個別文書](programs/prt.md)） |
 | `BIN/RAYDEMO` | 3707 | 0x4000 | bf16 レイトレーシング・デモと自己検証（原作第41話）（[個別文書](programs/raydemo.md)） |
-| `BIN/RCS` | 7436 | 0x4000 | 単一ファイルの版管理（ci/co/log）（[個別文書](programs/rcs.md)） |
-| `BIN/REBUILD` | 3007 | 0x4000 | 空き目次の再構築（[個別文書](programs/rebuild.md)） |
+| `BIN/RCS` | 7430 | 0x4000 | 単一ファイルの版管理（ci/co/log）（[個別文書](programs/rcs.md)） |
+| `BIN/REBUILD` | 3001 | 0x4000 | 空き目次の再構築（[個別文書](programs/rebuild.md)） |
 | `BIN/RESCTL` | 4357 | 0x4000 | リソース管理（標準シェル i／n／z の外部コマンド版）（[個別文書](programs/resctl.md)） |
-| `BIN/RGCS` | 5098 | 0x4000 | PCG／外字エディタ（GAIJI8 作成・編集）（[個別文書](programs/rgcs.md)） |
+| `BIN/RGCS` | 5092 | 0x4000 | PCG／外字エディタ（GAIJI8 作成・編集）（[個別文書](programs/rgcs.md)） |
 | `BIN/RMM` | 3016 | 0x4000 | 常駐モジュール基盤と BLINK／KEYMON（[個別文書](programs/rmm.md)） |
 | `BIN/SOSCRN` | 2042 | 0x4000 | S-OS画面・キーコールのTOS実装（[個別文書](programs/soscrn.md)） |
 | `BIN/SOSFIL` | 3428 | 0x4000 | S-OSファイルコールのTOS実装（[個別文書](programs/sosfil.md)） |
@@ -2442,10 +2442,10 @@ TRUST（Tiny Rust、所有権・借用／let mut／match／Option・Result 中�
 | `BIN/SOSWRAP` | 4378 | 0x4000 | TapeOS用S-OSラッパー（互換レイヤ＋ローダー）（[個別文書](programs/soswrap.md)） |
 | `BIN/TIME` | 680 | 0x4000 | 日時・カレンダー（[個別文書](programs/datetime.md)） |
 | `BIN/TISH` | 6562 | 0x4000 | 小さいシェル（[個別文書](programs/tshell.md)） |
-| `BIN/TOUCH` | 3618 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `BIN/TVI` | 7055 | 0x4000 | 小さい vi 風スクリーンエディタ（[個別文書](programs/tvi.md)） |
+| `BIN/TOUCH` | 3612 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `BIN/TVI` | 7046 | 0x4000 | 小さい vi 風スクリーンエディタ（[個別文書](programs/tvi.md)） |
 | `BIN/WICS` | 8973 | 0x4000 | 整数インタープリタ互換サブセット（原作第14話）（[個別文書](programs/wics.md)） |
-| `BIN/WICSC` | 9488 | 0x4000 | WICSコンパイラ互換サブセット（原作第14話）（[個別文書](programs/wicsc.md)） |
+| `BIN/WICSC` | 9482 | 0x4000 | WICSコンパイラ互換サブセット（原作第14話）（[個別文書](programs/wicsc.md)） |
 | `BIN/WIDTH` | 350 | 0x4000 | テキスト桁数の切替（40／80）（[個別文書](programs/width.md)） |
 | `GRAMSV` | 495 | 0x9000 | GRAM リソース管理層（プール席モジュール） |
 | `GWDRV` | 5156 | 0x9000 | GRAM 窓ドライバ（プール席モジュール） |
@@ -2454,7 +2454,7 @@ TRUST（Tiny Rust、所有権・借用／let mut／match／Option・Result 中�
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `SHARE/.CFIO` | 13289 | 0x9000 | 共通ファイル入出力モジュール |
+| `SHARE/.CFIO` | 13286 | 0x9000 | 共通ファイル入出力モジュール |
 | `SHARE/.EDIS` | 6341 | 0x9000 | EDAS 内蔵逆アセンブラ・モジュール |
 | `SHARE/.SCMCORE` | 12072 | 0x9000 | Scheme エンジン ABI（SCMCORE） |
 | `SHARE/.SCMCORE2` | 2004 | 0xC800 | SCMCORE 数値塔モジュール |
@@ -2475,8 +2475,8 @@ TRUST（Tiny Rust、所有権・借用／let mut／match／Option・Result 中�
 | `.SCMCORE` | 12072 | 0x9000 | Scheme エンジン ABI（SCMCORE） |
 | `.SCMCORE2` | 2004 | 0xC800 | SCMCORE 数値塔モジュール |
 | `.SEROVL` | 184 | 0xEFA0 | システム用モジュール（ドット名） |
-| `.SHELL` | 9349 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.TOSBODY` | 10150 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
+| `.SHELL` | 9343 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `.TOSBODY` | 10204 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 
 ### コマンド・プログラム
 
@@ -2484,4 +2484,4 @@ TRUST（Tiny Rust、所有権・借用／let mut／match／Option・Result 中�
 |---|---:|---|---|
 | `FIB` | 117 | 0x8000 | フィボナッチ数列サンプル（YAHBI） |
 | `GUESS` | 372 | 0x8000 | 数当てゲーム・サンプル（YAHBI） |
-| `YAHBI` | 19952 | 0x4000 | Hu-BASIC 互換インタープリタ（[個別文書](programs/yahbi.md)） |
+| `YAHBI` | 19943 | 0x4000 | Hu-BASIC 互換インタープリタ（[個別文書](programs/yahbi.md)） |

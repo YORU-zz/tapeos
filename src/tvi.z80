@@ -319,7 +319,6 @@ ps_cl:
         ld      a, (hl)
         or      a
         jr      z, ps_ok
-        call    upcase
         ld      (de), a
         inc     hl
         inc     de

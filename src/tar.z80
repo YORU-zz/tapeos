@@ -2068,7 +2068,6 @@ cn_lp:
         cp      10
         jr      nc, cn_bad              ; too long
         ld      a, (hl)
-        call    upcase
         ld      (de), a
         inc     hl
         inc     de

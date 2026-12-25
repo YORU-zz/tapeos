@@ -724,7 +724,7 @@ resolve_path:
         ret     c
         ld      hl, (ft_root)
         ld      (ft_dirhead), hl
-        ; copy op1buf to pathbuf, upper-cased, '/' -> 0
+        ; copy op1buf to pathbuf, case preserved, '/' -> 0
         ld      hl, op1buf
         ld      de, pathbuf
         ld      b, 47
@@ -736,7 +736,6 @@ rp_cp:
         jr      z, rp_slash
         cp      05ch
         jr      z, rp_slash
-        call    upcase
         jr      rp_store
 rp_slash:
         xor     a
@@ -849,6 +848,9 @@ fid_cp:
         inc     de
         djnz    fid_cp
 fid_go:
+        xor     a
+        ld      (ft_fold), a
+fid_pass:
         ld      hl, (ft_dirhead)
         ld      (ft_chain), hl
         ld      a, 64
@@ -880,7 +882,18 @@ fid_ent:
 fid_cmp:
         ld      a, (de)
         cp      (hl)
+        jr      z, fid_cok
+        ld      a, (ft_fold)
+        or      a
+        jr      z, fid_dif
+        ld      a, (de)
+        call    upcase
+        ld      c, a
+        ld      a, (hl)
+        call    upcase
+        cp      c
         jr      nz, fid_dif
+fid_cok:
         inc     hl
         inc     de
         djnz    fid_cmp
@@ -909,6 +922,13 @@ fid_next:
         ld      (ft_guard), a
         jr      nz, fid_blk
 fid_absent:
+        ld      a, (ft_fold)
+        or      a
+        jr      nz, fid_no
+        ld      a, 1
+        ld      (ft_fold), a
+        jp      fid_pass
+fid_no:
         scf
         ret
 
@@ -1673,7 +1693,7 @@ cp_go:
         ld      (ft_recsrc), a
         ld      hl, (ft_rdroot)
         ld      (ft_dirhead), hl
-        ; component = op1buf upper-cased
+        ; component = op1buf, case preserved
         ld      hl, op1buf
         ld      de, compbuf
         ld      b, 16
@@ -1681,7 +1701,6 @@ cp_up:
         ld      a, (hl)
         or      a
         jr      z, cp_upend
-        call    upcase
         ld      (de), a
         inc     hl
         inc     de
@@ -2373,6 +2392,7 @@ ft_free:        dw      0
 ft_chain:       dw      0
 ft_dirhead:     dw      0
 ft_comp:        dw      0
+ft_fold:        db      0
 ft_nextcomp:    dw      0
 ft_entrec:      dw      0
 ft_blk:         dw      0

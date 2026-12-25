@@ -61,8 +61,8 @@ usage:
 NAME is 1..10 characters (legacy / FS0), NAME or DIR/FILE
 (FS1), or a /-separated PATH of 1..16-character components
 (FS2; dir takes an optional PATH, default the root),
-stored upper-case.  For put, NAME defaults to the file's
-base name upper-cased; --load sets the recorded load
+case preserved (lookup exact first, then case-folded).
+For put, NAME defaults to the file's base name as-is; --load sets the recorded load
 address (default 0x4000), and overwriting an existing file
 needs --replace in every form.  create makes a blank
 full-format data disk (FS0 unless --legacy/--fs1/--fs2;
@@ -124,8 +124,12 @@ def slots(nblk):
     return out
 
 
+def _fold(name):
+    return "".join(chr(ord(c) - 32) if "a" <= c <= "z" else c
+                   for c in name)
+
+
 def check_name(name):
-    name = name.upper()
     if not 1 <= len(name) <= 10:
         die("name %r must be 1..10 chars" % name)
     if any(not (33 <= ord(ch) <= 126) or ch in "/\\:"
@@ -135,8 +139,8 @@ def check_name(name):
 
 
 def check_path(name):
-    """NAME or DIR/FILE, upper-cased (FS1 form)."""
-    name = name.upper().strip("/")
+    """NAME or DIR/FILE, case preserved (FS1 form)."""
+    name = name.strip("/")
     parts = name.split("/")
     if len(parts) > 2 or not all(parts):
         die("path %r: FS1 paths are NAME or DIR/FILE" % name)
@@ -399,11 +403,14 @@ class Disk:
         (kind, key), _eoff = loc
         return self.dsecs[key] if kind == "root" else self.subsecs[key]
 
-    def find(self, name):
+    def find(self, name, exact=False):
+        folded = None
         for ent in self.entries():
             if ent[0] == name:
                 return ent
-        return None
+            if not exact and folded is None and _fold(ent[0]) == _fold(name):
+                folded = ent
+        return folded
 
     def read_file(self, ent):
         _name, start, size, _load, _loc = ent
@@ -486,7 +493,7 @@ class Disk:
     def mkdir(self, name):
         if not self.hier:
             die("mkdir needs an FS1 volume (convert --fs1 first)")
-        if self.find(name) is not None:
+        if self.find(name, exact=True) is not None:
             die("%s already exists" % name)
         if len(self.entries()) >= 127:
             die("FS1 entry total 127 would be exceeded")
@@ -533,7 +540,7 @@ class Disk:
             if len(parts) != 2 or not all(parts):
                 die("%s: FS1 paths are DIR/FILE (one level)" % name)
             dname, fname = parts
-        ent = self.find(name)
+        ent = self.find(name, exact=True)  # creation: exact only
         if ent is not None:
             if ent[3] == 0xFFFF:
                 die("%s is a subdirectory" % name)
@@ -685,7 +692,7 @@ def cmd_get(path, name, outfile):
             with open(out, "wb") as f:
                 f.write(data)
             print("%s: %d bytes (load 0x%04x) -> %s"
-                  % (name.upper(), len(data), ent["load"], out))
+                  % (name, len(data), ent["load"], out))
         return
     d = Disk(path)
     name = check_path(name) if d.hier else check_name(name)
@@ -711,14 +718,14 @@ def cmd_put(path, file_path, name, load, replace):
         name = os.path.basename(file_path)
     if peek_ver1(path):
         mod, vol = open_ver1(path)
-        _p, _n, got, _h = ver1_call(vol.resolve, name)
+        _p, _n, got, _h = ver1_call(vol.resolve, name, True)
         if got is not None and not replace:
-            die("%s already exists (use --replace)" % name.upper())
+            die("%s already exists (use --replace)" % name)
         start = ver1_call(vol.put, data, name, load,
                           os.path.getmtime(file_path))
         save_ver1(path, vol)
         print("%s: file '%s' (%d bytes, load 0x%04x) at record %d"
-              % (path, name.upper(), len(data), load, start))
+              % (path, name, len(data), load, start))
         return
     d = Disk(path)
     name = check_path(name) if d.hier else check_name(name)
@@ -733,7 +740,7 @@ def cmd_del(path, name):
         _mod, vol = open_ver1(path)
         ver1_call(vol.delete, name)
         save_ver1(path, vol)
-        print("%s: deleted '%s'" % (path, name.upper()))
+        print("%s: deleted '%s'" % (path, name))
         return
     d = Disk(path)
     name = check_path(name) if d.hier else check_name(name)

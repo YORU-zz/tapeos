@@ -826,7 +826,8 @@ pd_go:
         ret
 
 ; dr_match: carry set = entry at (dr_entry) does not
-; match the pattern (PATBUF, NUL-terminated, uppercased;
+; match the pattern (PATBUF, NUL-terminated, case preserved;
+; matching folds case, so a pattern lists every case variant;
 ; empty = match all). '*' matches any run (including
 ; none), '?' any single character. The name side is the
 ; 10-character field with trailing spaces trimmed.
@@ -869,8 +870,10 @@ dm_lp:
         jr      z, dm_star
         cp      '?'
         jr      z, dm_one
+        call    upcase
         ld      b, a
         call    dm_nchar                ; a = name[dm_ni]
+        call    upcase
         cp      b
         jr      nz, dm_back
 dm_one:
@@ -1488,7 +1491,7 @@ dv_buf          equ     06a00h
 ; --- argument mode (roadmap 82) ---
 ; da_start: as in DEL, plus an optional pattern: the
 ; first non-option, non-drive argument is the pattern
-; (uppercased into PATBUF); further arguments are
+; (case preserved into PATBUF); further arguments are
 ; ignored. No arguments keeps every default (FD, cwd,
 ; no paging, no banner) and lists at once.
 da_start:
@@ -1601,14 +1604,13 @@ da_isdrv:
         call    arg_nth
         jr      c, da_done
 da_pattern:
-        ; hl = pattern text -> PATBUF (uppercased)
+        ; hl = pattern text -> PATBUF (case preserved)
         ld      de, PATBUF
         ld      b, 63
 da_pcp:
         ld      a, (hl)
         or      a
         jr      z, da_pend
-        call    upcase
         ld      (de), a
         inc     hl
         inc     de

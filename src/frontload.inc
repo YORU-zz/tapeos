@@ -388,7 +388,7 @@ mon_print:
         call    C_PRTMSG
         jr      mon_loop
 
-; mon_name: parse a file name (up to 10 chars, upcased,
+; mon_name: parse a file name (up to 10 chars, case preserved,
 ; space-padded) into NAMEBUF. HL = rest of line (or a
 ; NUL-terminated name text: front_load / epool_load).
 ; Carry = no name. Preserves HL; destroys AF/BC/DE (no
@@ -406,7 +406,6 @@ mn_lp:
         ld      a, (hl)
         cp      ' ' + 1                 ; NUL / space / control
         jr      c, mn_pad               ; ends the name
-        call    upcase
         ld      (de), a
         inc     hl
         inc     de

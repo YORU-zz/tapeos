@@ -174,7 +174,7 @@ static int parse_name(char *name, char *name10,
         if (i >= 10 || c <= 32 || c == 127 ||
             c == '/' || c == '\\' || c == ':')
             return -1;
-        name10[i] = upcase(c);
+        name10[i] = c;
         i++;
     }
     if (i == 0)
