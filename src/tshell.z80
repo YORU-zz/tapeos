@@ -52,6 +52,7 @@ C_GETLIN equ    IOCS + 3 * 5
 C_DREAD equ     IOCS + 3 * 15
 C_RREAD equ     IOCS + 3 * 24
 C_ARGADR equ    IOCS + 3 * 32
+GTLED_INHIBIT equ 0ea0eh        ; history inhibit cell
 NAMEBUF equ     0e358h
 CUR_DRV equ     0e904h          ; shared cell cur_drv
 SEATEND equ     0df80h
@@ -92,11 +93,11 @@ main:
         jr      nz, main_go
         ld      hl, GRAMST      ; force-free, hide plane
         xor     a
+        ld      b, 3
+main_grclr:
         ld      (hl), a
         inc     hl
-        ld      (hl), a
-        inc     hl
-        ld      (hl), a
+        djnz    main_grclr
         rst     008h
         db      060h            ; DISP_GRAM hide
 main_go:
@@ -133,17 +134,23 @@ help_only:
 script_mode:
         ; hl = script name; load into scriptbuf (cap 224;
         ; PATH consumer code rides PATHRUN)
-        call    set_namebuf
+        call    load_script_run
         jp      c, no_exec
+        jp      finish
+; load_script_run: hl = name -> load + run, carry = absent
+load_script_run:
+        call    set_namebuf
+        ret     c
         ld      hl, scriptbuf
         ld      bc, SCRSIZE
         call    load_file               ; -> hl = size
-        jp      c, no_exec
+        ret     c
         ld      de, scriptbuf
         add     hl, de
         ld      (hl), 0                 ; NUL terminate
         call    run_script
-        jr      finish
+        or      a                       ; ran: not absent
+        ret
 ; run_script: scriptbuf holds NUL-terminated text.
 run_script:
         ld      hl, scriptbuf
@@ -240,21 +247,14 @@ interactive:
         ; .TSHRC: shell-local startup script (resident
         ; loading is init's INITRC, not this file)
         ld      hl, name_tshrc
-        call    set_namebuf
+        call    load_script_run
         jr      c, iloop
-        ld      hl, scriptbuf
-        ld      bc, SCRSIZE
-        call    load_file
-        jr      c, iloop
-        ld      de, scriptbuf
-        add     hl, de
-        ld      (hl), 0
-        call    run_script
         xor     a
         ld      (exit_flag), a
         ld      (goto_flag), a
         ld      (break_flag), a
 iloop:
+        call    hist_ensure
         ld      hl, msg_prompt
         call    C_PRTMSG
         ld      hl, linebuf
@@ -481,17 +481,15 @@ run_segment:
         cp      1
         jr      z, rs_ifok
         cp      2
-        jr      z, rs_ifng
+        jr      nz, rs_go
+        ld      a, (last_code)
+        or      a
+        ret     z
         jr      rs_go
 rs_ifok:
         ld      a, (last_code)
         or      a
         ret     nz
-        jr      rs_go
-rs_ifng:
-        ld      a, (last_code)
-        or      a
-        ret     z
 rs_go:
         ld      hl, (seg_start)
         call    skip_sp
@@ -505,11 +503,7 @@ rs_go:
         ld      (cmd_ptr), hl
         call    is_label                ; LABEL: alone
         ret     c
-        ld      hl, (cmd_ptr)
-        call    token_end
-        ld      (tok_end), hl
-        call    skip_sp
-        ld      (arg_ptr), hl
+        call    tok_arg
         ld      hl, cmd_while
         call    tok_eq
         jp      z, do_while
@@ -525,10 +519,7 @@ rs_go:
         ld      hl, expbuf
         call    skip_sp
         ld      (cmd_ptr), hl
-        call    token_end
-        ld      (tok_end), hl
-        call    skip_sp
-        ld      (arg_ptr), hl
+        call    tok_arg
         call    setup_redir
         jr      c, rs_redir_fail
         call    dispatch_cmd
@@ -540,42 +531,53 @@ dispatch_cmd:
         ld      hl, (cmd_ptr)
         call    find_eq                 ; carry = has = in token
         jp      c, do_assign
-        ; builtins
-        ld      hl, cmd_echo
-        call    tok_eq
-        jp      z, do_echo
-        ld      hl, cmd_set
-        call    tok_eq
-        jp      z, do_set
-        ld      hl, cmd_exit
-        call    tok_eq
-        jp      z, do_exit
-        ld      hl, cmd_help
-        call    tok_eq
-        jp      z, do_help
-        ld      hl, cmd_drv
-        call    tok_eq
-        jp      z, do_drv
-        ld      hl, cmd_cd
-        call    tok_eq
-        jp      z, do_cd
-        ld      hl, cmd_pwd
-        call    tok_eq
-        jp      z, do_pwd
-        ld      hl, cmd_true
-        call    tok_eq
-        jp      z, do_true
-        ld      hl, cmd_false
-        call    tok_eq
-        jp      z, do_false
-        ld      hl, cmd_goto
-        call    tok_eq
-        jp      z, do_goto
-        ld      hl, cmd_break
-        call    tok_eq
-        jp      z, do_break
-        jp      do_external
+        ; builtins (table: name, handler; seat diet
+        ; 2026-12-25 for hist_ensure)
+        ld      ix, cmd_table
+dc_loop:
+        ld      l, (ix)
+        ld      h, (ix + 1)
+        ld      a, h
+        or      l
+        jp      z, do_external
+        call    tok_eq          ; preserves ix
+        jr      nz, dc_next
+        ld      l, (ix + 2)
+        ld      h, (ix + 3)
+        jp      (hl)
+dc_next:
+        ld      de, 4
+        add     ix, de
+        jr      dc_loop
+cmd_table:
+        dw      cmd_echo, do_echo
+        dw      cmd_set, do_set
+        dw      cmd_exit, do_exit
+        dw      cmd_help, do_help
+        dw      cmd_drv, do_drv
+        dw      cmd_cd, do_cd
+        dw      cmd_pwd, do_pwd
+        dw      cmd_true, do_true
+        dw      cmd_false, do_false
+        dw      cmd_goto, do_goto
+        dw      cmd_break, do_break
+        dw      0
 
+; inc16: hl = cell -> cell++ (seat diet)
+inc16:
+        inc     (hl)
+        ret     nz
+        inc     hl
+        inc     (hl)
+        ret
+; tok_arg: cmd_ptr set -> tok_end / arg_ptr
+tok_arg:
+        ld      hl, (cmd_ptr)
+        call    token_end
+        ld      (tok_end), hl
+        call    skip_sp
+        ld      (arg_ptr), hl
+        ret
 ; skip_sp: hl -> first non-space
 skip_sp:
         ld      a, (hl)
@@ -803,19 +805,18 @@ eg_local:
         ld      de, envtab
         ld      b, 4
 eg_loop:
-        push    bc
         push    de
         push    hl
         call    str_eq                  ; hl vs de, Z = equal
         pop     hl
         pop     de
-        pop     bc
         jr      z, eg_hit
-        push    hl
-        ld      hl, 20
-        add     hl, de
-        ex      de, hl
-        pop     hl
+        ld      a, e
+        add     a, 20
+        ld      e, a
+        jr      nc, eg_nc
+        inc     d
+eg_nc:
         djnz    eg_loop
         ld      hl, 0
         ret
@@ -849,10 +850,8 @@ es_find:
         ld      a, (hl)
         or      a
         jr      z, es_slot
-        push    bc
-        ld      bc, 20
-        add     hl, bc
-        pop     bc
+        ld      de, 20
+        add     hl, de
         djnz    es_find
         ret                             ; full: silently drop
 es_slot:
@@ -1067,15 +1066,7 @@ do_assign:
         db      05fh                    ; ENV set PATH/LIBPATH
         jp      ok_ret
 da_local:
-        ld      de, valbuf
-        ld      b, 11
-        push    hl
-        call    copy_all
-        pop     hl
-        ld      hl, (cmd_ptr)
-        ld      de, valbuf
-        call    env_set
-        jp      ok_ret
+        jr      ds_local
 do_set:
         ld      hl, (arg_ptr)
         ld      a, (hl)
@@ -1127,10 +1118,8 @@ sl_loop:
         pop     hl
         pop     bc
 sl_next:
-        push    bc
-        ld      bc, 20
-        add     hl, bc
-        pop     bc
+        ld      de, 20
+        add     hl, de
         djnz    sl_loop
         jp      ok_ret
 
@@ -1261,10 +1250,8 @@ ext_cont2:
 ext_no:
         ld      hl, msg_noexec
         call    prt_crlf
-        call    C_ARGADR
-        ld      de, 63
-        add     hl, de
-        ld      (hl), 127
+        ld      a, 127
+        call    set_exit_cell
         ld      a, (stash_flag)
         or      a
         jp      nz, TRAMP
@@ -1293,8 +1280,10 @@ call_hl:
 ; stash is taken and the old behaviour is kept.
 seat_stash:
         xor     a
-        ld      (stash_flag), a
-        ld      (pm_outer), a
+        ld      hl, stash_flag  ; pm_outer follows
+        ld      (hl), a
+        inc     hl
+        ld      (hl), a
         ld      a, (hook_active)
         or      a
         ret     nz
@@ -1566,8 +1555,10 @@ gr_rel:
 POLLVEC equ     0e353h
 rmm_stash:
         xor     a
-        ld      (rmm_flag), a
-        ld      (rmm_cnt), a
+        ld      hl, rmm_flag    ; rmm_cnt follows
+        ld      (hl), a
+        inc     hl
+        ld      (hl), a
         ld      hl, (POLLVEC)
         ld      a, h
         cp      090h
@@ -2191,21 +2182,16 @@ fc_loop:
         jr      fc_loop
 fc_open:
         inc     b
-        inc     hl
-        jr      fc_loop
+        jr      fc_next
 fc_shut:
         dec     b
-        jr      z, fc_found
+        ret     z
+fc_next:
         inc     hl
         jr      fc_loop
-fc_found:
-        ret
 fc_none:
         ld      hl, 0
         ret
-
-syn_err:
-        jp      bad_ret
 
 do_block:                               ; hl = '{'
         inc     hl
@@ -2213,7 +2199,7 @@ do_block:                               ; hl = '{'
         call    find_close
         ld      a, h
         or      l
-        jr      z, syn_err
+        jp      z, bad_ret
         ld      (wh_close), hl
         ld      (hl), 0
         ld      hl, (wh_body)
@@ -2298,7 +2284,7 @@ wh_check:
         jr      c, wh_done
         jr      wh_iter
 wh_syn:
-        call    syn_err
+        call    bad_ret
 wh_done:
         pop     af
         ld      (wh_hascond), a
@@ -2313,14 +2299,9 @@ wh_done:
         ret
 wh_stop:                                ; carry = stop loop
         ld      a, (exit_flag)
-        or      a
-        jr      nz, whs_yes
-        ld      a, (goto_flag)
-        or      a
-        jr      nz, whs_yes
-        or      a
-        ret
-whs_yes:
+        ld      hl, goto_flag
+        or      (hl)
+        ret     z
         scf
         ret
 
@@ -2331,13 +2312,13 @@ do_goto:
         call    copy_n
         ld      a, (goto_buf)
         or      a
-        jp      z, syn_err
-        ld      a, 1
-        ld      (goto_flag), a
-        jp      ok_ret
+        jp      z, bad_ret
+        ld      hl, goto_flag
+        jr      set_flag1
 do_break:
-        ld      a, 1
-        ld      (break_flag), a
+        ld      hl, break_flag
+set_flag1:
+        ld      (hl), 1
         jp      ok_ret
 
 ; ---------------------------------------------------------------
@@ -2361,9 +2342,12 @@ do_break:
 ; drops them and marks redir_broken.
 parse_redir:
         xor     a
-        ld      (redir_out), a
-        ld      (redir_in), a
-        ld      (redir_app), a
+        ld      hl, redir_out   ; redir_in/app follow
+        ld      b, 3
+pr_clr:
+        ld      (hl), a
+        inc     hl
+        djnz    pr_clr
         ld      hl, expbuf
 pr_scan:
         ld      a, (hl)
@@ -2432,11 +2416,12 @@ prn_done:
 
 setup_redir:                            ; carry = fail
         xor     a
-        ld      (redir_broken), a
-        ld      (hook_active), a
-        ld      (in_spool), a
-        ld      (spool_on), a
-        ld      (spool_err), a
+        ld      hl, redir_broken ; +hook/in_spool/spool_*
+        ld      b, 5
+sr_clr:
+        ld      (hl), a
+        inc     hl
+        djnz    sr_clr
         ; pipe-in: previous stage output is the input.
         ; A spooled stage streams from its temp file;
         ; a memory stage (spool unavailable) is already
@@ -2622,24 +2607,12 @@ finish_redir:
 fr_write:
         call    write_out
         push    af
-        ld      hl, 0                   ; > FILE | next:
-        ld      (cap_len), hl           ; file wins (POSIX)
-        ld      a, (spool_on)
-        or      a
-        call    nz, trunc_out
-        xor     a
-        ld      (spool_on), a
+        call    fr_clear        ; > FILE | next: file wins
         pop     af
         jr      c, fr_fail
         jr      fr_done
 fr_broken:
-        ld      hl, 0
-        ld      (cap_len), hl
-        ld      a, (spool_on)
-        or      a
-        call    nz, trunc_out
-        xor     a
-        ld      (spool_on), a
+        call    fr_clear
         call    cleanup_in
         ld      hl, msg_redir
         call    prt_crlf
@@ -2656,6 +2629,16 @@ fr_done:
         call    prt_crlf
         jp      bad_ret
 
+; fr_clear: drop capture, truncate spool, spool off
+fr_clear:
+        ld      hl, 0
+        ld      (cap_len), hl
+        ld      a, (spool_on)
+        or      a
+        call    nz, trunc_out
+        xor     a
+        ld      (spool_on), a
+        ret
 ; hand_pipe: output spool -> waiting pipe input.
 hand_pipe:
         ld      a, 1
@@ -2902,9 +2885,9 @@ dp_bad:
 spool_preload:
         ld      hl, out_name
         call    set_namebuf
-        jr      c, sp_empty             ; bad name: empty
+        jr      c, sp_done             ; bad name: empty
         call    find_file               ; de=start bc=size
-        jr      c, sp_empty             ; no file: empty
+        jr      c, sp_done             ; no file: empty
         ld      hl, (spool_cap)
         or      a
         sbc     hl, bc
@@ -2942,12 +2925,10 @@ sp_read:
         ld      a, (spool_drv)
         call    drv_write_a
         ret     c
-        ld      hl, (spool_rec)
-        inc     hl
-        ld      (spool_rec), hl
-        ld      hl, (ap_rec)
-        inc     hl
-        ld      (ap_rec), hl
+        ld      hl, spool_rec
+        call    inc16
+        ld      hl, ap_rec
+        call    inc16
         ld      hl, (ap_left)
         ld      de, 256
         or      a
@@ -2959,9 +2940,6 @@ sp_done:
         ret
 sp_big:
         scf
-        ret
-sp_empty:
-        or      a
         ret
 
 ; drv_read: hl = dst, de = record, CUR_DRV.
@@ -3009,9 +2987,8 @@ spool_write_sec:
         ld      a, 1
         ld      (spool_err), a
 sws_ok:
-        ld      hl, (spool_rec)
-        inc     hl
-        ld      (spool_rec), hl
+        ld      hl, spool_rec
+        call    inc16
         xor     a
         ld      (cap_pos), a
         ret
@@ -3041,9 +3018,8 @@ cc_lim:
         pop     af
         push    af
         ld      (hl), a
-        ld      hl, (cap_len)
-        inc     hl
-        ld      (cap_len), hl
+        ld      hl, cap_len
+        call    inc16
         ld      a, (cap_pos)
         inc     a
         ld      (cap_pos), a
@@ -3111,9 +3087,8 @@ ir_chunk:
         ld      a, (in_drv)
         call    sec_read_a
         jr      c, ir_eof
-        ld      hl, (in_rec)
-        inc     hl
-        ld      (in_rec), hl
+        ld      hl, in_rec
+        call    inc16
         ld      hl, (in_left)
         ld      a, (ir_len)
         or      a
@@ -3266,18 +3241,16 @@ wo_loop:
         ld      a, (spool_drv)
         call    sec_read_a
         jr      c, wo_fail0
-        ld      hl, (wo_src)
-        inc     hl
-        ld      (wo_src), hl
+        ld      hl, wo_src
+        call    inc16
         ld      hl, inbuf
 wo_write:
         ld      de, (wo_rec)
         ld      a, (CUR_DRV)
         call    drv_write_a
         jr      c, wo_fail0
-        ld      hl, (wo_rec)
-        inc     hl
-        ld      (wo_rec), hl
+        ld      hl, wo_rec
+        call    inc16
         jr      wo_loop
 wo_fail0:
         ld      hl, 0
@@ -3329,6 +3302,84 @@ fl_none:
         scf
         ret
 
+; hist_ensure: make .HISTMOD resident at the 0x9000 pool
+; seat and mark the GTLEDIT header flag (+3) 1, so up /
+; down / Enter history works at this prompt (2026-12-25:
+; root.d88 runs TISH as the shell, and only TMSH had this
+; ensure, so history was dead there - engine flag stayed
+; 'E', module never loaded; in-line editing itself was
+; fine). Mirrors shell.inc hist_ensure, reduced to what
+; this seat can hold: engine absent / load-failed latch
+; (flag 2) / known pool resident (header version 1:
+; CFIO, SCMCORE, EDIS) / TMEM pool all pause history
+; instead of overwriting. PATHRUN, the usual occupant
+; after an external command, is reloadable on demand and
+; is evicted. The load goes through find_file's bootstub
+; reader on drive 0 (root dot-name, no FSMOD reload over
+; this seat). EPOOL is never reloaded from here (its
+; 0xd000 seat overlaps this shell): HISTMOD reaches the
+; extent through the work-page ledger + EMM ports when
+; the driver is evicted, so only a never-initialised
+; pool latches flag 3. Silent in every state.
+hist_ensure:
+        ld      a, (0e180h)     ; engine seat magic
+        cp      'G'
+        ret     nz              ; no engine
+        ld      a, (0e183h)     ; history flag (+3)
+        cp      2
+        ret     z               ; load failed: latch
+        call    he_magic
+        jr      z, he_mark      ; resident: just mark
+        ld      a, (0901dh)     ; pool header version
+        dec     a
+        ret     z               ; known resident: pause
+        ld      hl, (09000h)
+        ld      de, 'T' + 'M' * 256
+        or      a
+        sbc     hl, de
+        ret     z               ; TMEM pool: pause
+        ld      a, (CUR_DRV)
+        push    af
+        xor     a
+        ld      (CUR_DRV), a    ; boot drive root
+        ld      hl, name_histmod
+        call    set_namebuf
+        call    nc, load_prog   ; to recorded 0x9000
+        jr      c, he_loadfail
+        pop     af
+        ld      (CUR_DRV), a
+        call    he_magic
+        jr      nz, he_fail
+he_mark:
+        xor     a
+        ld      (GTLED_INHIBIT), a
+        ld      a, (0ec40h)     ; EP_STATE magic "EP"
+        cp      'E'
+        ld      a, 3            ; pool absent latch
+        jr      nz, he_setflag
+        ld      a, 1            ; history live
+he_setflag:
+        ld      (0e183h), a
+        ret
+he_loadfail:
+        pop     af
+        ld      (CUR_DRV), a
+he_fail:
+        ld      a, 2
+        jr      he_setflag
+; he_magic: zero flag iff .HISTMOD magic "HIS" at 0x9003.
+he_magic:
+        ld      hl, (09003h)
+        ld      de, 'H' + 'I' * 256
+        or      a
+        sbc     hl, de
+        ret     nz
+        ld      a, (09005h)
+        cp      'S'
+        ret
+name_histmod:
+        db      ".HISTMOD", 0
+
 msg_cont:       db "> ", 0
 name_tshrc:     db ".TSHRC", 0
 msg_prompt:
@@ -3356,7 +3407,6 @@ cmd_while:      db "while", 0
 cmd_loop:       db "loop", 0
 cmd_goto:       db "goto", 0
 cmd_break:      db "break", 0
-cmd_fsutil:     db "FSUTIL", 0
 name_path:      db "PATH", 0
 name_libpath:   db "LIBPATH", 0
 name_pathrun:   db "PATHRUN", 0
@@ -3398,6 +3448,9 @@ redir_in:       db 0
 redir_app:      db 0
 redir_broken:   db 0
 hook_active:    db 0
+in_spool:       db 0
+spool_on:       db 0
+spool_err:      db 0
 cap_len:        dw 0
 in_ptr:         dw 0
 in_end:         dw 0
@@ -3408,8 +3461,6 @@ wo_rec:         dw 0
 wo_nsec:        db 0
 wo_src:         dw 0
 cap_pos:        db 0
-spool_on:       db 0
-spool_err:      db 0
 spool_drv:      db 0
 spool_base:     dw 0
 spool_rec:      dw 0
@@ -3422,7 +3473,6 @@ pipe_drv:       db 0
 pipe_tmp:       db 0
 pipe_base:      dw 0
 pipe_len:       dw 0
-in_spool:       db 0
 in_drv:         db 0
 in_tmp:         db 0
 in_rec:         dw 0

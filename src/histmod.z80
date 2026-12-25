@@ -95,6 +95,10 @@ hs_install:
 
 ; hist_key: a = 1eh / 1fh / 0dh, b = max length.
 hist_key:
+        push    af                      ; the code (the base
+                                        ; probe below eats a;
+                                        ; eating it made every
+                                        ; key fall into hs_down)
         ld      hl, (GTLED_PTR)         ; engine base via the
         ld      a, h                    ; published pointer;
         or      l                       ; 0 / no magic = old
@@ -107,17 +111,15 @@ hs_gtl_seat:
         ld      hl, GTLED_SEAT
 hs_gtl_set:
         ld      (hs_gtl), hl
-        push    af                      ; the code
         ld      a, b
         ld      (hs_max), a
-        ; Pool resident? NMADR/EPADR would lazy-reload the
-        ; EPOOL driver into 0D000h when FS2MOD evicted it,
-        ; and that reload overwrites a running TISH body
-        ; (seat 0D600h). History pauses instead; the front
-        ; re-ensures the pool at the TMSH prompt.
-        ld      a, (0d000h)             ; EP_VERSION at table
-        dec     a                       ; head: 1 = EPOOL seat
-        jp      nz, hs_retpop
+        ; Pool initialised? NMADR/EPADR would lazy-reload
+        ; the EPOOL driver into 0D000h when FS2MOD evicted
+        ; it, and that reload overwrites a running TISH
+        ; body (seat 0D600h), so when the driver is evicted
+        ; this module reaches the extent directly through
+        ; the work-page name ledger + EMM ports instead
+        ; (2026-12-25; init pre-allocates the extent).
         ld      a, (0ec40h)             ; EP_STATE magic "EP"
         cp      'E'
         jp      nz, hs_retpop
@@ -361,6 +363,11 @@ hs_sh1:
 ; caller's hl = name, a = kind, de = size in blocks.
 ; -> hl = head page (kind 1), carry set = no service.
 hs_nm_ensure:
+        push    af              ; kind (pop af would eat
+        ld      a, (0d000h)     ; the dec flags, so branch
+        dec     a               ; before popping)
+        jr      nz, hs_ledger_pop
+        pop     af
         push    hl
         push    de
         push    af
@@ -382,6 +389,46 @@ hs_nm_fail:
         pop     hl
         scf
         ret
+; hs_ledger: EPOOL evicted form of ENSURE: find the
+; .HISTORY entry in the work-page name ledger
+; (0EE60h, 16 x 20 B, name 10, head page at +14;
+; spec 2.4) -> hl = head page, carry = not allocated
+; (init / TMSH allocate it while the driver is resident).
+hs_ledger_pop:
+        pop     af              ; drop kind
+hs_ledger:
+        ld      hl, 0ee60h
+        ld      b, 16
+hs_led_lp:
+        push    bc
+        push    hl
+        ld      de, hs_name
+        ld      b, 10
+hs_led_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, hs_led_next
+        inc     hl
+        inc     de
+        djnz    hs_led_cmp
+        pop     hl
+        pop     bc
+        ld      de, 14
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        or      a
+        ret
+hs_led_next:
+        pop     hl
+        pop     bc
+        ld      de, 20
+        add     hl, de
+        djnz    hs_led_lp
+        scf
+        ret
 
 ; hs_xf: a = 0 read / 1 write the 237-byte block between
 ; the extent (descriptor hs_desc, head page preset by the
@@ -389,6 +436,11 @@ hs_nm_fail:
 ; 8/9. Failure is silent: the caller proceeds on staging
 ; contents and the next call retries (degrade, not crash).
 hs_xf:
+        ld      c, a            ; direction
+        ld      a, (0d000h)     ; EPOOL driver resident?
+        dec     a
+        jr      nz, hs_xf_direct
+        ld      a, c
         push    af
         call    C_EPADR                 ; hl = pool table
         jr      c, hs_xf_fail
@@ -410,6 +462,58 @@ hs_xf_go:
 hs_xf_fail:
         pop     af
         ret
+; hs_xf_direct: c = 0 read / 1 write, EPOOL evicted:
+; transfer the 237-byte block between the extent page
+; (hs_desc) payload offset 16 and DIRBUF staging by direct EMM
+; port access (0D00h..0D03h, data auto-increments).
+hs_xf_direct:
+        ld      a, c
+        ld      (hs_dir), a
+        ld      hl, (hs_desc)   ; head page
+        ld      bc, 00d00h
+        ld      a, 16
+        out     (c), a          ; payload = head*4096+16
+        inc     c
+        ld      a, l
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a            ; (page & 0Fh) << 4
+        out     (c), a          ; addr bits 8..11 = 0
+        inc     c
+        ld      a, l
+        srl     a
+        srl     a
+        srl     a
+        srl     a
+        ld      e, a
+        ld      a, h
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        or      e
+        out     (c), a          ; addr bits 16..23
+        inc     c               ; bc = 00d03h data
+        ld      hl, HS_BLK
+        ld      de, 237
+hs_xd_lp:
+        ld      a, (hs_dir)
+        or      a
+        jr      z, hs_xd_rd
+        ld      a, (hl)
+        out     (c), a
+        jr      hs_xd_next
+hs_xd_rd:
+        in      a, (c)
+        ld      (hl), a
+hs_xd_next:
+        inc     hl
+        dec     de
+        ld      a, d
+        or      e
+        jr      nz, hs_xd_lp
+        ret
 
 hs_name:
         db      ".HISTORY  "            ; 10-byte ledger name
@@ -425,6 +529,8 @@ hs_engine:
 hs_gtl:
         dw      GTLED_SEAT              ; resolved engine base
 hs_max:
+        db      0
+hs_dir:
         db      0
 hs_desc:
         dw      0                       ; +0 start page (preset)

@@ -73,6 +73,9 @@ C_DREAD equ     IOCS + 3 * 15
 C_RREAD equ     IOCS + 3 * 24
 C_MINIT equ     IOCS + 3 * 17   ; memory pool init (hl=blocks)
 C_MINFO equ     IOCS + 3 * 31   ; media descriptor
+C_EPADR equ     IOCS + 3 * 34   ; EMM pool resident
+C_NMADR equ     IOCS + 3 * 35   ; name-reference table
+GTLED_INHIBIT equ 0ea0eh        ; history inhibit cell
 DIRBUF  equ     0e500h
 FSMPB   equ     0e9c0h          ; FSMOD parameter block
 NAMEBUF equ     0e358h
@@ -243,6 +246,7 @@ done_check:
         ret
 
 finish_script:
+        call    ensure_hist
         ; selected shell: empty / TMSH / .SHELL = standard
         ld      a, (SHELLNM)
         or      a
@@ -336,6 +340,113 @@ load_gtledit:
         ld      hl, GTLED_SEAT
         ld      (GTLED_PTR), hl ; publish the engine base
         ret
+
+; ensure_hist: make .HISTMOD resident at the 0x9000
+; pool seat and mark the GTLEDIT flag (+3) 1 before the
+; selected shell launches (2026-12-25: only TMSH ensured
+; history, so an extension shell on root.d88 - TISH -
+; had dead up/down history; in-line editing was fine).
+; TISH re-ensures at its own prompt (PATHRUN evicts the
+; module); this covers the first prompt of any shell.
+; Guards mirror shell.inc: engine absent / load-failed
+; latch (flag 2) / known pool resident (header version
+; 1) / TMEM pool pause instead of overwriting. Silent.
+ensure_hist:
+        ld      a, (GTLED_SEAT)
+        cp      'G'
+        ret     nz
+        ld      a, (GTLED_SEAT + 3)
+        cp      2
+        ret     z
+        call    eh_magic
+        jr      z, eh_mark
+        ld      a, (0901dh)
+        dec     a
+        ret     z
+        ld      hl, (09000h)
+        ld      de, 'T' + 'M' * 256
+        or      a
+        sbc     hl, de
+        ret     z
+        ld      a, (PATHMODE)
+        push    af
+        xor     a
+        ld      (PATHMODE), a
+        ld      hl, name_histmod
+        call    set_name_const
+        ld      hl, 09000h
+        ld      bc, 1024
+        call    load_file
+        jr      c, eh_loadfail
+        pop     af
+        ld      (PATHMODE), a
+        call    eh_magic
+        jr      nz, eh_fail
+eh_mark:
+        xor     a
+        ld      (GTLED_INHIBIT), a
+        call    C_EPADR
+        jr      c, eh_poolabsent
+        ; Pre-allocate the .HISTORY extent while the
+        ; EPOOL driver is resident: after FS2MOD evicts
+        ; it, HISTMOD can only find the ledger entry,
+        ; not allocate (2026-12-25).
+        ld      hl, name_history
+        ld      a, 1            ; kind 1 = EMM pool
+        ld      de, 1           ; 1 block
+        call    eh_nm_ensure
+        jr      c, eh_poolabsent
+        ld      a, 1
+        ld      (GTLED_SEAT + 3), a
+        ret
+eh_poolabsent:
+        ld      a, 3
+        ld      (GTLED_SEAT + 3), a
+        ret
+; eh_nm_ensure: NMADR entry 1 (ENSURE), hl = name,
+; a = kind, de = blocks -> carry = failure.
+eh_nm_ensure:
+        push    hl
+        push    de
+        push    af
+        call    C_NMADR
+        jr      c, eh_nm_fail
+        ld      de, 4
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        pop     af
+        pop     de
+        ex      (sp), hl
+        ret
+eh_nm_fail:
+        pop     af
+        pop     de
+        pop     hl
+        scf
+        ret
+name_history:
+        db      ".HISTORY  "
+eh_loadfail:
+        pop     af
+        ld      (PATHMODE), a
+eh_fail:
+        ld      a, 2
+        ld      (GTLED_SEAT + 3), a
+        ret
+eh_magic:
+        ld      hl, (09003h)
+        ld      de, 'H' + 'I' * 256
+        or      a
+        sbc     hl, de
+        ret     nz
+        ld      a, (09005h)
+        cp      'S'
+        ret
+name_histmod:
+        db      ".HISTMOD  "
 
 ; print_no: "INIT: NAME" + CRLF (NAMEBUF, spaces trimmed).
 print_no:
