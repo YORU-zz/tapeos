@@ -72,6 +72,48 @@ g 4000 -e       ローカルエコー付き（相手がエコーしない場合�
 
 詳細は [DTERM 個別文書](programs/dterm.md) を見てください。
 
+### Debian へログインする（agetty を繋ぐ）
+
+外側が Debian の場合、ターミナルソフトの代わりに PTY の
+片割れへ `agetty` を繋ぐと、DTERM がそのまま Debian の
+ログイン端末になります。`agetty` は root 権限で実行します。
+
+エミュレータの場合（配線は「1.」の socat の例。ただし
+agetty 側の PTY には `clocal=1` を付けます）：
+
+```sh
+socat PTY,link=/tmp/x1ser,raw,echo=0,clocal=1 PTY,link=/tmp/x1term,raw,echo=0,clocal=1 &
+XMIL_SERIAL=/tmp/x1ser retroarch -L <x1_libretro.so へのパス> <ディスクイメージ>
+```
+
+別ターミナルで、agetty 側 PTY の実体（`/tmp/x1term` の
+リンク先）を agetty に渡します。agetty の行名は `/dev/` からの
+相対名で渡す決まりなので、リンク先の `pts/<番号>` を切り取ります：
+
+```sh
+sudo agetty -L -J -i -8 "$(readlink /tmp/x1term | sed 's|^/dev/||')" 9600 vt100
+```
+
+- `-L` はローカル回線（モデム線のキャリア待ちをしない）、
+  `-J` は画面クリア抑止、`-i` は issue 表示抑止、`-8` は
+  8 ビット端末です。端末タイプは `vt100` を名乗ります。
+- この状態で TapeOS 側で `r dterm`、`g 4000`（ローカル
+  エコー無し。エコーは Debian 側が返します）とすると、
+  数秒で `<ホスト名> login:` が出ます。あとは通常の
+  ログインです（パスワード入力も Debian 側の作法どおり）。
+- root でログインしたい場合は、その行名が `/etc/securetty`
+  に無いと拒否されます。通常ユーザーはそのまま入れます。
+- ログアウトすると agetty は終了します。再ログインには
+  agetty を再実行してください（常駐させたい場合は systemd の
+  `serial-getty@<行名>.service` の形に寄せますが、PTY の
+  番号は socat 起動ごとに変わるため、手動実行が素直です）。
+- 実機シリアルの場合は socat の代わりに実デバイス名を
+  そのまま渡します（例：`sudo agetty -L -J -i -8 ttyS0 9600 vt100`）。
+
+この手順はホスト側（socat PTY ペア＋agetty）で
+login プロンプト表示まで実走確認済みです。DTERM 経由の
+実ログインと実機は未検証です。
+
 ## 3. 外から TapeOS を操作する（逆側）
 
 `/DEV/PTY` は「お行儀の良いプログラム」のコンソール正規入口で、
@@ -99,10 +141,15 @@ DEVCTRL /dev/pty bind jcon   日本語コンソール層へ（常駐 JCON が要
 1. DTERM は Ctrl-] で抜けます。
 2. 逆側は `DEVCTRL /dev/pty bind con` で戻します。
 3. エミュレータの場合は RetroArch を終了し、`socat` も終了します。
+   agetty を繋いでいた場合は、ログアウトで agetty 自体は
+   終了しています（ログイン中のまま切る場合は agetty を
+   終了してください）。
 
 ## 空きセル
 
 - ボーレート変更、モデム線表示・制御、ブレーク送出、受信エラー表示。
 - Android 版 RetroArch への環境変数口（コア側の対応が要る）。
-- getty 形消費者追随、既存プログラムの PTY 移行。
-- 実機未検証（xmil まで）。
+- getty 形消費者追随（逆側：TapeOS 自身が外部端末へ
+  ログインを出す形）、既存プログラムの PTY 移行。
+  Debian 側 agetty へのログインは「2.」の手順で可能です。
+- 実機未検証（xmil まで）。DTERM 経由の実ログインも未検証です。
