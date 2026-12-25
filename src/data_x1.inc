@@ -6,7 +6,7 @@
 ; (sc_*/tp_*/kb_tmp/fd_*/rd_*/fw_*/fr_* below) live in
 ; documented work-page holes in the nucleus build only
 ; (0E130h LASTCMD tail hole, 0E375h TNAMEBUF tail hole,
-; 0E46Ch IOCS-table tail hole, 0E6F5h GRAMST tail,
+; 0E470h IOCS-table tail hole, 0E6F5h GRAMST tail,
 ; 0E927h shared-cell tail hole), freeing image bytes for
 ; the GRAM RAMDISK segment. Every such cell is written
 ; before it is read within one kernel call, except
@@ -105,18 +105,14 @@ kb_tmp equ     0e13bh
 kb_tmp:
         db      0
         ENDIF
-        IF      DEFINED NUCLEUS
-fd_rec equ     0e46ch
-        ELSE
+; fd_rec/fd_buf were IOCS-table tail hole cells
+; (0E46Ch/0E46Eh) until CURGET took IOCS seat 36
+; there (2026-12-25); they are image labels again
+; in every build (+4 bytes).
 fd_rec:
         dw      0
-        ENDIF
-        IF      DEFINED NUCLEUS
-fd_buf equ     0e46eh
-        ELSE
 fd_buf:
         dw      0
-        ENDIF
         IF      DEFINED NUCLEUS
 fd_cmd equ     0e470h
         ELSE

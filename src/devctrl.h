@@ -1,6 +1,8 @@
 /* devctrl.h - shared DEVCTRL declarations. */
 void out_s(char *s);
 void out_line(char *s);
+void out_nl(void);
+void out_num(int v);
 void banner(void);
 void usage(void);
 void list_devices(void);
@@ -19,3 +21,4 @@ int do_pipe(int argc, char **argv, int sub);
 int do_mml(int argc, char **argv, int sub);
 int do_se(int argc, char **argv, int sub);
 int do_pty(int argc, char **argv, int sub);
+int do_cursor(int argc, char **argv, int sub);

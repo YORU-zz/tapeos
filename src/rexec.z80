@@ -61,6 +61,7 @@
 
 C_CLRSCR        equ     0e412h
 C_LOCATE        equ     0e415h
+C_CURGET        equ     0e46ch          ; IOCS 36 CURGET
 C_MINFO         equ     0e45dh
 C_EPADR         equ     0e466h
 TRAMP           equ     0e640h
@@ -521,6 +522,16 @@ __rx_locate:
         pop     ix
         ld      hl, 0
         ld      sp, ix
+        pop     ix
+        ret
+; __rx_curget: () -> x<<8|y.  IOCS 36 CURGET,
+; the LOCATE counterpart (2026-12-25); programs
+; must not read the shared cur_x cell directly.
+__rx_curget:
+        push    ix
+        push    iy
+        call    C_CURGET        ; IOCS 36
+        pop     iy
         pop     ix
         ret
 

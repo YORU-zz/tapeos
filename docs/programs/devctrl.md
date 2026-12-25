@@ -88,7 +88,10 @@ g 4000 [-v] /dev/<name> <sub> [args...]
   繋ぎ替え、`block`／`nonblock` で入力のブロッキングを
   切り替えます（ioctl／`O_NONBLOCK` 相当。状態セル 0E927h に
   残り、プログラムを跨いで効きます）。お行儀の良いプログラムは
-  `/DEV/PTY` をコンソールとして使います。
+  `/DEV/PTY` をコンソールとして使います。`cursor [x y]` は
+  カーソル位置の取得（引数なしで `x y` を表示）／設定で、
+  `/dev/con cursor [x y]` も同じです（IOCS 36 CURGET／7 LOCATE
+  の ioctl 形。プログラム側は CFIO cf_ctl 21／22）。
 - **SE**：`block`／`nonblock` で入力のブロッキングを切り替えます。
 - **HD0／MM0／EM0／EM1／GR0／SG0／SYS／NULL／ZERO／CON／
   MML／SE**：`info`／`status`／省略で静的説明と代替手段を

@@ -1,5 +1,5 @@
 ; cfio-pty.z80 - .CFPTOVL: pseudo-terminal
-; character-device overlay for CFIO version 15
+; character-device overlay for CFIO version 16
 ; (spec 3.7.7), loaded by the CFIO stub into
 ; FATBUF (0xC800) via FS_LOAD and kept in the
 ; per-handle context area, like .CFSEOVL (the
@@ -59,6 +59,8 @@ C_SIN           equ     0e454h  ; IOCS 28
 C_SOUT          equ     0e457h  ; IOCS 29
 C_SPOLL         equ     0e45ah  ; IOCS 30
 C_NMADR         equ     0e469h  ; IOCS 35
+C_LOCATE        equ     0e415h  ; IOCS 7
+C_CURGET        equ     0e46ch  ; IOCS 36
 PTY_CELL        equ     0e927h  ; "P" backend flags busy
         include "build/cfio-pty-equ.inc"
 
@@ -330,10 +332,13 @@ cfpt_desc:
         db      0, 0, 0, 0, 0, 0
 
 ; cf_pty_ctl: entry 15, cf_seek_blk[0] =
-; function, [1] = argument, [2] = current
-; device id.  18 bind backend, 19 non-blocking
-; for the current PTY/SE handle, 20 class of
-; device id in [1].  -> HL = old value / class.
+; function, [1] = argument low, [2] = current
+; device id, [3] = argument high.  18 bind
+; backend, 19 non-blocking for the current
+; PTY/SE handle, 20 class of device id in [1],
+; 21 cursor get, 22 cursor set (argument
+; x<<8|y in [3]/[1]).  -> HL = old value /
+; class / cursor position (x<<8|y).
 cf_pty_ctl:
         ld      a, (cf_seek_blk)
         cp      18
@@ -342,8 +347,27 @@ cf_pty_ctl:
         jr      z, cfpt_nbctl
         cp      20
         jr      z, cfpt_class
+        cp      21
+        jr      z, cfpt_curget
+        cp      22
+        jr      z, cfpt_curset
         ld      a, 7
         jp      cf_err
+cfpt_curget:
+        call    C_CURGET        ; H = x, L = y
+        or      a
+        ret
+cfpt_curset:
+        call    C_CURGET
+        push    hl              ; old position
+        ld      a, (cf_seek_blk + 3)
+        ld      h, a            ; x
+        ld      a, (cf_seek_blk + 1)
+        ld      l, a            ; y
+        call    C_LOCATE
+        pop     hl
+        or      a
+        ret
 cfpt_bind:
         ld      a, (cf_seek_blk + 1)
         cp      3

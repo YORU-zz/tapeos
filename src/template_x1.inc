@@ -42,6 +42,7 @@ iocs_template:
         dw      kp_t33
         dw      kp_t34
         dw      kp_t35
+        dw      kp_t36
         ELSE
         dw      i_inkey                 ;  0 INKEY
         dw      i_keyin                 ;  1 KEYIN
@@ -100,5 +101,7 @@ iocs_template:
         ELSE
         dw      i_stub                  ; 35 (reserved, roadmap 163)
         ENDIF
+        dw      i_curget                ; 36 CURGET (cursor get,
+                                        ; LOCATE counterpart)
 
         ENDIF

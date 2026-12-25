@@ -29,6 +29,7 @@ C_CONOUT        equ     IOCS_BASE + 3 * 2
 C_PRTMSG        equ     IOCS_BASE + 3 * 3
 C_CRLF          equ     IOCS_BASE + 3 * 4
 C_ARGADR        equ     IOCS_BASE + 3 * 32
+C_CURGET        equ     IOCS_BASE + 3 * 36
 C_SIN           equ     IOCS_BASE + 3 * 28
 C_SOUT          equ     IOCS_BASE + 3 * 29
 C_SPOLL         equ     IOCS_BASE + 3 * 30
@@ -89,6 +90,10 @@ dt_key:
         call    C_CONOUT
         jr      dt_loop
 dt_done:
+        call    C_CURGET        ; h = x: no blank
+        ld      a, h            ; line when the
+        or      a               ; remote left the
+        jr      z, dt_exit0     ; cursor at column 0
         call    C_CRLF
 dt_exit0:
         xor     a

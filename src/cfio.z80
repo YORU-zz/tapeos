@@ -234,6 +234,15 @@
 ;         queries the descriptor (class char),
 ;         cf_ctl 20 queries any device id's
 ;         block/character class (HL = 0/1).
+;         cf_ctl 21/22 (version 16) get/set the
+;         console cursor position (the ioctl
+;         shape of IOCS 36 CURGET / 7 LOCATE):
+;         21 -> HL = x<<8|y, 22 HL = x<<8|y sets
+;         it and returns the old position.  The
+;         PTY overlay carries the bodies, so a
+;         missing .CFPTOVL is the defined error 1;
+;         programs must not read the shared
+;         cur_x cell directly.
 ;   MTB/MTC/MT  tape faces (version 15): MTB
 ;         is the block (record) face, MTC the
 ;         character (byte-stream) face, MT is
@@ -291,7 +300,7 @@ STAGE           equ     FATBUF          ; TOSD write staging
 STAGE_MAX       equ     2048            ; FATBUF..CPMDIR end
 
         org     09000h
-        db      "CF", 15, 0
+        db      "CF", 16, 0
         jp      cf_open
         jp      cf_close
         jp      cf_getc
@@ -2016,12 +2025,10 @@ cf_ctl:
         jp      z, cf_ctl_sepoll
         dec     a
         jp      z, cf_ctl_ptyquery
-        dec     a
-        jp      z, cf_ctl_ptybind
-        dec     a
-        jp      z, cf_ctl_nonblock
-        dec     a
-        jp      z, cf_ctl_devclass
+        cp      6               ; 18..22 ride the
+        jr      nc, cf_ctl_err  ; PTY overlay ctl
+        add     a, 17           ; A = function - 17
+        jp      cf_ctl_ptyctl
 cf_ctl_err:
         ld      a, 7                    ; bad argument
         jp      cf_err
@@ -2399,22 +2406,18 @@ cf_ctl_ptyquery:
 ; 0/1 non-blocking for the current PTY/SE handle
 ; (ioctl/O_NONBLOCK shape) -> HL = old flag.
 ; cf_ctl 20: HL = device id -> HL = class
-; (0 block, 1 character).  All three ride the
+; (0 block, 1 character).  cf_ctl 21/22:
+; cursor get/set (HL = x<<8|y; set returns
+; the old position).  All five ride the
 ; PTY overlay entry 15 with the function and
 ; argument in cf_seek_blk[0..1] and the current
 ; device id in cf_seek_blk[2].
-cf_ctl_ptybind:
-        ld      a, 18
-        jr      cf_ctl_ptyctl
-cf_ctl_nonblock:
-        ld      a, 19
-        jr      cf_ctl_ptyctl
-cf_ctl_devclass:
-        ld      a, 20
 cf_ctl_ptyctl:
         ld      (cf_seek_blk), a
         ld      a, l
         ld      (cf_seek_blk + 1), a
+        ld      a, h
+        ld      (cf_seek_blk + 3), a
         ld      a, (cf_name10)
         ld      (cf_seek_blk + 2), a
         ld      a, 18

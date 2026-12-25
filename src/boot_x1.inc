@@ -86,10 +86,11 @@ boot_iocs:
         ; --- build the IOCS jump table at IOCS_BASE ---
         ; iocs_template holds entry addresses (dw); the JP
         ; opcodes are generated here (2026-12-17 nucleus
-        ; shrink: 36 dw + loop beats 36 JP in the image).
+        ; shrink: dw + loop beats JP in the image;
+        ; 37 entries since CURGET seat 36, 2026-12-25).
         ld      hl, iocs_template
         ld      de, IOCS_BASE
-        ld      b, 36
+        ld      b, 37
 boot_jp:
         ld      a, 0c3h
         ld      (de), a

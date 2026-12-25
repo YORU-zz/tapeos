@@ -76,6 +76,7 @@
 ; CONOUT is entry 2, LOCATE is entry 7.
 C_CONOUT        equ     IOCS_BASE + 6
 C_LOCATE        equ     IOCS_BASE + 21
+C_CURGET        equ     IOCS_BASE + 108   ; entry 36
 
         org     GTLED_SEAT
 
@@ -336,13 +337,15 @@ ge_steps_l:
         jr      ge_steps_l
 
 ; ---- step the cursor left one cell (wrap-aware) ----
+; Cursor position via IOCS 36 CURGET (2026-12-25),
+; not the shared cur_x cell directly; the +8
+; pointer cell stays as the legacy seat layout.
 ge_step_l:
-        ld      hl, (g_curx)
-        ld      a, (hl)                 ; cur_x
+        call    C_CURGET                ; h = x, l = y
+        ld      a, h
         or      a
         jr      nz, gsl_bs
-        inc     hl                      ; cur_y is cur_x + 1
-        ld      a, (hl)                 ; cur_y
+        ld      a, l
         dec     a
         ld      l, a                    ; l = y - 1
         ld      h, 39                   ; h = x (LOCATE: h = x, l = y)

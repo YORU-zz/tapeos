@@ -200,3 +200,7 @@
 | 2026-12-25 15:38 JST | B | asa2yoru | 1 | case-preserving filenames: tapeos-4800 IOCS template offset 8059->8104 (kernel growth), hash refresh |
 | 2026-12-25 16:58 JST | B | Muse | 1 | CFIO v15 PTY/MTB/MTC device class |
 | 2026-12-25 17:02 JST | B | Muse | 0 | CFIO v15 PTY release offset fix |
+| 2026-12-25 17:24 JST | B | asa2yoru | 2 | CURGET IOCS seat 36 + CFIO v16 cf_ctl 21/22 cursor get/set; cursor_hook seat 0x373e->0x3748 |
+| 2026-12-25 17:55 JST | B | asa2yoru | 2 | CURGET IOCS seat 36 + CFIO v16 cf_ctl 21/22 cursor get/set; fd_rec/fd_buf off IOCS tail hole; cursor_hook seat 0x373e->0x3748 |
+| 2026-12-25 17:55 JST | B | asa2yoru | 1 | CURGET IOCS seat 36 + CFIO v16 cf_ctl 21/22 cursor get/set; fd_rec/fd_buf off IOCS tail hole; cursor_hook seat 0x373e->0x3748 |
+| 2026-12-25 17:55 JST | B | asa2yoru | 1 | CURGET IOCS seat 36 + CFIO v16 cf_ctl 21/22 cursor get/set; fd_rec/fd_buf off IOCS tail hole; cursor_hook seat 0x373e->0x3748 |

@@ -474,6 +474,19 @@ il_x:
         ld      (cur_y), a
         ret
 
+; CURGET (36): get the cursor position, the LOCATE
+; counterpart (2026-12-25).  -> H = x, L = y (the
+; LOCATE input shape), carry clear.  Programs must
+; use this service, not read the shared cur_x cell
+; directly; the cell is kernel-internal state.
+i_curget:
+        ld      a, (cur_x)
+        ld      h, a
+        ld      a, (cur_y)
+        ld      l, a
+        or      a
+        ret
+
 ; HEXOUT (8): print a as two hex digits
 i_hexout:
         push    af

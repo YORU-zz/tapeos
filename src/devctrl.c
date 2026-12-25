@@ -72,7 +72,7 @@ void out_s(char *s)
         __cc_conout(s[i] & 255);
 }
 
-static void out_nl(void)
+void out_nl(void)
 {
     out_s("\r\n");
 }
@@ -83,7 +83,7 @@ void out_line(char *s)
     out_nl();
 }
 
-static void out_num(int v)
+void out_num(int v)
 {
     char tmp[8];
     int n;
@@ -447,7 +447,7 @@ static struct static_dev static_devs[] = {
     { "ZERO", -1, "CHAR INFINITE ZERO STREAM, SINK",
       "USE AS A FILE: DD if=/DEV/ZERO ..." },
     { "CON", -1, "CHAR CONSOLE, KEYIN/CONOUT",
-      "USE AS A FILE: /DEV/CON" },
+      "USE AS A FILE: /DEV/CON; cursor [x y]" },
     /* MML and SE are not in this table: the TU1
      * data segment truncates the table tail
      * (measured 2026-12-25: entries past CON lost
@@ -561,6 +561,9 @@ static int run_main(int argc, char **argv)
         return do_mml(argc, argv, i);
     if (eq_ci(devname, "SE"))
         return do_se(argc, argv, i);
+    if (eq_ci(devname, "CON") && i < argc &&
+        eq_ci(argv[i], "cursor"))
+        return do_cursor(argc, argv, i);
     if (is_driver())
         return do_driver(argc, argv, i);
     {

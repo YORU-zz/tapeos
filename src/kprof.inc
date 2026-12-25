@@ -1,6 +1,6 @@
 ; kprof.inc - kernel profiler variant (KPROF build only).
 ; Generated trampoline/target tables: entry order is
-; IOCS 0-35, SVC 0-31 (index+36).  The sys_tab
+; IOCS 0-36, SVC 0-31 (index+37).  The sys_tab
 ; display/PSG entries are not profiled: the nucleus
 ; frame cannot fund their trampolines beside the
 ; cursor-hook seat padding (docs/kprof.md).
@@ -114,16 +114,16 @@ kp_t35:
         call    kp_enter
         db      35
 kp_t36:
-        call    kp_count
+        call    kp_enter
         db      36
-        jp      svc_exec_addr
 kp_t37:
         call    kp_count
         db      37
-        jp      svc_fs_load
+        jp      svc_exec_addr
 kp_t38:
-        call    kp_enter
+        call    kp_count
         db      38
+        jp      svc_fs_load
 kp_t39:
         call    kp_enter
         db      39
@@ -161,12 +161,12 @@ kp_t50:
         call    kp_enter
         db      50
 kp_t51:
-        call    kp_count
-        db      51
-        jp      svc_tp_load
-kp_t52:
         call    kp_enter
+        db      51
+kp_t52:
+        call    kp_count
         db      52
+        jp      svc_tp_load
 kp_t53:
         call    kp_enter
         db      53
@@ -212,6 +212,9 @@ kp_t66:
 kp_t67:
         call    kp_enter
         db      67
+kp_t68:
+        call    kp_enter
+        db      68
 
 kp_targets:
         dw      i_inkey        ; 0 IINKEY
@@ -250,38 +253,39 @@ kp_targets:
         dw      i_shlsvc        ; 33 ISHLSVC
         dw      i_epadr        ; 34 IEPADR
         dw      i_nmadr        ; 35 INMADR
-        dw      svc_exec_addr        ; 36 SEXEC
-        dw      svc_fs_load        ; 37 SFS_LOAD
-        dw      fs_begin        ; 38 SFS_BEGIN
-        dw      dir_load_n        ; 39 SDIR_LOAD
-        dw      fw_write_core        ; 40 SFW_WRITE
-        dw      dir_init        ; 41 SDIR_INIT
-        dw      fs_begin_fd        ; 42 SFS_BEGIN_FD
-        dw      find_entry        ; 43 SFIND_ENTRY
-        dw      fe_ptrs        ; 44 SFE_PTRS
-        dw      mm_countfree        ; 45 SMM_COUNTFREE
-        dw      svc_mm_find        ; 46 SMM_FIND
-        dw      mm_blkaddr        ; 47 SMM_BLKADDR
-        dw      mm_fatget        ; 48 SMM_FATGET
-        dw      i_stub        ; 49 SDBG
-        dw      tp_skipdat        ; 50 STP_SKIP
-        dw      svc_tp_load        ; 51 STP_LOAD
-        dw      sched_entry        ; 52 SSCHED
-        dw      fw_alloc_core        ; 53 SFW_ALLOC
-        dw      fw_commit_core        ; 54 SFW_COMMIT
-        dw      fsm_stub19        ; 55 SFSM19
-        dw      fsm_stub20        ; 56 SFSM20
-        dw      fsm_stub21        ; 57 SFSM21
-        dw      fsm_stub22        ; 58 SFSM22
-        dw      fsm_stub23        ; 59 SFSM23
-        dw      fsm_stub24        ; 60 SFSM24
-        dw      fsm_stub25        ; 61 SFSM25
-        dw      fsm_stub26        ; 62 SFSM26
-        dw      fsm_stub27        ; 63 SFSM27
-        dw      fsm_stub28        ; 64 SFSM28
-        dw      fsm_stub29        ; 65 SFSM29
-        dw      fsm_stub30        ; 66 SFSM30
-        dw      svc_env        ; 67 SENV
+        dw      i_curget        ; 36 ICURGET
+        dw      svc_exec_addr        ; 37 SEXEC
+        dw      svc_fs_load        ; 38 SFS_LOAD
+        dw      fs_begin        ; 39 SFS_BEGIN
+        dw      dir_load_n        ; 40 SDIR_LOAD
+        dw      fw_write_core        ; 41 SFW_WRITE
+        dw      dir_init        ; 42 SDIR_INIT
+        dw      fs_begin_fd        ; 43 SFS_BEGIN_FD
+        dw      find_entry        ; 44 SFIND_ENTRY
+        dw      fe_ptrs        ; 45 SFE_PTRS
+        dw      mm_countfree        ; 46 SMM_COUNTFREE
+        dw      svc_mm_find        ; 47 SMM_FIND
+        dw      mm_blkaddr        ; 48 SMM_BLKADDR
+        dw      mm_fatget        ; 49 SMM_FATGET
+        dw      i_stub        ; 50 SDBG
+        dw      tp_skipdat        ; 51 STP_SKIP
+        dw      svc_tp_load        ; 52 STP_LOAD
+        dw      sched_entry        ; 53 SSCHED
+        dw      fw_alloc_core        ; 54 SFW_ALLOC
+        dw      fw_commit_core        ; 55 SFW_COMMIT
+        dw      fsm_stub19        ; 56 SFSM19
+        dw      fsm_stub20        ; 57 SFSM20
+        dw      fsm_stub21        ; 58 SFSM21
+        dw      fsm_stub22        ; 59 SFSM22
+        dw      fsm_stub23        ; 60 SFSM23
+        dw      fsm_stub24        ; 61 SFSM24
+        dw      fsm_stub25        ; 62 SFSM25
+        dw      fsm_stub26        ; 63 SFSM26
+        dw      fsm_stub27        ; 64 SFSM27
+        dw      fsm_stub28        ; 65 SFSM28
+        dw      fsm_stub29        ; 66 SFSM29
+        dw      fsm_stub30        ; 67 SFSM30
+        dw      svc_env        ; 68 SENV
 
 ; ---------------------------------------------------------------
 ; kp_enter: trampoline body.  Stack on entry:

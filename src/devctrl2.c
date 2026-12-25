@@ -29,8 +29,8 @@ void list_devices(void)
     banner();
     out_s("/DEV/MT0   BLOCK tape: rew ff stop eject play rec\r\n           status list check eot fsf wtest (MT)\r\n/DEV/FS1T  BLOCK alias of MT0\r\n/DEV/MT    BLOCK alias of MTB\r\n/DEV/MTB   BLOCK tape record face (= MT0)\r\n/DEV/MTC   CHAR tape byte-stream face (= MT0)\r\n/DEV/AUX   CHAR tape audio PCM: play rec stop info\r\n/DEV/LO0   BLOCK loop: bind [-r] FILE, unbind, status\r\n/DEV/FD0   BLOCK floppy volume: info (DD/COPY move data)\r\n");
     out_s("/DEV/RD0   BLOCK RAMDISK 0: info\r\n/DEV/RD1   BLOCK RAMDISK 1: info\r\n/DEV/HD0   BLOCK SASI HDD volume: info (HDDRV)\r\n/DEV/MM0   BLOCK main memory (dd-mmap): info\r\n/DEV/EM0   BLOCK EMM memory (dd-mmap): info\r\n/DEV/EM1   BLOCK EMM memory 1 (dd-mmap): info\r\n");
-    out_s("/DEV/GR0   BLOCK GRAM store (dd-mmap): info\r\n/DEV/SG0   BLOCK unified segment view: info\r\n/DEV/SYS   BLOCK runtime allocation: info\r\n/DEV/NULL  CHAR sink / instant EOF: info\r\n/DEV/ZERO  CHAR zero stream: info\r\n/DEV/CON   CHAR console: info\r\n");
-    out_s("/DEV/MML   CHAR MML play sink: info (MMLDRV)\r\n/DEV/SE    CHAR serial RS-232C 9600 8N1: info block nonblock\r\n/DEV/PTY   CHAR pseudo-terminal: info bind con|jcon|se block nonblock\r\n/DEV/PIPE/<SIG><SEQ> CHAR named pipe: create/info/remove/list (PIPE)\r\nDRIVERS    RMM BLINK KEYMON HOOKSV JCON IME\r\n           HDDRV MMLDRV SEDRV GTLEDIT:\r\n           install [args], stop, detach, status\r\n\r\n");
+    out_s("/DEV/GR0   BLOCK GRAM store (dd-mmap): info\r\n/DEV/SG0   BLOCK unified segment view: info\r\n/DEV/SYS   BLOCK runtime allocation: info\r\n/DEV/NULL  CHAR sink / instant EOF: info\r\n/DEV/ZERO  CHAR zero stream: info\r\n/DEV/CON   CHAR console: info cursor [x y]\r\n");
+    out_s("/DEV/MML   CHAR MML play sink: info (MMLDRV)\r\n/DEV/SE    CHAR serial RS-232C 9600 8N1: info block nonblock\r\n/DEV/PTY   CHAR pseudo-terminal: info bind con|jcon|se block nonblock cursor [x y]\r\n/DEV/PIPE/<SIG><SEQ> CHAR named pipe: create/info/remove/list (PIPE)\r\nDRIVERS    RMM BLINK KEYMON HOOKSV JCON IME\r\n           HDDRV MMLDRV SEDRV GTLEDIT:\r\n           install [args], stop, detach, status\r\n\r\n");
 }
 
 
@@ -117,7 +117,7 @@ int do_se(int argc, char **argv, int sub)
     }
     return do_static2(
         "CHAR SERIAL RS-232C, 9600 8N1 (SIN/SOUT)",
-        "USE AS A FILE: /DEV/SE (CFIO V15, .CFSEOVL); block/nonblock",
+        "USE AS A FILE: /DEV/SE (CFIO V16, .CFSEOVL); block/nonblock",
         argc, argv, sub);
 }
 
@@ -147,6 +147,50 @@ static char *pty_backend_name(int b)
     return "CON";
 }
 
+int __rx_curget(void);
+void rx_locate(int x, int y);
+static int parse_num(char *s, int *out)
+{
+    int v;
+    int i;
+    v = 0;
+    if (!s[0])
+        return 1;
+    for (i = 0; s[i]; i++) {
+        if (s[i] < '0' || s[i] > '9')
+            return 1;
+        v = v * 10 + s[i] - '0';
+        if (v > 255)
+            return 1;
+    }
+    *out = v;
+    return 0;
+}
+/* cursor [x y]: the ioctl shape of IOCS 36
+ * CURGET / 7 LOCATE (cf_ctl 21/22 program-side).
+ * No argument prints "x y"; x y moves there. */
+int do_cursor(int argc, char **argv, int sub)
+{
+    int pos;
+    int x;
+    int y;
+    if (sub + 1 == argc) {
+        pos = __rx_curget();
+        out_num(pos / 256);
+        out_s(" ");
+        out_num(pos % 256);
+        out_nl();
+        return 0;
+    }
+    if (sub + 3 == argc &&
+        parse_num(argv[sub + 1], &x) == 0 &&
+        parse_num(argv[sub + 2], &y) == 0) {
+        rx_locate(x, y);
+        return 0;
+    }
+    return err_sub("cursor [x y]");
+}
+
 int do_pty(int argc, char **argv, int sub)
 {
     int flags;
@@ -158,8 +202,8 @@ int do_pty(int argc, char **argv, int sub)
         out_line(pty_backend_name(__cc_peek(PTY_CELL + 1)));
         out_s(flags & 1 ? "  NONBLOCKING INPUT"
                         : "  BLOCKING INPUT");
-        out_line(", USE AS A FILE: /DEV/PTY (CFIO V15)");
-        out_line("  bind con|jcon|se, block, nonblock");
+        out_line(", USE AS A FILE: /DEV/PTY (CFIO V16)");
+        out_line("  bind con|jcon|se, block, nonblock, cursor [x y]");
         return 0;
     }
     if (eq_ci(argv[sub], "bind")) {
@@ -181,6 +225,8 @@ int do_pty(int argc, char **argv, int sub)
         }
         return 0;
     }
+    if (eq_ci(argv[sub], "cursor"))
+        return do_cursor(argc, argv, sub);
     if (eq_ci(argv[sub], "block") ||
         eq_ci(argv[sub], "nonblock")) {
         if (eq_ci(argv[sub], "nonblock"))
@@ -190,5 +236,5 @@ int do_pty(int argc, char **argv, int sub)
         __cc_poke(PTY_CELL + 2, flags);
         return 0;
     }
-    return err_sub("bind/block/nonblock/info");
+    return err_sub("bind/block/nonblock/cursor/info");
 }

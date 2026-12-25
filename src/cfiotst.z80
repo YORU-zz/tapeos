@@ -78,6 +78,12 @@
 ;      stage (the MT0 shape).  Without the
 ;      .CFPTOVL overlay the defined error 1
 ;      also passes
+;   +23 cursor get/set (CFIO version 16):
+;      LOCATE (5,3), cf_ctl 21 reads x<<8|y,
+;      cf_ctl 22 sets (7,4) returning the old
+;      position, IOCS 36 CURGET agrees.  Without
+;      the .CFPTOVL overlay the defined error 1
+;      also passes
 ; Prints CFIOTST PASS / FAIL and leaves an evidence
 ; block at 0xE680: "CFVT", version, fail count,
 ; then one pass flag per group, +12 the last CFIO
@@ -93,6 +99,8 @@ C_PRTMSG        equ     IOCS_BASE + 3 * 3
 C_CRLF          equ     IOCS_BASE + 3 * 4
 C_DREAD         equ     IOCS_BASE + 3 * 15
 C_MINFO         equ     IOCS_BASE + 3 * 31
+C_LOCATE        equ     IOCS_BASE + 3 * 7
+C_CURGET        equ     IOCS_BASE + 3 * 36
 CFIO_BASE       equ     09000h
 DIRBUF          equ     08e00h
 STATUS          equ     0e680h
@@ -188,6 +196,11 @@ g12f:
         ld      a, 1
         ld      (STATUS + 22), a
 g13f:
+        call    t_cursor
+        jr      c, g14f
+        ld      a, 1
+        ld      (STATUS + 23), a
+g14f:
         call    t_cleanup
         ld      a, (CFIO_BASE + 3)
         ld      (STATUS + 12), a
@@ -238,6 +251,11 @@ fin_seok:
         jr      nz, fin_ptyok
         inc     c
 fin_ptyok:
+        ld      a, (STATUS + 23)
+        or      a
+        jr      nz, fin_curok
+        inc     c
+fin_curok:
         ld      a, c
         ld      (STATUS + 5), a
         or      a
@@ -1360,6 +1378,56 @@ tpt_absent:
 tpt_badclose:
         call    t_cleanup
         jp      tl_bad
+
+; group 14: cursor get/set (cf_ctl 21/22 +
+; IOCS 36 CURGET, the LOCATE counterpart).
+t_cursor:
+        ld      a, (CFIO_BASE + 2)
+        cp      16
+        jp      c, tl_bad               ; need version 16
+        ld      hl, 0503h               ; x=5, y=3
+        call    C_LOCATE
+        call    C_CURGET
+        ld      a, h
+        cp      5
+        jp      nz, tl_bad
+        ld      a, l
+        cp      3
+        jp      nz, tl_bad
+        ld      a, 21                   ; cf_ctl get
+        call    CFIO_BASE + 22
+        jp      c, tcu_absent
+        ld      a, h
+        cp      5
+        jp      nz, tl_bad
+        ld      a, l
+        cp      3
+        jp      nz, tl_bad
+        ld      hl, 0704h               ; set x=7, y=4
+        ld      a, 22
+        call    CFIO_BASE + 22
+        jp      c, tl_bad
+        ld      a, h                    ; old position
+        cp      5
+        jp      nz, tl_bad
+        ld      a, l
+        cp      3
+        jp      nz, tl_bad
+        call    C_CURGET
+        ld      a, h
+        cp      7
+        jp      nz, tl_bad
+        ld      a, l
+        cp      4
+        jp      nz, tl_bad
+        or      a
+        ret
+tcu_absent:
+        ld      a, (CFIO_BASE + 3)
+        cp      1
+        jp      nz, tl_bad               ; defined failure
+        or      a
+        ret
 
 ; close anything left open; back to cap 1
 t_cleanup:

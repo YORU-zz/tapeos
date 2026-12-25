@@ -44,6 +44,10 @@ I_EPADR         equ     34              ; EMM pool service table
                                         ; builds keep the stub
                                         ; (defined failure).
 I_NMADR         equ     35              ; name-reference service
+I_CURGET        equ     36              ; cursor position get
+                                        ; (LOCATE counterpart,
+                                        ; 2026-12-25): -> H = x,
+                                        ; L = y, carry clear
                                         ; table address (roadmap
                                         ; 140, order/40 seat):
                                         ; X1 classic only; other
@@ -174,6 +178,7 @@ C_ARGADR        equ     IOCS_BASE + 3 * I_ARGADR
 C_SHLSVC        equ     IOCS_BASE + 3 * I_SHLSVC
 C_EPADR         equ     IOCS_BASE + 3 * I_EPADR
 C_NMADR         equ     IOCS_BASE + 3 * I_NMADR
+C_CURGET        equ     IOCS_BASE + 3 * I_CURGET
 C_BEEP          equ     IOCS_BASE + 3 * I_BEEP
 C_RTGET         equ     IOCS_BASE + 3 * I_RTGET
 C_BREAK         equ     IOCS_BASE + 3 * I_BREAK

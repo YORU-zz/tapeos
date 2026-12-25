@@ -12,7 +12,7 @@ KPROF_ENT       equ     06e10h  ; 82 entries x 6 bytes:
                                 ; (CTC ch3, prescaler 256,
                                 ; time constant 0: period
                                 ; 65536 cycles)
-KPROF_NENT      equ     68      ; IOCS36 + SVC32
+KPROF_NENT      equ     69      ; IOCS37 + SVC32
 KPROF_FRAMES    equ     07000h  ; nested frames x32 (4B):
                                 ; entry ptr (2B) + start
 ; header: +0 "KP", +2 reserved, +3 CTC present flag,
