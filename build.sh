@@ -740,6 +740,9 @@ python3 tools/mkpage verify build/pagedemo.pgb
 # at 4003H checkpoints it, resume restores it.
 "$PASMO" src/procmgr.z80 build/procmgr.bin build/procmgr.lst
 "$PASMO" src/procsamp.z80 build/procsamp.bin build/procsamp.lst
+# PROCLOOP: never-yielding busy-loop sample; with
+# PROCMGR SLICE=n the CTC tick preempts it (B8).
+"$PASMO" src/procloop.z80 build/procloop.bin build/procloop.lst
 PASMO="$PASMO" python3 tools/mkreloc ddhello.z80 ddhello.inc \
     build/ddhello.bin build/ddhello.tosr
 PASMO="$PASMO" python3 tools/mkreloc ovlhello.z80 ovlhello.inc \
@@ -2252,6 +2255,7 @@ python3 tools/putfiles build/ddmap.d88 --fs0 \
     build/rreldemo.bin RRELDEMO 0x4000 \
     build/procmgr.bin PROCMGR 0x4000 \
     build/procsamp.bin PROCSAMP 0x4000 \
+    build/procloop.bin PROCLOOP 0x4000 \
     build/cfio.bin .CFIO 0x9000 \
     build/cfddovl.bin .CFDDOVL 0xc800 \
     build/cfhdovl.bin .CFHDOVL 0xc800 \

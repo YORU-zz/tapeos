@@ -25,26 +25,44 @@ PROC 形式、yield ベクタの作法は再現側の味付けです。
 ヒープ／全体サイズ・配置先・保存状態
 （PC・SP・IX・IY・AF/BC/DE/HL と裏レジスタ・
 RST 18H ベクタとベースセル）・終了コード・
-yield 回数・名前が入ります。残りは予約で、
-将来の拡張に耐える形です。
+yield 回数・名前・停止理由・プリエンプト回数・
+直近のスライス指定が入ります。停止理由以降は
+従来の予約域（オフセット62以降）への追加で、
+旧像では 0（理由なし）として読め、旧 PROCMGR は
+予約域を無視するので、像の互換は両方向とも
+保たれます。残りは予約で、将来の拡張に耐える
+形です。
 
-切替は協調型です。子プログラムが yield ベクタ
-（4003H）を CALL すると、その時点の機械状態が
-ヘッダーへ保存され、状態は SUSPENDED になって
-シェルへ戻ります。`resume` は保存状態を復元して
-続きを実行します。停止中のプロセスはただの
-ファイルなので、`DDMAP dir mm0:` で見え、
+停止手段は2つあります。協調型では、子プログラム
+が yield ベクタ（4003H）を CALL すると、その時点
+の機械状態がヘッダーへ保存され、状態は
+SUSPENDED になってシェルへ戻ります。プリエンプ
+ティブ型では、`run`／`resume` に末尾引数
+`SLICE=n`（n はティック数、1ティック約16.3ms＝
+61.3Hz）を付けると、Z80 CTC チャンネル0
+（1FA0h、turbo系／主人公構成）のタイマ割込みを
+IM 2 で張り、子を EI 状態で実行します。スライス
+満了で割込みハンドラが yield と同形に機械状態を
+保存して SUSPENDED でシェルへ戻すので、yield
+しない子も強制停止できます（MMLDRV の CTC 駆動
+と同じ方式の流用です）。`resume` は保存状態を
+復元して続きを実行します。停止中のプロセスは
+ただのファイルなので、`DDMAP dir mm0:` で見え、
 `DDMAP del`／`swapout`（EM0: への退避コピー）／
 `get`／`put` の対象になります。複数の停止中
 プロセスが MM0: に共存し、任意の順で再開できます
 （簡易マルチタスクの受け皿。前面で走るのは1つ）。
 
+停止理由（YIELD／PREEMPT／EXIT、未停止は `-`）は
+ヘッダーに記録され、`list` の行末と `info` の
+STOP 欄で判別できます。`info` はプリエンプト
+回数と直近のスライス指定も表示します。
+
 停止中プロセスのバイト列は `peek`／`poke` で
-上書きモードに読み書きできます。割り込み等で
+上書きモードに読み書きできます。割り込みで
 止めた実行中プロセスをファイルとして読み書き
 できれば、それだけで簡易デバッガになる、という
-形の第一歩です（現行の停止手段は協調 yield。
-割り込みによる強制停止は後続層です）。
+形です。
 
 ## 起動形式
 
@@ -53,7 +71,8 @@ yield 回数・名前が入ります。残りは予約で、
 無言で、`list`／`info`／`peek` と子の出力だけが
 表示されます（`-V` はバナーのみ）。終了コードは
 ARGBUF+63 に入り、`run`／`resume` は子が終了
-したとき子のコードを、yield したとき 0 を返します。
+したとき子のコードを、yield／プリエンプトで
+止まったとき 0 を返します。
 
 前提として DDMAP の初期化と、MM0: の連続空きが
 要ります。席占有中でも低位空きゾーン
@@ -63,15 +82,28 @@ ARGBUF+63 に入り、`run`／`resume` は子が終了
 高位ゾーン上詰めです。
 
 ```
-PROCMGR run SRC NAME     SRCをプロセスとして起動
-PROCMGR resume NAME      停止中プロセスを再開
-PROCMGR list             プロセス一覧（名前 状態 サイズ）
-PROCMGR info NAME        状態・PC・SP・ヒープ位置・yield回数
+PROCMGR run SRC NAME [SLICE=n]
+                         SRCをプロセスとして起動
+PROCMGR resume NAME [SLICE=n]
+                         停止中プロセスを再開
+PROCMGR list             プロセス一覧（名前 状態 サイズ 停止理由）
+PROCMGR info NAME        状態・PC・SP・ヒープ位置・yield回数・
+                         停止理由・プリエンプト回数・スライス
 PROCMGR kill NAME        停止中／終了プロセスを削除
 PROCMGR peek NAME OFFSET イメージの1バイトを16進表示
 PROCMGR poke NAME OFFSET VALUE
                          イメージの1バイトを上書き（無言）
 ```
+
+`SLICE=n` は末尾引数で、n は10進のティック数
+（1以上、1ティック約16.3ms）です。指定すると
+CTC チャンネル0の IM 2 タイマ割込みで子を
+プリエンプトします。CTC が無い構成（素のX1）で
+指定した場合は `NO CTC FOR SLICE` エラーで清潔に
+失敗し、協調型で黙って走らせることはありません
+（`run` ではプロセス像も作りません）。未指定時は
+従来の協調型と完全に同じ動作です。`SLICE=0` や
+未知の末尾引数は使い方エラーです。
 
 NAME は10文字までで、`MM0:NAME` 形式も受けます。
 OFFSET はファイル先頭からの10進オフセットです
@@ -87,6 +119,24 @@ READY／RUNNING／SUSPENDED／DONE です。終了した
 できますが、配置先に依存しないコードである
 ことが前提です（再配置はしません）。
 
+プリエンプションを受ける子に作法は要りません
+（yield しない無限ループでも止まります）が、
+次の制約があります。子が `DI` したまま、あるいは
+割込み禁止区間に入ったままでは止められません
+（満了しても割込みが受け付けられず、EI に戻った
+時点で受け付けられます）。スライス実行中は
+CTC チャンネル0と IM 2 ベクタページ（PROCMGR
+像内のベクタスロット）を PROCMGR が排他所有
+します。MMLDRV の CTC モードとは競合するので
+併用できません（検出プローブ自体もチャンネル0を
+使うため、スライス指定は MMLDRV の CTC 確保を
+壊します）。停止・終了時はチャンネルをリセット
+し、保存した I レジスタと IM 1、起動前の割込み
+許可状態へ復帰します。スライス無しで再開した
+子は DI 状態で始まります（プリエンプト／
+スライス下 yield で止まった子も同様です）。
+割込みが要る子は自分で EI してください。
+
 ## 実行例（ddmap.d88）
 
 ```
@@ -99,12 +149,12 @@ READY／RUNNING／SUSPENDED／DONE です。終了した
 PROC START C=0
 > r procmgr
 > g 4000 list
-TASK1 SUSPENDED 1280
+TASK1 SUSPENDED 1280 YIELD
 > r procmgr
-> g 4000 peek task1 776
+> g 4000 peek task1 854
 01
 > r procmgr
-> g 4000 poke task1 776 7
+> g 4000 poke task1 854 7
 > r procmgr
 > g 4000 resume task1
 PROC RESUMED C=7
@@ -117,26 +167,87 @@ PROC DONE C=8
 
 PROCSAMP はヒープのカウンタを増やしながら2回
 yield する RREL サンプルです。停止中にカウンタ
-（オフセット776）を 7 に書き換えると、再開後の
+（オフセット854）を 7 に書き換えると、再開後の
 表示にそのまま現れます。
+
+## 実行例（プリエンプション、turbo構成）
+
+PROCLOOP は yield も DI もせず、約0.2秒の
+ビジーループごとに `LOOP nn` を表示して20回で
+終了する RREL サンプルです。スライス付きで
+起動すると、表示の途中で強制停止します。
+
+```
+> r procmgr
+> g 4000 run procloop loop1 SLICE=30
+LOOP 01
+LOOP 02
+LOOP 03
+> r procmgr
+> g 4000 list
+LOOP1 SUSPENDED 1280 PREEMPT
+> r procmgr
+> g 4000 info loop1
+LOOP1 SUSPENDED 1280 PREEMPT
+ PC .... SP .... HEAPOFF 832 YIELDS 0 STOP PREEMPT PREEMPTS 1 SLICE 30
+> r procmgr
+> g 4000 resume loop1 SLICE=30
+LOOP 04
+LOOP 05
+（以下 resume を繰り返すと LOOP 20 のあと
+  LOOP DONE で終了し、状態は DONE、停止理由は
+  EXIT になります）
+```
+
+素のX1構成（CTC無し）では同じコマンドが
+`PROCMGR: NO CTC FOR SLICE (TURBO CONFIGURATION REQUIRED)`
+で失敗し、プロセスは作られません。
 
 ## 対称性・網羅性
 
 | 操作 | 形 |
 |---|---|
-| 起動／再開 | run／resume |
-| 停止 | 子の yield（4003H） |
-| 一覧／詳細 | list／info（DDMAP dir でも見える） |
+| 起動／再開 | run／resume（各々に任意の SLICE=n） |
+| 停止 | 子の yield（4003H）／スライス満了プリエンプト／終了 |
+| 一覧／詳細 | list／info（DDMAP dir でも見える。停止理由付き） |
 | 削除 | kill（DDMAP del でも可） |
 | 読み／書き | peek／poke（上書きモード） |
 | 退避／先読み | DDMAP swapout／swapin、get／put |
-| 状態表示 | READY／RUNNING／SUSPENDED／DONE |
+| 状態表示 | READY／RUNNING／SUSPENDED／DONE＋停止理由
+  `-`／YIELD／PREEMPT／EXIT |
+
+停止手段×構成のマトリクスです。
+
+|  | 素のX1 | turbo系（CTC有） |
+|---|---|---|
+| yield（協調） | 可 | 可（スライス下でも yield が先なら YIELD で停止） |
+| プリエンプト | 不可（SLICE指定は定義済みエラー） | 可（子が DI 中は不可、EI 復帰時に受付） |
+| 終了（RET） | 可 | 可（スライス下でも EXIT で停止、CTC解放） |
+| スライス未指定 | 従来動作 | 従来動作（CTCに触れない） |
+
+空きセル：素のX1での強制停止（読める V-Sync も
+CTC も無いため手段がありません）、前面1プロセス
+のままの自動ラウンドロビン（再開はシェルから
+明示する形で、スケジューラは別層です）、
+MMLDRV CTC モードとの同時使用（チャンネル0と
+IM 2 ベクタページの排他所有が競合します）。
 
 ## 注意・制限
 
-- 切替は協調型のみです。yield しないプログラムは
-  止められません。割り込みによる強制停止と
-  プリエンプティブな切替は後続層です。
+- プリエンプションは CTC のある turbo系／
+  主人公構成でのみ有効です。素のX1では
+  スライス指定が定義済みエラーになります。
+  子が DI したままでは止められません。
+  スライス実行中は CTC チャンネル0と IM 2
+  ベクタページを排他所有し、MMLDRV の CTC
+  モードとは併用できません。復帰時は
+  チャンネルリセット＋保存 I／IM 1／起動前
+  割込み許可状態へ戻します（入口が IM 2 だった
+  場合の復元はしません。IM 2 所有者との併用
+  自体が競合です）。
+- 自動スケジューリング（ラウンドロビン）は
+  ありません。前面は1プロセスで、再開は
+  シェルからの明示 resume です。
 - スタックは256B固定です。深い再帰や大きな
   ローカルは入りません。
 - `swapout` で EM0: へ退避したプロセスは台帳
@@ -159,7 +270,7 @@ yield する RREL サンプルです。停止中にカウンタ
 
 ## 収録ディスク
 
-- `ddmap.d88`（PROCMGR＋PROCSAMP）
+- `ddmap.d88`（PROCMGR＋PROCSAMP＋PROCLOOP）
 
 ## 関連文書
 

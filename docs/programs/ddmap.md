@@ -307,7 +307,8 @@ DDTST stage A（HELLO 常駐時の正経路＋拒否経路）。
 プロセス（本体＋ヒープ＋スタック）は台帳種別7の
 MM0: ファイルとして置けます。管理は
 [PROCMGR](procmgr.md)（run／resume／list／info／
-kill／peek／poke、協調 yield ベクタ 4003H）です。
+kill／peek／poke、協調 yield ベクタ 4003H、
+`SLICE=n` での CTC プリエンプション）です。
 停止中プロセスは dir で見え、del／swapout／
 get／put の対象になり、peek／poke で上書き
 モードに読み書きできます（簡易デバッガの形）。

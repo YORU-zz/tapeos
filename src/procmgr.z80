@@ -19,10 +19,23 @@
 ; "resume" restores the saved state and continues.
 ; Several suspended processes coexist in MM0: (the
 ; multitask tray); one runs in the foreground.
-; Preemptive interrupt capture is a later layer.
 ;
-;   PROCMGR run SRC NAME
-;   PROCMGR resume NAME
+; With a trailing SLICE=n (n ticks of the 61.3 Hz
+; CTC channel 0 timer, turbo / protagonist
+; configuration, IM 2 at port 1FA0h -- the MMLDRV
+; precedent) run/resume arms the timer and enters
+; the child with EI; on slice expiry the interrupt
+; handler checkpoints the child exactly like a
+; yield, so a child that never yields is forcibly
+; stopped (preemption).  The stop reason (yield /
+; preempt / exit) is recorded in the header.
+; Without SLICE the behaviour is the cooperative
+; form, unchanged.  SLICE with no CTC (stock X1)
+; fails cleanly instead of running cooperatively.
+; A child that holds DI cannot be preempted.
+;
+;   PROCMGR run SRC NAME [SLICE=n]
+;   PROCMGR resume NAME [SLICE=n]
 ;   PROCMGR list
 ;   PROCMGR info NAME
 ;   PROCMGR kill NAME
@@ -83,6 +96,9 @@ P_NAME          equ     44              ; 10B
 P_VEC           equ     54              ; RST 18H vector 3B
 P_BASECELL      equ     57              ; RREL base cell 2B
 P_STACKSZ       equ     60
+P_STOP          equ     62              ; 0 none 1 yield 2 preempt 3 exit
+P_PREEMPTS      equ     63
+P_SLICE         equ     64              ; last slice ticks, 0 = none
 
         org     04000h
         jp      pm_main
@@ -90,8 +106,9 @@ P_STACKSZ       equ     60
         include "src/pathlib.inc"
         include "src/arglib.inc"
 pm_main:
-        xor     a
-        ld      (pm_code), a
+        ld      (pm_main_sp), sp        ; fail paths unwind
+        xor     a                       ; to the shell return,
+        ld      (pm_code), a            ; not to a mid caller
         call    get_argc
         ld      a, l
         ld      (pm_argc), a
@@ -164,6 +181,7 @@ pm_exit:
         add     hl, de
         ld      a, (pm_code)
         ld      (hl), a
+        ld      sp, (pm_main_sp)
         ret
 ; pm_streq: hl, de NUL strings, case-insensitive
 pm_streq:
@@ -545,6 +563,9 @@ pm_do_run:
         jp      c, pm_usage
         call    pm_meta_ok
         jp      c, pm_noinit
+        ld      a, 3
+        call    pm_slice_arg
+        call    pm_slice_gate
         call    pm_find
         jr      c, pm_run_new
         ld      hl, msg_exists
@@ -810,6 +831,9 @@ pm_do_resume:
         ld      hl, msg_state
         jp      pm_fail
 pm_res_ok:
+        ld      a, 2
+        call    pm_slice_arg
+        call    pm_slice_gate
         ; kind back to 7 (swapin leaves kind 0)
         ld      hl, (pm_ent)
         ld      de, E_KIND
@@ -899,8 +923,24 @@ pm_res_vec:
 ; pm_launch: pm_hdr/pm_ent set, pm_sav_* loaded.
 ; Marks running, holds a reference, switches stack.
 pm_launch:
+        ld      hl, (pm_slice)
+        ld      a, h
+        or      l
+        jr      z, pm_launch_noslice
+        call    pm_ctc_claim            ; DI until the EI tail
+pm_launch_noslice:
         ld      hl, (pm_hdr)
         ld      (pm_cur), hl
+        ld      de, P_STOP
+        add     hl, de
+        ld      (hl), 0                 ; running: no stop yet
+        inc     hl                      ; P_PREEMPTS kept
+        inc     hl                      ; P_SLICE
+        ld      de, (pm_slice)
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ld      hl, (pm_hdr)
         ld      de, P_STATE
         add     hl, de
         ld      (hl), 1                 ; running
@@ -935,11 +975,21 @@ pm_launch:
         ld      de, (pm_sav_de)
         ld      ix, (pm_sav_ix)
         ld      iy, (pm_sav_iy)
+        ld      a, (pm_slice_on)
+        or      a
+        jr      nz, pm_launch_ei
         ld      hl, (pm_sav_af)
         push    hl
         pop     af
         ld      hl, (pm_sav_hl)
         ret                             ; into the child
+pm_launch_ei:
+        ld      hl, (pm_sav_af)
+        push    hl
+        pop     af
+        ld      hl, (pm_sav_hl)
+        ei                              ; slice armed: the
+        ret                             ; child runs with EI
 pm_after:
         ld      a, (pm_code)
         jp      pm_exit
@@ -949,6 +999,27 @@ pm_after:
 ; state becomes suspended, control returns to the
 ; shell through the manager continuation.
 pm_yield:
+        push    af
+        ld      a, (pm_slice_on)
+        or      a
+        jr      z, pm_yield_reason
+        di                              ; no tick mid-save
+pm_yield_reason:
+        pop     af
+        push    hl
+        ld      hl, pm_stop_reason
+        ld      (hl), 1                 ; stopped by yield
+        pop     hl
+        jr      pm_yield_common
+; pm_preempt: CTC slice expiry entry (handler).
+; Stack top is the interrupted PC, the same shape
+; as the yield return PC, so the save is shared.
+pm_preempt:
+        push    hl
+        ld      hl, pm_stop_reason
+        ld      (hl), 2                 ; stopped by preempt
+        pop     hl
+pm_yield_common:
         push    af
         push    bc
         push    de
@@ -1005,7 +1076,18 @@ pm_yield:
         ld      (hl), 2                 ; suspended
         pop     hl
         push    hl
+        ld      de, P_STOP
+        add     hl, de
+        ld      a, (pm_stop_reason)
+        ld      (hl), a
+        pop     hl
+        push    hl
+        ld      a, (pm_stop_reason)
+        cp      2
         ld      de, P_YIELDS
+        jr      nz, pm_yield_count
+        ld      de, P_PREEMPTS
+pm_yield_count:
         add     hl, de
         inc     (hl)
         pop     hl
@@ -1022,6 +1104,7 @@ pm_yield:
         ld      hl, 0001bh
         ld      bc, 2
         ldir
+        call    pm_ctc_release
         call    pm_release_ref
         xor     a
         ld      (pm_code), a
@@ -1030,6 +1113,11 @@ pm_yield:
         jp      (hl)
 ; pm_exit_handler: child RETs here when done.
 pm_exit_handler:
+        ld      a, (pm_slice_on)
+        or      a
+        jr      z, pm_exit_go
+        di                              ; no tick mid-exit
+pm_exit_go:
         call    C_ARGADR
         ld      de, 63
         add     hl, de
@@ -1041,10 +1129,16 @@ pm_exit_handler:
         add     hl, de
         ld      (hl), 3                 ; done
         pop     hl
+        push    hl
         ld      de, P_EXIT
         add     hl, de
         ld      a, (pm_code)
         ld      (hl), a
+        pop     hl
+        ld      de, P_STOP
+        add     hl, de
+        ld      (hl), 3                 ; stopped by exit
+        call    pm_ctc_release
         call    pm_release_ref
         ld      sp, (pm_mgr_sp)
         ld      hl, (pm_mgr_cont)
@@ -1144,6 +1238,26 @@ pm_do_info:
         add     hl, de
         ld      a, (hl)
         call    pm_print_dec_a
+        ld      hl, msg_stop
+        call    C_PRTMSG
+        call    pm_print_reason
+        ld      hl, msg_preempts
+        call    C_PRTMSG
+        ld      hl, (pm_hdr)
+        ld      de, P_PREEMPTS
+        add     hl, de
+        ld      a, (hl)
+        call    pm_print_dec_a
+        ld      hl, msg_slice
+        call    C_PRTMSG
+        ld      hl, (pm_hdr)
+        ld      de, P_SLICE
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        call    pm_print_dec
         call    C_CRLF
         jp      pm_ok
 ; pm_print_proc_line: NAME STATE SIZE
@@ -1181,8 +1295,31 @@ pm_ppl_state:
         ld      d, (hl)
         ex      de, hl
         call    pm_print_dec
+        ld      a, ' '
+        call    C_CONOUT
+        call    pm_print_reason
         call    C_CRLF
         ret
+; pm_print_reason: header P_STOP token
+pm_print_reason:
+        ld      hl, (pm_hdr)
+        ld      de, P_STOP
+        add     hl, de
+        ld      a, (hl)
+        cp      4
+        jr      c, pm_pr_ok
+        xor     a
+pm_pr_ok:
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, reason_tab
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        jp      C_PRTMSG
 ; ---- kill ----
 pm_do_kill:
         ld      a, 1
@@ -1256,6 +1393,206 @@ pm_offset_arg:
         ret     c
         ld      hl, msg_offset
         jp      pm_fail
+; ---- slice argument / CTC preemption ----
+; pm_slice_arg: a = argv index of the optional
+; SLICE=n argument -> pm_slice (0 = none).
+; Anything else in that position, a zero count or
+; a further argument is a usage error.
+pm_slice_arg:
+        ld      (pm_slice_idx), a
+        xor     a
+        ld      (pm_slice), a
+        ld      (pm_slice + 1), a
+        ld      a, (pm_argc)
+        ld      b, a
+        ld      a, (pm_slice_idx)
+        inc     a
+        cp      b
+        jr      c, pm_slice_usage       ; extra argument
+        ld      a, (pm_slice_idx)
+        call    pm_arg
+        ret     c                       ; absent: no slice
+        ld      de, str_slice
+        call    pm_prefix
+        jr      c, pm_slice_usage
+        call    pm_parse_dec
+        jr      c, pm_slice_usage
+        ld      a, h
+        or      l
+        jr      z, pm_slice_usage       ; SLICE=0 is invalid
+        ld      (pm_slice), hl
+        ret
+pm_slice_usage:
+        jp      pm_usage
+; pm_prefix: hl string, de NUL prefix; carry =
+; mismatch, else hl past the prefix (case-insens.)
+pm_prefix:
+        ld      a, (de)
+        or      a
+        ret     z
+        ld      b, a
+        ld      a, (hl)
+        call    pl_upcase
+        cp      b
+        jr      nz, pm_prefix_bad
+        inc     hl
+        inc     de
+        jr      pm_prefix
+pm_prefix_bad:
+        scf
+        ret
+; pm_slice_gate: a requested slice needs the CTC;
+; absent (stock X1) is a defined failure, never a
+; silent cooperative run.
+pm_slice_gate:
+        ld      hl, (pm_slice)
+        ld      a, h
+        or      l
+        ret     z
+        call    pm_ctc_detect
+        ret     nc
+        ld      hl, msg_noctc
+        jp      pm_fail
+; pm_int_save: record IFF2 in pm_iff, then DI.
+pm_int_save:
+        ld      a, i
+        jp      po, pm_is_off
+        ld      a, 1
+        ld      (pm_iff), a
+        di
+        ret
+pm_is_off:
+        xor     a
+        ld      (pm_iff), a
+        di
+        ret
+; pm_int_restore: EI when it was enabled at save.
+pm_int_restore:
+        ld      a, (pm_iff)
+        or      a
+        ret     z
+        ei
+        ret
+; pm_ctc_detect: probe CTC channel 0 (1FA0h) with
+; two time constants read back in range (the
+; MMLDRV precedent).  Carry = absent.  The probe
+; claims and resets channel 0.
+pm_ctc_detect:
+        call    pm_int_save
+        ld      bc, 01fa0h
+        ld      a, 025h                 ; timer, /256, TC follows
+        out     (c), a
+        ld      a, 05ah
+        out     (c), a
+        in      a, (c)
+        cp      05ah + 1
+        jr      nc, pm_det_absent
+        cp      05ah - 3
+        jr      c, pm_det_absent
+        ld      a, 025h
+        out     (c), a
+        ld      a, 0a5h
+        out     (c), a
+        in      a, (c)
+        cp      0a5h + 1
+        jr      nc, pm_det_absent
+        cp      0a5h - 3
+        jr      c, pm_det_absent
+        ld      a, 003h                 ; channel reset
+        out     (c), a
+        call    pm_int_restore
+        or      a
+        ret
+pm_det_absent:
+        ld      bc, 01fa0h
+        ld      a, 003h
+        out     (c), a
+        call    pm_int_restore
+        scf
+        ret
+; pm_ctc_claim: take CTC channel 0 + an IM 2
+; vector slot in this image for the slice.  Entry
+; I and IFF are saved; stays DI, the launch tail
+; EIs into the child.  Caller gated on presence.
+pm_ctc_claim:
+        call    pm_int_save
+        ld      a, i
+        ld      (pm_saved_i), a
+        ld      hl, pm_vecslots
+pm_claim_slot:
+        ld      a, l
+        and     7
+        jr      z, pm_claim_found
+        inc     hl                      ; step 1: the slot
+        jr      pm_claim_slot           ; area may start odd
+pm_claim_found:
+        ld      de, pm_ctc_handler
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        dec     hl
+        ld      a, h
+        ld      i, a
+        ld      a, l
+        and     0f8h                    ; vector base
+        ld      bc, 01fa0h
+        out     (c), a                  ; vector register
+        ld      hl, (pm_slice)
+        ld      (pm_slice_left), hl
+        ld      a, 1
+        ld      (pm_slice_on), a
+        ld      bc, 01fa0h
+        ld      a, 0a5h                 ; int on, timer, /256,
+        out     (c), a                  ; TC follows
+        ld      a, 255                  ; 4MHz/(256*255)
+        out     (c), a                  ; = 61.3 Hz tick
+        im      2
+        ret
+; pm_ctc_release: reset the channel, restore the
+; saved I with IM 1 and the entry IFF.  No-op
+; when no slice is armed.
+pm_ctc_release:
+        ld      a, (pm_slice_on)
+        or      a
+        ret     z
+        di
+        ld      bc, 01fa0h
+        ld      a, 003h                 ; channel reset
+        out     (c), a
+        ld      a, (pm_saved_i)
+        ld      i, a
+        im      1
+        xor     a
+        ld      (pm_slice_on), a
+        jp      pm_int_restore
+; CTC tick handler (IM 2, channel 0 vector):
+; count down the slice; on expiry checkpoint the
+; child through the shared yield save.
+pm_ctc_handler:
+        push    af
+        push    hl
+        ld      hl, (pm_slice_left)
+        dec     hl
+        ld      (pm_slice_left), hl
+        ld      a, h
+        or      l
+        jr      z, pm_ctc_expire
+        pop     hl
+        pop     af
+        ei
+        reti
+pm_ctc_expire:
+        pop     hl
+        pop     af
+        ; RETI through a planted continuation: the
+        ; CTC must see end-of-interrupt or its
+        ; under-service latch blocks every later
+        ; claim (channel reset alone does not clear
+        ; it).  Stack shape is preserved.
+        push    hl
+        ld      hl, pm_preempt
+        ex      (sp), hl
+        reti
 ; ---- print helpers ----
 pm_print_name:
         ld      a, (hl)
@@ -1352,8 +1689,10 @@ cmd_info:       db      "INFO", 0
 cmd_kill:       db      "KILL", 0
 cmd_peek:       db      "PEEK", 0
 cmd_poke:       db      "POKE", 0
-msg_banner:     db      "PROCMGR 1.0 process image manager", 0
-msg_usage:      db      "PROCMGR run SRC NAME|resume NAME|list|info NAME|kill NAME|peek NAME OFF|poke NAME OFF VAL", 13, 10, 0
+msg_banner:     db      "PROCMGR 1.1 process image manager", 0
+msg_usage:      db      "PROCMGR run SRC NAME [SLICE=n]|resume NAME [SLICE=n]|list|info NAME|kill NAME|peek NAME OFF|poke NAME OFF VAL", 13, 10, 0
+str_slice:      db      "SLICE=", 0
+msg_noctc:      db      "NO CTC FOR SLICE (TURBO CONFIGURATION REQUIRED)", 0
 msg_prefix:     db      "PROCMGR: ", 0
 msg_noinit:     db      "DDMAP NOT INITIALISED", 0
 msg_noproc:     db      "NO SUCH PROCESS", 0
@@ -1370,6 +1709,14 @@ msg_pc:         db      " PC ", 0
 msg_sp:         db      " SP ", 0
 msg_heap:       db      " HEAPOFF ", 0
 msg_yields:     db      " YIELDS ", 0
+msg_stop:       db      " STOP ", 0
+msg_preempts:   db      " PREEMPTS ", 0
+msg_slice:      db      " SLICE ", 0
+reason_tab:     dw      rs_none, rs_yield, rs_preempt, rs_exit
+rs_none:        db      "-", 0
+rs_yield:       db      "YIELD", 0
+rs_preempt:     db      "PREEMPT", 0
+rs_exit:        db      "EXIT", 0
 state_tab:      dw      st_ready, st_running, st_susp, st_done
 st_ready:       db      "READY", 0
 st_running:     db      "RUNNING", 0
@@ -1398,6 +1745,7 @@ pm_heapsz:      dw      0
 pm_offset:      dw      0
 pm_delta:       dw      0
 pm_mgr_sp:      dw      0
+pm_main_sp:     dw      0
 pm_mgr_cont:    dw      0
 ; saved-state temps, header order PC..HL2
 pm_sav_pc:      dw      0
@@ -1412,6 +1760,14 @@ pm_sav_af2:     dw      0
 pm_sav_bc2:     dw      0
 pm_sav_de2:     dw      0
 pm_sav_hl2:     dw      0
+pm_slice:       dw      0
+pm_slice_left:  dw      0
+pm_slice_on:    db      0
+pm_slice_idx:   db      0
+pm_stop_reason: db      0
+pm_iff:         db      0
+pm_saved_i:     db      0
+pm_vecslots:    ds      16              ; IM 2 slot candidates
 pm_name10:      ds      10
 pm_end:
         IF      pm_end > 06800h

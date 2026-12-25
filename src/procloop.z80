@@ -1,0 +1,67 @@
+; procloop.z80 - PROCLOOP: preemption sample
+; (dd-mmap process layer, spec 3.7.8).  An RREL
+; program run under PROCMGR that never yields and
+; never disables interrupts: it busy-loops,
+; printing LOOP nn once per outer pass, and exits
+; after 20 passes.  Without a slice it runs to
+; completion in one go; with PROCMGR run/resume
+; SLICE=n (CTC present) the slice expiry stops it
+; mid-loop as SUSPENDED / STOP PREEMPT, and each
+; resume continues from the saved state.  The
+; pass counter lives in the heap (ix+0), so it can
+; be inspected with PROCMGR peek while stopped.
+IOCS_BASE       equ     0e400h
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+ARGBUF          equ     0e600h
+PL_PASSES       equ     20
+
+        org     0
+        include "src/rrel.inc"
+rrel_main:
+pl_pass:
+        inc     (ix + 0)
+        rlea_hl pl_msg
+        call    C_PRTMSG
+        ld      a, (ix + 0)
+        rcall   pl_two_digit
+        call    C_CRLF
+        ; busy wait: about 0.2 s at 4 MHz, no yield
+        ld      bc, 08000h
+pl_busy:
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, pl_busy
+        ld      a, (ix + 0)
+        cp      PL_PASSES
+        jr      c, pl_pass
+        rlea_hl pl_done
+        call    C_PRTMSG
+        call    C_CRLF
+        xor     a
+        ld      (ARGBUF + 63), a
+        ret
+; pl_two_digit: a = 0..99 -> two decimal digits
+pl_two_digit:
+        ld      b, '0'
+pl_td_lp:
+        cp      10
+        jr      c, pl_td_out
+        sub     10
+        inc     b
+        jr      pl_td_lp
+pl_td_out:
+        push    af
+        ld      a, b
+        call    C_CONOUT
+        pop     af
+        add     a, '0'
+        jp      C_CONOUT
+pl_msg:         db      "LOOP ", 0
+pl_done:        db      "LOOP DONE", 0
+rrel_heap:
+        ds      64, 0
+rrel_heap_end:
+rrel_end:

@@ -241,7 +241,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | DDMAP | デバイス直結 mmap 常駐形（MM0:/EM0:/EM1:/GR0:/SG0:/SYS: 台帳＋実行時再配置＋CFIO 結線） | ddmap.d88 | [programs/ddmap.md](programs/ddmap.md) |
 | OVLMGR | OVLS オーバーレイ容器／OVLA 単一ファイルの差し替え・呼び出し（席は MM0: 高位ピン確保。本体実行は PATHRUN `-x` が本体のみ読込） | ddmap.d88 | [programs/ovlmgr.md](programs/ovlmgr.md) |
 | PAGEBIN | ページングバイナリ実行（PGB1、2KBページ＋8KB窓＋協調ゲート、64KB超単一像） | pagebin.d88 | [programs/pagebin.md](programs/pagebin.md) |
-| PROCMGR | プロセスイメージのファイル化（run/resume/list/info/kill/peek/poke、協調 yield） | ddmap.d88 | [programs/procmgr.md](programs/procmgr.md) |
+| PROCMGR | プロセスイメージのファイル化（run/resume/list/info/kill/peek/poke、協調 yield＋CTC スライス・プリエンプション） | ddmap.d88 | [programs/procmgr.md](programs/procmgr.md) |
 | FDDIAG | FDD 診断（IPLロード型。標準シェルからは起動できません） | 実行方法は未確認 | [programs/fddiag.md](programs/fddiag.md) |
 
 ### DEL：ファイルの削除
@@ -539,7 +539,7 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 
 ### PROCMGR：プロセスイメージのファイル化
 
-- プロセス（本体＋ヒープ＋スタック）を台帳種別7の MM0: ファイルとして扱います。`r procmgr` → `g 4000 run SRC NAME|resume NAME|list|info NAME|kill NAME|peek NAME OFFSET|poke NAME OFFSET VALUE`（82引数、成功時無言、list／info／peek と子の出力のみ表示、終了コードは ARGBUF+63）。子は yield ベクタ 4003H を CALL して機械状態を PROC ヘッダーへ保存し SUSPENDED でシェルへ戻り、`resume` で続きを実行します。複数プロセスが共存できます（協調型、前面は1つ）。停止中像は DDMAP の dir／del／swapout／get／put 対象で、peek／poke の上書き読み書きが簡易デバッガの形です。前提は DDMAP 初期化と MM0: 連続空き（通常は `seat release` 後）です。
+- プロセス（本体＋ヒープ＋スタック）を台帳種別7の MM0: ファイルとして扱います。`r procmgr` → `g 4000 run SRC NAME [SLICE=n]|resume NAME [SLICE=n]|list|info NAME|kill NAME|peek NAME OFFSET|poke NAME OFFSET VALUE`（82引数、成功時無言、list／info／peek と子の出力のみ表示、終了コードは ARGBUF+63）。子は yield ベクタ 4003H を CALL して機械状態を PROC ヘッダーへ保存し SUSPENDED でシェルへ戻り、`resume` で続きを実行します。`SLICE=n`（n ティック、約16.3ms／ティック）を付けると CTC チャンネル0（turbo系）の IM 2 タイマ割込みで yield しない子も強制停止でき、停止理由 YIELD／PREEMPT／EXIT が list／info に出ます。CTC の無い素のX1で SLICE 指定は定義済みエラー、未指定は従来の協調型と同一です。子が DI 中は止められず、MMLDRV の CTC モードとは競合します。複数プロセスが共存できます（前面は1つ、再開は明示 resume）。停止中像は DDMAP の dir／del／swapout／get／put 対象で、peek／poke の上書き読み書きが簡易デバッガの形です。前提は DDMAP 初期化と MM0: 連続空き（通常は `seat release` 後）です。
 - 詳細：[programs/procmgr.md](programs/procmgr.md)
 
 ### EMMDIAG：EMM 診断
