@@ -6,11 +6,11 @@
 ;
 ; One program with three subcommands, in the shape
 ; of the original RCS ci/co/rlog:
-;   G 4000 [-v] [0|1] ci  FILE [-m MSG]
-;   G 4000 [-v] [0|1] co  FILE [REV] [-o OUT]
-;   G 4000 [-v] [0|1] log FILE
-; The optional 0/1 is the default drive (0 = FD,
-; 1 = RAMDISK).  FILE and OUT are paths:
+;   G 4000 [-v] [0|1|2] ci  FILE [-m MSG]
+;   G 4000 [-v] [0|1|2] co  FILE [REV] [-o OUT]
+;   G 4000 [-v] [0|1|2] log FILE
+; The optional 0/1/2 is the default drive (0 = FD,
+; 1 = RD0, 2 = RD1).  FILE and OUT are paths:
 ; FD0:/SRC/FOO, RD0:FOO, a hierarchical or
 ; cwd-relative path on an FS1 ver.1 volume
 ; (16-char names, FS2 services via fs2cons.inc),
@@ -257,7 +257,7 @@ rpa_value:
         call    arg_nth
         ret
 rpa_pos:
-        ; drive token? "0"/"1" before any positional
+        ; drive token? "0"/"1"/"2" before any positional
         ld      a, (rc_poscnt)
         or      a
         jp      nz, rpa_name
@@ -267,6 +267,8 @@ rpa_pos:
         cp      '0'
         jp      z, rpa_maybedrv
         cp      '1'
+        jp      z, rpa_maybedrv
+        cp      '2'
         jp      nz, rpa_name
 rpa_maybedrv:
         push    af
@@ -617,13 +619,35 @@ rc_resolve:
         ld      de, desc_work
         call    opp_resolve
         ret     c
-        ; basename length vs the volume's name field
+        ; basename length vs the volume's name field:
+        ; FS2 name16 leaves 14 for ",V"; FS1 and
+        ; ver.0 name10 leave 8 (B15: the FS1 limit
+        ; was read as FS2's, so an 9..14-char
+        ; basename resolved a too-long archive name
+        ; and failed DISK ERROR instead of the
+        ; defined NAME TOO LONG)
         call    name10_len              ; a = trimmed len
         ld      b, a
         ld      a, (desc_work + 1)       ; ver.1?
         or      a
         ld      a, 8
         jr      z, rcr_len
+        ld      a, (desc_work)           ; drive
+        cp      3
+        jr      nc, rcr_fs2             ; HD0:/LO0: FS2
+        push    bc
+        ld      hl, DIRBUF
+        call    C_MINFO
+        pop     bc
+        ld      a, 14
+        jr      c, rcr_len
+        ld      a, (DIRBUF + 14)         ; flags
+        and     4                       ; FS1?
+        ld      a, 14
+        jr      z, rcr_len
+        ld      a, 8
+        jr      rcr_len
+rcr_fs2:
         ld      a, 14
 rcr_len:
         cp      b
@@ -662,12 +686,14 @@ rcr_tail:
         ret     z
         ld      hl, msg_arcfull
         call    C_PRTMSG
-        ld      a, 2
+        pop     hl                      ; drop rc_resolve
+        ld      a, 2                    ; return (B15)
         jp      rc_exit
 rcr_toolong:
         ld      hl, msg_nametoolong
         call    C_PRTMSG
-        ld      a, 2
+        pop     hl                      ; drop rc_resolve
+        ld      a, 2                    ; return (B15)
         jp      rc_exit
 
 ; print_str: HL = NUL-terminated path text
@@ -1641,10 +1667,12 @@ rdb_rec:
         ld      h, b
         ld      l, c                    ; hl = buffer
         push    hl
+        push    de                      ; record
         ld      hl, (rd_ptr)
         ld      de, 10
         add     hl, de
         ld      a, (hl)                 ; reader drive
+        pop     de
         pop     hl
         call    sec_read
         pop     bc
@@ -1688,14 +1716,44 @@ rdb_eof:
         scf
         ret
 
+; sec_read / sec_write: A = drive (0 FD, 1 RD0,
+; 2 RD1), DE = record, HL = buffer.  RREAD /
+; RWRITE take the unit from cur_drv, so select
+; the target unit around the call and restore
+; the caller's drive (B15: RD1 archive I/O used
+; to hit RD0, and RD0 reads depended on the
+; caller's cur_drv).
 sec_read:
         or      a
-        jp      nz, C_RREAD
-        jp      C_DREAD
+        jp      z, C_DREAD
+        ld      c, 0                    ; read
+        jr      sec_rd
 sec_write:
         or      a
-        jp      nz, C_RWRITE
-        jp      C_DWRITE
+        jp      z, C_DWRITE
+        ld      c, 1                    ; write
+sec_rd:
+        push    bc
+        ld      b, a
+        ld      a, (0e904h)             ; cur_drv
+        ld      (sec_sav), a
+        ld      a, b
+        ld      (0e904h), a
+        pop     bc
+        ld      a, c
+        or      a
+        jr      nz, sec_wr
+        call    C_RREAD
+        jr      sec_done
+sec_wr:
+        call    C_RWRITE
+sec_done:
+        push    af
+        ld      a, (sec_sav)
+        ld      (0e904h), a
+        pop     af
+        ret
+sec_sav:        db      0
 
 ; ---------------------------------------------------------------
 ; streaming writer into the reserved extent
@@ -2777,9 +2835,9 @@ opp_pfx:        db      0
 msg_verb_short: db      "-v", 0
 msg_verb_long:  db      "--verbose", 0
 msg_banner:     db      "RCS - REVISION CONTROL", 13, 10, 0
-msg_usage:      db      "USAGE: G 4000 [-v] [0|1] CI FILE [-m MSG]", 13, 10
-                db      "       G 4000 [-v] [0|1] CO FILE [REV] [-o OUT]", 13, 10
-                db      "       G 4000 [-v] [0|1] LOG FILE", 13, 10, 0
+msg_usage:      db      "USAGE: G 4000 [-v] [0|1|2] CI FILE [-m MSG]", 13, 10
+                db      "       G 4000 [-v] [0|1|2] CO FILE [REV] [-o OUT]", 13, 10
+                db      "       G 4000 [-v] [0|1|2] LOG FILE", 13, 10, 0
 msg_driveq:     db      "DRIVE (0=FD, 1=RD0, 2=RD1)? ", 0
 msg_cmdq:       db      "CMD (CI/CO/LOG)? ", 0
 msg_fileq:      db      "FILE? ", 0

@@ -11,7 +11,7 @@
  * Files follow the common file specification
  * (docs/file-specification.md), exactly as CC's
  * platform layer (tosplat.c + toscold.c, from
- * which this file is derived): an optional FD0:/RD0:
+ * which this file is derived): an optional FD0:/RD0:/RD1:
  * descriptor, hierarchical paths with components
  * of up to 16 chars and a total of up to 127 chars,
  * '/' as the only separator, explicit refusal past
@@ -21,7 +21,7 @@
  * on a ver.0 / legacy volume the legacy shell
  * services (spec 11.1) resolve root names of
  * 1..10 chars and hierarchy is refused explicitly.
- * RD1:, /DEV/* and dd-mmap segment descriptors are
+ * /DEV/* and dd-mmap segment descriptors are
  * refused explicitly (empty cells in the spec
  * matrix).  Without a descriptor the shell current
  * drive (cur_drv cell) is used, and the cell is
@@ -204,6 +204,9 @@ static int spec_parse(char *name, int *drv)
         else if (upcase(name[0] & 255) == 'R' &&
                  name[2] == '0')
             *drv = 1;
+        else if (upcase(name[0] & 255) == 'R' &&
+                 name[2] == '1')
+            *drv = 2;
         else
             return -1;
         off = 4;
@@ -290,7 +293,7 @@ static int parse_name(char *name, char *name10,
 {
     int i;
     int c;
-    /* drive prefix ?D<digit>: ; only FD0:/RD0: live */
+    /* drive prefix ?D<digit>: ; FD0:/RD0:/RD1: live */
     if (name[0] && upcase(name[1] & 255) == 'D' &&
         name[2] >= '0' && name[2] <= '9' &&
         name[3] == ':') {
@@ -300,6 +303,9 @@ static int parse_name(char *name, char *name10,
         else if (upcase(name[0] & 255) == 'R' &&
                  name[2] == '0')
             *drv = 1;
+        else if (upcase(name[0] & 255) == 'R' &&
+                 name[2] == '1')
+            *drv = 2;
         else
             return -1;
         name += 4;
@@ -380,7 +386,7 @@ int pf_read_open(char *name)
         return 0;
     }
     drv = cur_drive();
-    if (drv > 1 && !(name[0] &&
+    if (drv > 2 && !(name[0] &&
         upcase(name[1] & 255) == 'D' && name[3] == ':'))
         return -1;
     if (spec_parse(name, &drv) < 0)
@@ -397,7 +403,7 @@ int pf_read_open(char *name)
         if (__cc_peek16(K_PB + 28) != 0)
             return -1;
         rd_drv[0] = __cc_peek(K_PB);
-        if (rd_drv[0] > 1)
+        if (rd_drv[0] > 2)
             return -1;
         rd_rec[0] = __cc_peek16(K_PB + 22);
         rd_left[0] =
@@ -437,7 +443,7 @@ int pf_write_open(char *name)
 {
     int drv;
     drv = cur_drive();
-    if (drv > 1 && !(name[0] &&
+    if (drv > 2 && !(name[0] &&
         upcase(name[1] & 255) == 'D' && name[3] == ':'))
         return -1;
     if (spec_parse(name, &drv) < 0)

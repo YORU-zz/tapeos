@@ -1521,6 +1521,11 @@ da_optloop:
         jp      nc, da_done
         call    arg_nth
         jp      c, da_done
+        ld      de, msg_dashdash
+        call    vc_eq
+        jp      z, da_dashdash
+        ld      a, (da_idx)
+        call    arg_nth
         ld      de, msg_verb_short
         call    vc_eq
         jr      z, da_verbset
@@ -1554,6 +1559,20 @@ da_optloop:
         ld      de, msg_rec_long
         call    vc_eq
         jr      nz, da_drivechk
+        jp      da_recset
+da_dashdash:
+        ; "--" (B15): options end; the next token, if
+        ; any, is the pattern verbatim (even "-v" or a
+        ; drive-like "1"), so dash-leading names list.
+        ld      a, (da_idx)
+        inc     a
+        ld      (da_idx), a
+        ld      hl, da_cnt
+        cp      (hl)
+        jp      nc, da_done
+        call    arg_nth
+        jp      c, da_done
+        jp      da_pattern
 da_recset:
         ld      a, 1
         ld      (da_rec), a
@@ -1603,13 +1622,20 @@ da_isdrv:
         ld      a, (da_idx)
         inc     a
         ld      (da_idx), a
-        ; a pattern may still follow
+        ; a pattern may still follow; "--" after the
+        ; drive token still ends options (B15), any
+        ; other token is the pattern verbatim
         ld      a, (da_idx)
         ld      hl, da_cnt
         cp      (hl)
         jr      nc, da_done
         call    arg_nth
         jr      c, da_done
+        push    hl
+        ld      de, msg_dashdash
+        call    vc_eq
+        pop     hl
+        jp      z, da_dashdash
 da_pattern:
         ; hl = pattern text -> PATBUF (case preserved)
         ld      de, PATBUF
@@ -1759,6 +1785,7 @@ drp_badout:
         ret
 dr_segtab:      db      "MM0EM0GR0EM1SG0SYS", 0
 
+msg_dashdash:   db      "--", 0
 msg_verb_short: db      "-v", 0
 msg_verb_long:  db      "--verbose", 0
 msg_page_short: db      "-p", 0

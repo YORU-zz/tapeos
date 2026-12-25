@@ -59,9 +59,53 @@ CPM_DSM         equ     151
 CPM_DATAREC     equ     CPM_DIRREC + 8          ; 72
 CPM_BLKRECS     equ     8                       ; 2048 B / 256
 
-; --- physical layer (FD, drive 0) ---
+; --- physical layer (foreign volume) ---
+; Default: the FD (drive 0), sec_read/sec_write are
+; plain equates and every includer is byte-identical.
+; A program defining FMT_DRVSEL (FDIR, B15) gets real
+; routines honouring (fmt_drv): 0 = FD, 1/2 = RD0/RD1
+; foreign volume at the same record numbers, with
+; cur_drv selected around RREAD/RWRITE and restored.
+        IF      DEFINED FMT_DRVSEL
+sec_read:
+        xor     a
+        jr      fmt_io
+sec_write:
+        ld      a, 1
+fmt_io:
+        ld      (fmt_rw), a
+        ld      a, (fmt_drv)
+        or      a
+        jr      z, fmt_fd
+        ld      a, (0e904h)             ; cur_drv
+        ld      (fmt_savdrv), a
+        ld      a, (fmt_drv)
+        ld      (0e904h), a
+        ld      a, (fmt_rw)
+        or      a
+        jr      nz, fmt_wr
+        call    C_RREAD
+        jr      fmt_done
+fmt_wr:
+        call    C_RWRITE
+fmt_done:
+        push    af
+        ld      a, (fmt_savdrv)
+        ld      (0e904h), a
+        pop     af
+        ret
+fmt_fd:
+        ld      a, (fmt_rw)
+        or      a
+        jp      z, C_DREAD
+        jp      C_DWRITE
+fmt_drv:        db      0
+fmt_rw:         db      0
+fmt_savdrv:     db      0
+        ELSE
 sec_read:       equ     C_DREAD                 ; de=rec, hl=buf
 sec_write:      equ     C_DWRITE
+        ENDIF
 
 ; flush0: read a high record into SECBUF2 (FD flush
 ; assist, see fs1prog.inc flush_fd). Record 0 itself
@@ -71,9 +115,14 @@ sec_write:      equ     C_DWRITE
 ; high record triggers the same write-back safely.
 ; Destroys SECBUF2.
 flush0:
+        IF      DEFINED FMT_DRVSEL
+        ld      a, (fmt_drv)
+        or      a
+        ret     nz                      ; RAMDISK: no flush
+        ENDIF
         ld      de, 1000
         ld      hl, SECBUF2
-        jp      C_DREAD
+        jp      sec_read
 
         IF      NOT DEFINED FMT_MINIMAL
 ; --- decimal printing ---
@@ -170,7 +219,7 @@ fmt_detect:
         ; TOSD? record 32 starts with "TOSD"
         ld      de, 32
         ld      hl, SECBUF
-        call    C_DREAD
+        call    sec_read
         jp      c, fd_ioerr
         ld      hl, SECBUF
         call    chk_tosd
@@ -192,7 +241,7 @@ fmt_detect:
 fd_v0chk:
         ld      de, 40
         ld      hl, SECBUF
-        call    C_DREAD
+        call    sec_read
         jr      c, fd_ioerr
         ld      hl, SECBUF
         ld      de, str_tosf
@@ -206,11 +255,11 @@ fd_not_tosd:
         ; FAT? record 0 = boot sector with a sane BPB
         ld      de, 0
         ld      hl, SECBUF
-        call    C_DREAD
+        call    sec_read
         jr      c, fd_ioerr
         ld      de, 1
         ld      hl, SECBUF2
-        call    C_DREAD
+        call    sec_read
         jr      c, fd_ioerr
         call    bpb_check
         jr      c, fd_not_fat
@@ -935,7 +984,7 @@ cd_ld_l:
         push    af
         push    de
         ld      hl, (cd_ptr)
-        call    C_DREAD
+        call    sec_read
         jr      c, cd_ld_e
         pop     de
         inc     de
@@ -964,7 +1013,7 @@ cd_sv_l:
         push    af
         push    de
         ld      hl, (cd_ptr)
-        call    C_DWRITE
+        call    sec_write
         jr      c, cd_ld_e
         pop     de
         inc     de
@@ -1394,7 +1443,7 @@ cr_found:
         add     hl, de
         ex      de, hl                  ; de = record number
         ld      hl, SECBUF2
-        call    C_DREAD
+        call    sec_read
         jr      c, cr_bad2
         ; copy the right 128 B half
         ld      hl, SECBUF2
@@ -1589,7 +1638,7 @@ cw_have:
         ; read-modify-write through SECBUF2
         ex      de, hl
         ld      hl, SECBUF2
-        call    C_DREAD
+        call    sec_read
         ret     c
         ld      hl, SECBUF2
         ld      a, (cpm_w_boff)
@@ -1604,7 +1653,7 @@ cw_cp:
         ldir
         ld      de, (cw_rec)
         ld      hl, SECBUF2
-        call    C_DWRITE
+        call    sec_write
         ret     c
         ; advance state
         ld      hl, (cpm_w_boff)
@@ -1769,7 +1818,7 @@ fb_ld:
         push    af
         push    de
         ld      hl, (cd_ptr)
-        call    C_DREAD
+        call    sec_read
         jr      c, fb_e
         pop     de
         inc     de
@@ -1921,7 +1970,7 @@ ff_wr:
         push    af
         push    de
         ld      hl, (cd_ptr)
-        call    C_DWRITE
+        call    sec_write
         jr      c, ff_e
         pop     de
         inc     de
@@ -2043,7 +2092,7 @@ dir_load:
         ld      (d_end), a
         ld      de, (d_sec)
         ld      hl, SECBUF
-        jp      C_DREAD
+        jp      sec_read
 
 ; dir_slot: -> hl = the current slot in SECBUF, or
 ; carry at the end.
@@ -2126,7 +2175,7 @@ da_ssec:
 dir_load_sec:
         ld      de, (d_sec)
         ld      hl, SECBUF
-        jp      C_DREAD
+        jp      sec_read
 da_end:
         ld      a, 1
         ld      (d_end), a
@@ -2137,7 +2186,7 @@ da_end:
 dir_save_sec:
         ld      de, (d_sec)
         ld      hl, SECBUF
-        jp      C_DWRITE
+        jp      sec_write
 
 ; dir_next: cooked iteration - skip deleted, LFN and
 ; volume-label slots; stop at the 0x00 terminator.
@@ -2515,7 +2564,7 @@ fw_wr:
         add     hl, de
         ex      de, hl                  ; de = record
         ld      hl, (fw_buf)
-        call    C_DWRITE
+        call    sec_write
         ret     c
         ld      hl, (fw_coff)
         ld      de, 256
@@ -2540,7 +2589,7 @@ fw_buf:         dw      0
 fat_close:
         ld      de, (fw_esec)
         ld      hl, SECBUF
-        call    C_DREAD
+        call    sec_read
         ret     c
         ld      hl, SECBUF
         ld      de, (fw_eoff)
@@ -2611,7 +2660,7 @@ fcl_z:
         ld      (hl), d                 ; +30 size high
         ld      de, (fw_esec)
         ld      hl, SECBUF
-        call    C_DWRITE
+        call    sec_write
         ret     c
         jp      fat_flush
 
@@ -2758,7 +2807,7 @@ fr_go:
         add     hl, de
         ex      de, hl                  ; de = record
         ld      hl, (fr_buf)
-        call    C_DREAD
+        call    sec_read
         jr      c, fr_err
         ; bc = min(256, fr_left)
         ld      bc, 256
@@ -3497,7 +3546,7 @@ HUB_NGROUPS     equ     80
 hub_load_fat:
         ld      de, HUB_FATREC
         ld      hl, FATBUF
-        call    C_DREAD
+        call    sec_read
         ret     c
         ld      a, (FATBUF)
         cp      01h
@@ -3509,7 +3558,7 @@ hub_load_fat:
 hub_save_fat:
         ld      de, HUB_FATREC
         ld      hl, FATBUF
-        call    C_DWRITE
+        call    sec_write
         ret     c
         jp      flush0
 
@@ -3522,7 +3571,7 @@ hub_dir_open:
         ld      (hd_off), a
         ld      (hd_end), a
         ld      hl, SECBUF
-        jp      C_DREAD
+        jp      sec_read
 
 ; hub_dir_slot: -> hl = the current entry in SECBUF;
 ; carry at the end of the directory.
@@ -3562,7 +3611,7 @@ hub_dir_adv:
 hda_ld:
         ex      de, hl
         ld      hl, SECBUF
-        jp      C_DREAD
+        jp      sec_read
 
 ; hub_dir_next: cooked iteration - skip deleted
 ; entries, stop at the FFh terminator. -> hl =
@@ -3856,7 +3905,7 @@ hsa_sl:
         add     hl, de
         ex      de, hl                  ; de = record
         ld      hl, SECBUF2
-        call    C_DREAD
+        call    sec_read
         ret     c
         ld      hl, SECBUF2
         xor     a
@@ -3972,7 +4021,7 @@ hub_read_rec:
         add     hl, de
         ex      de, hl                  ; de = record
         ld      hl, (hr_buf)
-        call    C_DREAD
+        call    sec_read
         jr      c, hrr_err
         ; bc = min(256, hr_left); hr_left -= bc
         ld      hl, (hr_left)
@@ -4116,7 +4165,7 @@ hwr_have:
         add     hl, de
         ex      de, hl                  ; de = record
         ld      hl, (hw_buf)
-        call    C_DWRITE
+        call    sec_write
         ret     c
         ld      a, (hw_secin)
         inc     a
@@ -4200,7 +4249,7 @@ hcl_sz:
         ld      (FENTBUF + 30), a       ; +29/+31 stay 0
         ld      de, (hw_esec)
         ld      hl, SECBUF
-        call    C_DREAD
+        call    sec_read
         ret     c
         ld      a, (hw_eoff)
         ld      e, a
@@ -4213,7 +4262,7 @@ hcl_sz:
         ldir
         ld      de, (hw_esec)
         ld      hl, SECBUF
-        call    C_DWRITE
+        call    sec_write
         ret     c
         jp      hub_save_fat
 
@@ -4253,7 +4302,7 @@ hub_term:
         ld      (hct_rec), hl
         ex      de, hl
         ld      hl, SECBUF2
-        call    C_DREAD
+        call    sec_read
         ret     c
         ld      a, (hct_off)
         ld      e, a
@@ -4286,7 +4335,7 @@ hct_z:
 hct_wr:
         ld      de, (hct_rec)
         ld      hl, SECBUF2
-        jp      C_DWRITE
+        jp      sec_write
 hct_fresh:
         ld      hl, SECBUF2
         ld      bc, 256
@@ -4406,7 +4455,7 @@ hub_delete:
         call    hub_gfree
         ld      de, (hub_esec)
         ld      hl, SECBUF
-        call    C_DREAD
+        call    sec_read
         ret     c
         ld      a, (hub_eoff)
         ld      e, a
@@ -4416,7 +4465,7 @@ hub_delete:
         ld      (hl), 0
         ld      de, (hub_esec)
         ld      hl, SECBUF
-        call    C_DWRITE
+        call    sec_write
         ret     c
         jp      hub_save_fat
 hdel_bad:

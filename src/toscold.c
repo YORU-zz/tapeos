@@ -78,8 +78,9 @@ static int upcase(int c)
  * (no empty components, no trailing '/'), no
  * backslash / colon / wildcard in a component, the
  * final component is not "." or "..".  Only FD0: /
- * RD0: descriptors are accepted; RD1:, HD0:, SG0:
- * and every other ?D<digit>: form is refused. */
+ * RD0: / RD1: descriptors are accepted (RD1: B15,
+ * 2026-12-26); HD0:, SG0: and every other
+ * ?D<digit>: form is refused. */
 static int spec_parse(char *name, int *drv)
 {
     int i;
@@ -101,6 +102,9 @@ static int spec_parse(char *name, int *drv)
         else if (upcase(name[0] & 255) == 'R' &&
                  name[2] == '0')
             *drv = 1;
+        else if (upcase(name[0] & 255) == 'R' &&
+                 name[2] == '1')
+            *drv = 2;
         else
             return -1;
         off = 4;
@@ -162,6 +166,9 @@ static int parse_name(char *name, char *name10,
         else if (upcase(name[0] & 255) == 'R' &&
                  name[2] == '0')
             *drv = 1;
+        else if (upcase(name[0] & 255) == 'R' &&
+                 name[2] == '1')
+            *drv = 2;
         else
             return -1;
         name += 4;
@@ -253,7 +260,7 @@ int pf_read_open(char *name)
     int ent;
     int r;
     drv = cur_drive();
-    if (drv > 1 && !(name[0] &&
+    if (drv > 2 && !(name[0] &&
         upcase(name[1] & 255) == 'D' && name[3] == ':'))
         return -1;
     if (spec_parse(name, &drv) < 0)
@@ -270,7 +277,7 @@ int pf_read_open(char *name)
         if (__cc_peek16(K_PB + 28) != 0)
             return -1;
         rd_drv[0] = __cc_peek(K_PB);
-        if (rd_drv[0] > 1)
+        if (rd_drv[0] > 2)
             return -1;
         rd_rec[0] = __cc_peek16(K_PB + 22);
         rd_left[0] =
@@ -315,7 +322,7 @@ int pf_write_open(char *name)
     int i;
     int parent[2];
     drv = cur_drive();
-    if (drv > 1 && !(name[0] &&
+    if (drv > 2 && !(name[0] &&
         upcase(name[1] & 255) == 'D' && name[3] == ':'))
         return -1;
     if (spec_parse(name, &drv) < 0)

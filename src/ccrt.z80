@@ -2770,40 +2770,18 @@ __cc_fs_commit:
 
 ; ---- block read/write by drive (for tosplat) ----
 ; __cc_blk_read(drv, rec, buf) / _write: 0 / -1.
+; drv 1/2 = RD0/RD1: the kernel picks the RAMDISK
+; unit from cur_drv, so select it around RREAD /
+; RWRITE and restore the caller's drive (B15: RD1:
+; support; this also fixes RD0 reads while the shell
+; drive was FD/RD1).
 __cc_blk_read:
-        push    ix
-        ld      ix, 0
-        add     ix, sp
-        ld      e, (ix + 6)
-        ld      d, (ix + 7)
-        ld      l, (ix + 8)
-        ld      h, (ix + 9)
-        ld      a, (ix + 4)
-        or      a
-        jr      nz, cbr_rd
-        push    ix
-        push    iy
-        call    C_DREAD
-        pop     iy
-        pop     ix
-        jr      cbr_done
-cbr_rd:
-        push    ix
-        push    iy
-        call    C_RREAD
-        pop     iy
-        pop     ix
-cbr_done:
-        jr      c, cbr_fail
-        ld      hl, 0
-        jr      cbr_out
-cbr_fail:
-        ld      hl, 0ffffh
-cbr_out:
-        ld      sp, ix
-        pop     ix
-        ret
+        xor     a
+        jr      cc_blk_go
 __cc_blk_write:
+        ld      a, 1
+cc_blk_go:
+        ld      (cc_blk_rw), a
         push    ix
         ld      ix, 0
         add     ix, sp
@@ -2813,29 +2791,53 @@ __cc_blk_write:
         ld      h, (ix + 9)
         ld      a, (ix + 4)
         or      a
-        jr      nz, cbw_rd
+        jr      nz, cc_blk_rd
         push    ix
         push    iy
+        ld      a, (cc_blk_rw)
+        or      a
+        jr      nz, cc_blk_fdwr
+        call    C_DREAD
+        jr      cc_blk_fddone
+cc_blk_fdwr:
         call    C_DWRITE
+cc_blk_fddone:
         pop     iy
         pop     ix
-        jr      cbw_done
-cbw_rd:
+        jr      cc_blk_done
+cc_blk_rd:
+        ld      a, (0e904h)
+        ld      (cc_blk_sav), a
+        ld      a, (ix + 4)
+        ld      (0e904h), a
         push    ix
         push    iy
+        ld      a, (cc_blk_rw)
+        or      a
+        jr      nz, cc_blk_rdwr
+        call    C_RREAD
+        jr      cc_blk_rddone
+cc_blk_rdwr:
         call    C_RWRITE
+cc_blk_rddone:
         pop     iy
         pop     ix
-cbw_done:
-        jr      c, cbw_fail
+        push    af
+        ld      a, (cc_blk_sav)
+        ld      (0e904h), a
+        pop     af
+cc_blk_done:
+        jr      c, cc_blk_fail
         ld      hl, 0
-        jr      cbw_out
-cbw_fail:
+        jr      cc_blk_out
+cc_blk_fail:
         ld      hl, 0ffffh
-cbw_out:
+cc_blk_out:
         ld      sp, ix
         pop     ix
         ret
+cc_blk_rw:      db      0
+cc_blk_sav:     db      0
 
 ; ---- CFIO loader and gate (spec 11.2) ----
 ; The wics cfio_ensure pattern, generalised to try

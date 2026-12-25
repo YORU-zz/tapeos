@@ -12,17 +12,20 @@
 ; FDIR never writes to the disk.
 ;
 ; Argument form (roadmap 165, the roadmap-82 argument
-; service): FDIR has no interactive input at all -
-; no drive choice (the FD is fixed) and no prompt -
-; so there is nothing for an argument to supply. The
-; listing is the purpose of the run and is always
-; printed; the banner is not (user rule, 2026-12-14):
-; it is shown only for -V / --version as the first
-; argument (veropt.inc), which prints the banner and
-; nothing else. Any other argument is read by the
-; version check and otherwise ignored, exactly as
-; before, and the listing is identical with or
-; without arguments.
+; service; drive/paging B15, 2026-12-26):
+;   G 4000 [-p|--page] [0|1|2]
+; The drive token selects the foreign volume: 0 = FD
+; (default), 1 = RD0, 2 = RD1, at the same record
+; numbers (fmtprog FMT_DRVSEL physical layer), so a
+; foreign image copied onto a RAMDISK lists in place.
+; -p pages the listing 23 entries at a time (SPACE
+; next page / ENTER one entry / q quit without the
+; free-space footer, the DIR -p convention); without
+; it the listing is the plain script form. The banner
+; is not printed (user rule, 2026-12-14): it is shown
+; only for -V / --version as the first argument
+; (veropt.inc). Unknown arguments are ignored, as
+; before. FDIR never writes, on any drive.
 ;
 ; Assemble from the tapeos/ directory. Machine
 ; variants define FMT_MZ to switch IOCS to 0xC400.
@@ -48,11 +51,14 @@ STAGE           equ     08000h
         include "src/fs1prog.inc"
         include "src/hubsig.inc"
 FMT_NO_TSD      equ     1       ; no TOSD streaming
+FMT_DRVSEL      equ     1       ; foreign volume drive
+C_KEYIN         equ     IOCS_BASE + 3 * 1
         include "src/fmtprog.inc"
 
 fdir_main:
         call    ver_check               ; -V/--version?
         ret     c                       ; banner only
+        call    fd_args                 ; [-p] [0|1|2]
         call    fmt_detect
         jp      c, fd_err
         ld      a, (fmt_kind)
@@ -163,6 +169,8 @@ fq_dotskip:
         pop     hl
         jr      fq_adv
 fq_notdot:
+        call    fd_page                 ; -p: page stop?
+        ret     c                       ; q: stop, no footer
         push    hl                      ; entry in SECBUF
         ld      de, 11
         add     hl, de
@@ -430,6 +438,8 @@ fd_cl:
         ld      a, (fd_ep + 1)
         cp      d
         jr      nz, fd_cn
+        call    fd_page                 ; -p: page stop?
+        jr      c, fd_cquit
         ld      a, (cpm_user)
         ld      l, a
         ld      h, 0
@@ -442,6 +452,9 @@ fd_cl:
         call    C_CONOUT
         call    fd_cpm_sz               ; frecs * 128
         call    C_CRLF
+fd_cquit:
+        pop     bc                      ; fd_cl pushed it
+        ret
 fd_cn:
         ld      hl, (fd_ep)
         ld      de, 32
@@ -502,6 +515,9 @@ fhu_l:
         call    hub_dir_next
         jp      c, fhu_done
         ld      (fhu_ep), hl
+        call    fd_page                 ; -p: page stop?
+        ret     c                       ; q: stop, no footer
+        ld      hl, (fhu_ep)
         ld      a, (hl)
         and     080h
         jr      nz, fhu_dir
@@ -629,6 +645,110 @@ fhu_pn:
         pop     hl
         inc     hl
         djnz    fhu_pn
+        ret
+
+; fd_args: [-p|--page] [0|1|2] in any order; unknown
+; tokens ignored (the pre-B15 behaviour). Sets
+; (fmt_drv) and (fd_page_on).
+fd_args:
+        xor     a
+        ld      (fmt_drv), a
+        ld      (fd_page_on), a
+        ld      (fd_rows), a
+        ld      (fd_idx), a
+        call    get_argc
+        ld      (fd_cnt), a
+fda_lp:
+        ld      a, (fd_idx)
+        ld      hl, fd_cnt
+        cp      (hl)
+        ret     nc
+        call    arg_nth
+        ret     c
+        ld      de, msg_page_short
+        call    vc_eq
+        jr      z, fda_page
+        ld      a, (fd_idx)
+        call    arg_nth
+        ld      de, msg_page_long
+        call    vc_eq
+        jr      z, fda_page
+        ld      a, (fd_idx)
+        call    arg_nth
+        ld      a, (hl)
+        sub     '0'
+        cp      3
+        jr      nc, fda_next
+        inc     hl
+        ld      a, (hl)
+        or      a
+        jr      nz, fda_next
+        dec     hl
+        ld      a, (hl)
+        sub     '0'
+        ld      (fmt_drv), a
+        jr      fda_next
+fda_page:
+        ld      a, 1
+        ld      (fd_page_on), a
+fda_next:
+        ld      hl, fd_idx
+        inc     (hl)
+        jr      fda_lp
+msg_page_short: db      "-p", 0
+msg_page_long:  db      "--page", 0
+msg_more:       db      "--MORE-- SPACE/ENTER/q ", 0
+fd_idx:         db      0
+fd_cnt:         db      0
+fd_page_on:     db      0
+fd_rows:        db      0
+
+; fd_page: before printing an entry (hl/bc kept).
+; Carry set = quit at the prompt. Without -p a no-op.
+; 23 entries per page, the DIR -p / MORE keys.
+fd_page:
+        ld      a, (fd_page_on)
+        or      a
+        ret     z
+        ld      a, (fd_rows)
+        cp      23
+        jr      nc, fdp_prompt
+        inc     a
+        ld      (fd_rows), a
+        or      a
+        ret
+fdp_prompt:
+        push    hl
+        push    bc
+        ld      hl, msg_more
+        call    C_PRTMSG
+fdp_key:
+        call    C_KEYIN
+        cp      ' '
+        jr      z, fdp_pg
+        cp      00dh
+        jr      z, fdp_ln
+        cp      'q'
+        jr      z, fdp_quit
+        cp      'Q'
+        jr      z, fdp_quit
+        cp      01bh
+        jr      z, fdp_quit
+        jr      fdp_key
+fdp_pg:
+        ld      a, 1
+        ld      (fd_rows), a
+fdp_ln:
+        call    C_CRLF
+        pop     bc
+        pop     hl
+        or      a
+        ret
+fdp_quit:
+        call    C_CRLF
+        pop     bc
+        pop     hl
+        scf
         ret
 
         include "src/arglib.inc"

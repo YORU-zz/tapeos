@@ -30,7 +30,7 @@
  * the read/write state below stays resident.
  *
  * Files follow the common file specification
- * (docs/file-specification.md): an optional FD0:/RD0:
+ * (docs/file-specification.md): an optional FD0:/RD0:/RD1:
  * descriptor, hierarchical paths with components of
  * up to 16 chars and a total of up to 127 chars,
  * '/' as the only separator, explicit refusal past
@@ -44,7 +44,7 @@
  * descriptor the shell current drive (cur_drv cell)
  * is used; the cell is restored after each legacy
  * service call, so an explicit prefix does not
- * change the shell drive.  RD1:, /DEV/* and the
+ * change the shell drive.  /DEV/* and the
  * dd-mmap segment descriptors (SG0: etc.) are
  * refused explicitly here (empty cells in the spec
  * matrix; stdio programs reach them through CFIO).

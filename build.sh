@@ -2124,6 +2124,8 @@ EOF
 # M4/MACRO.M4 to the work disk or RAMDISK for the
 # m4 -> NEWASM flow, docs/programs/m4.md).
 python3 tools/mkvsdata build/vsdata.bin
+# SOSTST/SOSGST moved fd -> tools.d88 (B15 FDIR
+# paging/drive growth overflowed the full fd.d88).
 python3 tools/mkd88 build/bootstub.bin build/fd.d88 0x2000 0x2000 full tp=1c
 SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/fd.d88 --label=FD --force
 for d in BIN SHARE ETC; do
@@ -2203,8 +2205,6 @@ build/hooktst.bin /BIN/HOOKTST 0x4000
 build/hddtst.bin /BIN/HDDTST 0x4000
 build/hdftst.bin /BIN/HDFTST 0x4000
 build/mmltst.bin /BIN/MMLTST 0x4000
-build/sostst.bin /BIN/SOSTST 0x8000
-build/sosgst.bin /BIN/SOSGST 0x8000
 build/vshoot.bin /BIN/VSHOOT 0x4000
 build/cc/RGEDIT /BIN/RGEDIT 0x4000
 build/cft1ovl.bin /SHARE/.CFT1OVL 0xc800
@@ -4032,6 +4032,8 @@ build/del.bin /BIN/DEL 0x4000
 build/tlink.bin /BIN/TLINK 0x4000
 build/sar.bin /BIN/SAR 0x4000
 build/touch.bin /BIN/TOUCH 0x4000
+build/sostst.bin /BIN/SOSTST 0x8000
+build/sosgst.bin /BIN/SOSGST 0x8000
 build/tshell.bin /BIN/TISH 0x4000
 build/cc/CLIB.A /LIB/CLIB.A 0
 src/stdio.h /LIB/STDIO.H 0

@@ -211,3 +211,4 @@
 | 2026-12-25 22:29 JST | B | asa2yoru | 1 | B12 LO0 lock ledger fix: lo_lock_chk restores extent start clobbered by magic compare |
 | 2026-12-25 22:31 JST | B | asa2yoru | 16 | B12 LO0 lock ledger fix follow-up: cursor_hook seat 0x37a9->0x37ad, IOCS offsets +4, hash refresh |
 | 2026-12-25 22:47 JST | B | asa2yoru | 1 | B12 FS2 reserve-max leaves one block for directory chain extension (DD streaming proof; SAR/TAR latent failure) |
+| 2026-12-26 02:09 JST | B | asa2yoru | 5 | B15 FS1 ver.1 residuals (queue q-20261219-051217-133): FSMVEN dispatch selects FS1/FS2 by PB-drive descriptor (cross-format second volume readable), DIR -- pattern, FDIR paging + RD0/RD1 foreign listing, RCS drive 2 + reader DE fix + FS1 basename limit, CC/CPP RD1:; HASH fdir/dir/rcs/fsmven/fsmven-test refreshed; SOSTST/SOSGST moved fd.d88 -> tools.d88 for FDIR growth; xmil verified, real-device unverified |

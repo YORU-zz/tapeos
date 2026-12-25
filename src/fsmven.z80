@@ -299,15 +299,73 @@ fsm_bad:
 ; Other entries go
 ; to the mounted format (fs_mode >= 3) or, with nothing
 ; mounted, the default first row, whose module
-; validates the volume itself.
+; validates the volume itself.  Exception (B15,
+; 2026-12-26): when the PB drive's own descriptor
+; claims FS2 (gen 3, flags 3) or FS1 (flags 7), that
+; volume's format row wins over the mounted one, so a
+; second volume of the other hierarchy format (an FS2
+; RAMDISK beside an FS1 boot disk, and vice versa)
+; dispatches to its own module instead of failing in
+; the mounted format's validator.  HD0:/LO0: (drives
+; 3/4, no MINFO) are FS2 volumes by construction.
+; Foreign/legacy descriptors keep the mounted row
+; (the probe claim at fs_begin owns those).  DIRBUF
+; is restored to the mounted descriptor view after
+; the MINFO peek, as in fpr_claimed.
 fsm_select:
         ld      a, b
         cp      9
         jr      nz, fsm_sel_cur
         ld      a, (FSMPB + 44)
         or      a
-        jr      nz, fsm_find_format
+        jp      nz, fsm_find_format
 fsm_sel_cur:
+        ld      a, (FSMPB + 0)
+        cp      3
+        jr      nc, fsm_sel_hdlo
+        push    bc
+        ld      hl, DIRBUF
+        call    C_MINFO
+        pop     bc
+        jr      c, fsm_sel_restore
+        ld      a, (DIRBUF + 4)
+        cp      3
+        jr      nz, fsm_sel_restore
+        ld      a, (DIRBUF + 14)
+        and     3
+        cp      3
+        jr      nz, fsm_sel_restore
+        ld      a, (DIRBUF + 14)
+        and     4                       ; bit2: FS1
+        ld      a, 1                    ; FS2 format ID
+        jr      z, fsm_sel_id
+        ld      a, 6                    ; FS1 format ID
+fsm_sel_id:
+        push    af
+        call    fsm_sel_restore_dirbuf
+        pop     af
+        jr      fsm_sel_byid
+fsm_sel_hdlo:
+        cp      5
+        jr      nc, fsm_sel_mounted
+        ld      a, 1                     ; HD0:/LO0: = FS2
+fsm_sel_byid:
+        ld      c, a                    ; c = format ID
+        ld      hl, fsm_registry
+fsm_sel_scan:
+        ld      a, (hl)
+        or      a
+        jr      z, fsm_sel_mounted
+        cp      c
+        jr      nz, fsm_sel_next
+        call    fsm_row_caps
+        jr      z, fsm_sel_adj          ; main row found
+fsm_sel_next:
+        call    fsm_row_step
+        jr      fsm_sel_scan
+fsm_sel_restore:
+        call    fsm_sel_restore_dirbuf
+fsm_sel_mounted:
         call    fsm_getb
         db      FSM_T_FSMODE
         cp      3
@@ -388,6 +446,17 @@ fsm_adj_no:
 fsm_adj_hit:
         pop     bc
         ret                             ; hit: carry clear
+; fsm_sel_restore_dirbuf: DIRBUF <- mounted drive's
+; descriptor view again (b = entry kept; MINFO and
+; fsm_getb preserve bc).
+fsm_sel_restore_dirbuf:
+        push    bc
+        call    fsm_getb
+        db      FSM_T_FSDRV
+        ld      hl, DIRBUF
+        call    C_MINFO
+        pop     bc
+        ret
 ; fsm_find_format: a = format ID, b = 9 -> hl = row.
 fsm_find_format:
         ld      hl, fsm_registry
@@ -403,7 +472,7 @@ fff_lp:
         ld      a, (FSMPB + 45)         ; stash-only flag
         or      a
         jr      nz, fsm_stash_call
-        jr      fsm_sel_adj
+        jp      fsm_sel_adj
 fff_next:
         call    fsm_row_step
         jr      fff_lp
