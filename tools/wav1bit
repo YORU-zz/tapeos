@@ -1,0 +1,174 @@
+#!/usr/bin/env -S python3
+"""Pack/unpack TapeOS T1B1 1-bit music files.
+
+T1B1 is the compressed form of the 8000 Hz, unsigned 8-bit,
+mono, 0/255 square-wave WAV produced by WAVTAPE REC.  A sample
+is one bit (WAV byte >= 128).  Runs of at least eight equal
+samples use one token byte; shorter material is packed eight
+samples per byte.  This bounds the payload to about one byte
+per eight samples even for alternating/noisy input, while a
+typical square-wave melody (for example a 440 Hz half-period
+of about nine samples) costs about one byte per half-period.
+
+Header (16 bytes, little endian):
+  0  "T1B1"
+  4  sample rate u16 (8000)
+  6  bits u8 (1), channels u8 (1)
+  8  sample count u32
+ 12  flags u8 (0), reserved 3 bytes
+
+Token stream:
+  0x00       literal: next u16 LE is bit-count-1
+             (1..2048 bits), followed by ceil(bits/8)
+             MSB-first packed bytes
+  0x01..0x7f run of 0 bits, length = token (1..127)
+  0x80       reserved/invalid
+  0x81..0xff run of 1 bits, length = token & 0x7f
+The stream ends exactly when the header sample count has
+been produced; trailing bytes are an error.
+"""
+import argparse
+import struct
+import sys
+
+MAGIC = b"T1B1"
+RATE = 8000
+HEADER = struct.Struct("<4sHBBI4s")
+
+
+def read_wav(data):
+    if len(data) < 44 or data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        raise ValueError("not a RIFF/WAVE file")
+    if data[12:16] != b"fmt " or data[36:40] != b"data":
+        raise ValueError("not canonical 44-byte-header WAV")
+    fmt, channels, rate, byte_rate, align, bits = struct.unpack_from(
+        "<HHIIHH", data, 20)
+    size = struct.unpack_from("<I", data, 40)[0]
+    if (fmt, channels, rate, byte_rate, align, bits) != (1, 1, RATE, RATE, 1, 8):
+        raise ValueError("WAV must be 8000 Hz / 8-bit / mono PCM")
+    if len(data) < 44 + size:
+        raise ValueError("truncated WAV data")
+    return data[44:44 + size]
+
+
+def write_wav(samples):
+    return (b"RIFF" + struct.pack("<I", 36 + len(samples)) + b"WAVEfmt " +
+            struct.pack("<IHHIIHH", 16, 1, 1, RATE, RATE, 1, 8) +
+            b"data" + struct.pack("<I", len(samples)) + samples)
+
+
+def pack(samples):
+    bits = [1 if b >= 128 else 0 for b in samples]
+    out = bytearray(HEADER.pack(MAGIC, RATE, 1, 1, len(bits), b"\0\0\0\0"))
+    literal = []
+
+    def flush_literal(final=True):
+        if not literal:
+            return
+        take = len(literal) if final else (len(literal) // 8) * 8
+        if not take:
+            return
+        packed = bytearray((take + 7) // 8)
+        for i, bit in enumerate(literal[:take]):
+            packed[i >> 3] |= bit << (7 - (i & 7))
+        out.append(0)
+        out.extend(struct.pack("<H", take - 1))
+        out.extend(packed)
+        del literal[:take]
+
+    i = 0
+    while i < len(bits):
+        j = i + 1
+        while j < len(bits) and bits[j] == bits[i]:
+            j += 1
+        run = j - i
+        if run >= 8:
+            flush_literal()
+            while run:
+                n = min(run, 127)
+                out.append((bits[i] << 7) | n)
+                run -= n
+        else:
+            literal.extend(bits[i:j])
+            if len(literal) >= 2048:
+                flush_literal(final=False)
+        i = j
+    flush_literal()
+    return bytes(out)
+
+
+def unpack(data):
+    if len(data) < HEADER.size:
+        raise ValueError("truncated T1B1 header")
+    magic, rate, bits, channels, count, _ = HEADER.unpack_from(data)
+    if magic != MAGIC or rate != RATE or bits != 1 or channels != 1:
+        raise ValueError("not a T1B1 8000 Hz / 1-bit / mono file")
+    out = bytearray()
+    pos = HEADER.size
+    while len(out) < count:
+        if pos >= len(data):
+            raise ValueError("truncated T1B1 token stream")
+        token = data[pos]
+        pos += 1
+        if token == 0:
+            if pos + 2 > len(data):
+                raise ValueError("truncated T1B1 literal")
+            nbits = struct.unpack_from("<H", data, pos)[0] + 1
+            pos += 2
+            if nbits > 2048 or len(out) + nbits > count:
+                raise ValueError("T1B1 literal exceeds sample count")
+            nbytes = (nbits + 7) // 8
+            if pos + nbytes > len(data):
+                raise ValueError("truncated T1B1 literal")
+            produced = 0
+            for byte in data[pos:pos + nbytes]:
+                for shift in range(7, -1, -1):
+                    if produced < nbits:
+                        out.append(255 if byte & (1 << shift) else 0)
+                        produced += 1
+            pos += nbytes
+        elif token == 0x80:
+            raise ValueError("reserved T1B1 token 0x80")
+        else:
+            n = token & 0x7f
+            if len(out) + n > count:
+                raise ValueError("T1B1 run exceeds sample count")
+            out.extend([255 if token & 0x80 else 0] * n)
+    if pos != len(data):
+        raise ValueError("trailing bytes after T1B1 stream")
+    return bytes(out)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    for name in ("pack", "unpack"):
+        p = sub.add_parser(name)
+        p.add_argument("input")
+        p.add_argument("output")
+    p = sub.add_parser("info")
+    p.add_argument("input")
+    args = parser.parse_args(argv)
+    try:
+        data = open(args.input, "rb").read()
+        if args.cmd == "pack":
+            result = pack(read_wav(data))
+            open(args.output, "wb").write(result)
+            print(f"{len(data)} -> {len(result)} bytes")
+        elif args.cmd == "unpack":
+            result = write_wav(unpack(data))
+            open(args.output, "wb").write(result)
+            print(f"{len(data)} -> {len(result)} bytes")
+        else:
+            samples = unpack(data)
+            print(f"samples={len(samples)} seconds={len(samples)/RATE:.3f} "
+                  f"packed={len(data)} wav={len(samples)+44} "
+                  f"ratio={(len(samples)+44)/max(1,len(data)):.2f}")
+    except (OSError, ValueError) as exc:
+        print(f"wav1bit: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

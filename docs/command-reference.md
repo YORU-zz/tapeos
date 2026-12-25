@@ -213,7 +213,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | MKTAPE | 起動可能テープの作成（源ディスクから複写） | shell.d88、fd.d88 | [programs/mktape.md](programs/mktape.md) |
 | FS1T | テープ・ブロックデバイス（FS2 ボリュームのテープ保管・交換） | fd.d88 | [programs/fs1t.md](programs/fs1t.md) |
 | MT | テープ操作（mt 相当：巻き戻し／早送り／再生／録音／一覧／読み戻し確認／書込み確認） | fd.d88、uni2.d88、tools.d88 `/BIN` | [programs/mt.md](programs/mt.md) |
-| WAVTAPE | テープ音声と WAV の往復（/DEV/AUX、8000Hz 1ビット矩形波） | uni2.d88 | [programs/wavtape.md](programs/wavtape.md) |
+| WAVTAPE | テープ音声と WAV の往復、T1B1 圧縮・展開・PSG ミュージックプレイヤー（8000Hz 1ビット矩形波） | uni2.d88 | [programs/wavtape.md](programs/wavtape.md) |
 | USELOOP | ループデバイス LO0: へのファイル束縛（一瞬のマウント） | ddmap.d88 | [programs/useloop.md](programs/useloop.md) |
 | USE | ドライバの組み込み／切り離し（INITRC 統一インターフェース） | tos.d88、ddmap.d88、tools.d88 `/BIN` | [programs/use.md](programs/use.md) |
 | DD | ブロックコピー（if=/of=/bs=/count=/skip=/seek=） | ddmap.d88 | [programs/dd.md](programs/dd.md) |
@@ -435,7 +435,7 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 
 ### WAVTAPE：テープ音声と WAV の往復
 
-- 音楽テープを WAV にし、WAV をテープへ録音します（原作に明示なし、再現側の味付け。interface-spec §3.7.7／§4.8、CFIO 版10）。X1 のテープ入力は 1 ビットデジタル信号のため、取り込めるのは 8000Hz・8 ビット・モノラルの矩形波（0／255）で、旋律とリズムは残り音色は残りません。引数形式は `g 4000 [-v] rec OUT.WAV 秒数（1〜8）` と `g 4000 [-v] play IN.WAV Y`（play はテープを消すため `Y` 必須）、引数なしは対話形式、成功時は無言、`-V` はバナーのみです。rec の出力はカレントドライブのルート直下・10 文字以内で、RAMDISK 向けです。play が受け付けるのは正規 44 バイトヘッダの 8000Hz／8 ビット／モノラル WAV のみです。uni2.d88 と tools.d88 `/BIN` に収録（`.CFAUOVL` は fd.d88／uni2.d88／tools.d88 `/SHARE`）。X1 専用。
+- 音楽テープを WAV にし、WAV をテープへ録音します（原作に明示なし、再現側の味付け。interface-spec §3.7.7／§4.8、CFIO 版10）。X1 のテープ入力は 1 ビットデジタル信号のため、取り込めるのは 8000Hz・8 ビット・モノラルの矩形波（0／255）で、旋律とリズムは残り音色は残りません。引数形式は `g 4000 [-v] rec OUT.WAV 秒数（1〜8）`、`g 4000 [-v] play IN.WAV Y`（play はテープを消すため `Y` 必須）に加え、1 ビット圧縮形式 T1B1 の `pack IN.WAV OUT.T1B`／`unpack IN.T1B OUT.WAV`／`music IN.T1B`（PSG チャンネル A の 1 ビット音量 DAC で再生、ESC 停止）／`info IN.T1B`（検証と件数表示、常時表示）があります。引数なしは対話形式、成功時は無言（info を除く）、`-V` はバナーのみです。rec／pack／unpack の出力はカレントドライブのルート直下・10 文字以内で、RAMDISK 向けです。play／pack が受け付けるのは正規 44 バイトヘッダの 8000Hz／8 ビット／モノラル WAV のみです。uni2.d88 と tools.d88 `/BIN` に収録（`.CFAUOVL` は fd.d88／uni2.d88／tools.d88 `/SHARE`）。X1 専用。
 - 詳細：[programs/wavtape.md](programs/wavtape.md)
 
 ### USELOOP：ループデバイス LO0: の束縛

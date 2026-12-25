@@ -3255,6 +3255,10 @@ EOF
 # EXCLAY (CALC layout module, still on shell.d88 /
 # smallc.d88) came off disk 2; SCC/SCI on disk 2 need
 # their overlays.
+# WAVTAPE T1B1 pack/unpack/music growth (2026-12-25,
+# +9 records) overflowed disk 2, so CPMWRAP (still
+# on shell.d88; its proof guest CPMGST already came
+# off disk 2) came off disk 2.
 python3 tools/mkd88 build/bootstub.bin build/uni2.d88 0x2000 0x2000 full tp=1c
 SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/uni2.d88 --label=UNI2 --force
 for d in BIN SHARE; do
@@ -3289,7 +3293,6 @@ build/yahbi.bin /BIN/YAHBI 0x4000
 build/calc.bin /BIN/CALC 0x4000
 build/mced.bin /BIN/MCED 0x4000
 build/ksced.bin /BIN/KSCED 0x4000
-build/cpmwrap.bin /BIN/CPMWRAP 0x4000
 build/mt.bin /BIN/MT 0x4000
 build/wavtape.bin /BIN/WAVTAPE 0x4000
 build/tscmovl.bin /SHARE/.TSCMOVL 0

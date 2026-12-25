@@ -25,6 +25,26 @@
 ;          be a RAMDISK (RD0:/RD1: current) for
 ;          the smallest inter-chunk gap; on FD the
 ;          gap drops tape time between chunks.
+;   G 4000 [-v] pack IN.WAV OUT.T1B
+;          compress the 1-bit square wave to T1B1
+;          (run tokens + packed literals; see
+;          docs/programs/wavtape.md).  Input is the
+;          canonical WAV above, up to 32000 samples;
+;          output is the current drive root, name
+;          up to 10 chars, at most about samples/8
+;          bytes.  Thresholding at 128 is lossy for
+;          a general WAV, exact for 0/255 captures.
+;   G 4000 [-v] unpack IN.T1B OUT.WAV
+;          the symmetric reverse (output up to
+;          60000 samples by the 64KB extent cap).
+;   G 4000 [-v] music IN.T1B
+;          play T1B1 through PSG channel A as a
+;          1-bit volume DAC at 8000 Hz (mixer tone
+;          and noise off, volume 0/15 per sample;
+;          ESC stops).  This clobbers PSG channel
+;          A / the mixer: stop MMLDRV first.
+;   G 4000 info IN.T1B
+;          validate and print sample/packed counts.
 ;   G 4000 [-v] play IN.WAV Y
 ;          MT rec + AUX block playback of a
 ;          canonical 8000 Hz / 8-bit / mono WAV.
@@ -45,6 +65,7 @@ C_CONOUT        equ     IOCS_BASE + 3 * 2
 C_PRTMSG        equ     IOCS_BASE + 3 * 3
 C_CRLF          equ     IOCS_BASE + 3 * 4
 C_GETLIN        equ     IOCS_BASE + 3 * 5
+C_INKEY         equ     IOCS_BASE + 3 * 0
 C_DREAD         equ     IOCS_BASE + 3 * 15
 C_DWRITE        equ     IOCS_BASE + 3 * 16
 C_RWRITE        equ     IOCS_BASE + 3 * 25
@@ -76,6 +97,9 @@ wt_main:
         ld      (wt_argmode), a
         ld      (wt_base), a
         ld      (wt_code), a
+        ld      (wt_memout), a
+        ld      (wt_mem), a
+        ld      (wt_allocated), a
         call    wt_args                 ; carry = interactive
         jr      c, wt_inter
         ld      hl, msg_banner
@@ -287,6 +311,22 @@ wt_dispatch:
         ld      de, msg_play
         call    vc_eq
         jp      z, cmd_play
+        ld      hl, cmdbuf
+        ld      de, msg_pack
+        call    vc_eq
+        jp      z, cmd_pack
+        ld      hl, cmdbuf
+        ld      de, msg_unpack
+        call    vc_eq
+        jp      z, cmd_unpack
+        ld      hl, cmdbuf
+        ld      de, msg_music
+        call    vc_eq
+        jp      z, cmd_music
+        ld      hl, cmdbuf
+        ld      de, msg_info
+        call    vc_eq
+        jp      z, cmd_info
         ld      hl, msg_usage
         jp      err_msg
 
@@ -791,6 +831,1068 @@ cmp4_bad:
         ret
 
 ; -------------------------------------------------
+; T1B1: compressed 1-bit music.
+; Header 16 bytes: "T1B1", rate u16 8000, bits 1,
+; channels 1, samples u32, flags/reserved 4.
+; Tokens: 0 = literal (u16 bits-1, packed MSB
+; first, 1..2048 bits); 1..127 = run of 0;
+; 129..255 = run of 1 (length token&127); 128 bad.
+; Runs >= 8 use run tokens, shorter material is
+; packed, so payload is bounded near samples/8
+; even for alternating input.  A 440 Hz square
+; half-period (~9 samples) costs ~1 byte.
+; -------------------------------------------------
+LITBUF          equ     05800h  ; 256-byte literal stage
+                                ; (0x7000 is CFIO DIRBUF)
+
+; open_input: CFIO + filebuf read -> wt_hfile.
+open_input:
+        call    cfio_ensure
+        jp      c, err_nocfio
+        call    cfio_version10
+        jp      c, err_oldcfio
+        ld      hl, filebuf
+        ld      a, 'r'
+        call    CFIO_BASE + 4
+        jp      c, err_open
+        ld      a, l
+        ld      (wt_hfile), a
+        or      a
+        ret
+; reopen_input_skip: HL bytes to skip after a fresh
+; open.  Used across FS_ALLOC: the allocation path
+; may reload FS modules and must not be crossed
+; with a live CFIO file handle.
+reopen_input_skip:
+        ld      (wt_toklen), hl
+        call    close_input
+        call    open_input
+        ret     c
+ris_lp:
+        ld      hl, (wt_toklen)
+        ld      a, h
+        or      l
+        ret     z
+        dec     hl
+        ld      (wt_toklen), hl
+        call    getc_input
+        ret     c
+        jr      ris_lp
+close_input:
+        ld      a, (wt_hfile)
+        or      a
+        ret     z
+        call    wt_select
+        call    CFIO_BASE + 7
+        xor     a
+        ld      (wt_hfile), a
+        ret
+; getc_input -> A byte, carry EOF/error.
+getc_input:
+        call    CFIO_BASE + 10
+        ret     c
+        ld      a, l
+        or      a
+        ret
+; need_op: opbuf nonempty and not the input name.
+need_op:
+        ld      a, (opbuf)
+        or      a
+        jp      z, wt_usage2
+        ld      hl, filebuf
+        ld      de, opbuf
+nop_lp:
+        ld      a, (hl)
+        cp      ':'
+        ret     z               ; path/drive: distinct
+        cp      '/'
+        ret     z
+        call    upcase
+        ld      b, a
+        ld      a, (de)
+        cp      b
+        jr      nz, nop_distinct
+        or      a
+        jr      z, nop_same
+        inc     hl
+        inc     de
+        jr      nop_lp
+nop_distinct:
+        or      a
+        ret
+nop_same:
+        ld      hl, msg_same
+        jp      err_msg
+
+; alloc_output: HL = sectors, opbuf name on the
+; current drive root.  Sets recno/drv/fill/total.
+alloc_output:
+        push    hl
+        ld      hl, opbuf
+        call    set_namebuf
+        pop     hl
+        jp      c, err_name_close
+        ld      (FW_SEC), hl
+        ld      hl, 0
+        ld      (FW_LOAD), hl
+        ld      a, 1
+        rst     008h
+        db      051h                    ; FS_ALLOC
+        jp      c, err_alloc_close
+        ld      (wt_recno), hl
+        ld      a, (CUR_DRV)
+        ld      (wt_drv), a
+        ld      hl, 0
+        ld      (wt_fill), hl
+        ld      (wt_total), hl
+        ld      a, 1
+        ld      (wt_allocated), a
+        or      a
+        ret
+; out_byte: A -> BUF stream, flush 4096 units.
+; Preserves BC/DE/HL; carry = write error.
+out_byte:
+        push    af
+        ld      a, (wt_memout)
+        or      a
+        jr      nz, out_byte_mem
+        pop     af
+        push    bc
+        push    de
+        push    hl
+        push    af
+        ld      hl, (wt_fill)
+        ld      de, 4096
+        or      a
+        sbc     hl, de
+        jr      c, outb_room
+        call    wt_write16
+        jr      c, outb_fail
+        ld      hl, 0
+        ld      (wt_fill), hl
+outb_room:
+        pop     af
+        ld      hl, BUF
+        ld      de, (wt_fill)
+        add     hl, de
+        ld      (hl), a
+        inc     de
+        ld      (wt_fill), de
+        ld      hl, (wt_total)
+        inc     hl
+        ld      (wt_total), hl
+        pop     hl
+        pop     de
+        pop     bc
+        or      a
+        ret
+outb_fail:
+        pop     af
+        pop     hl
+        pop     de
+        pop     bc
+        scf
+        ret
+out_byte_mem:                           ; af pushed
+        push    bc
+        push    de
+        push    hl
+        ld      hl, (wt_fill)
+        ld      de, 4096
+        or      a
+        sbc     hl, de
+        jr      nc, obm_fail
+        pop     hl
+        pop     de
+        pop     bc
+        pop     af
+        push    bc
+        push    de
+        push    hl
+        ld      hl, BUF
+        ld      de, (wt_fill)
+        add     hl, de
+        ld      (hl), a
+        inc     de
+        ld      (wt_fill), de
+        ld      (wt_total), de
+        pop     hl
+        pop     de
+        pop     bc
+        or      a
+        ret
+obm_fail:
+        pop     hl
+        pop     de
+        pop     bc
+        pop     af
+        scf
+        ret
+; out_finish: pad/write tail and FS_COMMIT exact
+; wt_total.  Carry = error.
+out_finish:
+        ld      hl, (wt_fill)
+        ld      a, h
+        or      l
+        jr      z, outf_commit
+        ld      de, BUF
+        add     hl, de
+        ld      b, 0
+        xor     a
+outf_pad:
+        ld      (hl), a
+        inc     hl
+        djnz    outf_pad
+        ld      hl, (wt_fill)
+        ld      de, 255
+        add     hl, de
+        ld      a, h
+        ld      (wt_nsec), a
+        ld      hl, BUF
+        ld      (wt_src), hl
+outf_lp:
+        ld      a, (wt_nsec)
+        or      a
+        jr      z, outf_commit
+        dec     a
+        ld      (wt_nsec), a
+        call    wt_write1
+        ret     c
+        jr      outf_lp
+outf_commit:
+        ld      hl, (wt_total)
+        ld      (FW_LEN), hl
+        ld      hl, 0
+        ld      (FW_LOAD), hl
+        rst     008h
+        db      052h                    ; FS_COMMIT
+        ret
+out_abandon:
+        ld      hl, 0
+        ld      (FW_LEN), hl
+        ld      (FW_LOAD), hl
+        rst     008h
+        db      052h
+        ret
+
+; sub_remain: HL amount; carry if wt_remain < HL,
+; else wt_remain -= HL.  Preserves BC/DE.
+sub_remain:
+        push    bc
+        push    de
+        ld      de, (wt_remain)
+        or      a
+        ex      de, hl
+        sbc     hl, de                  ; low - amount
+        ld      (wt_tmp16), hl
+        ld      hl, (wt_remain + 2)
+        ld      de, 0
+        sbc     hl, de
+        jr      c, subr_bad
+        ld      (wt_remain + 2), hl
+        ld      hl, (wt_tmp16)
+        ld      (wt_remain), hl
+        pop     de
+        pop     bc
+        or      a
+        ret
+subr_bad:
+        pop     de
+        pop     bc
+        scf
+        ret
+remain_zero:
+        ld      hl, (wt_remain)
+        ld      a, h
+        or      l
+        ld      hl, (wt_remain + 2)
+        or      h
+        or      l
+        ret
+
+; ---------------- pack ----------------
+cmd_pack:
+        call    need_op
+        ret     c
+        call    open_input
+        ret     c
+        ld      hl, BUF
+        ld      de, 44
+        call    wt_readn
+        jp      c, err_wav_close
+        call    wav_verify              ; wt_left=samples
+        jp      c, err_wav_close
+        ld      hl, wt_left
+        ld      de, wt_samples
+        ld      bc, 4
+        ldir
+        ld      hl, wt_left
+        ld      de, wt_remain
+        ld      bc, 4
+        ldir
+        ; On-machine pack cap 32000 samples: the
+        ; encoded form (<= samples/8 + overhead)
+        ; is staged whole in BUF (0x6000..0x6fff;
+        ; 0x7000 is CFIO DIRBUF) because no FS
+        ; service may run between ALLOC and COMMIT.
+        ; Longer WAVs pack on the host (wav1bit).
+        ld      a, (wt_samples + 2)
+        or      a
+        jp      nz, err_wav_close
+        ld      hl, (wt_samples)
+        ld      de, 32001
+        or      a
+        sbc     hl, de
+        jp      nc, err_wav_close
+        xor     a
+        ld      (wt_allocated), a
+        ld      a, 1
+        ld      (wt_memout), a
+        ld      hl, 0
+        ld      (wt_fill), hl
+        ld      (wt_total), hl
+        ; T1B1 header: template 8 + samples + zero 4
+        ld      hl, t1b_hdr
+        ld      b, 8
+        call    pack_outn
+        jp      c, err_out_close
+        ld      hl, wt_samples
+        ld      b, 4
+        call    pack_outn
+        jp      c, err_out_close
+        ld      b, 4
+pack_hdr0:
+        xor     a
+        call    out_byte
+        jp      c, err_out_close
+        djnz    pack_hdr0
+        jp      pack_stream
+t1b_hdr:
+        db      "T1B1"
+        dw      8000
+        db      1, 1
+pack_outn:                              ; hl, b bytes
+        ld      a, (hl)
+        inc     hl
+        push    bc
+        push    hl
+        call    out_byte
+        pop     hl
+        pop     bc
+        ret     c
+        djnz    pack_outn
+        or      a
+        ret
+pack_stream:
+        xor     a
+        ld      (wt_have), a
+        ld      (wt_litpos), a
+        ld      hl, 0
+        ld      (wt_run), hl
+        ld      (wt_litbits), hl
+        ld      (wt_litbytes), hl
+pack_lp:
+        call    remain_zero
+        jr      z, pack_tail
+        ld      hl, 1
+        call    sub_remain
+        call    getc_input
+        jp      c, err_out_close
+        cp      128
+        ld      a, 0
+        jr      c, pack_bit
+        inc     a
+pack_bit:
+        ld      (wt_bit), a
+        ld      a, (wt_have)
+        or      a
+        jr      nz, pack_have
+        ld      a, 1
+        ld      (wt_have), a
+        ld      a, (wt_bit)
+        ld      (wt_runbit), a
+        ld      hl, 1
+        ld      (wt_run), hl
+        jr      pack_lp
+pack_have:
+        ld      a, (wt_bit)
+        ld      hl, wt_runbit
+        cp      (hl)
+        jr      nz, pack_change
+        ld      hl, (wt_run)
+        inc     hl
+        ld      (wt_run), hl
+        jr      pack_lp
+pack_change:
+        ld      a, (wt_bit)
+        ld      (wt_newbit), a
+        call    pack_finish_run
+        jp      c, err_out_close
+        ld      a, (wt_newbit)
+        ld      (wt_runbit), a
+        ld      hl, 1
+        ld      (wt_run), hl
+        jr      pack_lp
+pack_tail:
+        ld      a, (wt_have)
+        or      a
+        jr      z, pack_done
+        call    pack_finish_run
+        jp      c, err_out_close
+        call    pack_flush_lit
+        jp      c, err_out_close
+pack_done:
+        call    close_input
+        xor     a
+        ld      (wt_memout), a
+        ld      hl, (wt_total)
+        ld      (wt_tmp16), hl
+        ld      de, 255
+        add     hl, de
+        ld      a, h
+        ld      l, a
+        ld      h, 0
+        call    alloc_output
+        ret     c
+        ld      hl, (wt_tmp16)
+        ld      (wt_fill), hl
+        ld      (wt_total), hl
+        call    out_finish
+        jp      c, err_out_close2
+        ld      hl, msg_packdone
+        call    prt_verb
+        or      a
+        ret
+; pack_finish_run: emit wt_run of wt_runbit.
+pack_finish_run:
+        ld      hl, (wt_run)
+        ld      de, 8
+        or      a
+        sbc     hl, de
+        jr      c, pfr_lit
+        call    pack_flush_lit
+        ret     c
+pfr_run:
+        ld      hl, (wt_run)
+        ld      a, h
+        or      l
+        ret     z
+        ld      a, h
+        or      a
+        jr      nz, pfr_127
+        ld      a, l
+        cp      128
+        jr      c, pfr_n
+pfr_127:
+        ld      a, 127
+pfr_n:
+        ld      (wt_chunk8), a
+        ld      b, a
+        ld      a, (wt_runbit)
+        or      a
+        ld      a, b
+        jr      z, pfr_out
+        or      080h
+pfr_out:
+        call    out_byte
+        ret     c
+        ld      hl, (wt_run)
+        ld      a, (wt_chunk8)
+        ld      e, a
+        ld      d, 0
+        or      a
+        sbc     hl, de
+        ld      (wt_run), hl
+        jr      pfr_run
+pfr_lit:
+        ld      hl, (wt_run)
+        ld      a, h
+        or      l
+        ret     z
+        dec     hl
+        ld      (wt_run), hl
+        ld      a, (wt_runbit)
+        call    pack_append_bit
+        ret     c
+        jr      pfr_lit
+; pack_append_bit: A = bit.
+pack_append_bit:
+        ld      (wt_bit), a
+        ld      a, (wt_litpos)
+        or      a
+        jr      nz, pab_have
+        xor     a
+        ld      (wt_litbyte), a
+pab_have:
+        ld      a, (wt_litbyte)
+        add     a, a
+        ld      b, a
+        ld      a, (wt_bit)
+        or      b
+        ld      (wt_litbyte), a
+        ld      hl, (wt_litbits)
+        inc     hl
+        ld      (wt_litbits), hl
+        ld      a, (wt_litpos)
+        inc     a
+        ld      (wt_litpos), a
+        cp      8
+        jr      c, pab_maybe
+        ld      hl, LITBUF
+        ld      de, (wt_litbytes)
+        add     hl, de
+        ld      a, (wt_litbyte)
+        ld      (hl), a
+        inc     de
+        ld      (wt_litbytes), de
+        xor     a
+        ld      (wt_litpos), a
+pab_maybe:
+        ld      hl, (wt_litbits)
+        ld      de, 2040
+        or      a
+        sbc     hl, de
+        jr      nc, pack_flush_lit
+        or      a
+        ret
+; pack_flush_lit: emit literal token if any.
+pack_flush_lit:
+        ld      hl, (wt_litbits)
+        ld      a, h
+        or      l
+        ret     z
+        ld      a, (wt_litpos)
+        or      a
+        jr      z, pfl_hdr
+        ; left-align partial byte
+        ld      b, a
+        ld      a, 8
+        sub     b
+        ld      b, a
+        ld      a, (wt_litbyte)
+pfl_shift:
+        add     a, a
+        djnz    pfl_shift
+        ld      hl, LITBUF
+        ld      de, (wt_litbytes)
+        add     hl, de
+        ld      (hl), a
+        inc     de
+        ld      (wt_litbytes), de
+pfl_hdr:
+        xor     a
+        call    out_byte
+        ret     c
+        ld      hl, (wt_litbits)
+        dec     hl
+        ld      a, l
+        call    out_byte
+        ret     c
+        ld      hl, (wt_litbits)
+        dec     hl
+        ld      a, h
+        call    out_byte
+        ret     c
+        ld      hl, LITBUF
+        ld      (wt_src), hl
+        ld      hl, (wt_litbytes)
+        ld      (wt_toklen), hl
+pfl_lp:
+        ld      hl, (wt_toklen)
+        ld      a, h
+        or      l
+        jr      z, pfl_done
+        dec     hl
+        ld      (wt_toklen), hl
+        ld      hl, (wt_src)
+        ld      a, (hl)
+        inc     hl
+        ld      (wt_src), hl
+        call    out_byte
+        ret     c
+        jr      pfl_lp
+pfl_done:
+        xor     a
+        ld      (wt_litpos), a
+        ld      hl, 0
+        ld      (wt_litbits), hl
+        ld      (wt_litbytes), hl
+        or      a
+        ret
+
+; ---------------- unpack/music/info ----------------
+cmd_unpack:
+        xor     a
+        ld      (wt_mode), a
+        call    need_op
+        ret     c
+        jp      t1b_open
+cmd_music:
+        ld      a, 1
+        ld      (wt_mode), a
+        jp      t1b_open
+cmd_info:
+        ld      a, 2
+        ld      (wt_mode), a
+t1b_open:
+        call    open_input
+        ret     c
+        ld      hl, BUF
+        ld      de, 16
+        call    wt_readn
+        jp      c, err_t1b_close
+        call    t1b_verify
+        jp      c, err_t1b_close
+        ld      a, (wt_mode)
+        or      a
+        jp      nz, t1b_noalloc
+        ; Stage the whole T1B1 file at 0x6000 first
+        ; (0x7000 is CFIO DIRBUF while reading), then
+        ; move it to 0x7000 after close so the output
+        ; stream can use BUF 0x6000..0x6fff:
+        ; no FS service may run between ALLOC and
+        ; COMMIT, so decoding after ALLOC reads
+        ; memory, not CFIO.  Packed cap 8192 bytes
+        ; (a canonical pack of 60000 samples is
+        ; under 7600; inefficient foreign packs
+        ; unpack on the host).
+        ld      hl, 06010h
+        ld      (wt_src), hl
+        ld      hl, 16
+        ld      (wt_packed), hl
+t1b_stage_lp:
+        call    getc_input
+        jr      c, t1b_stage_done
+        ld      hl, (wt_packed)
+        ld      de, 4096
+        or      a
+        sbc     hl, de
+        jp      nc, err_t1b_close
+        ld      hl, (wt_src)
+        ld      (hl), a
+        inc     hl
+        ld      (wt_src), hl
+        ld      hl, (wt_packed)
+        inc     hl
+        ld      (wt_packed), hl
+        jr      t1b_stage_lp
+t1b_stage_done:
+        call    close_input
+        ld      hl, 06000h
+        ld      de, 07000h
+        ld      bc, (wt_packed)
+        ldir
+        ; unpack cap 32768 samples
+        ld      a, (wt_samples + 2)
+        or      a
+        jp      nz, err_t1b_close
+        ld      a, (wt_samples + 3)
+        or      a
+        jp      nz, err_t1b_close
+        ld      hl, (wt_samples)
+        ld      de, 32769
+        or      a
+        sbc     hl, de
+        jp      nc, err_t1b_close
+        ld      hl, (wt_samples)
+        ld      de, 44 + 255
+        add     hl, de
+        ld      a, h
+        ld      l, a
+        ld      h, 0
+        call    alloc_output
+        ret     c
+        ld      hl, wt_samples
+        ld      de, wt_left
+        ld      bc, 4
+        ldir
+        call    wav_header              ; BUF header
+        ld      hl, 44
+        ld      (wt_fill), hl
+        ld      (wt_total), hl
+        ld      a, 1
+        ld      (wt_mem), a
+        ld      hl, 07010h
+        ld      (wt_src), hl
+        ld      hl, (wt_packed)
+        ld      de, 16
+        or      a
+        sbc     hl, de
+        ld      (wt_memleft), hl
+t1b_noalloc:
+        ld      hl, wt_samples
+        ld      de, wt_remain
+        ld      bc, 4
+        ldir
+        ld      a, (wt_mode)
+        or      a
+        jr      z, t1b_packed_keep
+        ld      hl, 16
+        ld      (wt_packed), hl
+t1b_packed_keep:
+        ld      hl, 0
+        ld      (wt_packed + 2), hl
+        xor     a
+        ld      (wt_stopped), a
+        ld      a, (wt_mode)
+        cp      1
+        jr      nz, t1b_loop
+        call    psg_setup
+        jp      c, err_psg_close
+t1b_loop:
+        call    remain_zero
+        jp      z, t1b_tail
+        ld      a, (wt_mode)
+        cp      1
+        jr      nz, t1b_token
+        call    C_INKEY
+        cp      01bh
+        jr      nz, t1b_token
+        ld      a, 1
+        ld      (wt_stopped), a
+        jp      t1b_tail
+t1b_token:
+        call    t1b_getc_count
+        jp      c, err_t1b_mode
+        or      a
+        jr      z, t1b_literal
+        cp      080h
+        jp      z, err_t1b_mode
+        ld      b, a
+        and     07fh
+        ld      (wt_chunk8), a
+        ld      a, b
+        and     080h
+        ld      (wt_runbit), a          ; 0 or 128
+        ld      a, (wt_chunk8)
+        ld      l, a
+        ld      h, 0
+        call    sub_remain
+        jp      c, err_t1b_mode
+        ld      a, (wt_chunk8)
+        ld      (wt_tokcnt), a
+t1b_run_lp:
+        ld      a, (wt_tokcnt)
+        or      a
+        jp      z, t1b_loop
+        dec     a
+        ld      (wt_tokcnt), a
+        ld      a, (wt_runbit)
+        call    t1b_emit_bit
+        jp      c, err_t1b_mode
+        jr      t1b_run_lp
+t1b_literal:
+        call    t1b_getc_count
+        jp      c, err_t1b_mode
+        ld      (wt_tmp16), a
+        call    t1b_getc_count
+        jp      c, err_t1b_mode
+        ld      h, a
+        ld      a, (wt_tmp16)
+        ld      l, a
+        inc     hl                      ; bits
+        ld      (wt_litbits), hl
+        ld      de, 2049
+        or      a
+        push    hl
+        sbc     hl, de
+        pop     hl
+        jp      nc, err_t1b_mode
+        call    sub_remain
+        jp      c, err_t1b_mode
+t1b_lit_lp:
+        ld      hl, (wt_litbits)
+        ld      a, h
+        or      l
+        jp      z, t1b_loop
+        call    t1b_getc_count
+        jp      c, err_t1b_mode
+        ld      (wt_litbyte), a
+        ld      a, 8
+        ld      (wt_tokcnt), a
+t1b_lit_bit:
+        ld      hl, (wt_litbits)
+        ld      a, h
+        or      l
+        jp      z, t1b_loop
+        dec     hl
+        ld      (wt_litbits), hl
+        ld      a, (wt_litbyte)
+        add     a, a
+        ld      (wt_litbyte), a
+        ld      a, 0
+        jr      nc, t1b_lit_emit
+        ld      a, 128
+t1b_lit_emit:
+        call    t1b_emit_bit
+        jp      c, err_t1b_mode
+        ld      a, (wt_tokcnt)
+        dec     a
+        ld      (wt_tokcnt), a
+        jr      nz, t1b_lit_bit
+        jp      t1b_lit_lp
+t1b_tail:
+        ld      a, (wt_stopped)
+        or      a
+        jr      nz, t1b_finish
+        ld      a, (wt_mem)
+        or      a
+        jr      z, t1b_trail_file
+        ld      hl, (wt_memleft)
+        ld      a, h
+        or      l
+        jp      nz, err_t1b_mode
+        jr      t1b_finish
+t1b_trail_file:
+        call    getc_input              ; trailing?
+        jp      nc, err_t1b_mode
+t1b_finish:
+        ld      a, (wt_mode)
+        cp      1
+        jr      nz, t1b_fin2
+        call    psg_restore
+t1b_fin2:
+        ld      a, (wt_mode)
+        or      a
+        jr      nz, t1b_fin3
+        call    out_finish
+        jp      c, err_out_close2
+t1b_fin3:
+        call    close_input
+        ld      a, (wt_mode)
+        cp      2
+        jr      z, t1b_info_print
+        cp      1
+        jr      z, t1b_music_msg
+        ld      hl, msg_unpackdone
+        call    prt_verb
+        or      a
+        ret
+t1b_music_msg:
+        ld      a, (wt_stopped)
+        or      a
+        ld      hl, msg_musicdone
+        jr      z, t1b_mm2
+        ld      hl, msg_musicstop
+t1b_mm2:
+        call    prt_verb
+        or      a
+        ret
+t1b_info_print:
+        ld      hl, msg_info1
+        call    C_PRTMSG
+        ld      hl, wt_samples
+        call    print_u32
+        ld      hl, msg_info2
+        call    C_PRTMSG
+        ld      hl, wt_packed
+        call    print_u32
+        call    C_CRLF
+        or      a
+        ret
+; t1b_getc_count: getc + wt_packed++.
+t1b_getc_count:
+        ld      a, (wt_mem)
+        or      a
+        jr      z, tgc_file
+        ld      hl, (wt_memleft)
+        ld      a, h
+        or      l
+        jr      z, tgc_eof
+        dec     hl
+        ld      (wt_memleft), hl
+        ld      hl, (wt_src)
+        ld      a, (hl)
+        inc     hl
+        ld      (wt_src), hl
+        or      a
+        ret
+tgc_eof:
+        scf
+        ret
+tgc_file:
+        call    getc_input
+        ret     c
+        push    af
+        ld      hl, (wt_packed)
+        inc     hl
+        ld      (wt_packed), hl
+        ld      a, h
+        or      l
+        jr      nz, tgc_ok
+        ld      hl, (wt_packed + 2)
+        inc     hl
+        ld      (wt_packed + 2), hl
+tgc_ok:
+        pop     af
+        or      a
+        ret
+; t1b_verify: BUF header -> wt_samples.
+t1b_verify:
+        ld      hl, BUF
+        ld      de, msg_t1b
+        call    cmp4
+        ret     c
+        ld      hl, (BUF + 4)
+        ld      de, 8000
+        or      a
+        sbc     hl, de
+        jr      nz, t1bv_bad
+        ld      a, (BUF + 6)
+        dec     a
+        jr      nz, t1bv_bad
+        ld      a, (BUF + 7)
+        dec     a
+        jr      nz, t1bv_bad
+        ld      hl, BUF + 8
+        ld      de, wt_samples
+        ld      bc, 4
+        ldir
+        or      a
+        ret
+t1bv_bad:
+        scf
+        ret
+; t1b_emit_bit: A = 0 or 128.
+t1b_emit_bit:
+        ld      (wt_bit), a
+        ld      a, (wt_mode)
+        cp      2
+        ret     z                       ; info: count only
+        cp      1
+        jr      z, teb_music
+        ld      a, (wt_bit)
+        or      a
+        ld      a, 0
+        jr      z, teb_out
+        ld      a, 255
+teb_out:
+        jp      out_byte
+teb_music:
+        ld      a, (wt_bit)
+        or      a
+        ld      e, 0
+        jr      z, teb_psg
+        ld      e, 15
+teb_psg:
+        ld      a, 8                    ; PSG volume A
+        rst     008h
+        db      080h                    ; PSG_REG
+        ; nominal 500T/sample at 4MHz: service +
+        ; loop overhead is roughly 180T, delay
+        ; 19*16+~12 = 316T (xmil/real unverified
+        ; for exact rate; see report empty cells)
+        ld      a, 19
+teb_delay:
+        dec     a
+        jr      nz, teb_delay
+        or      a
+        ret
+psg_setup:
+        ld      a, 7                    ; mixer: all
+        ld      e, 03fh                 ; tone+noise off
+        rst     008h
+        db      080h
+        ret     c
+        ld      a, 8
+        ld      e, 0
+        rst     008h
+        db      080h
+        ret
+psg_restore:
+        rst     008h
+        db      082h                    ; PSG_MUTE
+        ld      a, 7
+        ld      e, 038h                 ; tones on,
+        rst     008h                    ; noise off
+        db      080h
+        or      a
+        ret
+; print_u32: HL -> u32 LE, decimal to console.
+print_u32:
+        ld      de, wt_num32
+        ld      bc, 4
+        ldir
+        ld      hl, numbuf + 10
+        ld      (hl), 0
+        ld      (wt_numptr), hl
+pu32_lp:
+        call    div32_10                ; A = remainder
+        add     a, '0'
+        ld      hl, (wt_numptr)
+        dec     hl
+        ld      (hl), a
+        ld      (wt_numptr), hl
+        ld      hl, (wt_num32)
+        ld      a, h
+        or      l
+        ld      hl, (wt_num32 + 2)
+        or      h
+        or      l
+        jr      nz, pu32_lp
+        ld      hl, (wt_numptr)
+        jp      C_PRTMSG
+; div32_10: wt_num32 /= 10, A = remainder.
+div32_10:
+        xor     a
+        ld      (wt_rem8), a
+        ld      b, 32
+d32_lp:
+        ld      hl, wt_num32
+        sla     (hl)
+        inc     hl
+        rl      (hl)
+        inc     hl
+        rl      (hl)
+        inc     hl
+        rl      (hl)
+        ld      a, (wt_rem8)
+        rla
+        ld      (wt_rem8), a
+        cp      10
+        jr      c, d32_next
+        sub     10
+        ld      (wt_rem8), a
+        ld      hl, wt_num32
+        inc     (hl)
+d32_next:
+        djnz    d32_lp
+        ld      a, (wt_rem8)
+        ret
+err_t1b_close:
+        call    close_input
+        ld      hl, msg_t1b_bad
+        jp      err_msg
+err_psg_close:
+        call    close_input
+        ld      hl, msg_nopsg
+        jp      err_msg
+err_t1b_mode:
+        ld      a, (wt_mode)
+        cp      1
+        jr      nz, etm2
+        call    psg_restore
+etm2:
+        ld      a, (wt_mode)
+        or      a
+        jr      nz, err_t1b_close
+        call    out_abandon
+        jp      err_t1b_close
+err_out_close:
+        ld      a, (wt_allocated)
+        or      a
+        jr      z, eoc_close
+        call    out_abandon
+eoc_close:
+        call    close_input
+        ld      hl, msg_ioerr
+        jp      err_msg
+err_out_close2:
+        call    close_input
+        ld      hl, msg_ioerr
+        jp      err_msg
+
+; -------------------------------------------------
 ; shared helpers
 ; -------------------------------------------------
 wt_select:                              ; a = handle
@@ -1137,12 +2239,21 @@ cfe_cur:
 
 msg_banner:     db      "WAVTAPE - TAPE AUDIO WAV", 13, 10, 0
 msg_usage:      db      "USAGE: WAVTAPE [-v] REC OUT.WAV SECONDS(1-8)", 13, 10
-                db      "       WAVTAPE [-v] PLAY IN.WAV Y", 13, 10, 0
+                db      "       WAVTAPE [-v] PLAY IN.WAV Y", 13, 10
+                db      "       WAVTAPE [-v] PACK IN.WAV OUT.T1B", 13, 10
+                db      "       WAVTAPE [-v] UNPACK IN.T1B OUT.WAV", 13, 10
+                db      "       WAVTAPE [-v] MUSIC IN.T1B (ESC STOP)", 13, 10
+                db      "       WAVTAPE INFO IN.T1B", 13, 10, 0
 msg_cmdq:       db      "COMMAND? ", 0
 msg_verb_short: db      "-v", 0
 msg_verb_long:  db      "--verbose", 0
 msg_rec:        db      "REC", 0
 msg_play:       db      "PLAY", 0
+msg_pack:       db      "PACK", 0
+msg_unpack:     db      "UNPACK", 0
+msg_music:      db      "MUSIC", 0
+msg_info:       db      "INFO", 0
+msg_t1b:        db      "T1B1"
 msg_aux:        db      "/DEV/AUX", 0
 msg_riff:       db      "RIFF"
 msg_wave:       db      "WAVE"
@@ -1160,6 +2271,15 @@ msg_ioerr:      db      "WAVTAPE: I/O ERROR", 13, 10, 0
 msg_name:       db      "WAVTAPE: NAME OVER 10 CHARS", 13, 10, 0
 msg_alloc:      db      "WAVTAPE: ALLOC FAILED (DISK FULL?)", 13, 10, 0
 msg_wav:        db      "WAVTAPE: NOT 8000HZ 8BIT MONO WAV", 13, 10, 0
+msg_packdone:   db      "WAVTAPE PACK DONE", 13, 10, 0
+msg_unpackdone: db      "WAVTAPE UNPACK DONE", 13, 10, 0
+msg_musicdone:  db      "WAVTAPE MUSIC DONE", 13, 10, 0
+msg_musicstop:  db      "WAVTAPE MUSIC STOPPED", 13, 10, 0
+msg_t1b_bad:    db      "WAVTAPE: NOT VALID T1B1", 13, 10, 0
+msg_nopsg:      db      "WAVTAPE: NO PSG", 13, 10, 0
+msg_same:       db      "WAVTAPE: INPUT AND OUTPUT SAME", 13, 10, 0
+msg_info1:      db      "T1B1 SAMPLES=", 0
+msg_info2:      db      " PACKED=", 0
 
 wt_verb:        db      0
 wt_argmode:     db      0
@@ -1176,6 +2296,32 @@ wt_fill:        dw      0
 wt_chunk:       dw      0
 wt_total:       dw      0
 wt_left:        ds      4
+wt_samples:     ds      4
+wt_remain:      ds      4
+wt_packed:      ds      4
+wt_num32:       ds      4
+wt_tmp16:       dw      0
+wt_run:         dw      0
+wt_litbits:     dw      0
+wt_litbytes:    dw      0
+wt_toklen:      dw      0
+wt_numptr:      dw      0
+wt_mode:        db      0
+wt_have:        db      0
+wt_bit:         db      0
+wt_runbit:      db      0
+wt_chunk8:      db      0
+wt_tokcnt:      db      0
+wt_litpos:      db      0
+wt_litbyte:     db      0
+wt_stopped:     db      0
+wt_rem8:        db      0
+wt_memout:      db      0
+wt_mem:         db      0
+wt_allocated:   db      0
+wt_memleft:     dw      0
+wt_newbit:      db      0
+numbuf:         ds      11
 pd_val:         dw      0
 pd_digitv:      db      0
 cmdbuf:         ds      8

@@ -449,6 +449,20 @@ tools/hostscc SRC.c [-o OUT] [-I dir]... [-v] [-V]
 tools/tos-mdv [--size WxH] [--frame|--no-frame] [--nowrap] [FILE]
 ```
 
+### wav1bit
+
+8000Hz・8 ビット・モノラルの 1 ビット矩形波 WAV と、
+圧縮形式 T1B1 の相互変換です。機上の
+[WAVTAPE](programs/wavtape.md) `pack`／`unpack`／`info`
+と同じ形式で、3 分級の WAV をホストで詰めてから
+`music` で再生する用途を想定しています。
+
+```
+tools/wav1bit pack IN.WAV OUT.T1B
+tools/wav1bit unpack IN.T1B OUT.WAV
+tools/wav1bit info IN.T1B
+```
+
 ### bascvt
 
 TinyBASIC（TBC/TBI）と Small-C（SCC/SCI）の共通部分集合の
