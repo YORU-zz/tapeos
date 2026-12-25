@@ -581,7 +581,7 @@ ovl_i_chk:
         ret     nz
         ld      hl, tscm_loadbuf + 8
         ld      de, ovl_table
-        ld      bc, 52   ; 13 modules x 4
+        ld      bc, 64   ; 16 modules x 4
         ldir
         ; bootstrap: load the init module (8) from disk
         ; and let it stage the backing (EMM/GRAM/disk).
@@ -695,7 +695,7 @@ ovl_ret_bc:     ds      2
 ovl_ret_af:     ds      2
 ovl_ret_ix:     ds      2
 ovl_ret_iy:     ds      2
-ovl_table:      ds      56              ; 14 modules x 4
+ovl_table:      ds      64              ; 16 modules x 4
 ovl_start:      ds      2
 ovl_fsize:      ds      2
 ovl_drv:        db      0

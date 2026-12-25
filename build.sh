@@ -1784,7 +1784,7 @@ python3 tools/mktscmovl stubs
 # segment-backed modules in the 0xEFA0 seat; assembled
 # against the resident symbol table, then packed.
 python3 tools/mktscmovl modules
-for m in nt-a nt-b nt-c foreign seg exec-a exec-b init stream file misc sched mod rdrprt; do
+for m in nt-a nt-b nt-c foreign seg exec-a exec-b init stream file misc sched mod rdrprt autoload errland; do
     "$PASMO" -I src -I build build/ovl-$m.z80 build/ovl-$m.bin build/ovl-$m.lst
 done
 python3 tools/mktscmovl pack
@@ -1792,12 +1792,14 @@ python3 tools/mktscmovl pack
 # with SHVARIANT=1; .SHBODY (src/shbody.scm) is the
 # mandatory auto-load shell body.
 "$PASMO" --equ SHVARIANT=1 -I src -I build src/tscm.z80 build/tscmsh.bin build/tscmsh.lst
+# .SHBODY packed minified (B29 growth; source stays readable).
+python3 tools/minscm.py src/shbody.scm build/shbody.scm
 python3 - <<'PYEOF'
 import os
 for name in ("tscm", "tscmsh"):
     n = os.path.getsize("build/%s.bin" % name)
-    assert 0x4000 + n <= 0x8400, "%s overlaps cons arena: %d" % (name, n)
-    print("%s.bin: %d bytes (load 0x4000, cons arena 0x8400) PASS" % (name, n))
+    assert 0x4000 + n <= 0x7d30, "%s overlaps cons arena: %d" % (name, n)
+    print("%s.bin: %d bytes (load 0x4000, cons arena 0x7d30) PASS" % (name, n))
 PYEOF
 # YAHBI: the Hu-BASIC compatible interpreter (roadmap 57).
 # One source, two forms: the TOSD program (STANDALONE=0) and
@@ -2045,7 +2047,7 @@ build/sysovl.bin /.SYSOVL 0xefa0
 build/pmovl.bin /.PMOVL 0xf700
 build/serovl.bin /.SEROVL 0xefa0
 build/schovl.bin /.SCHOVL 0xefa0
-src/shbody.scm /.SHBODY 0
+build/shbody.scm /.SHBODY 0
 build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
 build/fs2wrt.bin /.FS2WRT 0xd000
@@ -2074,8 +2076,6 @@ build/tscmsh.bin /BIN/TSCMSH 0x4000
 build/awk.bin /BIN/AWK 0x4000
 build/sed.bin /BIN/SED 0x4000
 build/grep.bin /BIN/GREP 0x4000
-build/wc.bin /BIN/WC 0x4000
-build/head.bin /BIN/HEAD 0x4000
 build/tail.bin /BIN/TAIL 0x4000
 build/sort.bin /BIN/SORT 0x4000
 build/rmm.bin /BIN/RMM 0x4000
@@ -2103,6 +2103,8 @@ build/cfio.bin /SHARE/.CFIO 0x9000
 build/tscmovl.bin /SHARE/.TSCMOVL 0
 src/INITRC /ETC/INITRC 0
 EOF
+# WC + HEAD came off shell.d88 (B29 .SHBODY growth;
+# WC remains on root/tools, HEAD on uni/root/tools).
 # IMETEST came off fd.d88 (CFIO version 7
 # tape overlay .CFT1OVL + CFIOTST growth overflowed fd).
 # RGEDIT + sample VSDATA (ep.25 editor set) ship on
@@ -3548,7 +3550,7 @@ build/dbgovl.bin /.DBGOVL 0xefa0
 build/sysovl.bin /.SYSOVL 0xefa0
 build/serovl.bin /.SEROVL 0xefa0
 build/schovl.bin /.SCHOVL 0xefa0
-src/shbody.scm /.SHBODY 0
+build/shbody.scm /.SHBODY 0
 build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
 build/fs2wrt.bin /.FS2WRT 0xd000
@@ -3564,7 +3566,6 @@ build/tail.bin /BIN/TAIL 0x4000
 build/sort.bin /BIN/SORT 0x4000
 build/fdir.bin /BIN/FDIR 0x4000
 build/fcopy.bin /BIN/FCOPY 0x4000
-build/fnew.bin /BIN/FNEW 0x4000
 build/mktosd.bin /BIN/MKTOSD 0x4000
 build/ren.bin /BIN/REN 0x4000
 build/mdv.bin /BIN/MDV 0x4000
@@ -3576,6 +3577,8 @@ build/scmcore.bin /SHARE/.SCMCORE 0x9000
 build/cfio.bin /SHARE/.CFIO 0x9000
 src/INITRC /ETC/INITRC 0
 EOF
+# FNEW came off disk 1 (B29 .SHBODY growth; remains
+# on fd.d88 / tools.d88).
 # MORE came off disk 1 (2026-12-23, HD0: file layer:
 # .FS2WRT joins the module set and overflowed the cap;
 # MORE remains on shell.d88 / tools.d88).
@@ -3897,7 +3900,7 @@ build/fs1wrt.bin /.FS1WRT 0xd000
 build/fs2utl.bin /.FS2UTL 0xd000
 build/pathrun.bin /PATHRUN 0x4000
 build/ddovl.ovl /DDOVL 0
-src/shbody.scm /.SHBODY 0
+build/shbody.scm /.SHBODY 0
 build/ddmap.bin /BIN/DDMAP 0x4000
 build/ovlmgr.bin /BIN/OVLMGR 0x4000
 build/useloop.bin /BIN/USELOOP 0x4000
@@ -3920,7 +3923,6 @@ build/ren.bin /BIN/REN 0x4000
 build/del.bin /BIN/DEL 0x4000
 build/fdir.bin /BIN/FDIR 0x4000
 build/fcopy.bin /BIN/FCOPY 0x4000
-build/fnew.bin /BIN/FNEW 0x4000
 build/fsutil.bin /BIN/FSUTIL 0x4000
 build/touch.bin /BIN/TOUCH 0x4000
 build/cat.bin /BIN/CAT 0x4000
@@ -3939,6 +3941,8 @@ build/tscmovl.bin /SHARE/.TSCMOVL 0
 build/scmcore.bin /SHARE/.SCMCORE 0x9000
 src/INITRC.ROOT /ETC/INITRC 0
 EOF
+# FNEW came off root.d88 (B29 .SHBODY growth;
+# remains on fd.d88 / tools.d88).
 # REBUILD came off root.d88 and tools.d88
 # (2026-12-23, HD0: file layer growth overflowed
 # both caps; REBUILD remains on fd.d88 / uni3.d88).

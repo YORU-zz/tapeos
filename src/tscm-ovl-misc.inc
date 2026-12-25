@@ -415,7 +415,7 @@ p_lasterror:
 ; (sm) has not run, then enters (sm).  Session state is
 ; never saved.  Plain TSCM AUTO.SCM is not cached (the
 ; body is a user file with different order semantics).
-SNAP_VER        equ     1
+SNAP_VER        equ     2
 SNAP_PAGES      equ     5
 SNAP_BLOCKS     equ     80
 SNAP_ARENA_LEN  equ     STR_END - CONS_BASE

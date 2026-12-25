@@ -24,6 +24,8 @@ Modules (id = index+1):
  13 mod     module system (define-module/use/discard)
             + evicted random/date/call/time primitives
  14 rdrprt  reader/printer common subset (2026-12-25)
+ 15 autoload big auto-load staging/chunk eval (B29)
+ 16 errland error landing pad (B29)
 
 Each module image starts with db "TO", id, then a JP table
 (one entry per exported label, in manifest order).  The
@@ -99,6 +101,10 @@ MODULES = [
      ["rd_init", "read_expr", "parse_number", "hex_val",
       "print_val", "print_int", "divmod16u",
       "pv_bytes", "pv_bytes_esc"]),
+    ("autoload", "src/tscm-ovl-autoload.inc",
+     ["autoload_big", "tscm_repl", "tscm_repl_l", "run_source_print", "getline"]),
+    ("errland", "src/tscm-ovl-errland.inc",
+     ["err_land"]),
 ]
 
 NT_ENTRIES = ["num_parse", "num_print", "num_arith",

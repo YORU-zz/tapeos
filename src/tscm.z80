@@ -162,7 +162,7 @@ C_EPADR         equ     IOCS_BASE + 3 * 34
 C_SHLSVC        equ     IOCS_BASE + 3 * 33
 
 NUM_NO_SINGLE   equ     1       ; SCMCORE v2: Single/BCD/Double reserved, honest E_BIG
-CONS_BASE       equ     08400h
+CONS_BASE       equ     07d30h
 ; TSCMSH stdio wiring (2026-12-16): the exec-program
 ; redirect/pipe body (handler template + file-direct
 ; capture/feed) was paid for by raising the cons base
@@ -233,11 +233,15 @@ CONS_BASE       equ     08400h
 ; 3000 -> 3264 cells.  Cold primitives (random/date/
 ; call/time, module 13) and the ABI/SEGADR part
 ; (module 5) were already overlay-resident.
-CONS_END        equ     0b700h
-GC_MAP_BASE     equ     0b700h
+; Sixth rebalance (2026-12-26, B29): autoload_big
+; evicted to module 15, cons base 0x8400 -> 0x7d30,
+; cap 3264 -> 3660 cells, room for the extended
+; .SHBODY definitions.
+CONS_END        equ     0b680h
+GC_MAP_BASE     equ     0b680h
 ATOM_BASE       equ     0b940h
-ATOM_END        equ     0cac0h
-STR_BASE        equ     0cac0h
+ATOM_END        equ     0cb40h
+STR_BASE        equ     0cb40h
 STR_END         equ     0ce40h
 CONS_CAP        equ     (CONS_END - CONS_BASE) / 4
 ATOM_CAP        equ     (ATOM_END - ATOM_BASE) / 8
@@ -352,7 +356,7 @@ tscm_noshbody:
         ld      hl, (tscm_arg0)
         ld      a, h
         or      l
-        jr      z, tscm_repl
+        jp      z, tscm_repl
         xor     a
         ld      (auto_print), a         ; script values silent
         inc     a
@@ -378,37 +382,6 @@ tscm_argfail:
 tscm_argfail2:
         call    con_puts
         jr      tscm_exit
-
-tscm_repl:
-        ld      hl, msg_banner
-        call    con_puts
-tscm_repl_l:
-        ; top-level boundary: clear the transient GC root
-        ; segment (evaluator/primitive temporaries) and the
-        ; stale packaging value slots, so the previous
-        ; form's graph is not retained by accident into the
-        ; next collection (2026-12-19).  err_land reports
-        ; (lk_sym included) before landing here.
-        ld      hl, gc_glob_b
-        ld      de, gc_glob_b + 1
-        ld      bc, gc_trans_end - gc_glob_b - 1
-        ld      (hl), 0
-        ldir
-        ld      hl, 0
-        ld      (ai_list), hl
-        ld      (guard_fn), hl
-        ld      (dl_list), hl
-        ld      (mod_root), hl
-        ld      hl, msg_prompt
-        call    con_puts
-        call    getline                 ; a = length
-        or      a
-        jr      z, tscm_exit            ; empty line: return
-        ld      e, a
-        ld      d, 0
-        ld      hl, linebuf
-        call    run_source_print
-        jr      tscm_repl_l
 
 tscm_exit:
         call    st_close_writer         ; commit any writer
@@ -461,6 +434,7 @@ autoload_have:
         ; skips the source evaluation entirely.  On a
         ; miss *s* is defined so the body's final
         ; form leaves (sm) to the save hook below.
+        call    C_EPADR         ; prewarm EPOOL (seat)
         call    snap_main
         jp      nc, autoload_done
         ELSE
@@ -470,7 +444,12 @@ autoload_have:
         ld      de, SCRPSIZE + 1
         or      a
         sbc     hl, de
-        jp      nc, autoload_big
+        jr      c, autoload_small
+        call    C_EPADR         ; prewarm EPOOL (seat)
+        jp      c, autoload_fail
+        ld      (cfio_eptab), hl
+        jp      autoload_big
+autoload_small:
         ; SCRPSIZE is 384, not 512: the old 513 threshold
         ; sent 385..512-byte scripts down this small path,
         ; where the cap check in file_read_sectors always
@@ -548,350 +527,15 @@ autoload_ok:
         ; and enters the shell loop.  An old .SHBODY that
         ; runs (sm) itself exits through (exit) and never
         ; reaches here, so it simply never caches.
+        call    C_EPADR         ; prewarm EPOOL (seat)
         call    snap_main
         ELSE
-        ds      3                       ; layout pad (above)
+        ds      6                       ; layout pad (above)
         ENDIF
 autoload_done:
         xor     a
         ld      (tscm_script_mode), a
         or      a
-        ret
-; autoload_big: 4KB < size <= 16KB.  Stage the file in
-; an EMM extent and evaluate it in SCRBUF-sized chunks
-; cut at top-level form boundaries (paren scan, string
-; and comment aware).  Without EMM it fails honestly.
-autoload_big:
-        ld      hl, (exec_size)
-        ld      de, 16385
-        or      a
-        sbc     hl, de
-        jr      nc, autoload_fail
-        call    emm_present
-        jr      c, autoload_fail
-        call    C_EPADR
-        jr      c, autoload_fail
-        ld      (cfio_eptab), hl
-        ld      hl, exec_key
-        ld      a, 4
-        call    ep_call
-        jr      c, autoload_fail
-        ld      (exec_slot), a
-        inc     a
-        ld      hl, 5
-        ld      c, 0
-        push    af
-        ld      a, 6
-        ld      (cfio_svc), a
-        pop     af
-        call    ep_call_a
-        jp      c, autoload_uend
-        ld      (exec_head), hl
-        ld      (auto_head), hl
-        call    exec_base_calc
-        ld      hl, (exec_base)
-        ld      (auto_base), hl
-        ld      a, (exec_base + 2)
-        ld      (auto_base + 2), a
-        ld      a, (exec_slot)
-        ld      (auto_slot), a
-        ld      hl, (cfio_base)
-        ld      (auto_oldbase), hl
-        ld      a, (cfio_base + 2)
-        ld      (auto_oldbase + 2), a
-        call    auto_extent
-        ; stage sectors at extent+0
-        ld      hl, (exec_size)
-        ld      de, 255
-        add     hl, de
-        ld      a, h
-        ld      (exec_sec), a
-        ld      hl, 0
-        ld      (exec_off), hl
-        ld      hl, (exec_start)
-        ld      (exec_rec), hl
-autoload_stage:
-        ld      a, (exec_sec)
-        or      a
-        jr      z, autoload_stream
-        dec     a
-        ld      (exec_sec), a
-        ld      de, (exec_rec)
-        ld      hl, tscm_loadbuf
-        ld      a, (fs_drv)
-        or      a
-        jr      nz, autoload_rd
-        call    C_DREAD
-        jr      autoload_rdchk
-autoload_rd:
-        call    C_RREAD
-autoload_rdchk:
-        jp      c, autoload_bigfail
-        ld      hl, tscm_loadbuf
-        ld      de, (exec_off)
-        ld      bc, 256
-        call    emm_write
-        ld      hl, (exec_off)
-        ld      de, 256
-        add     hl, de
-        ld      (exec_off), hl
-        ld      hl, (exec_rec)
-        inc     hl
-        ld      (exec_rec), hl
-        jr      autoload_stage
-autoload_stream:
-        ld      hl, 0
-        ld      (auto_off), hl
-        ld      hl, (exec_size)
-        ld      (auto_rem), hl
-        xor     a
-        ld      (auto_have), a
-        ld      (auto_have + 1), a
-autoload_fill:
-        ld      hl, SCRPSIZE
-        ld      de, (auto_have)
-        or      a
-        sbc     hl, de                  ; want
-        ld      (auto_take), hl
-        ld      de, (auto_rem)
-        or      a
-        sbc     hl, de
-        jr      c, autoload_have_take   ; want < rem
-        ld      hl, (auto_rem)
-        ld      (auto_take), hl
-autoload_have_take:
-        ld      hl, (auto_take)
-autoload_take:
-        ld      (auto_take), hl
-        ld      a, h
-        or      l
-        jp      z, autoload_evalall
-        ld      hl, SCRBUF
-        ld      de, (auto_have)
-        add     hl, de
-        ld      de, (auto_off)
-        ld      bc, (auto_take)
-        call    emm_read
-        ld      hl, (auto_off)
-        ld      de, (auto_take)
-        add     hl, de
-        ld      (auto_off), hl
-        ld      hl, (auto_rem)
-        ld      de, (auto_take)
-        or      a
-        sbc     hl, de
-        ld      (auto_rem), hl
-        ld      hl, (auto_have)
-        ld      de, (auto_take)
-        add     hl, de
-        ld      (auto_have), hl
-        ld      hl, (auto_rem)
-        ld      a, h
-        or      l
-        jr      z, autoload_evalall
-        call    auto_scan               ; hl = cut or 0
-        ld      a, h
-        or      l
-        jr      nz, autoload_havecut
-        ; No form boundary in a full buffer.  A comment
-        ; longer than SCRPSIZE is not a form at all:
-        ; evaluate all but the last byte (the reader
-        ; stops at the buffer end inside the comment),
-        ; and the shift below rewrites the one remainder
-        ; byte to ';' so the comment continues into the
-        ; next chunk instead of its tail being read as a
-        ; symbol.  A single form/atom/string longer than
-        ; SCRPSIZE still fails honestly.  (B40: a
-        ; 512-byte script whose tail was one long comment
-        ; printed its output, then reported NO FILE.)
-        ld      a, (auto_state)
-        cp      2
-        jr      nz, autoload_formlong
-        ld      a, (auto_depth)
-        or      a
-        jr      z, autoload_comcont
-autoload_formlong:
-        ; one form/atom/string over SCRPSIZE: mark
-        ; it so the caller does not report NO FILE
-        ; for a file that exists (B40)
-        ld      a, 3
-        ld      (auto_state), a
-        jp      autoload_bigfail
-autoload_comcont:
-        ld      hl, (auto_have)
-        dec     hl
-autoload_havecut:
-        ld      (auto_cut), hl
-        call    auto_user
-        ld      hl, SCRBUF
-        ld      de, (auto_cut)
-        call    auto_eval
-        call    auto_extent
-        ; shift the remainder to the buffer head
-        ld      hl, (auto_have)
-        ld      de, (auto_cut)
-        or      a
-        sbc     hl, de
-        ld      (auto_have), hl
-        ld      b, h
-        ld      c, l
-        ld      hl, SCRBUF
-        ld      de, (auto_cut)
-        add     hl, de
-        ld      de, SCRBUF
-        ld      a, b
-        or      c
-        jp      z, autoload_fill
-        ldir
-        ; long-comment continuation (above): the sole
-        ; remainder byte becomes the comment opener
-        ld      hl, (auto_have)
-        dec     hl
-        ld      a, h
-        or      l
-        jp      nz, autoload_fill
-        ld      a, (auto_state)
-        cp      2
-        jp      nz, autoload_fill
-        ld      a, ';'
-        ld      (SCRBUF), a
-        jp      autoload_fill
-autoload_evalall:
-        call    auto_user
-        ld      hl, SCRBUF
-        ld      de, (auto_have)
-        call    auto_eval
-        call    autoload_free
-        jp      autoload_ok
-autoload_bigfail:
-        call    autoload_free
-        jp      autoload_fail
-; auto_user/auto_extent: cfio_base switch between the
-; user's CFIO base and the autoload staging extent.
-; Evaluation runs with the user base so file primitives
-; (and exec-program, which has its own exec_* state)
-; behave normally while streaming.
-auto_user:
-        ld      hl, (auto_oldbase)
-        ld      (cfio_base), hl
-        ld      a, (auto_oldbase + 2)
-        ld      (cfio_base + 2), a
-        ret
-auto_extent:
-        ld      hl, (auto_base)
-        ld      (cfio_base), hl
-        ld      a, (auto_base + 2)
-        ld      (cfio_base + 2), a
-        ret
-autoload_free:
-        call    auto_user
-        xor     a
-        ld      hl, (auto_head)
-        push    af
-        ld      a, 7
-        ld      (cfio_svc), a
-        pop     af
-        call    ep_call_a
-autoload_uend:
-        ld      a, (auto_slot)
-        push    af
-        ld      a, 5
-        ld      (cfio_svc), a
-        pop     af
-        jp      ep_call_a
-; auto_scan: last top-level form boundary in
-; SCRBUF[0..auto_have) -> hl = cut length or 0.
-auto_scan:
-        ld      hl, SCRBUF
-        ld      (auto_ptr), hl
-        ld      hl, 0
-        ld      (auto_cut), hl
-        xor     a
-        ld      (auto_depth), a
-        ld      (auto_state), a         ; 0 code 1 str 2 comment
-        ld      hl, (auto_have)
-        ld      (auto_left), hl
-auto_scan_l:
-        ld      hl, (auto_left)
-        ld      a, h
-        or      l
-        jp      z, auto_scan_done
-        dec     hl
-        ld      (auto_left), hl
-        ld      hl, (auto_ptr)
-        ld      a, (hl)
-        inc     hl
-        ld      (auto_ptr), hl
-        ld      b, a
-        ld      a, (auto_state)
-        cp      1
-        jr      z, auto_in_str
-        cp      2
-        jr      z, auto_in_com
-        ld      a, b
-        cp      '"'
-        jr      z, auto_to_str
-        cp      ';'
-        jr      z, auto_to_com
-        cp      '('
-        jr      z, auto_open
-        cp      ')'
-        jr      z, auto_close
-        cp      ' '
-        jr      z, auto_maybe
-        cp      10
-        jr      z, auto_maybe
-        cp      13
-        jr      z, auto_maybe
-        cp      9
-        jr      z, auto_maybe
-        jr      auto_scan_l
-auto_to_str:
-        ld      a, 1
-        ld      (auto_state), a
-        jr      auto_scan_l
-auto_to_com:
-        ld      a, 2
-        ld      (auto_state), a
-        jr      auto_scan_l
-auto_in_str:
-        ld      a, b
-        cp      '"'
-        jr      nz, auto_scan_l
-        xor     a
-        ld      (auto_state), a
-        jr      auto_scan_l
-auto_in_com:
-        ld      a, b
-        cp      10
-        jr      nz, auto_scan_l
-        xor     a
-        ld      (auto_state), a
-        jr      auto_maybe
-auto_open:
-        ld      a, (auto_depth)
-        inc     a
-        ld      (auto_depth), a
-        jr      auto_scan_l
-auto_close:
-        ld      a, (auto_depth)
-        or      a
-        jr      z, auto_scan_l
-        dec     a
-        ld      (auto_depth), a
-        jr      auto_scan_l
-auto_maybe:
-        ld      a, (auto_depth)
-        or      a
-        jp      nz, auto_scan_l
-        ld      hl, (auto_ptr)
-        ld      de, SCRBUF
-        or      a
-        sbc     hl, de
-        ld      (auto_cut), hl
-        jp      auto_scan_l
-auto_scan_done:
-        ld      hl, (auto_cut)
         ret
         IF      SHVARIANT_F
 autoname:       db      ".SHBODY", 0, 0
@@ -899,114 +543,10 @@ autoname:       db      ".SHBODY", 0, 0
 autoname:       db      "AUTO.SCM", 0
         ENDIF
 
-; err_land: core error landing pad (SP already reset to
-; save_sp by err_throw).  Report and continue: in script
-; mode the run ends; in the REPL the loop continues.
-err_land:
-        xor     a
-        ld      (ovl_cur), a
-        ld      a, (sched_active)
-        or      a
-        jr      z, err_land_msg
-        ld      a, (err_code)
-        cp      E_BLOCK
-        jp      z, sched_loop
-        cp      E_YIELD
-        jp      z, sched_loop
-        xor     a
-        ld      (sched_active), a
-err_land_msg:
-        ; guard (roadmap 88): an active (guard thunk)
-        ; catches the error and returns #f; (last-error)
-        ; holds the code.  Depth is a small stack so
-        ; nested guards (sh inside sh) work.
-        ld      a, (guard_depth)
-        or      a
-        jr      z, err_land_report
-        dec     a
-        ld      (guard_depth), a
-        add     a, a
-        ld      e, a
-        ld      d, 0
-        ld      hl, guard_stack
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
-        ex      de, hl
-        ld      sp, hl
-        jp      ret_false
-err_land_report:
-        ld      hl, tscm_msg_err
-        call    con_puts
-        ld      a, (err_code)
-        add     a, '0'
-        cp      '9' + 1
-        jr      c, el_dig
-        add     a, 'A' - '9' - 1
-el_dig:
-        call    con_putc
-        ; ERR 1 (unbound): name the symbol when lk_sym
-        ; still points at a live symbol object, so a
-        ; version-skewed script/primitive pair (the
-        ; 2026-12-17 FILER device report) is diagnosable
-        ; from the screen alone.
-        ld      a, (err_code)
-        cp      E_UNBOUND
-        jr      nz, el_done
-        ld      hl, (lk_sym)
-        ld      a, h
-        or      l
-        jr      z, el_done
-        dec     hl
-        dec     hl
-        ld      a, (hl)         ; type byte at base
-        cp      T_SYM
-        jr      nz, el_done
-        ld      a, ' '
-        call    con_putc
-        ld      hl, (lk_sym)
-        call    str_obj_len     ; hl = length
-        ld      b, l
-        ld      hl, (lk_sym)
-        call    str_obj_addr    ; hl = bytes
-el_name:
-        ld      a, b
-        or      a
-        jr      z, el_done
-        ld      a, (hl)
-        call    con_putc        ; preserves bc/de/hl
-        inc     hl
-        dec     b
-        jr      el_name
-el_done:
-        call    con_crlf
-        ld      a, (tscm_script_mode)
-        or      a
-        jp      nz, tscm_exit
-        jp      tscm_repl_l
-
 ; menu: the core's (exit-menu) primitive target.  In TSCM
 ; there is no menu; it returns to the shell.
 menu:
         jp      tscm_exit
-
-; run_source_print: hl = text, de = length.  Evaluate each
-; top-level form and print its value (write mode).
-run_source_print:
-        call    rd_init
-rsp_l:
-        call    read_expr
-        cp      1
-        ret     z
-        or      a
-        jp      nz, throw_read
-        ld      de, (genv)
-        call    eval
-        ld      a, 1
-        call    print_val
-        call    con_crlf
-        jr      rsp_l
 
 ; ===============================================================
 ; console through IOCS (the shell owns the screen)
@@ -1057,19 +597,6 @@ kb_getkey:
         pop     de
         pop     bc
         ret
-; getline: one line into linebuf (max 127), a = length.
-getline:
-        push    bc
-        push    de
-        push    hl
-        ld      hl, linebuf
-        ld      b, 127
-        call    C_GETLIN
-        pop     hl
-        pop     de
-        pop     bc
-        ret
-
 ; dead standalone-only bodies (tape/script/menu machinery
 ; of TSLOAD): the core still references them; in TSCM the
 ; corresponding primitives fail honestly.
