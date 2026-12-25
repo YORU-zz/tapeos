@@ -3354,6 +3354,7 @@ python3 tools/putfiles build/tiad.d88 --fs0 \
     build/cfio.bin .CFIO 0x9000 \
     build/cc/TIAD TIAD 0x4000 \
     build/cc/TUPL TUPL 0x4000 \
+    build/pathrun.bin PATHRUN 0x4000 \
     src/TIADAPP TIADAPP 0 \
     src/SAMPLEPAD SAMPLEPAD 0 \
     build/dir.bin DIR 0x4000 \

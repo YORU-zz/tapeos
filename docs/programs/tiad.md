@@ -74,13 +74,14 @@ x オフセットを継承しますが、非表示のルートパッドは透明
 
 対称性の空きセル：PCG／グラフィック描画、ime-on の実 IME 連携
 （スロットは保持のみ）、タイマーの実時間駆動（現行は tick 明示）、
-浮動小数点、パッドの複製（add＋set で代替）。理由はテキスト
-モード第一版の範囲として明記します。
+浮動小数点、表計算・MDB 接続。理由はテキストモード第一版の
+範囲として明記します。パッド複製は `dup` コマンドで対応済みです。
 
 式は整数、パッド参照、`+ - * / %`、括弧、単項マイナスです。
 コードパッドの source は `;` 区切りの文で、
 `set NAME.slot = 式`、`inc NAME`、`dec NAME`、`reset NAME`、
-`print テンプレート` が使えます。
+`print テンプレート` が使えます。任意コマンド実行は像の席上限
+（40,960B）で rexec が入らず空きセルです（TUPL 側は対応済み）。
 
 ## アプリファイル形式
 
@@ -131,6 +132,7 @@ TIAD APP.TAD attach MAIN PRICE
 TIAD APP.TAD detach PRICE
 TIAD APP.TAD visible PRICE 0
 TIAD APP.TAD press BUY
+TIAD APP.TAD dup PRICE PRICE2
 TIAD APP.TAD tick 5
 TIAD APP.TAD inc COUNT
 TIAD APP.TAD save COPY.TAD

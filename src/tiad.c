@@ -213,6 +213,44 @@ int td_addpad(int kind, char *name, int x,
     return i;
 }
 
+/* Duplicate a pad under a new name: kind,
+ * geometry, slots and dict entries copy;
+ * children are not copied (the copy joins
+ * the same parent).  Root cannot duplicate. */
+int td_duppad(int i, char *name)
+{
+    int j;
+    int k;
+    if (i < 0 || i >= npad ||
+        pkind[i] == K_ROOT)
+        return -1;
+    j = td_addpad(pkind[i], name, px[i],
+                  py[i], pw[i], ph[i],
+                  pvis[i]);
+    if (j < 0)
+        return -1;
+    pparent[j] = pparent[i];
+    pval[j] = pval[i];
+    pmin[j] = pmin[i];
+    pmax[j] = pmax[i];
+    pstep[j] = pstep[i];
+    pflag[j] = pflag[i];
+    td_cpy(ptext[j], ptext[i]);
+    td_cpy(plines[j], plines[i]);
+    td_cpy(paction[j], paction[i]);
+    for (k = 0; k < ndict; k++) {
+        if (dpad[k] != i ||
+            ndict >= MAXDICT)
+            continue;
+        dpad[ndict] = j;
+        td_cpy(dkey[ndict], dkey[k]);
+        td_cpy(dval[ndict], dval[k]);
+        ndict++;
+    }
+    appdirty = 1;
+    return j;
+}
+
 int td_delpad(int i)
 {
     int j;

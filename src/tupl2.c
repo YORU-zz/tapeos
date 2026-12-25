@@ -17,6 +17,7 @@ int __cc_blk_read(int drv, int rec, char *buf);
 #define K_VALUE 0
 #define K_EXPR 1
 #define K_TEXT 2
+#define K_STR 3
 extern char tupl_aname[MAXACT][NAMELEN];
 extern char tupl_abody[MAXACT][BODYLEN];
 extern int tupl_nact;
@@ -167,6 +168,15 @@ int tupl_load_pads(char *file)
         }
         while (*p == ' ' || *p == '\t')
             p++;
+        if (kind == K_VALUE && *p == '"') {
+            /* string value pad: NAME = "text" */
+            int n;
+            kind = K_STR;
+            p++;
+            n = tupl_s_len(p);
+            if (n > 0 && p[n - 1] == '"')
+                p[n - 1] = 0;
+        }
         if (tupl_add_pad(name, kind, p) < 0)
             return -1;
     }

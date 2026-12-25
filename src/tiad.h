@@ -115,6 +115,7 @@ int td_find(char *name);
 int td_addpad(int kind, char *name, int x,
               int y, int w, int h, int vis);
 int td_delpad(int i);
+int td_duppad(int i, char *name);
 int td_root(void);
 int td_attach(int i, int j);
 int td_detach(int i);

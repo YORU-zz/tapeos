@@ -11,6 +11,10 @@
  *
  * Pad file format (one pad per line):
  *   NAME = 100              value pad (integer)
+ *   NAME = "text"           string value pad
+ *   @NAME !CMD args         command action pad:
+ *                           run CMD (template
+ *                           rendered) on change
  *   NAME := PRICE + TAX     computed pad (expr)
  *   NAME ~= Total {TOTAL}   text pad (template)
  *   @NAME changed to {NAME} action pad: when NAME
@@ -47,6 +51,8 @@ int __cc_conout(int c);
 #define K_VALUE 0
 #define K_EXPR 1
 #define K_TEXT 2
+#define K_STR 3
+int system2(char *cmd);
 
 static char pname[MAXPAD][NAMELEN];
 static char pbody[MAXPAD][BODYLEN];
@@ -226,7 +232,8 @@ static int parse_atom(void)
             name[i++] = *ep++;
         name[i] = 0;
         i = find_pad(name);
-        if (i < 0 || pkind[i] == K_TEXT) {
+        if (i < 0 || pkind[i] == K_TEXT ||
+            pkind[i] == K_STR) {
             eerr = 1;
             return 0;
         }
@@ -321,7 +328,11 @@ static int render(char *tmpl, char *out, int cap,
             j = find_pad(name);
             if (j < 0)
                 return -1;
-            if (pkind[j] == K_TEXT) {
+            if (pkind[j] == K_STR) {
+                i = 0;
+                while (pbody[j][i] && o < cap - 1)
+                    out[o++] = pbody[j][i++];
+            } else if (pkind[j] == K_TEXT) {
                 if (render(pbody[j], sub,
                            BODYLEN, depth + 1) < 0)
                     return -1;
@@ -362,7 +373,12 @@ static int render(char *tmpl, char *out, int cap,
 static void print_pad(int i)
 {
     char buf[BODYLEN + 32];
-    if (pkind[i] == K_TEXT) {
+    if (pkind[i] == K_STR) {
+        out_s(pname[i]);
+        out_s("=");
+        out_s(pbody[i]);
+        out_s("\r\n");
+    } else if (pkind[i] == K_TEXT) {
         out_s(pname[i]);
         out_s("=");
         if (render(pbody[i], buf, sizeof(buf), 0) < 0)
@@ -474,9 +490,18 @@ int main(int argc, char **argv)
             changed[i] = 0;
         for (i = 2; i + 1 < argc; i += 2) {
             j = find_pad(argv[i]);
-            if (j < 0 || pkind[j] != K_VALUE)
+            if (j < 0 || (pkind[j] != K_VALUE &&
+                          pkind[j] != K_STR))
                 return 1;
-            if (pval[j] != s_atoi(argv[i + 1])) {
+            if (pkind[j] == K_STR) {
+                if (!s_eq(pbody[j], argv[i + 1])) {
+                    tupl_s_ncpy(pbody[j],
+                                argv[i + 1],
+                                BODYLEN);
+                    changed[j] = 1;
+                }
+            } else if (pval[j] !=
+                       s_atoi(argv[i + 1])) {
                 pval[j] = s_atoi(argv[i + 1]);
                 changed[j] = 1;
             }
@@ -509,10 +534,18 @@ err_s("TUPL: PROPAGATE ERROR\r\n");
         for (i = 0; i < tupl_nact; i++) {
             j = find_pad(tupl_aname[i]);
             if (j >= 0 && changed[j]) {
-                if (render(tupl_abody[i], buf,
-                           sizeof(buf), 0) >= 0)
+                if (tupl_abody[i][0] == '!') {
+                    if (render(tupl_abody[i] + 1,
+                               buf, sizeof(buf),
+                               0) >= 0)
+                        system2(buf);
+                } else if (render(tupl_abody[i],
+                                  buf,
+                                  sizeof(buf),
+                                  0) >= 0) {
                     out_s(buf);
                     out_s("\r\n");
+                }
             }
         }
         return 0;

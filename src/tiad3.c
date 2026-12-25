@@ -365,7 +365,9 @@ int td_load(char *file)
 }
 
 static int save_err;
-static char savebuf[3072];
+/* load/save share one buffer (never live
+ * at once); frees 3KB of program seat */
+#define savebuf filebuf
 static int savelen;
 static void sput(char *s)
 {

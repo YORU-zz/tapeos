@@ -117,7 +117,7 @@ static int usage(void)
     td_out("USAGE: TIAD -V|new FILE|FILE "
            "[list|show|get|set|add|del|move|"
            "resize|attach|detach|visible|"
-           "press|tick|inc|dec|reset|save|"
+           "press|tick|inc|dec|reset|dup|save|"
            "run|edit] ...\r\n");
     return 1;
 }
@@ -235,6 +235,16 @@ int main(int argc, char **argv)
             return 1;
         if (i != td_root())
             td_detach(i);
+        mut = 1;
+    } else if (td_eq(cmd, "dup")) {
+        if (argc < 4)
+            return 1;
+        j = td_find(argv[2]);
+        i = td_duppad(j, argv[3]);
+        if (i < 0)
+            return 1;
+        if (td_propagate() < 0)
+            return 1;
         mut = 1;
     } else if (td_eq(cmd, "del")) {
         if (argc < 3)
