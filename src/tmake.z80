@@ -65,7 +65,10 @@
 ; A pattern/suffix/built-in rule applies only when
 ; every prerequisite exists or can itself be made.
 ;
-; Names (targets, prerequisites) are at most 31
+; Names (targets, prerequisites) are case-sensitive
+; (user decision 2026-12-25: Foo and FOO are distinct
+; targets); built-in rules carry both upper- and
+; lower-case extension forms.  Names are at most 31
 ; characters and may carry an FD0:/RD0:/RD1:
 ; descriptor and, on a ver.1 volume, a hierarchical
 ; path; the -f makefile path has no cap beyond the
@@ -862,6 +865,20 @@ te_no:
         ld      a, 1
         or      a
         ret
+
+; token_eq: hl = token in text, de = NUL name ->
+; z when exactly equal (target names, case-sensitive)
+token_eq:
+        ld      (tok_start), hl
+tqe_lp:
+        ld      a, (de)
+        or      a
+        jr      z, te_end
+        cp      (hl)
+        ret     nz
+        inc     hl
+        inc     de
+        jr      tqe_lp
 
 ; slot_ptr: hl = base, a = slot, b = shift (size =
 ; 1<<shift) -> hl = base + slot*size.  Preserves de.
@@ -2842,6 +2859,19 @@ ps_repl_stem:
         call    exp_put_range
         jr      ps_repl_lp
 
+; range_eq: hl vs de, bc len -> z when exactly equal
+range_eq:
+        ld      a, b
+        or      c
+        ret     z
+        ld      a, (de)
+        cp      (hl)
+        ret     nz
+        inc     hl
+        inc     de
+        dec     bc
+        jr      range_eq
+
 ; range_eq_ci: hl vs de, bc len -> z when equal (ci)
 range_eq_ci:
         ld      a, b
@@ -3735,7 +3765,7 @@ ip_lp:
         jr      z, ip_no
         push    hl
         ld      de, (pa_name)
-        call    token_eq_ci
+        call    token_eq
         pop     hl
         jr      z, ip_yes
         call    scan_token
@@ -3949,7 +3979,7 @@ scl_lp:
         push    hl
         push    bc
         ld      de, (st_name)
-        call    str_eq_ci
+        call    str_eq
         pop     bc
         pop     hl
         jr      z, scl_hit
@@ -4242,7 +4272,7 @@ mp_scanned:
         ld      hl, (mp_name)
         ld      de, (mp_pat)
         ld      bc, (mp_prelen)
-        call    range_eq_ci
+        call    range_eq
         jr      nz, mp_no
         ; suffix compare
         ld      hl, (mp_name)
@@ -4253,7 +4283,7 @@ mp_scanned:
         sbc     hl, bc
         ld      de, (mp_suf)
         ld      bc, (mp_suflen)
-        call    range_eq_ci
+        call    range_eq
         jr      nz, mp_no
         ; copy stem
         ld      hl, (mp_name)
@@ -4361,6 +4391,24 @@ builtin_rules:
         db      "%", 0, "%.Z80", 0
         dw      br_asm
         db      "%", 0, "%.OBJ", 0
+        dw      br_ld
+        db      "%.i", 0, "%.c", 0
+        dw      br_cpp
+        db      "%.obj", 0, "%.i", 0
+        dw      br_cc
+        db      "%.obj", 0, "%.s", 0
+        dw      br_asm
+        db      "%.obj", 0, "%.z80", 0
+        dw      br_asm
+        db      "%.s", 0, "%.m4", 0
+        dw      br_m4
+        db      "%.z80", 0, "%.m4", 0
+        dw      br_m4
+        db      "%", 0, "%.s", 0
+        dw      br_asm
+        db      "%", 0, "%.z80", 0
+        dw      br_asm
+        db      "%", 0, "%.obj", 0
         dw      br_ld
         db      0
 br_cpp: db      "$(CPP) $(CPPFLAGS) $< $@", 0, 0
@@ -4919,7 +4967,7 @@ fme_lp:
         jr      z, fme_default
         ld      hl, (fr_tok)
         ld      de, (fr_name)
-        call    token_eq_ci
+        call    token_eq
         jr      z, fme_hit
 fme_next:
         ld      hl, (fr_tokend)
@@ -5086,7 +5134,7 @@ fsx_parsed2:
         sbc     hl, bc
         ld      de, (suf_dot2)
         ld      bc, (suf_ext2len)
-        call    range_eq_ci
+        call    range_eq
         jp      nz, fsx_no
         ; stem -> tmpbuf, dep = stem + "." + ext1
         ld      hl, (fr_name)
@@ -5105,7 +5153,7 @@ fsx_single:
         call    slot_ptr
         push    hl
         ld      de, (fr_name)
-        call    str_eq_ci
+        call    str_eq
         pop     hl
         jr      nz, fsx_no              ; has an extension
         ld      de, tmpbuf
@@ -5779,7 +5827,7 @@ dec_circ_self:
         call    slot_ptr
         ex      de, hl
         ld      hl, (dec_depbuf)
-        call    str_eq_ci
+        call    str_eq
         jp      z, dec_circ_err
         ld      hl, dec_anc
         inc     (hl)
