@@ -494,17 +494,31 @@ crt_main_call:
           entry_ext="__scc_entry")
     cut = next(i for i, l in enumerate(lines)
                if "CFIO loader" in l)
-    # ccrt_cc own stack at the shell top 0xDFFE:
-    # a TMAKE/TISH child enters on SP=0xC600, and
-    # CC's compile call chain is about 2 KB deep
-    # (min SP 0xD81E from the shell stack), so on
-    # the executor stack it overwrites the CC
-    # resident image below 0xC600 (measured
-    # 2026-12-24: TMAKE recipe CC produced no
-    # object and RD0 was lost).  The entry SP
-    # (return slot) is already saved in crt_sp;
-    # __exit restores it, and the normal return
-    # path gets the same restore here.
+    # ccrt_cc own stack: a TMAKE child enters on
+    # SP=0xC600, and CC's compile call chain is
+    # about 2 KB deep (min SP 0xD81E from the
+    # shell stack), so on the executor stack it
+    # overwrites the CC resident image below
+    # 0xC600 (measured 2026-12-24: TMAKE recipe
+    # CC produced no object and RD0 was lost).
+    # The entry SP (return slot) is already saved
+    # in crt_sp; __exit restores it, and the
+    # normal return path gets the same restore
+    # here.  A fixed stack top ABOVE the entry
+    # SP is fatal, though: pushes descend through
+    # the caller's frames and the return slot
+    # itself.  That was the PM nested-2 STOP B
+    # (2026-12-25): TISH launches CC on the shell
+    # stack (entry SP just below 0xE000, return
+    # slot = PM trampoline), the old unconditional
+    # SP=0xDFFE stack overwrote that slot, and
+    # CC's exit RET jumped wild (PC=0x0E01).
+    # The shell-top fallback below is therefore
+    # taken only when the entry SP is below the
+    # executor seat (the TMAKE form, whose caller
+    # snapshots its stack fragment); otherwise
+    # the entry stack itself is kept, so pushes
+    # stay below the return slot.
     cc_lines = "".join(lines[:cut - 1])
     old = ("        ld      (crt_sp), sp    ; shell return slot,\n"
            "                                ; for __exit\n")
@@ -520,7 +534,9 @@ crt_main_call:
     # unless the dd-mmap ledger shows a
     # non-reservation entry overlapping the zone
     # (a ledger resident such as RMM/BLINK sits
-    # there), in which case keep 0xDFFE.
+    # there), in which case fall back as above:
+    # 0xDFFE only for a below-seat entry SP, the
+    # entry stack otherwise.
     cc_stack = (
         "        ld      a, (01a00h)     ; own stack (ccrt_cc)\n"
         "        cp      'D'             ; dd-mmap meta?\n"
@@ -548,7 +564,16 @@ crt_main_call:
         "        pop     hl              ; size high ignored,\n"
         "        cp      8               ; entries here are\n"
         "        jr      c, crt_cc_next  ; small residents)\n"
-        "        ld      sp, 0dffeh      ; occupied: shell top\n"
+        "        ld      hl, (crt_sp)    ; occupied: fall back\n"
+        "        ld      de, 0c600h\n"
+        "        or      a\n"
+        "        sbc     hl, de\n"
+        "        jr      c, crt_cc_shelltop\n"
+        "        ld      sp, (crt_sp)    ; entry stack: pushes\n"
+        "                                ; below the return slot\n"
+        "        jr      crt_cc_sp\n"
+        "crt_cc_shelltop:\n"
+        "        ld      sp, 0dffeh      ; TMAKE form: shell top\n"
         "        jr      crt_cc_sp\n"
         "crt_cc_next:\n"
         "        ld      de, 20\n"

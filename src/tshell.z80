@@ -1184,7 +1184,7 @@ ext_pr_entry:
         ; the child; the child's RET lands back here.
         ld      hl, name_pathrun
         call    set_namebuf
-        jr      c, ext_no
+        jp      c, ext_no
         call    load_prog
         jr      nc, ext_pr_go
         ld      a, (CUR_DRV)
@@ -1226,6 +1226,23 @@ ext_launch_plain:
         ld      hl, (child_addr)
         call    call_hl
 ext_cont:
+        ; Restore the caller stack fragment snapshot
+        ; (seat_stash): a child running on a fixed
+        ; shell-top stack overwrites the frames
+        ; below 0xe000 even when it returns through
+        ; its saved entry SP (PM nested-2 STOP B,
+        ; 2026-12-25).  The snapshot rides in the
+        ; seat (capbuf tail, past the 176-byte outer
+        ; trampoline image), so the seat restore
+        ; has already brought it back.
+        ld      a, (stash_flag)
+        or      a
+        jr      z, ext_cont1
+        ld      hl, capbuf + 192
+        ld      de, 0dfe0h
+        ld      bc, 32
+        ldir
+ext_cont1:
         ld      a, (pm_outer)
         or      a
         jr      z, ext_cont2
@@ -1281,6 +1298,17 @@ seat_stash:
         ld      a, (hook_active)
         or      a
         ret     nz
+        ; Snapshot the caller stack fragment
+        ; 0xdfe0-0xdfff into the seat (capbuf tail;
+        ; ext_cont restores it).  Capture is inactive
+        ; here (hook_active returned above), and the
+        ; outer trampoline image PM may copy into
+        ; capbuf is only 176 bytes, so the tail is
+        ; free in both the nested and plain forms.
+        ld      hl, 0dfe0h
+        ld      de, capbuf + 192
+        ld      bc, 32
+        ldir
         ; PM first (shell -> PM -> kernel): stash-only
         ; form, continuation ext_cont, outer trampoline
         ; saved into capbuf when nested.
@@ -3307,14 +3335,14 @@ msg_prompt:
         db      "ts> ", 0
 msg_redir:      db "REDIR: NO PR", 0
 msg_tmpdir:     db "TMPDIR: FD0:/ RD0:/", 0
-msg_spoolerr:   db "PIPE FULL", 0
+msg_spoolerr:   db "FULL", 0
 msg_notmp:      db "REDIR: NO TMPDIR", 0
 name_tmpdir:    db "TMPDIR", 0
 msg_d0c:        db "D0:", 0
 msg_noexec:
         db      "NO EXEC NAME", 0
 msg_help:
-        db      "echo set drv cd pwd exit help ; && || | > < $?", 13, 10, 0
+        db      "echo set drv cd pwd help", 13, 10, 0
 cmd_echo:       db "echo", 0
 cmd_set:        db "set", 0
 cmd_exit:       db "exit", 0
