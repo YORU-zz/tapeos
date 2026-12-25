@@ -80,6 +80,8 @@ TapeOS の公開文書の一覧です。目的別に並べています。
   ― エディタのキー操作。
 - [デバッガ](programs/shell-x.md)／[RDBG](programs/rdbg.md)／
   [リモートデバッグプロトコル](remote-debug-protocol.md)
+- [シリアル／PTY 外部ターミナル接続手順](serial-pty-terminal.md) ―
+  DTERM と逆側（DEVCTRL /dev/pty bind se）、XMIL_SERIAL の配線。
 - [使用例（ユースケース）](use-cases.md) ― 場面ごとの操作の流れ。
 - [Termux で読む・いじる](termux.md) ― Android の Termux で
   リポジトリを扱う小技。
