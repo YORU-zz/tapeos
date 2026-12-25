@@ -400,6 +400,10 @@ def main():
                "terl6", "terl7", "terl8", "terl9",
                "terl10", "terl11", "terl12", "terl13",
                "terlovl", "terl14",
+               "toz", "toz2", "toz3", "toz4",
+               "toz5", "toz6", "toz7", "toz8",
+               "toz9", "toz10", "toz11", "toz12",
+               "toz13", "tozovl",
                "tclas", "tclas2",
                "tclas3", "tclas4", "tclas5", "tclas6",
                "tcobol", "tfort", "tpascal",
@@ -420,6 +424,7 @@ def main():
                    or tu.startswith("tcasl")
                    or tu.startswith("tgo")
                    or tu.startswith("terl")
+                   or tu.startswith("toz")
                    else None)
     # ccrt full (library) and truncated (CC resident:
     # cut the CFIO/signal/exec tail, library-only)
@@ -2532,7 +2537,7 @@ crt_main_call:
     # overlay init + manager + stubs) below
     # the 0xC000 overlay seat; lexer, parser,
     # statements, VM and package builtins in
-    # .TEn.OVL overlays (manual groups, seat
+    # .TOn.OVL overlays (manual groups, seat
     # cap 6144).  All mutable state lives in
     # the resident TUs so overlay reloads do
     # not lose it.
@@ -2716,6 +2721,198 @@ crt_main_call:
     for gi in range(1, len(te_groups) + 1):
         shutil.copy(f"{OBJ}/teabs{gi}.obj",
                     os.path.join(OUT, f"TEABS{gi}.OBJ"))
+
+    # TOZ (Tiny Oz): resident (ccrt_tl +
+    # ccosrt + main/common + resident state +
+    # overlay init + manager + stubs) below
+    # the 0xC000 overlay seat; lexer, parser,
+    # statements, VM and package builtins in
+    # .TOn.OVL overlays (manual groups, seat
+    # cap 6144).  All mutable state lives in
+    # the resident TUs so overlay reloads do
+    # not lose it.
+    tz_groups = [["toz2", "toz6"],
+                 ["toz12"],
+                 ["toz4", "toz13"],
+                 ["toz5"],
+                 ["toz7"],
+                 ["toz8"],
+                 ["toz9"],
+                 ["toz10"],
+                 ["toz11"]]
+    tz_tus = [tu for grp in tz_groups for tu in grp]
+    tz_resident = ["ccrt_tl", "ccosrt", "toz",
+                   "toz3", "tozovl"]
+    tz_objs = {tu: parse_obj(f"{OBJ}/{tu}.obj")
+               for tu in tz_tus + tz_resident}
+    tz_owner = {}
+    for tu, (size, pub, ext) in tz_objs.items():
+        for sym in pub:
+            tz_owner[sym] = tu
+    tz_group_of = {}
+    for gi, grp in enumerate(tz_groups, 1):
+        for tu in grp:
+            tz_group_of[tu] = gi
+    tz_cross = {}
+    def tz_scan(tu, mygroup):
+        for sym in tz_objs[tu][2]:
+            o = tz_owner.get(sym)
+            if o in tz_group_of and \
+                    tz_group_of[o] != mygroup:
+                tz_cross[sym] = tz_group_of[o]
+    for tu in tz_resident:
+        tz_scan(tu, 0)
+    for tu, gi in tz_group_of.items():
+        tz_scan(tu, gi)
+    tz_addr = 0x4000
+    tz_layout = {}
+    for mod in tz_resident:
+        tz_layout[mod] = tz_addr
+        tz_addr += tz_objs[mod][0]
+    tz_manager_org = tz_addr
+    tz_tmpl = open(TMPL).read()
+    tz_gen = tz_tmpl.replace(
+        "@ORG@", "0%04xh" % tz_manager_org).replace(
+        "@SEAT@", "0%04xh" % SEAT).replace(
+"@NOVL@", str(len(tz_groups))).replace(
+        "@SELF@", "TOZ       ").replace("@SELFTRIM@", "TOZ")
+    tz_gen = tz_gen.replace(
+        "__ovl_rec:      ds      32",
+        "__ovl_rec:      ds      24")
+    tz_gen = tz_gen.replace(
+        "__ovl_size:     ds      32",
+        "__ovl_size:     ds      24")
+    tz_gen = tz_gen.replace(
+        "__ovl_emm_addr: ds      48",
+        "__ovl_emm_addr: ds      36")
+    tz_gen = tz_gen.replace(
+        "OVL_DEPTH       equ     128",
+        "OVL_DEPTH       equ     192")
+    tz_gen = tz_gen.replace('db      "CCOV"',
+                            'db      "TOZV"')
+    open(f"{OUT}/tzovl_gen.z80", "w").write(tz_gen)
+    run([PASMO, f"{OUT}/tzovl_gen.z80",
+         f"{OUT}/tzovl_gen.bin",
+         f"{OUT}/tzovl_gen.lst"])
+    tz_mgr_size = os.path.getsize(
+        f"{OUT}/tzovl_gen.bin")
+    tz_stub_org = tz_manager_org + tz_mgr_size
+    tz_stub_size = 8 * len(tz_cross)
+    tz_resident_end = tz_stub_org + tz_stub_size
+    assert tz_resident_end <= SEAT, \
+        "TOZ resident 0x%04x over seat" % \
+        tz_resident_end
+    mkobj(f"{OUT}/tzovl_gen.bin",
+          f"{OUT}/tzovl_gen.lst",
+          f"{OBJ}/tzovl_mgr.obj", "tzovl_mgr",
+          base=tz_manager_org, extra=mgr_syms_list)
+    tz_mgr_syms = lst_syms(f"{OUT}/tzovl_gen.lst")
+    tz_ovl_call = tz_mgr_syms["__ovl_call"]
+    tz_func_addr = {}
+    tz_group_sizes = []
+    for gi, grp in enumerate(tz_groups, 1):
+        off = SEAT
+        for tu in grp:
+            for sym, o in tz_objs[tu][1].items():
+                tz_func_addr[sym] = off + o
+            off += tz_objs[tu][0]
+        tz_group_sizes.append(off - SEAT)
+        assert off - SEAT <= SEAT_CAP, \
+            "TOZ overlay %d over seat" % gi
+    tz_stub_names = sorted(tz_cross)
+    tz_stub_addr = {sym: tz_stub_org + 8 * i
+                    for i, sym in
+                    enumerate(tz_stub_names)}
+    with open(f"{OUT}/tzstubs.z80", "w") as f:
+        f.write("        org     0%04xh\n" %
+                tz_stub_org)
+        for sym in tz_stub_names:
+            f.write("stub_%s:\n" % sym)
+            f.write("        ld      a, %d\n" %
+                    tz_cross[sym])
+            f.write("        ld      hl, 0%04xh\n" %
+                    tz_func_addr[sym])
+            f.write("        jp      0%04xh\n" %
+                    tz_ovl_call)
+    run([PASMO, f"{OUT}/tzstubs.z80",
+         f"{OUT}/tzstubs.bin", f"{OUT}/tzstubs.lst"])
+    tl_data = open(f"{OUT}/tzstubs.bin", "rb").read()
+    tl_lines = ["TOSOBJ 1", "MODULE tzstubs",
+                "BASE 0x%04x" % tz_stub_org,
+                "SIZE %d" % len(tl_data)]
+    for i in range(0, len(tl_data), 32):
+        tl_lines.append(
+            "DATA " + tl_data[i:i+32].hex().upper())
+    for sym in tz_stub_names:
+        tl_lines.append(
+            "SYM %s %d PUB" %
+            (sym, tz_stub_addr[sym] - tz_stub_org))
+    tl_lines.append("END")
+    open(f"{OBJ}/tzstubs.obj", "w").write(
+        "\n".join(tl_lines) + "\n")
+    run([sys.executable, TLINK, "--out",
+         f"{OUT}/TOZ", "--map",
+         f"{OUT}/toz-resident.map", "--sym",
+         f"{OUT}/toz-resident.sym", "--base",
+         "0x4000", f"{OBJ}/ccrt_tl.obj",
+         f"{OBJ}/ccosrt.obj", "--base",
+         hex(tz_layout["toz"]),
+         f"{OBJ}/toz.obj",
+         f"{OBJ}/toz3.obj",
+         f"{OBJ}/tozovl.obj",
+         "--at", hex(tz_manager_org),
+         f"{OBJ}/tzovl_mgr.obj", "--at",
+         hex(tz_stub_org), f"{OBJ}/tzstubs.obj"])
+    tz_res_syms = {}
+    for mod in tz_resident:
+        for sym, o in tz_objs[mod][1].items():
+            tz_res_syms[sym] = tz_layout[mod] + o
+    for sym in mgr_syms_list:
+        tz_res_syms[sym] = tz_mgr_syms[sym]
+    for gi, grp in enumerate(tz_groups, 1):
+        abs_syms = dict(tz_res_syms)
+        for sym in tz_stub_names:
+            if tz_cross[sym] != gi:
+                abs_syms[sym] = tz_stub_addr[sym]
+        for tu in grp:
+            for sym in tz_objs[tu][1]:
+                abs_syms.pop(sym, None)
+        lines = ["TOSOBJ 1", "MODULE tzabs%d" % gi,
+                 "BASE REL", "SIZE 0"]
+        for sym in sorted(abs_syms):
+            lines.append("SYM %s %d ABS" %
+                         (sym, abs_syms[sym]))
+        lines.append("END")
+        open(f"{OBJ}/tzabs{gi}.obj", "w").write(
+            "\n".join(lines) + "\n")
+        name = ".TO%s.OVL" % (
+            str(gi) if gi < 10 else chr(55 + gi))
+        run([sys.executable, TLINK, "--out",
+             f"{OUT}/{name}", "--map",
+             f"{OUT}/tz-ovl{gi}.map", "--at",
+             hex(SEAT), f"{OBJ}/tzabs{gi}.obj",
+             "--base", hex(SEAT)] +
+            [f"{OBJ}/{tu}.obj" for tu in grp])
+    tool_sizes["TOZ"] = os.path.getsize(
+        f"{OUT}/TOZ")
+    print("toz: resident %d (end 0x%04x), "
+          "overlays %d files, max %d/%d" %
+          (tz_resident_end - 0x4000,
+           tz_resident_end,
+           len(tz_groups), max(tz_group_sizes),
+           SEAT_CAP))
+    # TOZ overlay self-build kit staging
+    # (stage 5 shape, like TPROLOG):
+    # (kit LST files are a later empty cell).
+    shutil.copy(f"{OBJ}/ccrt_tl.obj",
+                os.path.join(OUT, "CCROZ.OBJ"))
+    shutil.copy(f"{OBJ}/tzovl_mgr.obj",
+                os.path.join(OUT, "TOMGR.OBJ"))
+    shutil.copy(f"{OBJ}/tzstubs.obj",
+                os.path.join(OUT, "TOSTUB.OBJ"))
+    for gi in range(1, len(tz_groups) + 1):
+        shutil.copy(f"{OBJ}/tzabs{gi}.obj",
+                    os.path.join(OUT, f"TOABS{gi}.OBJ"))
 
     # size table + size checks (resident cap, seat cap)
     with open(f"{OUT}/cc-sizes.txt", "w") as f:

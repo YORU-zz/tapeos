@@ -243,6 +243,8 @@
 #                     (Tiny Go) and HELLO.GO
 #   terl.d88          bootable shell disk with TERL
 #                     (Tiny Erlang) and HELLO.ERL
+#   toz.d88           bootable shell disk with TOZ
+#                     (Tiny Oz) and HELLO.OZ
 #   casl.d88          bootable shell disk with TCASL
 #                     (CASL II / COMET II) and the
 #                     HELLO.CASL sample
@@ -2772,6 +2774,38 @@ python3 tools/putfiles build/terl.d88 --fs0 \
     build/cc/.TE6.OVL .TE6.OVL 0xc000 \
     build/cc/.TE7.OVL .TE7.OVL 0xc000 \
     src/HELLO.ERL HELLO.ERL 0 \
+    build/dir.bin DIR 0x4000 \
+    build/echo.bin ECHO 0x4000 \
+    build/true.bin TRUE 0x4000 \
+    build/false.bin FALSE 0x4000
+# TOZ disk: shell + TOZ + HELLO.OZ sample.
+# Script reading uses the legacy FS services,
+# so no .CFIO is needed for TOZ itself; the
+# shell set matches terl.d88.
+python3 tools/mkd88 build/bootstub.bin build/toz.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/toz.d88 --fs0 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
+    build/dbgovl.bin .DBGOVL 0xefa0 \
+    build/fsmven.bin .FSMVEN 0xefa0 \
+    build/fs2mod.bin .FS2MOD 0xd000 \
+    build/fs2wrt.bin .FS2WRT 0xd000 \
+    build/fs2utl.bin .FS2UTL 0xd000 \
+    build/epool.bin .EPOOL 0xd000 \
+    build/histmod.bin .HISTMOD 0x9000 \
+    build/cfio.bin .CFIO 0x9000 \
+    build/cc/TOZ TOZ 0x4000 \
+    build/cc/.TO1.OVL .TO1.OVL 0xc000 \
+    build/cc/.TO2.OVL .TO2.OVL 0xc000 \
+    build/cc/.TO3.OVL .TO3.OVL 0xc000 \
+    build/cc/.TO4.OVL .TO4.OVL 0xc000 \
+    build/cc/.TO5.OVL .TO5.OVL 0xc000 \
+    build/cc/.TO6.OVL .TO6.OVL 0xc000 \
+    build/cc/.TO7.OVL .TO7.OVL 0xc000 \
+    build/cc/.TO8.OVL .TO8.OVL 0xc000 \
+    build/cc/.TO9.OVL .TO9.OVL 0xc000 \
+    src/HELLO.OZ HELLO.OZ 0 \
     build/dir.bin DIR 0x4000 \
     build/echo.bin ECHO 0x4000 \
     build/true.bin TRUE 0x4000 \
