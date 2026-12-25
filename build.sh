@@ -4063,5 +4063,13 @@ EOF
 python3 tools/fs1v1 check build/tapeos-hd.img --raw
 python3 tools/hddimg info build/tapeos-hd.img
 
+# Exhibit source-code disk (2026-12-25): every src/ file on a
+# 16MB HD image (main form; /SRC + SRCINDEX.TXT manifest).
+# The 2D multi-disk form is on demand:
+#   python3 tools/mksrcdisk 2d build/src2d
+SOURCE_DATE_EPOCH=1797433200 python3 tools/mksrcdisk hd \
+    build/tapeos-src.img
+python3 tools/fs1v1 check build/tapeos-src.img --raw
+
 echo "== done =="
 ls -l build/

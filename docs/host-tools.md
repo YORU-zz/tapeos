@@ -195,6 +195,17 @@ tools/hddimg info <image>
 
 ドライバ容量上限は 2,097,152 ブロック（512MB）です。`format` は FS2 ボリュームを書き、総量は FS2 ファイル層の上限 65,535 ブロック（16MB 弱）で頭打ちになります（大きな像の残りは生ストリーム／32 ビット接口の領分）。配布像 `images/tapeos-hd.img` は `build.sh` がこの手順で生成します。
 
+### mksrcdisk（展示用ソースコードディスク、2026-12-25）
+
+`src/` の全ファイルを FS2 ボリュームへ収録する展示用ソースコードディスクの生成ツールです。本命は HD イメージ形で、`build.sh` が `build/tapeos-src.img`（16MB、`/SRC`＋対応表 `SRCINDEX.TXT`＋`README.TXT`）を生成します。FD のみの環境向けに 2D 複数枚形も用意しています（現行ソースでは 47 枚）。
+
+```
+python3 tools/mksrcdisk hd <out.img> [--mb=16]
+python3 tools/mksrcdisk 2d <outdir>   # src01.d88, src02.d88, ...
+```
+
+収録名は大文字化し、FS2 の成分 16 文字上限を超える名前は拡張子を保って `~NN` 付きに短縮します。元のリポジトリパスとバイト数は各ボリュームの `SRCINDEX.TXT` に対応表として残ります。HD 形は FD／テープから起動して HDDRV を導入すれば `DIR HD0:/SRC` で読めます（実機未検証）。
+
 ### cpmfs
 
 CP/M X1-2D 形式（interface-spec §3.8、.CPMOD と同じ形状）の

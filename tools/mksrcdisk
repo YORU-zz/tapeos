@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+# mksrcdisk - exhibit source-code disk set (2026-12-25).
+#
+# Packs every file under src/ into FS2 volumes so the exhibit
+# carries its own sources (self-hosting premise: "source code
+# is strong").  Two forms:
+#
+#   mksrcdisk hd <out.img> [--mb=16]
+#       One SASI HDD raw image (the main form).  Boot from FD/
+#       tape, install HDDRV, then DIR HD0:/SRC works.
+#   mksrcdisk 2d <outdir>
+#       A set of 2D D88 data disks src01.d88, src02.d88, ...
+#       for FD-only machines.  Each disk carries the slice of
+#       /SRC that fits plus its own SRCINDEX.TXT.
+#
+# Destination names are upper-case (the on-machine convention)
+# and capped at the FS2 16-character component limit: longer
+# names keep their extension and gain a ~NN suffix.  The
+# SRCINDEX.TXT manifest on every volume maps each destination
+# name back to the repository path and byte size, so a renamed
+# file is never anonymous.  mtimes honour SOURCE_DATE_EPOCH
+# (via tools/fs1v1), keeping images byte-reproducible.
+import importlib.util
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+
+
+def load_fs1v1():
+    spec = importlib.util.spec_from_loader("fs1v1", loader=None)
+    mod = importlib.util.module_from_spec(spec)
+    src = open(os.path.join(HERE, "fs1v1")).read()
+    exec(compile(src, "tools/fs1v1", "exec"), mod.__dict__)
+    return mod
+
+
+F = load_fs1v1()
+
+
+def dest_name(rel, used):
+    base = os.path.basename(rel).upper()
+    if len(base) <= 16 and base not in used:
+        used.add(base)
+        return base
+    stem, dot, ext = base.rpartition(".")
+    if not dot:
+        stem, ext = base, ""
+    n = 1
+    while True:
+        suffix = "~%d" % n
+        keep = 16 - len(suffix) - (len(ext) + 1 if ext else 0)
+        cand = stem[:keep] + suffix + ("." + ext if ext else "")
+        if cand not in used:
+            used.add(cand)
+            return cand
+        n += 1
+
+
+def collect():
+    out = []
+    for dirpath, dirnames, filenames in os.walk(os.path.join(ROOT, "src")):
+        dirnames.sort()
+        for fn in sorted(filenames):
+            host = os.path.join(dirpath, fn)
+            rel = os.path.relpath(host, ROOT)
+            out.append((host, rel))
+    out.sort(key=lambda t: t[1])
+    return out
+
+
+def manifest(entries):
+    lines = ["TapeOS exhibit source disk index",
+             "dest-name<TAB>repository-path<TAB>bytes", ""]
+    for dest, rel, size in entries:
+        lines.append("%s\t%s\t%d" % (dest, rel, size))
+    return ("\n".join(lines) + "\n").encode()
+
+
+README = b"""TapeOS exhibit source code
+==========================
+
+/SRC holds every file from the repository src/ directory,
+upper-cased to the FS2 16-character name limit.  SRCINDEX.TXT
+maps each name back to its repository path and size.
+
+HD form: attach as the SASI HDD image, boot from FD/tape,
+install HDDRV, then DIR HD0:/SRC.
+2D form: srcNN.d88 data disks, one slice of /SRC per disk.
+"""
+
+
+def fill(vol, files):
+    """files: [(host, rel, dest)]; returns manifest entries."""
+    vol.mkdir("/SRC")
+    entries = []
+    for host, rel, dest in files:
+        data = open(host, "rb").read()
+        vol.put(data, "/SRC/" + dest, 0, os.path.getmtime(host))
+        entries.append((dest, rel, len(data)))
+    vol.put(README, "/README.TXT", 0, F.now_epoch())
+    vol.put(manifest(entries), "/SRCINDEX.TXT", 0, F.now_epoch())
+    return entries
+
+
+def check(vol, path):
+    problems = vol.check()
+    if problems:
+        for p in problems:
+            print("CHECK FAIL %s: %s" % (path, p))
+        raise SystemExit(1)
+
+
+def cmd_hd(out, mb):
+    files = collect()
+    used = set()
+    named = [(h, r, dest_name(r, used)) for h, r in files]
+    # FS2 descriptor total is 16-bit: at most 65535 blocks are
+    # addressable, the rest of a 16MB image stays unused (same
+    # as tools/hddimg format).
+    total = min(mb * 1024 * 1024 // F.BLK, 65535)
+    vol = F.Volume(bytearray(mb * 1024 * 1024), None, True)
+    vol.raw_total = total
+    vol.format("TAPEOSSRC")
+    entries = fill(vol, named)
+    check(vol, out)
+    F.save_image(out, vol)
+    print("%s: source HD image, %d files, %d bytes of source"
+          % (out, len(entries), sum(e[2] for e in entries)))
+
+
+def cmd_2d(outdir):
+    files = collect()
+    used = set()
+    named = [(h, r, dest_name(r, used)) for h, r in files]
+    os.makedirs(outdir, exist_ok=True)
+    # 2D volume: 1280 records, data from 48; keep a margin for
+    # directory blocks and the manifest/README.
+    budget = (1280 - 48 - 64) * F.BLK
+    slices, cur, cur_bytes = [], [], 0
+    for item in named:
+        size = os.path.getsize(item[0])
+        blocks = max(1, (size + F.BLK - 1) // F.BLK) * F.BLK
+        if cur and cur_bytes + blocks > budget:
+            slices.append(cur)
+            cur, cur_bytes = [], 0
+        cur.append(item)
+        cur_bytes += blocks
+    if cur:
+        slices.append(cur)
+    for i, sl in enumerate(slices, 1):
+        out = os.path.join(outdir, "src%02d.d88" % i)
+        vol = F.make_blank_d88(out, two_hd=False)
+        vol.format("SRC%02d" % i)
+        entries = fill(vol, sl)
+        check(vol, out)
+        F.save_image(out, vol)
+        print("%s: %d files, %d bytes of source"
+              % (out, len(entries), sum(e[2] for e in entries)))
+    print("%d 2D source disks in %s" % (len(slices), outdir))
+
+
+def main(argv):
+    if len(argv) < 3:
+        print(__doc__ or "usage: mksrcdisk hd <out.img> [--mb=16]\n"
+              "       mksrcdisk 2d <outdir>")
+        return 2
+    mode, target = argv[1], argv[2]
+    if mode == "hd":
+        mb = 16
+        for a in argv[3:]:
+            if a.startswith("--mb="):
+                mb = int(a[5:], 0)
+        cmd_hd(target, mb)
+    elif mode == "2d":
+        cmd_2d(target)
+    else:
+        print("unknown mode %s" % mode)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
