@@ -63,3 +63,7 @@ IOCS 側の初期化列が実はチップへ届いていなかった既存
 - 受信 FIFO：4KB
 - IOCS エントリ：28＝SIN、29＝SOUT、30＝SPOLL（追加当時、X1 は合計31エントリ。現行の IOCS は全機種36エントリ）
 - 公開：xmil-libretro コミット `dc52138`（RS-232C ボード追加）
+
+## 現行追記（2026-12-25、棚卸しB42）
+
+- /DEV/SE、DTERM（ダム端末、エスケーププロンプト＋SXFER 復帰実行）、SXFER（XMODEM／YMODEM／ZMODEM／Kermit 送受信）が実装済みです。同期モード転送は未実装のままです（意図的な空き）。

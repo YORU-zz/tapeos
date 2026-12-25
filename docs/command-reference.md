@@ -572,7 +572,7 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 | SCED | モーダル tiny-vim 風エディタ（X1のみ） | mdv.d88（MDV と同梱） | [programs/sced.md](programs/sced.md) |
 | KSCED | 漢字表示・SKKかな漢字変換対応 SCED（ペア単位編集、X1のみ） | mdv.d88（MDV と同梱） | [programs/ksced.md](programs/ksced.md) |
 | PRT | 印刷（テキスト／ビットマップ） | prt.d88 | [programs/prt.md](programs/prt.md) |
-| MDV | Markdown ビューワー（MDV へ改名決定済み・未実施） | mdv.d88 | [programs/mdv.md](programs/mdv.md) |
+| MDV | Markdown ビューワー（旧 MDB から改名済み） | mdv.d88 | [programs/mdv.md](programs/mdv.md) |
 | RDBG | 単独デバッガ（リロケータブル） | rdbg.d88 | [programs/rdbg.md](programs/rdbg.md) |
 
 ### EDAS：行エディタ＋アセンブラ
@@ -646,7 +646,7 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 - 起動引数 `g 4000 FILE` で、そのファイルを開いた状態で起動します（ロードマップ168。消費は最初の引数のみ。開けない場合はファイル名プロンプトに入ります）。
 - 漢字表示に対応します（ロードマップ203）。オーバーレイ `.MDVOVL` とフォント `.MISAKI8` が同ディスクにあり、`.EPOOL` が起動していれば、SJIS の日本語文書を属性色付きで表示します（フォントは EMM プールの名前付き割当て `MDVFONT` に常駐）。揃わない環境では従来の半角 2 セル表示になります。
 - 起動時・文書オープン時・エディタチェーン時は、処理前にステータス行へ `Formating now ...` と表示します（2026-12-15）。フォント `.MISAKI8` の読み込みは SJIS 文書を最初に開いたときまで遅延され、ASCII 文書だけの利用では発生しません。
-- **改名について：** 2026-11-25 に MDV → **MDV（Markdown Viewer）** への改名がユーザー決定され、ロードマップ74に登録されましたが、2026-12-08 現在、未実施です。起動コマンドは `r mdv` のままです。改名ジョブ完了後は `r mdv` に変わるため、本書も追随します。日本語表記は「Markdownビューワー」に統一されています。
+- **改名について：** 旧名 MDB から **MDV（Markdown Viewer）** への改名は、ロードマップ74として2026-12-13に実施済みです。起動コマンドは `r mdv` です。日本語表記は「Markdownビューワー」に統一されています。
 - 詳細：[programs/mdv.md](programs/mdv.md)
 
 ### RDBG：単独デバッガ
@@ -662,8 +662,8 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 |---|---|---|---|
 | TinyBASIC（TBI／TBC） | 関数定義型・行番号なし BASIC | tinybasic.d88 | [programs/tinybasic.md](programs/tinybasic.md)、[lang-tinybasic.md](lang-tinybasic.md) |
 | SmallC（SCC／SCI） | C サブセット | smallc.d88 | [programs/smallc.md](programs/smallc.md)、[lang-smallc.md](lang-smallc.md) |
-| Tiny Scheme（TSCM） | Scheme（計画中・未実施） | tsboot.cmt（計画中のもの） | [programs/tiny-scheme.md](programs/tiny-scheme.md)、[lang-tiny-scheme.md](lang-tiny-scheme.md) |
-| YAHBI | Hu-BASIC 互換インタープリタ | 公開は監査完了後 | [programs/yahbi.md](programs/yahbi.md) |
+| Tiny Scheme（TSCM） | Scheme（単体版＋組み込み SCMCORE） | tsboot.cmt、shell.d88（TSCM／.SCMCORE） | [programs/tiny-scheme.md](programs/tiny-scheme.md)、[lang-tiny-scheme.md](lang-tiny-scheme.md) |
+| YAHBI | Hu-BASIC 互換インタープリタ | yahbi.d88 | [programs/yahbi.md](programs/yahbi.md) |
 | CALC | 表計算 | calc.d88 | [programs/calc.md](programs/calc.md) |
 | CALCCFG | CALC の設定（`.CALC.CFG` の編集） | calc.d88 | [programs/calccfg.md](programs/calccfg.md) |
 | OBASE | OUROBase 小さいデータベース（TSCM スクリプト） | shell.d88 | [programs/obase.md](programs/obase.md) |
@@ -712,12 +712,12 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 
 ### Tiny Scheme（TSCM）
 
-- **計画中で、未実施です。** 単体版（テープブート、`TS>` セレクタシェル）と組み込み版 SCMCORE（0x9000）の2形態が設計されています。ロードマップ89・キュー投入済み・未実施です。本書では計画中のものとして扱います。`tsboot.cmt` は計画中の単体版のブートテープです。
+- 単体版（テープブート `tsboot.cmt`、`TS>` セレクタシェル）と組み込み版 SCMCORE（0x9000、標準シェル `L` コマンド）の2形態が実装・公開済みです。数値塔（Byte／Word／Long／Char／BigInt）、統一 ABI（ゲート版数7）、オーバーレイ化（OVLA）まで進んでいます。BCD は見送り確定で型予約のみです（2026-12-17ユーザー決定）。
 - 詳細：[programs/tiny-scheme.md](programs/tiny-scheme.md)、言語仕様は [lang-tiny-scheme.md](lang-tiny-scheme.md)
 
 ### YAHBI（Yet Another Hu-BASIC Interpreter）
 
-- Hu-BASIC 互換の行番号 BASIC インタープリタです。プロンプトは `Ready` です。JIT はなく、トークン列を毎回読み直す逐次解釈です。受入は 17/17 PASS です。**公開は監査（全スイート回帰）完了後**です（2026-12-08 時点で監査実施中）。引数対応はロードマップ166で実施済みです（TOSD 形態で `g 4000 NAME` とすると、その BASIC プログラムを読み込んで直ちに実行します。プログラム側へ引数を渡す関数はありません——Hu-BASIC 互換の言語面に無い関数は発明しないという判断です）。
+- Hu-BASIC 互換の行番号 BASIC インタープリタです。プロンプトは `Ready` です。JIT はなく、トークン列を毎回読み直す逐次解釈です。受入は 17/17 PASS で、yahbi.d88 として公開済みです。引数対応はロードマップ166で実施済みです（TOSD 形態で `g 4000 NAME` とすると、その BASIC プログラムを読み込んで直ちに実行します。プログラム側へ引数を渡す関数はありません——Hu-BASIC 互換の言語面に無い関数は発明しないという判断です）。
 - 詳細：[programs/yahbi.md](programs/yahbi.md)
 
 ### OBASE：OUROBase 小さいデータベース
@@ -1018,17 +1018,17 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 5. **X1 のバージョン文字列：** X1 の `V` 表示は `TAPEOS M5` のままで、MZ の `M7S5` と食い違って見えます。意図的なものか、更新漏れかは未確認です。
 6. **EDAS の B サフィックス2進数：** 対応していると書く文書がありますが、実装では `BAD NUMBER` になります。
 7. **PRT のサイズ：** 解決しました（2026-12-11、ロードマップ172の文書追随で prt.md のサイズを現行ビルド値 1,952／1,869バイトに同期。それ以前は文書値 1,845／1,764バイトとビルド値に差がありました）。
-8. **MDV→MDV の改名：** 決定済みですが未実施で、起動コマンドは `r mdv` のままです。
+8. **MDB→MDV の改名：** 解決しました（2026-12-13、ロードマップ74で実施済み。起動コマンドは `r mdv` です）。
 9. **RDBG と RDXP/1：** RDXP/1 は RDBG の仕様書ではありません。混同に注意してください。
-10. **FDDIAG の実行方法：** `.d88` への焼き方・実行手順の記述が見つかっていません。未確認です。
-11. **HELP 文面の照合：** HELP の16行と現行の標準シェルの行単位の照合は未実施です。
+10. **FDDIAG の実行方法：** 解決しました（2026-12-25、棚卸しB42。`org 02000h` の IPL ロード型診断で、build.sh が `build/fddiag.bin` まで組み立て、`tools/mkd88` でブートイメージ化して直接ブートします。手順は [programs/fddiag.md](programs/fddiag.md)）。
+11. **HELP 文面の照合：** 解決しました（2026-12-25、棚卸しB42。現行 TMSH のディスパッチと行単位で照合し、欠けていた `J`（G の別名）・`Z`（プール）・`PIN`／`UNPIN` を HELP 文面へ追加しました）。
 12. **EXTDEMO「動かない」報告：** 解決しました（2026-12-09、手順の誤解と判明。EXTDEMO は動作しています。第5部参照）。
-13. **EDAS の未修正バグ3件：** EQU 式のシンボル参照破壊、IM 命令の第2バイト化け、`LD (nn),HL` の ED 63 形式。
+13. **EDAS の既知バグ3件：** 解決しました。EQU 式のシンボル参照破壊と IM 命令の第2バイト化けは修正済み（2026-12-15）で、`LD (nn),HL` の ED 63 形式はバグではなく仕様差として維持しています（第5部 EDAS の項）。
 14. **DISASM のラベラ弱点：** データ参照をラベル化しません（ロードマップ119）。
 15. **MCED の残り容量：** EMM 無しフォールバック追加で 9,911 バイトとなり、上限の目安まで残り 329 バイトです。
 16. **SCC 出力の起動手順：** ロードマップ123で言語仕様書に記載しました（`r 名前` → `g 8000 引数…`、`run 名前` は引数なし）。
-17. **孤立ファイル `cmd_media_x1.inc`：** どのターゲットからもインクルードされておらず、現行の実態と食い違う旧版の残骸です。参照する側が誤読する恐れがあります。
-18. **TSCM の扱い：** 未実施・計画中です。`tsboot.cmt` の存在と混同しないでください。
+17. **孤立ファイル `cmd_media_x1.inc`：** 解決しました（2026-12-25、棚卸しB42。どのターゲットからもインクルードされていない旧版の残骸だったため削除しました。現行の実体は `cmd_media.inc` です）。
+18. **TSCM の扱い：** 解決しました（単体版・組み込み版とも実装・公開済みです。本書の旧「計画中・未実施」表記は2026-12-25、棚卸しB42で修正しました）。
 ## デバイス記述子（2026-12-17）
 
 共通規約の正本は [ファイル指定規約](file-specification.md) です。

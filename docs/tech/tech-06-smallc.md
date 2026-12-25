@@ -35,3 +35,8 @@ SmallC は、TapeOS の第二の言語として実装した C サブセットの
 - 出力イメージ：0x8000、上限 15,872 バイト
 - プリプロセッサ：#include 入れ子2段まで、#define 最大10個・置換文字列31バイトまで、マクロ展開は4段まで
 - シンボル表：0x7600〜0x7EFF（当初マップ）
+
+## 現行追記（2026-12-25、棚卸しB42）
+
+- SCC／SCI は struct／union・マクロ・sizeof・gets・signal、static／extern＋TOSOBJ 分割リンク（SCCLIB.A）まで進み、呼出規約は CC と統一されました（2026-12-24、破壊的変更）。fopen／fread／fwrite も CC 形に揃っています。
+- 空きセル：統一 ABI（249）の SmallC 消費者は後続です（棚卸しB21）。

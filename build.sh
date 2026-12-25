@@ -1662,6 +1662,17 @@ PASMO="$PASMO" python3 tools/mkrdbg
 # Roadmap 26: demoted shell programs + the two-layer debugger.
 "$PASMO" -I src src/kanji.z80 build/kanji.bin build/kanji.lst
 "$PASMO" -I src src/help.z80 build/help.bin build/help.lst
+# Diagnostics (inventory B42, 2026-12-25): standalone IPL-load
+# probes (org 02000h), assembled here so they always build;
+# they are not put on any disk.  To run one, wrap it as a boot
+# image and boot it directly, e.g.:
+#   python3 tools/mkd88 build/fddiag.bin build/fddiag.d88 0x2000 0x2000
+# Results land in the RAM block each source documents
+# (signature at 0xE100); the probe then halts in a loop.
+"$PASMO" -I src src/fddiag.z80 build/fddiag.bin build/fddiag.lst
+"$PASMO" -I src src/emmdiag.z80 build/emmdiag.bin build/emmdiag.lst
+"$PASMO" -I src src/tpdiag.z80 build/tpdiag.bin build/tpdiag.lst
+"$PASMO" -I src src/tpdiag2.z80 build/tpdiag2.bin build/tpdiag2.lst
 "$PASMO" -I src src/ep56test.z80 build/ep56test.bin build/ep56test.lst
 "$PASMO" -I src src/argtest.z80 build/argtest.bin build/argtest.lst
 "$PASMO" -I src src/rstub.z80 build/rstub.bin build/rstub.lst

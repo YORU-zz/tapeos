@@ -36,7 +36,7 @@
 ; (same keys as MORE, pager.inc). The prompt line stays
 ; on screen (the console has no erase-line) and counts
 ; as the first row of the next page. The minimal
-; monitor's F (cmd_media_x1.inc, at most 15 entries)
+; monitor's F (at most 15 entries)
 ; needs no paging and is unchanged.
 cmd_fdlist:
         rst     008h

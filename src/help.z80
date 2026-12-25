@@ -255,7 +255,7 @@ topic_buf:
 msg_help_full:
         db      "H: HELP   D [A]: DUMP 128 BYTES", 13, 10
         db      "MON: MONITOR (E/M/U) DISK PROGRAM", 13, 10
-        db      "G [A|NAME]: CALL (NO ARG = DEMO)", 13, 10
+        db      "G/J [A|NAME]: CALL (NO ARG = DEMO)", 13, 10
         db      "C S D L: COPY  B A L P..: FILL", 13, 10
         db      "M NAME: DELETE FROM MM0: INDEX", 13, 10
         db      "T [NAME]: LOAD FROM TAPE", 13, 10
@@ -270,4 +270,6 @@ msg_help_full:
         db      "N: MEMORY POOL (AUTO-GROWS)", 13, 10
         db      "X: RESIDENT DEBUG STUB", 13, 10
         db      "L [EXPR]: EMBEDDED SCHEME (ESCM)", 13, 10
+        db      "Z: EMM POOL LIST/ALLOC", 13, 10
+        db      "PIN [NAME] / UNPIN NAME: MM0: LOCK", 13, 10
         db      "KANJI / HELP: DISK PROGRAMS (R + G 4000)", 0
