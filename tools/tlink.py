@@ -19,7 +19,7 @@
 #
 # Usage:
 #   tlink.py --out out.bin [--map map.txt] [--sym sym.txt]
-#              [--reloc] [--base ADDR]
+#              [--reloc [--heap BLOCKS] [--pure]] [--base ADDR]
 #              [--at ADDR mod.obj]... mod.obj...
 #
 # --reloc writes a TOSR v1 relocatable image instead of a
@@ -30,7 +30,12 @@
 # bitmap marks the high byte of every A16/H8 relocation whose
 # symbol is image-relative (PUB/LOC/@SEG/__end); ABS symbols
 # are not marked.  All modules must be BASE REL and the image
-# origin must be page-aligned.
+# origin must be page-aligned.  --heap BLOCKS (0-255, --reloc
+# only) records a heap requirement in the trailer (spec 5.3/
+# 5.4: heap blocks at +7, heap-required flag bit6 when
+# nonzero); the generic loader provides a zeroed heap after
+# the image and passes HL=heap base, BC=heap bytes,
+# DE=image base at entry.
 #
 # Relocation semantics: for REL off TYPE SYM ADDEND the linker
 # computes V = value(SYM) + ADDEND and writes A16 (16-bit little
@@ -294,10 +299,12 @@ def module_defs(mod):
 
 
 
-def tos_r_wrap(body, origin, marks, modules):
+def tos_r_wrap(body, origin, marks, modules, heap=0,
+               pure=False):
     # TOSR v1 (interface-spec section 5), stub-less form:
-    # flags 0x04 (entry offset valid, entry 0).  The bitmap
-    # is MSB-first, one bit per body byte.
+    # flags 0x04 (entry offset valid, entry 0), plus 0x40
+    # (heap-required, bit6) when heap blocks are requested.
+    # The bitmap is MSB-first, one bit per body byte.
     for mod in modules:
         if mod.base is not None:
             raise LinkError(
@@ -317,9 +324,11 @@ def tos_r_wrap(body, origin, marks, modules):
     trailer = bytearray(16)
     trailer[0:2] = b"TR"
     trailer[2] = 1              # version
-    trailer[3] = 0x04           # entry offset valid
+    trailer[3] = (0x04 | (0x40 if heap else 0)
+                  | (0x20 if pure else 0))
     trailer[4] = (origin >> 8) & 0xFF
-    # +5..6 entry offset 0, +7 heap blocks 0
+    # +5..6 entry offset 0
+    trailer[7] = heap           # heap blocks (256B units)
     trailer[8:10] = len(body).to_bytes(2, "little")
     trailer[10:12] = len(bitmap).to_bytes(2, "little")
     # +12..13 external-reference size 0
@@ -332,6 +341,8 @@ def tos_r_wrap(body, origin, marks, modules):
 def main(argv):
     out = None
     reloc = False
+    heap = 0
+    pure = False
     map_path = None
     sym_path = None
     jobs = []            # (path, at-or-None) in order
@@ -344,6 +355,14 @@ def main(argv):
             out = argv[i + 1]; i += 2
         elif a == "--reloc":
             reloc = True; i += 1
+        elif a == "--pure":
+            pure = True; i += 1
+        elif a == "--heap" and i + 1 < len(argv):
+            heap = parse_num(argv[i + 1]); i += 2
+            if not 0 <= heap <= 255:
+                sys.stderr.write(
+                    "tlink: --heap blocks out of range 0-255\n")
+                return 2
         elif a == "--map" and i + 1 < len(argv):
             map_path = argv[i + 1]; i += 2
         elif a == "--sym" and i + 1 < len(argv):
@@ -359,6 +378,12 @@ def main(argv):
             i += 1
     if out is None or not jobs:
         sys.stderr.write(__doc__)
+        return 2
+    if heap and not reloc:
+        sys.stderr.write("tlink: --heap requires --reloc\n")
+        return 2
+    if pure and not reloc:
+        sys.stderr.write("tlink: --pure requires --reloc\n")
         return 2
     try:
         modules = []
@@ -427,7 +452,8 @@ def main(argv):
     blob = bytes(image.get(a, 0) for a in range(lo, hi + 1))
     if reloc:
         try:
-            blob = tos_r_wrap(blob, lo, marks, modules)
+            blob = tos_r_wrap(blob, lo, marks, modules, heap,
+                              pure)
         except LinkError as e:
             sys.stderr.write("tlink: %s\n" % e)
             return 1

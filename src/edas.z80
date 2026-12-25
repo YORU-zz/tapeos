@@ -5991,40 +5991,24 @@ ts_finish:
         or      a
         sbc     hl, de
         ex      de, hl
-        ld      hl, (asm_org)
         ld      bc, 7
-        add     hl, bc
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
+        call    ts_patchw
         ld      hl, (ts_total)          ; stub +24: total - 2
         dec     hl
         dec     hl
         ex      de, hl
-        ld      hl, (asm_org)
         ld      bc, 24
-        add     hl, bc
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
+        call    ts_patchw
         ld      hl, (asm_org)           ; stub +62: origin page
         ld      bc, 62
         add     hl, bc
         ld      a, (asm_org + 1)
         ld      (hl), a
-        ld      de, (ts_body)           ; stub +70: body size
-        ld      hl, (asm_org)
+        ld      de, (ts_body)           ; stub +70/+77: body size
         ld      bc, 70
-        add     hl, bc
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        ld      hl, (asm_org)           ; stub +77: body size
+        call    ts_patchw
         ld      bc, 77
-        add     hl, bc
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
+        call    ts_patchw
         ld      hl, (ts_bmbase)         ; trailer after bitmap
         ld      de, (ts_bmsize)
         add     hl, de
@@ -6034,7 +6018,13 @@ ts_finish:
         inc     hl
         ld      (hl), 1                 ; format version
         inc     hl
-        ld      (hl), 006h              ; flags: self-relocating
+        ld      a, (ts_heap)            ; flags: stub+entry,
+        or      a                       ; +heap-required (bit6,
+        ld      a, 046h                 ; spec 5.4) when the
+        jr      nz, tsf_flags           ; RELOC operand asks
+        ld      a, 006h                 ; for heap blocks
+tsf_flags:
+        ld      (hl), a
         inc     hl
         ld      a, (asm_org + 1)        ; origin page
         ld      (hl), a
@@ -6083,6 +6073,14 @@ tsf_nc:
         jr      tsf_cl
 tsf_cd:
         pop     hl
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ret
+; ts_patchw: DE -> stub immediate at asm_org+BC.
+ts_patchw:
+        ld      hl, (asm_org)
+        add     hl, bc
         ld      (hl), e
         inc     hl
         ld      (hl), d

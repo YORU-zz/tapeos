@@ -62,6 +62,21 @@
 ;        pinned, freed when the child returns.
 ;        RD0:/EM0:/GR0: execute through SYS: (copy +
 ;        execution-time relocation); MM0: in place.
+;        TOSR flags (spec 5.4): bit7/bit0 and the
+;        wrap+stub combination are refused; a patched
+;        image is marked relocated (bit4, trailer
+;        origin and stub +62 immediate updated to the
+;        current page, checksum renewed) so a moved
+;        copy relocates again.  A heap requirement
+;        (trailer +7 blocks, bit6) is provided zeroed
+;        page-aligned after the image: SYS: allocation
+;        grows by the heap (reload once sized), MM0:
+;        in place only when the following blocks are
+;        free, else through SYS:.  TOSR/wrap entry
+;        registers: HL=heap base (0 = none), BC=heap
+;        bytes, DE=image base.  Flat/RREL unchanged.
+;        Resident install does not provide heap
+;        (empty cell, spec 5.4).
 ; Meta format v3 (MM0:; EM0:/GR0:/EM1: stay v2) is
 ; extensible: a 64B superblock (version, totals,
 ; directory count, entry size, table offsets, alloc
@@ -205,10 +220,7 @@ dd_dispatch:
         jr      dd_dispatch
 dd_found:
         ld      de, 8
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
+        call    dd_word_at
         ex      de, hl
         jp      (hl)
 dd_cmdtab:
@@ -354,10 +366,7 @@ dd_meta_base:
         ld      e, a
         ld      d, 0
         ld      hl, dd_metatab
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
+        call    dd_word_at
         ex      de, hl
         ret
 dd_metatab:
@@ -371,10 +380,7 @@ dd_dev_total:
         jr      z, dd_tot_gr
         call    dd_meta_base
         ld      de, 16
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
+        call    dd_word_at
         ex      de, hl
         ret
 dd_tot_mm:
@@ -419,10 +425,7 @@ dd_dev_diroff:
         ld      e, a
         ld      d, 0
         ld      hl, dd_diroffs
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
+        call    dd_word_at
         ex      de, hl
         ret
 dd_diroffs:     dw      96, 352, 88, 160
@@ -950,18 +953,12 @@ dd_mark_run:
         ld      (dd_left), de
         ld      (dd_markval), a
 dd_mr_lp:
-        ld      hl, (dd_left)
-        ld      a, h
-        or      l
+        call    dd_left_zero
         ret     z
         ld      a, (dd_markval)
         call    dd_blk_mark
-        ld      hl, (dd_blk)
-        inc     hl
-        ld      (dd_blk), hl
-        ld      hl, (dd_left)
-        dec     hl
-        ld      (dd_left), hl
+        call    dd_inc_blk
+        call    dd_dec_left_nt
         jr      dd_mr_lp
 ; dd_used_count: a = dev -> hl = used blocks
 dd_used_count:
@@ -983,9 +980,7 @@ dd_uc_lp:
         inc     hl
         ld      (dd_cnt), hl
 dd_uc_next:
-        ld      hl, (dd_blk)
-        inc     hl
-        ld      (dd_blk), hl
+        call    dd_inc_blk
         jr      dd_uc_lp
 dd_uc_done:
         ld      hl, (dd_cnt)
@@ -1021,9 +1016,7 @@ dd_lg_used:
         ld      hl, 0
         ld      (dd_run_len), hl
 dd_lg_next:
-        ld      hl, (dd_blk)
-        inc     hl
-        ld      (dd_blk), hl
+        call    dd_inc_blk
         jr      dd_lg_lp
 dd_lg_done:
         ld      hl, (dd_best_len)
@@ -1070,9 +1063,7 @@ dd_al_used:
         ld      hl, 0
         ld      (dd_run_len), hl
 dd_al_next:
-        ld      hl, (dd_blk)
-        inc     hl
-        ld      (dd_blk), hl
+        call    dd_inc_blk
         jr      dd_al_lp
 dd_al_end:
         call    dd_al_consider
@@ -1181,10 +1172,7 @@ dd_free_entry_blocks:
         ld      (dd_left), hl
         ld      hl, (dd_ent)
         ld      de, E_START
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
+        call    dd_word_at
         ex      de, hl
         ld      de, (dd_left)
         xor     a
@@ -1192,10 +1180,7 @@ dd_free_entry_blocks:
 ; dd_entry_nblk: hl = entry -> hl = ceil(size/256)
 dd_entry_nblk:
         ld      de, E_SIZE
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
+        call    dd_word_at
         ex      de, hl
         ld      a, l
         or      a
@@ -1270,9 +1255,7 @@ dd_find_cmp:
 dd_find_miss:
         pop     hl
 dd_find_next:
-        ld      a, (dd_slot)
-        inc     a
-        ld      (dd_slot), a
+        call    dd_inc_slot
         jr      dd_find_lp
 dd_find_no:
         scf
@@ -1292,9 +1275,7 @@ dd_slot_lp:
         ld      a, (hl)
         or      a
         ret     z
-        ld      a, (dd_slot)
-        inc     a
-        ld      (dd_slot), a
+        call    dd_inc_slot
         jr      dd_slot_lp
 dd_slot_full:
         scf
@@ -1349,10 +1330,7 @@ dd_make_entry:
 dd_ent_globals:
         ld      (dd_ent), hl
         ld      de, E_START
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
+        call    dd_word_at
         ld      (dd_start), de
         inc     hl
         ld      e, (hl)
@@ -2381,9 +2359,7 @@ dd_kb_ent:
         add     hl, de
         ld      (dd_cnt), hl
 dd_kb_nextent:
-        ld      a, (dd_slot)
-        inc     a
-        ld      (dd_slot), a
+        call    dd_inc_slot
         jr      dd_kb_ent
 dd_kb_nextdev:
         ld      a, (dd_dev)
@@ -2449,20 +2425,14 @@ dd_dir_name:
         call    dd_print_sp
         ld      hl, (dd_ent)
         ld      de, E_SIZE
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
+        call    dd_word_at
         ex      de, hl
         call    dd_print_dec0
         ld      hl, msg_blk
         call    C_PRTMSG
         ld      hl, (dd_ent)
         ld      de, E_START
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
+        call    dd_word_at
         ex      de, hl
         ld      a, (dd_dev)
         cp      1
@@ -2481,10 +2451,7 @@ dd_dir_tag_em:
         ld      h, a
 dd_dir_start:
         call    dd_print_hex16
-        ld      hl, (dd_ent)
-        ld      de, E_FLAGS
-        add     hl, de
-        ld      a, (hl)
+        call    dd_ent_flags
         ld      (dd_flags), a
         and     1
         jr      z, dd_dir_f2
@@ -2547,9 +2514,7 @@ dd_dir_f6:
 dd_dir_eol:
         call    C_CRLF
 dd_dir_next:
-        ld      a, (dd_slot)
-        inc     a
-        ld      (dd_slot), a
+        call    dd_inc_slot
         jp      dd_dir_lp
 dd_dir_tot:
         ld      a, (dd_dev)
@@ -2595,10 +2560,7 @@ dd_dev_name:
         ld      e, a
         ld      d, 0
         ld      hl, dd_devnames
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
+        call    dd_word_at
         ex      de, hl
         ret
 dd_devnames:    dw      msg_mm, msg_em, msg_gr, msg_em1
@@ -2756,10 +2718,7 @@ dd_put_old:
 dd_put_old_ok:
         ld      (dd_old_ent), hl
         ld      de, E_START
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
+        call    dd_word_at
         ld      (dd_old_start), de
         inc     hl
         ld      e, (hl)
@@ -2819,17 +2778,17 @@ dd_put_load:
         ld      l, 0
         ld      bc, 0ffffh
         call    pl_load
-        jp      c, dd_put_iofail
+        jr      c, dd_put_iofail
         jr      dd_put_wrapchk
 dd_put_copy:
         call    dd_copy_file_dev
-        jp      c, dd_put_iofail
+        jr      c, dd_put_iofail
 dd_put_wrapchk:
         ld      a, (dd_putmode)
         cp      3
         jr      nz, dd_put_installchk
         call    dd_wrap_append
-        jp      c, dd_put_iofail
+        jr      c, dd_put_iofail
 dd_put_installchk:
         ld      a, (dd_putmode)
         cp      2
@@ -2939,9 +2898,7 @@ dd_copy_file_dev:
         ld      hl, (pl_f_start)
         ld      (dd_rec), hl
 dd_cfd_lp:
-        ld      hl, (dd_left)
-        ld      a, h
-        or      l
+        call    dd_left_zero
         ret     z
         ld      de, (dd_rec)
         ld      hl, STAGE
@@ -2961,12 +2918,8 @@ dd_cfd_chk:
         ld      hl, (dd_rec)
         inc     hl
         ld      (dd_rec), hl
-        ld      hl, (dd_blk)
-        inc     hl
-        ld      (dd_blk), hl
-        ld      hl, (dd_left)
-        dec     hl
-        ld      (dd_left), hl
+        call    dd_inc_blk
+        call    dd_dec_left_nt
         jr      dd_cfd_lp
 ; dd_wrap_append: zero bitmap + flat TOSR trailer
 ; (flags 0x0C: entry valid + flat-wrapped; execution
@@ -3050,9 +3003,7 @@ dd_wrap_checksum:
         ld      hl, (dd_body)
         ld      (dd_left), hl
 dd_wc_lp:
-        ld      hl, (dd_left)
-        ld      a, h
-        or      l
+        call    dd_left_zero
         jr      z, dd_wc_done
         ld      hl, STAGE
         ld      (dd_buf), hl
@@ -3092,9 +3043,7 @@ dd_wc_next:
         ld      hl, 0
 dd_wc_sub:
         ld      (dd_left), hl
-        ld      hl, (dd_blk)
-        inc     hl
-        ld      (dd_blk), hl
+        call    dd_inc_blk
         jr      dd_wc_lp
 dd_wc_done:
         ld      hl, (dd_cnt)
@@ -3102,9 +3051,7 @@ dd_wc_done:
 ; dd_dev_write_bytes: (dd_dev),(dd_start),(dd_off),
 ; (dd_ptr),(dd_left) bytes, block read-modify-write
 dd_dev_write_bytes:
-        ld      hl, (dd_left)
-        ld      a, h
-        or      l
+        call    dd_left_zero
         ret     z
         ld      hl, (dd_off)
         ld      a, l
@@ -3175,34 +3122,8 @@ dd_install_reloc:
         ld      a, (dd_tosr_kind)
         or      a
         ret     nz
-        call    dd_tosr_apply
-        ; origin now the seat page; fix trailer+sum
-        ld      hl, (dd_trl)
-        ld      de, 4
-        add     hl, de
-        ld      a, (dd_home + 1)
-        ld      (hl), a
-        ld      hl, (dd_home)
-        ld      bc, (dd_file_size)
-        dec     bc
-        dec     bc
-        ld      de, 0
-dd_inst_sum:
-        ld      a, (hl)
-        add     a, e
-        ld      e, a
-        jr      nc, dd_inst_sum2
-        inc     d
-dd_inst_sum2:
-        inc     hl
-        dec     bc
-        ld      a, b
-        or      c
-        jr      nz, dd_inst_sum
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        ret
+        jp      dd_tosr_apply           ; patch + mark
+                                        ; relocated (bit4)
 ; dd_vector_publish: entry point into the super
 ; vector table (8 slots: addr, gen, kind).  The JP
 ; gate table in the seat stays pinned; new callers
@@ -3342,10 +3263,7 @@ dd_clean_reserve:
         ld      hl, msg_reserve
         jp      dd_fail
 dd_clean_go:
-        ld      hl, (dd_ent)
-        ld      de, E_FLAGS
-        add     hl, de
-        ld      a, (hl)
+        call    dd_ent_flags
         or      128
         ld      (hl), a
         ld      a, (dd_dev)
@@ -3369,10 +3287,7 @@ dd_do_get:
         call    dd_ent_globals
         ld      a, (dd_dev)
         ld      (dd_src_dev), a
-        ld      hl, dd_name10
-        ld      de, dd_oldname10
-        ld      bc, 10
-        ldir
+        call    dd_name_to_old
         call    dd_arg_dev_name
         ld      a, (dd_pdev)
         cp      6
@@ -3421,16 +3336,14 @@ dd_get_drv:
         ld      hl, (dd_nblk)
         ld      (dd_left), hl
 dd_get_lp:
-        ld      hl, (dd_left)
-        ld      a, h
-        or      l
+        call    dd_left_zero
         jr      z, dd_get_commit
         ld      a, (dd_src_dev)
         ld      (dd_dev), a
         ld      hl, STAGE
         ld      (dd_buf), hl
         call    dd_blk_rd
-        jp      c, dd_get_iofail2
+        jr      c, dd_get_iofail2
         ld      de, (dd_wf_blk)
         ld      hl, STAGE
         ld      a, (dd_dst_drv)
@@ -3441,16 +3354,12 @@ dd_get_lp:
 dd_get_wr_rd:
         call    C_RWRITE
 dd_get_wr_chk:
-        jp      c, dd_get_iofail2
+        jr      c, dd_get_iofail2
         ld      hl, (dd_wf_blk)
         inc     hl
         ld      (dd_wf_blk), hl
-        ld      hl, (dd_blk)
-        inc     hl
-        ld      (dd_blk), hl
-        ld      hl, (dd_left)
-        dec     hl
-        ld      (dd_left), hl
+        call    dd_inc_blk
+        call    dd_dec_left_nt
         jr      dd_get_lp
 dd_get_commit:
         ld      hl, dd_name10
@@ -3463,7 +3372,7 @@ dd_get_commit:
         ld      (K_FWLOAD), hl
         ld      hl, (dd_svc_commit)
         call    dd_svc_jp
-        jp      c, dd_get_iofail2
+        jr      c, dd_get_iofail2
         ld      a, (dd_saved_drv)
         ld      (CUR_DRV), a
         ld      hl, msg_get
@@ -3505,7 +3414,7 @@ dd_do_cat:
         cp      5
         jp      nc, dd_usage
         call    dd_find_in_pdev
-        jp      c, dd_absent
+        jr      c, dd_absent
         call    dd_ent_globals
         ld      hl, (dd_start)
         ld      (dd_blk), hl
@@ -3551,9 +3460,7 @@ dd_cat_next:
         ld      hl, 0
 dd_cat_sub:
         ld      (dd_size), hl
-        ld      hl, (dd_blk)
-        inc     hl
-        ld      (dd_blk), hl
+        call    dd_inc_blk
         jr      dd_cat_lp
 
 ; ---- del / force / pin / acquire / release ----
@@ -3604,10 +3511,7 @@ dd_del_go:
         ld      a, (dd_force)
         or      a
         jr      nz, dd_del_free
-        ld      hl, (dd_ent)
-        ld      de, E_FLAGS
-        add     hl, de
-        ld      a, (hl)
+        call    dd_ent_flags
         or      8
         ld      (hl), a
         ld      hl, msg_zombied
@@ -3642,19 +3546,16 @@ dd_pin_mode:
         call    dd_ent_globals
         ld      a, (dd_flags)
         and     2 + 16                  ; SYS / reservation:
-        jp      z, dd_pin_guard_ok      ; ledger entries are
+        jr      z, dd_pin_guard_ok      ; ledger entries are
         ld      hl, msg_reserved        ; not pin-toggleable
         jp      dd_fail
 dd_pin_guard_ok:
         ld      a, (dd_pinval)
         or      a
-        jp      nz, dd_pin_it
+        jr      nz, dd_pin_it
         jp      dd_unpin_it
 dd_pin_it:
-        ld      hl, (dd_ent)
-        ld      de, E_FLAGS
-        add     hl, de
-        ld      a, (hl)
+        call    dd_ent_flags
         or      1
         ld      (hl), a
         ld      a, (dd_flags)
@@ -3682,7 +3583,7 @@ dd_pin_it:
         ld      hl, (dd_start)
         ld      (dd_old_start), hl
         call    dd_alloc_top
-        jp      nc, dd_pin_have
+        jr      nc, dd_pin_have
         ; fragmented: compact once and retry; the
         ; compaction scan clobbers the entry globals
         ld      hl, (dd_ent)
@@ -3709,7 +3610,7 @@ dd_pin_have:
         ld      de, (dd_old_start)
         or      a
         sbc     hl, de
-        jp      z, dd_pin_stay_free      ; already top-packed
+        jr      z, dd_pin_stay_free      ; already top-packed
         ; copy blocks old -> new (runs never overlap:
         ; the old run stays marked during the scan)
         ld      hl, (dd_old_start)
@@ -3717,10 +3618,8 @@ dd_pin_have:
         ld      hl, (dd_nblk)
         ld      (dd_left), hl
 dd_pin_cp_lp:
-        ld      hl, (dd_left)
-        ld      a, h
-        or      l
-        jp      z, dd_pin_cp_done
+        call    dd_left_zero
+        jr      z, dd_pin_cp_done
         ld      a, (dd_src_blk)
         ld      h, a
         ld      l, 0
@@ -3735,9 +3634,7 @@ dd_pin_cp_lp:
         ld      hl, (dd_dst_blk)
         inc     hl
         ld      (dd_dst_blk), hl
-        ld      hl, (dd_left)
-        dec     hl
-        ld      (dd_left), hl
+        call    dd_dec_left_nt
         jr      dd_pin_cp_lp
 dd_pin_cp_done:
         xor     a
@@ -3774,10 +3671,7 @@ dd_pin_stay:
         call    dd_verbmsg
         jr      dd_pin_flush
 dd_unpin_it:
-        ld      hl, (dd_ent)
-        ld      de, E_FLAGS
-        add     hl, de
-        ld      a, (hl)
+        call    dd_ent_flags
         and     0feh
         ld      (hl), a
 dd_pin_flush:
@@ -3802,13 +3696,13 @@ dd_at_lp:
         ld      de, (dd_total)
         or      a
         sbc     hl, de
-        jp      nc, dd_at_end
+        jr      nc, dd_at_end
         call    dd_blk_used
-        jp      nz, dd_at_used
+        jr      nz, dd_at_used
         ld      hl, (dd_run_len)
         ld      a, h
         or      l
-        jp      nz, dd_at_grow
+        jr      nz, dd_at_grow
         ld      hl, (dd_blk)
         ld      (dd_run_start), hl
 dd_at_grow:
@@ -3821,16 +3715,14 @@ dd_at_used:
         ld      hl, 0
         ld      (dd_run_len), hl
 dd_at_next:
-        ld      hl, (dd_blk)
-        inc     hl
-        ld      (dd_blk), hl
+        call    dd_inc_blk
         jr      dd_at_lp
 dd_at_end:
         call    dd_at_consider
         ld      hl, (dd_val2)
         ld      a, h
         or      l
-        jp      z, dd_at_fail
+        jr      z, dd_at_fail
         ld      hl, (dd_best_start)
         ld      de, (dd_nblk)
         ld      a, 1
@@ -3896,10 +3788,7 @@ dd_ref_add:
         ld      (hl), a
         or      a
         jr      nz, dd_ref_flush
-        ld      hl, (dd_ent)
-        ld      de, E_FLAGS
-        add     hl, de
-        ld      a, (hl)
+        call    dd_ent_flags
         and     8
         jr      z, dd_ref_flush
         ld      hl, (dd_ent)
@@ -3950,7 +3839,7 @@ dd_ren_go:
         ld      a, (dd_src_dev)
         ld      (dd_dev), a
         call    dd_find
-        jp      nc, dd_put_dup2
+        jr      nc, dd_put_dup2
         ld      hl, dd_name10
         ld      de, (dd_ent)
         ld      bc, 10
@@ -3976,10 +3865,7 @@ dd_do_move:
         ld      (dd_src_dev), a
         ld      hl, (dd_start)
         ld      (dd_old_start), hl
-        ld      hl, dd_name10
-        ld      de, dd_oldname10
-        ld      bc, 10
-        ldir
+        call    dd_name_to_old
         ld      a, (dd_flags)
         and     1 + 2 + 8
         jp      nz, dd_move_refuse
@@ -3999,7 +3885,7 @@ dd_move_dev:
         call    dd_dev_present
         jp      z, dd_put_nodev
         call    dd_find
-        jp      nc, dd_put_dup2
+        jr      nc, dd_put_dup2
         call    dd_size_nblk
         xor     a
         ld      (dd_high), a
@@ -4014,9 +3900,7 @@ dd_move_dev:
         ld      hl, (dd_nblk)
         ld      (dd_left), hl
 dd_move_lp:
-        ld      hl, (dd_left)
-        ld      a, h
-        or      l
+        call    dd_left_zero
         jr      z, dd_move_entry
         ld      a, (dd_src_dev)
         ld      (dd_dev), a
@@ -4044,9 +3928,7 @@ dd_move_dst:
         ld      hl, (dd_dst_blk)
         inc     hl
         ld      (dd_dst_blk), hl
-        ld      hl, (dd_left)
-        dec     hl
-        ld      (dd_left), hl
+        call    dd_dec_left_nt
         jr      dd_move_lp
 dd_move_entry:
         ld      a, (dd_pdev)
@@ -4058,10 +3940,7 @@ dd_move_mk:
         call    dd_make_entry
         jp      c, dd_put_full
         ; unlink source
-        ld      hl, dd_oldname10
-        ld      de, dd_name10
-        ld      bc, 10
-        ldir
+        call    dd_old_to_name
         ld      a, (dd_src_dev)
         ld      (dd_dev), a
         call    dd_find
@@ -4201,7 +4080,7 @@ dd_alloc_kind:
         ld      l, 0
         ld      (dd_load), hl
         call    dd_make_entry
-        jp      c, dd_put_full2
+        jr      c, dd_put_full2
         ld      hl, (dd_load)
         ld      a, (dd_nblk)
         ld      b, a
@@ -4264,7 +4143,7 @@ dd_do_swapout:
         call    dd_parse_dev
 dd_so_go:
         call    dd_swapout_name
-        jp      c, dd_swap_fail
+        jr      c, dd_swap_fail
         jp      dd_ok
 dd_do_swapin:
         call    dd_need_init
@@ -4273,7 +4152,7 @@ dd_do_swapin:
         call    dd_parse_dev
         jp      c, dd_usage
         call    dd_swapin_name
-        jp      c, dd_swap_fail
+        jr      c, dd_swap_fail
         jp      dd_ok
 dd_swap_fail:
         ld      hl, msg_swap
@@ -4304,7 +4183,7 @@ dd_swapout_name:
 dd_so_try:
         ld      a, (dd_swap_dst)
         or      a
-        jp      z, dd_swap_no
+        jr      z, dd_swap_no
         ld      (dd_dev), a
         call    dd_dev_present
         jr      z, dd_so_next
@@ -4325,7 +4204,7 @@ dd_so_have:
         ld      (dd_dst_blk), hl
         ld      (dd_start), hl
         call    dd_copy_blocks_mm_out
-        jp      c, dd_swap_no
+        jr      c, dd_swap_no
         ld      a, (dd_flags)
         or      4
         ld      (dd_flags), a
@@ -4334,7 +4213,7 @@ dd_so_have:
         ld      a, (dd_swap_dst)
         ld      (dd_dev), a
         call    dd_make_entry
-        jp      c, dd_swap_no
+        jr      c, dd_swap_no
         xor     a
         ld      (dd_dev), a
         call    dd_find
@@ -4360,9 +4239,7 @@ dd_copy_blocks_mm_out:
         ld      hl, (dd_nblk)
         ld      (dd_left), hl
 dd_cbo_lp:
-        ld      hl, (dd_left)
-        ld      a, h
-        or      l
+        call    dd_left_zero
         ret     z
         xor     a
         ld      (dd_dev), a
@@ -4387,9 +4264,7 @@ dd_cbo_lp:
         ld      hl, (dd_dst_blk)
         inc     hl
         ld      (dd_dst_blk), hl
-        ld      hl, (dd_left)
-        dec     hl
-        ld      (dd_left), hl
+        call    dd_dec_left_nt
         jr      dd_cbo_lp
 ; dd_swapin_name: EM0:/GR0:/EM1: -> MM0: low zone
 dd_swapin_name:
@@ -4429,9 +4304,7 @@ dd_si_found:
         ld      hl, (dd_nblk)
         ld      (dd_left), hl
 dd_si_lp:
-        ld      hl, (dd_left)
-        ld      a, h
-        or      l
+        call    dd_left_zero
         jr      z, dd_si_entry
         ld      a, (dd_swap_dst)
         ld      (dd_dev), a
@@ -4454,9 +4327,7 @@ dd_si_lp:
         ld      hl, (dd_dst_blk)
         inc     hl
         ld      (dd_dst_blk), hl
-        ld      hl, (dd_left)
-        dec     hl
-        ld      (dd_left), hl
+        call    dd_dec_left_nt
         jr      dd_si_lp
 dd_si_entry:
         ld      a, (dd_flags)
@@ -4484,6 +4355,9 @@ dd_si_flush:
 
 ; ---- exec ----
 dd_do_exec:
+        xor     a
+        ld      (dd_extra), a
+        ld      (dd_heap), a
         call    dd_need_init
         call    dd_arg
         jp      c, dd_usage
@@ -4510,14 +4384,11 @@ dd_do_exec:
         inc     (hl)
         ld      a, (dd_gen)
         ld      (dd_exec_gen), a
-        ld      hl, dd_name10
-        ld      de, dd_oldname10
-        ld      bc, 10
-        ldir
+        call    dd_name_to_old
         call    dd_flush_all
         ld      a, (dd_src_dev)
         or      a
-        jr      nz, dd_exec_sys_dev
+        jp      nz, dd_exec_sys_dev
         ld      a, (dd_start)
         ld      h, a
         ld      l, 0
@@ -4544,6 +4415,8 @@ dd_exec_wrap_mm:
         ld      hl, dd_origin
         cp      (hl)
         jp      nz, dd_exec_notreloc
+        call    dd_heap_mm_ok
+        jr      c, dd_exec_sys_mm       ; heap not free here
         ld      hl, (dd_home)
         ld      (dd_entry), hl
         jp      dd_exec_go
@@ -4552,12 +4425,17 @@ dd_exec_tosr_mm:
         ld      hl, dd_origin
         cp      (hl)
         jr      nz, dd_exec_sys_mm
+        call    dd_heap_mm_ok
+        jr      c, dd_exec_sys_mm       ; heap not free here
+        call    dd_tosr_apply           ; mark relocated
         ld      hl, (dd_home)
         ld      de, (dd_entry_off)
         add     hl, de
         ld      (dd_entry), hl
         jp      dd_exec_go
 dd_exec_sys_mm:
+        ld      a, (dd_home + 1)
+        ld      (dd_src_home), a
         call    dd_sys_alloc
         jp      c, dd_exec_nospace
         ld      hl, (dd_home)
@@ -4567,6 +4445,7 @@ dd_exec_sys_mm:
         jp      dd_exec_reloc
 dd_exec_sys_dev:
         ld      hl, (dd_start)
+        ld      (dd_old_start), hl      ; reload origin
         ld      (dd_src_blk), hl
         push    hl
         call    dd_sys_alloc
@@ -4575,12 +4454,10 @@ dd_exec_sys_dev:
         jp      c, dd_exec_nospace
         ld      hl, (dd_sys_addr)
         ld      (dd_buf), hl
-        ld      hl, (dd_nblk)
+        ld      hl, (dd_imgblk)
         ld      (dd_left), hl
 dd_exec_dev_lp:
-        ld      hl, (dd_left)
-        ld      a, h
-        or      l
+        call    dd_left_zero
         jr      z, dd_exec_reloc
         ld      a, (dd_src_dev)
         ld      (dd_dev), a
@@ -4595,9 +4472,7 @@ dd_exec_dev_lp:
         ld      hl, (dd_src_blk)
         inc     hl
         ld      (dd_src_blk), hl
-        ld      hl, (dd_left)
-        dec     hl
-        ld      (dd_left), hl
+        call    dd_dec_left_nt
         jr      dd_exec_dev_lp
 dd_exec_file:
         ld      hl, (dd_src_ptr)
@@ -4631,7 +4506,36 @@ dd_exec_reloc:
         ld      hl, (dd_sys_addr)
         ld      (dd_home), hl
         call    dd_tosr_check
-        jr      c, dd_exec_bad_free
+        jp      c, dd_exec_bad_free
+        ld      a, (dd_tosr_kind)       ; TOSR/wrap with a
+        and     1                       ; heap the SYS run
+        jr      nz, dd_reloc_noheap     ; was not sized for:
+        ld      a, (dd_heap)            ; free it, grow the
+        or      a                       ; allocation by the
+        jr      z, dd_reloc_noheap      ; heap and reload
+        ld      a, (dd_extra)           ; the image once
+        or      a
+        jr      nz, dd_reloc_noheap
+        ld      a, (dd_heap)
+        ld      (dd_extra), a
+        call    dd_sys_free
+        call    dd_old_to_name
+        ld      a, (dd_exec_gen)
+        cp      0ffh
+        jr      z, dd_exec_file_found
+        ld      a, (dd_src_dev)
+        or      a
+        jr      nz, dd_reload_dev
+        ld      a, (dd_src_home)
+        ld      h, a
+        ld      l, 0
+        ld      (dd_home), hl
+        jp      dd_exec_sys_mm
+dd_reload_dev:
+        ld      hl, (dd_old_start)      ; copy loop advanced
+        ld      (dd_start), hl          ; dd_src_blk past it
+        jp      dd_exec_sys_dev
+dd_reloc_noheap:
         ld      a, (dd_tosr_kind)
         or      a
         jr      z, dd_exec_tosr_sys
@@ -4643,7 +4547,7 @@ dd_exec_reloc:
         ld      de, (dd_sys_addr)
         or      a
         sbc     hl, de
-        jp      nz, dd_exec_notreloc
+        jr      nz, dd_exec_notreloc
         ld      hl, (dd_sys_addr)
         ld      (dd_entry), hl
         jr      dd_exec_go_sys
@@ -4656,7 +4560,7 @@ dd_exec_wrap_sys:
         ld      a, (dd_sys_addr + 1)
         ld      hl, dd_origin
         cp      (hl)
-        jp      nz, dd_exec_notreloc
+        jr      nz, dd_exec_notreloc
         ld      hl, (dd_sys_addr)
         ld      (dd_entry), hl
         jr      dd_exec_go_sys
@@ -4697,7 +4601,43 @@ dd_exec_go:
         ld      hl, dd_exec_ret
         push    hl
         ld      hl, (dd_entry)
-        jp      (hl)
+        push    hl
+        ld      a, (dd_tosr_kind)       ; flat/RREL: entry
+        and     1                       ; registers unchanged
+        jr      nz, dd_go_flat
+        ld      hl, (dd_home)           ; heap base: page-
+        ld      de, (dd_size)           ; aligned image end
+        add     hl, de
+        ld      a, l
+        or      a
+        jr      z, dd_go_al
+        inc     h
+dd_go_al:
+        ld      l, 0
+        ld      a, (dd_heap)
+        or      a
+        jr      z, dd_go_noheap
+        push    hl
+        ld      (hl), 0                 ; zero the heap
+        ld      d, h
+        ld      e, l
+        inc     de
+        ld      a, (dd_heap)
+        ld      b, a
+        ld      c, 0
+        dec     bc
+        ldir
+        pop     hl
+        jr      dd_go_regs
+dd_go_noheap:
+        ld      hl, 0
+dd_go_regs:
+        ld      a, (dd_heap)
+        ld      b, a
+        ld      c, 0
+        ld      de, (dd_home)
+dd_go_flat:
+        ret
 dd_exec_ret:
         call    C_ARGADR
         ld      de, 63
@@ -4717,10 +4657,7 @@ dd_exec_release_ref:
         ret     z
         call    dd_load_meta
         ret     c
-        ld      hl, dd_oldname10
-        ld      de, dd_name10
-        ld      bc, 10
-        ldir
+        call    dd_old_to_name
         ld      a, (dd_src_dev)
         ld      (dd_dev), a
         ld      a, 1
@@ -4739,10 +4676,7 @@ dd_exec_release_ref:
         ld      a, (hl)
         or      a
         jr      nz, dd_exec_flush
-        ld      hl, (dd_ent)
-        ld      de, E_FLAGS
-        add     hl, de
-        ld      a, (hl)
+        call    dd_ent_flags
         and     8
         jr      z, dd_exec_flush
         ld      hl, (dd_ent)
@@ -4760,9 +4694,18 @@ dd_exec_done:
 dd_sys_alloc:
         call    dd_size_nblk
         ld      hl, (dd_nblk)
+        ld      (dd_imgblk), hl
+        ld      a, (dd_extra)           ; + heap blocks
+        or      a
+        jr      z, dd_sys_noextra
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      (dd_nblk), hl
+dd_sys_noextra:
         ld      a, h
         or      l
-        jp      z, dd_sys_fail
+        jr      z, dd_sys_fail
         xor     a
         ld      (dd_sys_used), a
         ld      (dd_sys_borrowed), a
@@ -4829,10 +4772,7 @@ dd_sys_borrow_addr:
 dd_sys_addr_set:
         ld      (dd_sys_addr), hl
         push    hl
-        ld      hl, dd_name10
-        ld      de, dd_oldname10
-        ld      bc, 10
-        ldir
+        call    dd_name_to_old
         ld      hl, sys_name
         call    dd_set_name
         xor     a
@@ -4852,11 +4792,19 @@ dd_sys_flags_set:
         ld      (dd_ref), hl            ; ref+gen pair
         ld      hl, (dd_sys_addr)
         ld      (dd_load), hl
+        ld      hl, (dd_size)           ; SYS entry size
+        push    hl                      ; covers the heap;
+        ld      a, (dd_extra)           ; dd_size itself is
+        or      a                       ; restored after
+        jr      z, dd_sys_mkent
+        add     a, h
+        ld      h, a
+        ld      (dd_size), hl
+dd_sys_mkent:
         call    dd_make_entry
-        ld      hl, dd_oldname10
-        ld      de, dd_name10
-        ld      bc, 10
-        ldir
+        pop     hl
+        ld      (dd_size), hl
+        call    dd_old_to_name
         xor     a
         call    dd_flush
         pop     hl
@@ -4916,19 +4864,14 @@ dd_auto_lp:
         ld      a, (hl)
         or      a
         jr      nz, dd_auto_next
-        ld      hl, (dd_ent)
-        ld      de, dd_name10
-        ld      bc, 10
-        ldir
+        call    dd_ent_to_name
         ld      a, 0ffh
         ld      (dd_swap_dst), a
         call    dd_swapout_name
         ret     nc
         jr      dd_auto_fail
 dd_auto_next:
-        ld      a, (dd_slot)
-        inc     a
-        ld      (dd_slot), a
+        call    dd_inc_slot
         cp      20
         jr      c, dd_auto_lp
 dd_auto_fail:
@@ -5044,9 +4987,7 @@ dd_cmp_used:
         ld      hl, 0
         ld      (dd_run_len), hl
 dd_cmp_scan_next:
-        ld      hl, (dd_blk)
-        inc     hl
-        ld      (dd_blk), hl
+        call    dd_inc_blk
         jr      dd_cmp_scan
 dd_cmp_move:
         ld      hl, (dd_start)
@@ -5056,9 +4997,7 @@ dd_cmp_move:
         ld      hl, (dd_nblk)
         ld      (dd_left), hl
 dd_cmp_mv_lp:
-        ld      hl, (dd_left)
-        ld      a, h
-        or      l
+        call    dd_left_zero
         jr      z, dd_cmp_mv_done
         ld      hl, (dd_old_start)
         ld      a, l
@@ -5081,9 +5020,7 @@ dd_cmp_mv_lp:
         ld      hl, (dd_dst_blk)
         inc     hl
         ld      (dd_dst_blk), hl
-        ld      hl, (dd_left)
-        dec     hl
-        ld      (dd_left), hl
+        call    dd_dec_left_nt
         jr      dd_cmp_mv_lp
 dd_cmp_mv_done:
         xor     a
@@ -5107,9 +5044,7 @@ dd_cmp_mv_done:
         ld      (dd_moved), a
         jp      dd_cmp_pass
 dd_cmp_next:
-        ld      a, (dd_slot)
-        inc     a
-        ld      (dd_slot), a
+        call    dd_inc_slot
         jp      dd_cmp_lp
 dd_cmp_done:
         ld      a, (dd_moved)
@@ -5181,19 +5116,14 @@ dd_seat_scan:
         ld      a, (dd_ref)
         or      a
         jp      nz, dd_seat_refuse
-        ld      hl, (dd_ent)
-        ld      de, dd_name10
-        ld      bc, 10
-        ldir
+        call    dd_ent_to_name
         ld      a, 0ffh
         ld      (dd_swap_dst), a
         call    dd_swapout_name
         jr      c, dd_seat_refuse
         jr      dd_seat_claim_lp
 dd_seat_next:
-        ld      a, (dd_slot)
-        inc     a
-        ld      (dd_slot), a
+        call    dd_inc_slot
         jr      dd_seat_scan
 dd_seat_claim_go:
         xor     a
@@ -5573,19 +5503,14 @@ dd_rdmm_lp:
         cp      1
         jr      z, dd_rd_refuse2
         ; swap the file out, then rescan
-        ld      hl, (dd_ent)
-        ld      de, dd_name10
-        ld      bc, 10
-        ldir
+        call    dd_ent_to_name
         ld      a, 0ffh
         ld      (dd_swap_dst), a
         call    dd_swapout_name
         jr      c, dd_rd_refuse2
         jr      dd_rd_mm_conflict
 dd_rdmm_next:
-        ld      a, (dd_slot)
-        inc     a
-        ld      (dd_slot), a
+        call    dd_inc_slot
         jr      dd_rdmm_lp
 dd_rdmm_ok:
         or      a
@@ -5649,9 +5574,7 @@ dd_rdgr_lp:
         sbc     hl, de
         jr      c, dd_rd_refuse2          ; start < cnt
 dd_rdgr_next:
-        ld      a, (dd_slot)
-        inc     a
-        ld      (dd_slot), a
+        call    dd_inc_slot
         jr      dd_rdgr_lp
 dd_rdgr_ok:
         or      a
@@ -5711,7 +5634,7 @@ dd_gr_display:
         ; display switch refuses until RD moves off.
         ld      a, (RD_BACK)
         cp      2
-        jp      z, dd_gr_busy_fail
+        jr      z, dd_gr_busy_fail
         ; evacuate GR0: files to EM0:/MM0:; pin,
         ; resident and zombie refuse the switch
 dd_gr_evac_lp:
@@ -5757,10 +5680,7 @@ dd_gr_evac_try:
         ld      (dd_dev), a
         call    dd_dev_present
         jr      z, dd_gr_evac_alt
-        ld      hl, dd_oldname10
-        ld      de, dd_name10
-        ld      bc, 10
-        ldir
+        call    dd_old_to_name
         call    dd_find
         jr      nc, dd_gr_evac_alt
         xor     a
@@ -5782,9 +5702,7 @@ dd_gr_evac_copy:
         ld      hl, (dd_nblk)
         ld      (dd_left), hl
 dd_gr_evac_cp:
-        ld      hl, (dd_left)
-        ld      a, h
-        or      l
+        call    dd_left_zero
         jr      z, dd_gr_evac_entry
         ld      a, 2
         ld      (dd_dev), a
@@ -5806,15 +5724,10 @@ dd_gr_evac_cp:
         ld      hl, (dd_dst_blk)
         inc     hl
         ld      (dd_dst_blk), hl
-        ld      hl, (dd_left)
-        dec     hl
-        ld      (dd_left), hl
+        call    dd_dec_left_nt
         jr      dd_gr_evac_cp
 dd_gr_evac_entry:
-        ld      hl, dd_oldname10
-        ld      de, dd_name10
-        ld      bc, 10
-        ldir
+        call    dd_old_to_name
         ld      a, (dd_swap_dst)
         ld      (dd_dev), a
         call    dd_make_entry
@@ -5829,9 +5742,7 @@ dd_gr_evac_entry:
         ld      (hl), 0
         jp      dd_gr_evac_lp
 dd_gr_evac_next:
-        ld      a, (dd_slot)
-        inc     a
-        ld      (dd_slot), a
+        call    dd_inc_slot
         jp      dd_gr_evac_scan
 dd_gr_disp_go:
         call    dd_flush_all
@@ -5976,9 +5887,7 @@ dd_rz_chk:
         jr      nc, dd_rz_free
         call    dd_blk_used
         jr      nz, dd_rz_refuse
-        ld      hl, (dd_blk)
-        inc     hl
-        ld      (dd_blk), hl
+        call    dd_inc_blk
         jr      dd_rz_chk
 dd_rz_free:
         call    dd_epool
@@ -5999,10 +5908,7 @@ dd_rz_free_lp:
         add     a, a
         ld      e, a
         ld      d, 0
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
+        call    dd_word_at
         ex      de, hl
         push    hl
         ld      a, 7
@@ -6080,10 +5986,7 @@ dd_tosr_check:
         jp      nz, dd_tosr_bad
         ld      hl, (dd_home)
         ld      de, 8
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
+        call    dd_word_at
         ld      hl, (dd_size)
         or      a
         sbc     hl, de
@@ -6091,10 +5994,7 @@ dd_tosr_check:
         jp      z, dd_tosr_bad
         ld      hl, (dd_home)
         ld      de, 10
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
+        call    dd_word_at
         inc     hl
         ld      c, (hl)
         inc     hl
@@ -6110,10 +6010,7 @@ dd_tosr_check:
 dd_rrel_ok:
         ld      hl, (dd_home)
         ld      de, 14
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
+        call    dd_word_at
         ld      hl, (dd_size)
         or      a
         sbc     hl, de
@@ -6147,10 +6044,7 @@ dd_tosr_notrrel:
         jp      nz, dd_tosr_flat
         ld      hl, (dd_trl)
         ld      de, 8
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
+        call    dd_word_at
         ld      (dd_body), de
         inc     hl
         ld      e, (hl)
@@ -6160,7 +6054,7 @@ dd_tosr_notrrel:
         ld      a, (hl)
         inc     hl
         or      (hl)
-        jr      nz, dd_tosr_bad
+        jp      nz, dd_tosr_bad
         ld      hl, (dd_body)
         add     hl, de
         ld      de, 16
@@ -6169,30 +6063,20 @@ dd_tosr_notrrel:
         or      a
         sbc     hl, de
         jr      nz, dd_tosr_flat
-        ld      hl, (dd_home)
-        ld      bc, (dd_size)
-        dec     bc
-        dec     bc
-        ld      de, 0
-dd_tosr_sum:
-        ld      a, (hl)
-        add     a, e
-        ld      e, a
-        jr      nc, dd_tosr_sum2
-        inc     d
-dd_tosr_sum2:
-        inc     hl
-        dec     bc
-        ld      a, b
-        or      c
-        jr      nz, dd_tosr_sum
-        ld      a, (hl)
-        cp      e
-        jr      nz, dd_tosr_flat
-        inc     hl
-        ld      a, (hl)
-        cp      d
-        jr      nz, dd_tosr_flat
+        call    dd_tosr_cksum           ; de = sum
+        push    de
+        ld      de, 14
+        call    dd_trl_word             ; de = stored sum
+        pop     hl
+        or      a
+        sbc     hl, de
+        jr      z, dd_tosr_conf
+        ld      de, 3                   ; checksum broken on
+        call    dd_trl_byte             ; a relocated (bit4)
+        and     010h                    ; copy = body mutated
+        jp      nz, dd_tosr_bad         ; by running: refuse,
+        jp      dd_tosr_flat             ; never run it flat
+dd_tosr_conf:
         ld      hl, (dd_home)
         ld      a, l
         or      a
@@ -6212,10 +6096,19 @@ dd_tosr_sum2:
         sbc     hl, de
         jr      c, dd_tosr_bad
         jr      z, dd_tosr_bad
-        ld      hl, (dd_trl)
-        ld      de, 3
-        add     hl, de
-        ld      a, (hl)
+        ld      de, 3                   ; flags (spec 5.4)
+        call    dd_trl_byte
+        ld      (dd_tflags), a
+        and     081h                    ; bit7 extension /
+        jr      nz, dd_tosr_bad         ; bit0 external refs
+        ld      a, (dd_tflags)
+        and     00ah
+        cp      00ah
+        jr      z, dd_tosr_bad          ; wrap + stub
+        ld      de, 7
+        call    dd_trl_byte
+        ld      (dd_heap), a            ; heap blocks
+        ld      a, (dd_tflags)
         and     8
         ld      a, 0
         jr      z, dd_tosr_kind_set
@@ -6238,7 +6131,7 @@ dd_tosr_apply:
         sub     (hl)
         ld      (dd_delta), a
         or      a
-        ret     z
+        jr      z, dd_apply_mark        ; delta 0: mark only
         ld      hl, (dd_home)
         ld      (dd_ptr), hl
         ld      de, (dd_body)
@@ -6247,10 +6140,8 @@ dd_tosr_apply:
         ld      hl, (dd_body)
         ld      (dd_left), hl
 dd_apply_byte:
-        ld      hl, (dd_left)
-        ld      a, h
-        or      l
-        ret     z
+        call    dd_left_zero
+        jr      z, dd_apply_mark
         ld      hl, (dd_bptr)
         ld      c, (hl)
         inc     hl
@@ -6269,15 +6160,176 @@ dd_apply_next:
         ld      hl, (dd_ptr)
         inc     hl
         ld      (dd_ptr), hl
+        call    dd_dec_left
+        jr      z, dd_apply_mark
+        djnz    dd_apply_bit
+        jr      dd_apply_byte
+; dd_apply_mark: mark the in-memory image relocated
+; (spec 5.4 bit4): flags |= 0x10, trailer origin and
+; the stub +62 immediate (bit1) become the current
+; page, checksum renewed.  A transferred copy then
+; relocates from its current page, by loader or stub.
+dd_apply_mark:
+        ld      de, 3
+        call    dd_trl_byte
+        or      010h
+        ld      (hl), a
+        inc     hl                      ; origin = home page
+        ld      a, (dd_home + 1)
+        ld      (hl), a
+        ld      a, (dd_tflags)
+        and     2
+        jr      z, dd_apply_ck
+        ld      hl, (dd_home)
+        ld      de, 62
+        add     hl, de
+        ld      a, (dd_home + 1)
+        ld      (hl), a
+dd_apply_ck:
+        call    dd_tosr_cksum
+        ld      hl, (dd_trl)
+        ld      bc, 14
+        add     hl, bc
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        ret
+; dd_tosr_cksum: de = byte sum of image but last 2.
+dd_tosr_cksum:
+        ld      hl, (dd_home)
+        ld      bc, (dd_size)
+        dec     bc
+        dec     bc
+        ld      de, 0
+dd_tosr_sum:
+        ld      a, (hl)
+        add     a, e
+        ld      e, a
+        jr      nc, dd_tosr_sum2
+        inc     d
+dd_tosr_sum2:
+        inc     hl
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, dd_tosr_sum
+        ret
+; dd_trl_byte: de = trailer offset -> a = byte,
+; hl = byte ptr.  dd_trl_word: de = word there.
+dd_trl_byte:
+        ld      hl, (dd_trl)
+        add     hl, de
+        ld      a, (hl)
+        ret
+dd_trl_word:
+        ld      hl, (dd_trl)
+        call    dd_word_at
+        ret
+; dd_heap_mm_ok: carry set when the heap blocks
+; after the MM0: image are not all free (the image
+; then runs through SYS: instead).  No heap: clear.
+dd_heap_mm_ok:
+        ld      a, (dd_heap)
+        or      a
+        ret     z
+        ld      hl, (dd_home)
+        ld      de, (dd_size)
+        add     hl, de
+        ld      a, l
+        or      a
+        jr      z, dd_hmm_al
+        inc     h
+dd_hmm_al:
+        ld      a, h                    ; first heap block
+        ld      (dd_blk), a
+        xor     a
+        ld      (dd_blk + 1), a
+        ld      (dd_dev), a
+        ld      a, (dd_heap)
+        ld      b, a
+dd_hmm_lp:
+        ld      hl, (dd_blk)
+        ld      a, h
+        or      a
+        jr      nz, dd_hmm_bad          ; past block 255
+        push    bc                      ; dd_bm_ptr eats b
+        call    dd_blk_used
+        pop     bc
+        jr      nz, dd_hmm_bad
+        call    dd_inc_blk
+        djnz    dd_hmm_lp
+        or      a
+        ret
+dd_hmm_bad:
+        scf
+        ret
+
+
+; ---- shared small helpers (seat diet, 2026-12-25) ----
+; Name copies (10B ldir forms, same clobbers).
+dd_name_to_old:
+        ld      hl, dd_name10
+        ld      de, dd_oldname10
+        ld      bc, 10
+        ldir
+        ret
+dd_old_to_name:
+        ld      hl, dd_oldname10
+        ld      de, dd_name10
+        ld      bc, 10
+        ldir
+        ret
+dd_ent_to_name:
+        ld      hl, (dd_ent)
+        ld      de, dd_name10
+        ld      bc, 10
+        ldir
+        ret
+; dd_inc_blk / dd_dec_left: counter step, same
+; clobbers as the inline forms (hl; dec also a/flags
+; from the zero test).
+dd_inc_blk:
+        ld      hl, (dd_blk)
+        inc     hl
+        ld      (dd_blk), hl
+        ret
+dd_dec_left:
         ld      hl, (dd_left)
         dec     hl
         ld      (dd_left), hl
         ld      a, h
         or      l
-        ret     z
-        djnz    dd_apply_bit
-        jr      dd_apply_byte
+        ret
+; dd_ent_flags: a = entry flags, hl = flags ptr.
+dd_ent_flags:
+        ld      hl, (dd_ent)
+        ld      de, E_FLAGS
+        add     hl, de
+        ld      a, (hl)
+        ret
+; dd_word_at: hl+de -> de = word there, hl = ptr+1.
+dd_word_at:
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ret
 
+dd_dec_left_nt:
+        ld      hl, (dd_left)
+        dec     hl
+        ld      (dd_left), hl
+        ret
+dd_left_zero:
+        ld      hl, (dd_left)
+        ld      a, h
+        or      l
+        ret
+dd_inc_slot:
+        ld      a, (dd_slot)
+        inc     a
+        ld      (dd_slot), a
+        ret
 ; ---- data ----
 sig_mm:         db      "DDMM"
 sig_em:         db      "DDEM"
@@ -6409,6 +6461,10 @@ dd_dec_started: db      0
 dd_origin:      db      0
 dd_delta:       db      0
 dd_tosr_kind:   db      0
+dd_tflags:      db      0
+dd_heap:        db      0
+dd_extra:       db      0
+dd_src_home:    db      0
 dd_putmode:     db      0
 dd_ovl:         db      0
 dd_swap_dst:    db      0
@@ -6437,6 +6493,7 @@ dd_src_blk:     dw      0
 dd_dst_blk:     dw      0
 dd_sys_start:   dw      0
 dd_nblk:        dw      0
+dd_imgblk:      dw      0
 dd_seatblk:     dw      0
 dd_size:        dw      0
 dd_wrapped_size: dw     0

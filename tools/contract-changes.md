@@ -205,3 +205,4 @@
 | 2026-12-25 17:55 JST | B | asa2yoru | 1 | CURGET IOCS seat 36 + CFIO v16 cf_ctl 21/22 cursor get/set; fd_rec/fd_buf off IOCS tail hole; cursor_hook seat 0x373e->0x3748 |
 | 2026-12-25 17:55 JST | B | asa2yoru | 1 | CURGET IOCS seat 36 + CFIO v16 cf_ctl 21/22 cursor get/set; fd_rec/fd_buf off IOCS tail hole; cursor_hook seat 0x373e->0x3748 |
 | 2026-12-25 20:47 JST | B | asa2yoru | 32 | B11 LO0 file layer drive 4 consumers; EPOOL off cc/cc3/tools, SOSTST/SOSGST off uni3 |
+| 2026-12-25 22:07 JST | B | asa2yoru | 10 | B10 TOSR flags bit4-7/heap consumer/generic loader/tape marker; PATHRUN/DDMAP/TLINK/EDAS/NEWASM + pathlib includers hash refresh; HEAPDEMO sample on ddmap.d88 |

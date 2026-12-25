@@ -711,6 +711,12 @@ PYEOF4U
 "$PASMO" src/ddmap.z80 build/ddmap.bin build/ddmap.lst
 "$PASMO" src/ddtst.z80 build/ddtst.bin build/ddtst.lst
 "$PASMO" src/ddhello.z80 build/ddhello.bin build/ddhello.lst
+# HEAPDEMO: TOSR heap consumer sample (spec 5.3/5.4,
+# shelf B10): mkreloc --heap 4 stub-less TOSR image
+# (origin 0x0700) whose trailer asks for 4 heap
+# blocks (heap-required bit6); PATHRUN -x / DDMAP
+# exec provide the zeroed heap and entry registers.
+"$PASMO" src/heapdemo.z80 build/heapdemo.bin build/heapdemo.lst
 # OVLMGR / OVLHELLO (OVLS overlay structure, spec
 # 3.7.8): file header + overlay header table +
 # same-size module slots; OVLMGR swaps a module into
@@ -745,6 +751,8 @@ python3 tools/mkpage verify build/pagedemo.pgb
 "$PASMO" src/procloop.z80 build/procloop.bin build/procloop.lst
 PASMO="$PASMO" python3 tools/mkreloc ddhello.z80 ddhello.inc \
     build/ddhello.bin build/ddhello.tosr
+PASMO="$PASMO" python3 tools/mkreloc heapdemo.z80 heapdemo.inc \
+    build/heapdemo.bin build/heapdemo.tosr --heap 4 --pure
 PASMO="$PASMO" python3 tools/mkreloc ovlhello.z80 ovlhello.inc \
     build/ovlhello.bin build/ovlhello.tosr
 python3 - <<'PYEOF'
@@ -2253,6 +2261,7 @@ python3 tools/putfiles build/ddmap.d88 --fs0 \
     build/pathrun.bin PATHRUN 0x4000 \
     build/ddmap.bin DDMAP 0x4000 \
     build/ddhello.tosr DDHELLO 0xbc00 \
+    build/heapdemo.tosr HEAPDEMO 0x0700 \
     build/ovlmgr.bin OVLMGR 0x4000 \
     build/ddovl.ovl DDOVL 0 \
     build/ovldemo.ovla OVLDEMO 0x4000 \

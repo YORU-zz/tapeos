@@ -30,7 +30,21 @@
 ;     present, is never run.  A flat-wrapped image
 ;     (DDMAP wrap, flags bit3) is refused off its
 ;     origin page.  Load mode never relocates
-;     (placement is not execution).
+;     (placement is not execution).  TOSR flags
+;     (spec 5.4): bit7 (incompatible extension) and
+;     bit0 (external refs) are refused, as is the
+;     wrap+stub combination; after patching, this
+;     loader marks the in-memory image relocated
+;     (bit4, trailer origin and stub +62 immediate
+;     updated to the load page, checksum renewed),
+;     so a transferred copy relocates again from
+;     its current page.  A heap requirement
+;     (trailer +7 blocks, bit6) is provided zeroed
+;     page-aligned after the image (refused when
+;     it would hit the seat / save area / work
+;     area); TOSR entry registers are HL=heap base
+;     (0 = none), BC=heap bytes, DE=image base.
+;     Flat / RREL entry registers are unchanged.
 ;     This is the TSHELL exec fallback:
 ;     the ver.1 search loads FS2MOD into the 0xD000
 ;     module seat, which overlaps TSHELL's resident
@@ -96,21 +110,18 @@ PL_HDIO         equ     1       ; HD0: search drive
         include "src/arglib.inc"
 
 pr_main:
-        xor     a
-        ld      (pr_verb), a
-        ld      (pr_exec), a
-        ld      (pr_saved), a
-        ld      (pr_sh_seen), a
-        ld      (pr_sh_pend), a
-        ld      (pr_dest), a
-        ld      (pr_dest + 1), a
+        ld      hl, pr_verb             ; zero the state
+        ld      b, pr_zero_end - pr_verb
+        xor     a                       ; block (verb..
+pr_zero_lp:                             ; dest, contiguous
+        ld      (hl), a                 ; below)
+        inc     hl
+        djnz    pr_zero_lp
         call    get_argc
         ld      a, l
         or      a
         jp      z, pr_usage
         ld      (pr_argc), a
-        xor     a
-        ld      (pr_idx), a
 pr_opts:
         ld      a, (pr_idx)
         ld      hl, pr_argc
@@ -122,20 +133,16 @@ pr_opts:
         jr      nz, pr_name
         inc     hl
         ld      a, (hl)
-        cp      'v'
-        jr      z, pr_opt_v
-        cp      'x'
-        jr      z, pr_opt_x
         cp      'r'
         jr      z, pr_opt_r
-        jp      pr_usage
-pr_opt_v:
-        ld      a, 1
-        ld      (pr_verb), a
-        jr      pr_opt_next
-pr_opt_x:
-        ld      a, 1
-        ld      (pr_exec), a
+        ld      hl, pr_verb             ; -v / -x flag cells
+        cp      'v'                     ; are adjacent
+        jr      z, pr_opt_set
+        cp      'x'
+        jp      nz, pr_usage
+        inc     hl                      ; pr_exec
+pr_opt_set:
+        ld      (hl), 1
         jr      pr_opt_next
 pr_opt_r:
         ; -r HEX: exec load address override (dd-mmap).
@@ -234,26 +241,28 @@ pr_search_go:
         ; root fallback: system commands live in the
         ; drive roots even when PATH names only BIN/LIB
         ld      hl, pr_fdroot
-        ld      de, pr_rootbuf
-        call    pr_copy_z
-        ld      hl, (pr_name_ptr)
-        call    pr_copy_z
-        ld      hl, pr_rootbuf
         xor     a
-        ld      b, a
-        call    pl_search
+        call    pr_root_try
         jr      nc, pr_found
         ld      hl, pr_rdroot
+        ld      a, 1
+        call    pr_root_try
+        jr      nc, pr_found
+        jp      pr_notfound
+; pr_root_try: hl = "FD0:/" style prefix, a = drive
+; byte: build prefix+name in pr_rootbuf and search
+; it as a PATH candidate (pl_search a=0, b=drive).
+pr_root_try:
+        ld      b, a
+        push    bc
         ld      de, pr_rootbuf
         call    pr_copy_z
         ld      hl, (pr_name_ptr)
         call    pr_copy_z
-        ld      hl, pr_rootbuf
-        ld      a, 1
-        ld      b, a
+        pop     bc
         xor     a
-        call    pl_search
-        jp      c, pr_notfound
+        ld      hl, pr_rootbuf
+        jp      pl_search
 pr_found:
         ld      a, (pr_verb)
         or      a
@@ -293,7 +302,7 @@ pr_dest_have:
         jp      nc, pr_error            ; overlaps seat
         ld      a, (pr_exec)
         or      a
-        jp      z, pr_do_load
+        jr      z, pr_do_load
         ld      hl, (pr_home)           ; state save area
         ld      de, 0b960h
         or      a
@@ -387,7 +396,15 @@ pr_exec_sp:
         ld      hl, 0c700h
         push    hl                      ; child RET -> trampoline
         ld      hl, (pr_entry)
-        jp      (hl)
+        push    hl
+        ld      a, (pr_is_tosr)         ; TOSR entry regs:
+        or      a                       ; HL=heap, BC=bytes,
+        jr      z, pr_exec_jp           ; DE=image base
+        ld      hl, (pr_heap_base)
+        ld      bc, (pr_heap_bytes)
+        ld      de, (pr_home)
+pr_exec_jp:
+        ret
 ; pr_tramp: position-independent return stub, copied
 ; to 0xC700 at exec.  Restores the caller stack; with
 ; no TISH seat saved that is the whole job.  With a
@@ -501,38 +518,28 @@ pr_restore:
         or      a
         ret     z                       ; no TISH seat saved
 pr_restore_body:
-        ld      hl, pr_tibin_fd
-        xor     a
+        ld      hl, pr_restore_tab
+pr_restore_lp:
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      a, d
+        or      e
+        jr      z, pr_restore_state
+        ld      a, (hl)                 ; packed a/b:
+        inc     hl                      ; a = low, b = high
+        push    hl
         ld      b, a
+        srl     b
+        srl     b
+        srl     b
+        srl     b
+        and     00fh
+        ex      de, hl
         call    pl_search
-        jr      nc, pr_restore_load
-        ld      hl, pr_tibin_rd
-        ld      a, 1
-        ld      b, a
-        call    pl_search
-        jr      nc, pr_restore_load
-        ld      hl, pr_tiname_fd
-        xor     a
-        ld      b, a
-        call    pl_search
-        jr      nc, pr_restore_load
-        ld      hl, pr_tiname_rd
-        ld      a, 1
-        ld      b, a
-        xor     a
-        call    pl_search
-        jr      nc, pr_restore_load
-        ld      hl, pr_tsname_fd
-        xor     a
-        ld      b, a
-        call    pl_search
-        jr      nc, pr_restore_load
-        ld      hl, pr_tsname_rd
-        ld      a, 1
-        ld      b, a
-        xor     a
-        call    pl_search
-        jr      c, pr_restore_state
+        pop     hl
+        jr      c, pr_restore_lp
 pr_restore_load:
         ld      hl, 04000h
         ld      bc, 04000h
@@ -554,6 +561,23 @@ pr_tiname_fd:   db      "FD0:/TISH", 0
 pr_tiname_rd:   db      "RD0:/TISH", 0
 pr_tsname_fd:   db      "FD0:/TSHELL", 0
 pr_tsname_rd:   db      "RD0:/TSHELL", 0
+; restore search table: name ptr, packed pl_search
+; a (low nibble) / b drive (high nibble), in the
+; historical try order.
+pr_restore_tab:
+        dw      pr_tibin_fd
+        db      000h
+        dw      pr_tibin_rd
+        db      011h
+        dw      pr_tiname_fd
+        db      000h
+        dw      pr_tiname_rd
+        db      010h
+        dw      pr_tsname_fd
+        db      000h
+        dw      pr_tsname_rd
+        db      010h
+        dw      0
 pr_ok:
         call    pr_self_set     ; load mode too: the
                                 ; G segment runs the body
@@ -609,19 +633,20 @@ pr_ok_fe:
         ld      (0e2e3h), a             ; fe_prog
 pr_ok_go:
         xor     a
-        jp      pr_exit
+        jr      pr_exit
 pr_notfound:
         ld      hl, msg_notfound
-        call    C_PRTMSG
-        call    C_CRLF
+        call    pr_msg_crlf
         ld      a, 127
-        jp      pr_exit
+        jr      pr_exit
 pr_error:
         ld      hl, msg_error
-        call    C_PRTMSG
-        call    C_CRLF
+        call    pr_msg_crlf
         ld      a, 1
-        jp      pr_exit
+        jr      pr_exit
+pr_msg_crlf:
+        call    C_PRTMSG
+        jp      C_CRLF
 pr_usage:
         ld      hl, msg_usage
         call    C_PRTMSG
@@ -763,14 +788,7 @@ pr_sh_count:
         ld      b, 0
         ldir
 pr_sh_done:
-        call    C_ARGADR                ; hl = ARGBUF
-        ld      a, (pr_newargc)
-        ld      (hl), a
-        ld      de, 63
-        add     hl, de
-        xor     a
-        ld      (hl), a
-        ret
+        jp      pr_argc_done
 
 ; pr_parse_hex: hl = text -> de = value, carry = bad.
 pr_parse_hex:
@@ -836,53 +854,30 @@ pr_rrel:
         sbc     hl, de
         jr      c, pr_rrel_no           ; too small
         ld      hl, (pr_home)
-        ld      a, (hl)
-        cp      018h
+        ld      de, pr_rrel_magic
+        ld      b, 6
+pr_rrel_mg:
+        ld      a, (de)
+        cp      (hl)
         jr      nz, pr_rrel_no
         inc     hl
-        ld      a, (hl)
-        cp      014h                    ; jr +20
-        jr      nz, pr_rrel_no
-        inc     hl
-        ld      a, (hl)
-        cp      'R'
-        jr      nz, pr_rrel_no
-        inc     hl
-        ld      a, (hl)
-        cp      'R'
-        jr      nz, pr_rrel_no
-        inc     hl
-        ld      a, (hl)
-        cp      'E'
-        jr      nz, pr_rrel_no
-        inc     hl
-        ld      a, (hl)
-        cp      'L'
-        jr      nz, pr_rrel_no
-        inc     hl
+        inc     de
+        djnz    pr_rrel_mg
         ld      a, (hl)                 ; version
         cp      1
         jr      nz, pr_rrel_bad
         ; entry offset (+8) and heap end (+10/+12)
         ; must lie inside the image; image size (+14)
         ; must not exceed the file size
-        ld      hl, (pr_home)
         ld      de, 8
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                 ; de = entry off
+        call    pr_home_word            ; de = entry off
         ld      hl, (pl_f_size)
         or      a
         sbc     hl, de
         jr      c, pr_rrel_bad
         jr      z, pr_rrel_bad          ; entry >= size
-        ld      hl, (pr_home)
         ld      de, 10
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                 ; de = heap off
+        call    pr_home_word            ; de = heap off
         inc     hl
         ld      c, (hl)
         inc     hl
@@ -896,12 +891,8 @@ pr_rrel:
         jr      c, pr_rrel_ok
         jr      nz, pr_rrel_bad         ; heap end > size
 pr_rrel_ok:
-        ld      hl, (pr_home)
         ld      de, 14
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                 ; de = image size
+        call    pr_home_word            ; de = image size
         ld      hl, (pl_f_size)
         or      a
         sbc     hl, de
@@ -962,12 +953,8 @@ pr_tosr:
         cp      1
         jp      nz, pr_tosr_no
         ; body+bitmap+ext+16 must equal size
-        ld      hl, (pr_trl)
         ld      de, 8
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
+        call    pr_trl_word
         ld      (pr_body), de
         inc     hl
         ld      e, (hl)
@@ -989,57 +976,54 @@ pr_tosr:
         sbc     hl, de
         jp      nz, pr_tosr_no          ; size mismatch
         ; checksum: byte sum of all but last 2 bytes
-        ld      hl, (pr_home)
-        ld      bc, (pl_f_size)
-        dec     bc
-        dec     bc
-        ld      de, 0
-pr_tosr_sum:
-        ld      a, (hl)
-        add     a, e
-        ld      e, a
-        jr      nc, pr_tosr_sum2
-        inc     d
-pr_tosr_sum2:
-        inc     hl
-        dec     bc
-        ld      a, b
-        or      c
-        jr      nz, pr_tosr_sum
-        ld      a, (hl)
-        cp      e
-        jp      nz, pr_tosr_no
-        inc     hl
-        ld      a, (hl)
-        cp      d
-        jp      nz, pr_tosr_no
+        call    pr_tosr_cksum           ; de = sum
+        push    de
+        ld      de, 14
+        call    pr_trl_word             ; de = stored sum
+        pop     hl
+        or      a
+        sbc     hl, de
+        jr      z, pr_tosr_conf
+        ld      de, 3                   ; checksum broken on
+        call    pr_trl_byte             ; a relocated (bit4)
+        and     010h                    ; copy = body mutated
+        jp      nz, pr_tosr_bad         ; by running: refuse,
+        jp      pr_tosr_no              ; never run it flat
+pr_tosr_conf:
         ; TOSR confirmed: validate placement/entry
         ld      hl, (pr_home)
         ld      a, l
         or      a
         jp      nz, pr_tosr_bad         ; not page aligned
-        ld      hl, (pr_trl)
         ld      de, 5
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
+        call    pr_trl_word
         ld      (pr_entry_off), de
         ld      hl, (pr_body)
         or      a
         sbc     hl, de
         jp      c, pr_tosr_bad
         jp      z, pr_tosr_bad          ; entry >= body
-        ld      hl, (pr_trl)
+        ld      de, 3                   ; flags (+3, spec 5.4)
+        call    pr_trl_byte
+        ld      (pr_flags), a
+        and     081h                    ; bit7 extension /
+        jp      nz, pr_tosr_bad         ; bit0 external refs
+        ld      a, (pr_flags)
+        and     00ah
+        cp      00ah
+        jp      z, pr_tosr_bad          ; wrap + stub: invalid
+        ld      a, 1
+        ld      (pr_is_tosr), a
+        call    pr_tosr_heap            ; carry = no heap room
+        jp      c, pr_tosr_bad
         ld      de, 4
-        add     hl, de
+        call    pr_trl_byte
         ld      a, (pr_home + 1)
         sub     (hl)
         ld      (pr_delta), a
         or      a
         jr      z, pr_tosr_entry        ; delta 0: no patch
-        dec     hl                      ; trailer flags (+3)
-        ld      a, (hl)
+        ld      a, (pr_flags)
         and     8
         jp      nz, pr_tosr_bad         ; flat-wrapped: origin only
         ; walk bitmap MSB-first over body bytes
@@ -1083,17 +1067,140 @@ pr_tosr_next:
         djnz    pr_tosr_bit
         jr      pr_tosr_byte
 pr_tosr_entry:
+        ld      a, (pr_flags)           ; mark relocated
+        and     8                       ; (bit4; wrap images
+        jr      nz, pr_tosr_done        ; keep their trailer)
+        ld      de, 3
+        call    pr_trl_byte
+        or      010h
+        ld      (hl), a
+        inc     hl                      ; origin = load page
+        ld      a, (pr_home + 1)
+        ld      (hl), a
+        ld      a, (pr_flags)           ; stub +62 immediate
+        and     2                       ; follows, so the
+        jr      z, pr_tosr_ck           ; stub also relocates
+        ld      hl, (pr_home)           ; from the current
+        ld      de, 62                  ; page after transfer
+        add     hl, de
+        ld      a, (pr_home + 1)
+        ld      (hl), a
+pr_tosr_ck:
+        call    pr_tosr_cksum
+        ld      hl, (pr_trl)
+        ld      bc, 14
+        add     hl, bc
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+pr_tosr_done:
         ld      hl, (pr_home)
         ld      de, (pr_entry_off)
         add     hl, de
         ld      (pr_entry), hl
         or      a
         ret
+; pr_tosr_cksum: de = byte sum of image but last 2.
+pr_tosr_cksum:
+        ld      hl, (pr_home)
+        ld      bc, (pl_f_size)
+        dec     bc
+        dec     bc
+        ld      de, 0
+pr_tosr_sum:
+        ld      a, (hl)
+        add     a, e
+        ld      e, a
+        jr      nc, pr_tosr_sum2
+        inc     d
+pr_tosr_sum2:
+        inc     hl
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, pr_tosr_sum
+        ret
+; pr_tosr_heap: provide the trailer heap (spec 5.3):
+; zeroed, page-aligned after the image.  Carry = the
+; heap would hit the 0x9000 seat, the 0xA000 save
+; area, or the work area at 0xE000 (or wraps).
+pr_tosr_heap:
+        ld      de, 7
+        call    pr_trl_byte             ; a = heap blocks
+        ld      (pr_heap_bytes + 1), a
+        xor     a
+        ld      (pr_heap_bytes), a
+        ld      (pr_heap_base), a
+        ld      (pr_heap_base + 1), a
+        ld      a, (pr_heap_bytes + 1)
+        or      a
+        ret     z                       ; no heap: HL=BC=0
+        ld      hl, (pr_home)
+        ld      de, (pl_f_size)
+        add     hl, de
+        ld      a, l
+        or      a
+        jr      z, pr_heap_al
+        inc     h
+pr_heap_al:
+        ld      l, 0
+        ld      (pr_heap_base), hl
+        ld      de, (pr_heap_bytes)
+        add     hl, de                  ; heap end
+        ret     c                       ; wraps past 64KB
+        ld      (pr_bptr), hl
+        ld      de, 0e001h
+        or      a
+        sbc     hl, de
+        jr      nc, pr_heap_bad         ; end past work area
+        ld      hl, (pr_heap_base)
+        ld      de, 0b960h
+        or      a
+        sbc     hl, de
+        jr      nc, pr_heap_zero        ; base past save area
+        ld      hl, (pr_bptr)
+        ld      de, 09001h
+        or      a
+        sbc     hl, de
+        jr      nc, pr_heap_bad         ; overlaps seat/save
+pr_heap_zero:
+        ld      hl, (pr_heap_base)
+        ld      (hl), 0
+        ld      d, h
+        ld      e, l
+        inc     de
+        ld      bc, (pr_heap_bytes)
+        dec     bc
+        ldir
+        or      a
+        ret
+pr_heap_bad:
+        scf
+        ret
 pr_tosr_no:
         or      a                       ; not TOSR
         ret
 pr_tosr_bad:
         scf
+        ret
+; pr_trl_byte: de = trailer offset -> a = byte,
+; hl = byte ptr.  pr_home_word / pr_trl_word:
+; de = offset -> de = word there, hl = ptr+1.
+pr_trl_byte:
+        ld      hl, (pr_trl)
+        add     hl, de
+        ld      a, (hl)
+        ret
+pr_home_word:
+        ld      hl, (pr_home)
+        jr      pr_word_at
+pr_trl_word:
+        ld      hl, (pr_trl)
+pr_word_at:
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
         ret
 
 ; pr_ovla_peek: OVLA overlay-attached single file
@@ -1137,21 +1244,15 @@ pr_ov_rd:
 pr_ov_chk:
         ret     c                       ; read error
         ld      hl, DIRBUF
-        ld      a, (hl)
-        cp      'O'
+        ld      de, pr_ov_magic
+        ld      b, 4
+pr_ov_mg:
+        ld      a, (de)
+        cp      (hl)
         jp      nz, pr_ov_no
         inc     hl
-        ld      a, (hl)
-        cp      'V'
-        jp      nz, pr_ov_no
-        inc     hl
-        ld      a, (hl)
-        cp      'L'
-        jp      nz, pr_ov_no
-        inc     hl
-        ld      a, (hl)
-        cp      'A'
-        jp      nz, pr_ov_no
+        inc     de
+        djnz    pr_ov_mg
         ld      a, (DIRBUF + 4)         ; version 1/2
         cp      3                       ; (v2 = variable
         jp      nc, pr_ov_bad           ; module slots)
@@ -1171,23 +1272,23 @@ pr_ov_chk:
         ld      hl, (DIRBUF + 32)       ; body size
         ld      a, h
         or      l
-        jp      z, pr_ov_bad            ; empty body
+        jr      z, pr_ov_bad            ; empty body
         ld      (pr_ov_bsize), hl
         ld      hl, (DIRBUF + 36)       ; body entry
         ld      de, (pr_ov_bsize)
         or      a
         sbc     hl, de
-        jp      nc, pr_ov_bad           ; entry >= size
+        jr      nc, pr_ov_bad           ; entry >= size
         ld      hl, (DIRBUF + 36)
         ld      (pr_ovla_entry), hl
         ld      a, (DIRBUF + 38)        ; body kind
         cp      3
-        jp      nc, pr_ov_bad
+        jr      nc, pr_ov_bad
         ld      (pr_ovla_kind), a
         ld      hl, (DIRBUF + 40)       ; body blocks
         ld      a, h
         or      l
-        jp      z, pr_ov_bad
+        jr      z, pr_ov_bad
         ; header blocks + body blocks, in bytes,
         ; must not exceed the file size (32-bit)
         ld      a, (pr_ov_hblk)
@@ -1200,18 +1301,18 @@ pr_ov_chk:
         ; pl_f_size (LE32) byte by byte from the top
         ld      a, (pl_f_size + 3)
         or      a
-        jp      nz, pr_ov_fits          ; file >= 16MB
+        jr      nz, pr_ov_fits          ; file >= 16MB
         ld      a, (pr_ov_tot_hi)
         ld      b, a
         ld      a, (pl_f_size + 2)
         cp      b
-        jp      c, pr_ov_bad             ; file shorter
-        jp      nz, pr_ov_fits
+        jr      c, pr_ov_bad             ; file shorter
+        jr      nz, pr_ov_fits
         ld      a, (pr_ov_tot_blk)
         ld      b, a
         ld      a, (pl_f_size + 1)
         cp      b
-        jp      c, pr_ov_bad
+        jr      c, pr_ov_bad
         ; low byte of total is zero: fits
 pr_ov_fits:
         ld      hl, (DIRBUF + 34)       ; body load
@@ -1321,7 +1422,7 @@ pr_shebang:
         inc     hl
         call    pr_sh_skip
         ld      de, pr_interp
-        ld      b, 31
+        ld      b, 23
         call    pr_sh_token
         jp      c, pr_error
         call    pr_sh_skip
@@ -1333,7 +1434,7 @@ pr_shebang:
         cp      10
         jr      z, pr_sh_args
         ld      de, pr_fixed
-        ld      b, 31
+        ld      b, 23
         call    pr_sh_token
         jp      c, pr_error
         ld      a, 1
@@ -1456,7 +1557,11 @@ pr_bsa_done:
         ld      hl, pr_sh_fixed
         add     a, (hl)
         ld      (pr_newargc), a
-        call    C_ARGADR
+        jp      pr_argc_done
+; pr_argc_done: publish (pr_newargc) and clear the
+; exit-code cell (ARGBUF+63).
+pr_argc_done:
+        call    C_ARGADR                ; hl = ARGBUF
         ld      a, (pr_newargc)
         ld      (hl), a
         ld      de, 63
@@ -1475,19 +1580,24 @@ pr_bsa_put:
         ret
 
 
-msg_usage:      db      "PATHRUN NAME [ARGS...]", 13, 10, 0
+msg_usage:      db      "PATHRUN", 13, 10, 0
+pr_rrel_magic:  db      018h, 014h, "RREL"
+pr_ov_magic:    db      "OVLA"
 msg_loaded:     db      " LOADED ", 0
-msg_notfound:   db      "NO EXEC NAME", 0
+msg_notfound:   db      "NO EXEC", 0
 msg_error:      db      "LOAD ERROR", 0
 pr_verb:        db      0
 pr_exec:        db      0
 pr_saved:       db      0
+pr_sh_seen:     db      0
+pr_sh_pend:     db      0
 pr_idx:         db      0
+pr_dest:        dw      0
+pr_zero_end:
 pr_argc:        db      0
 pr_newargc:     db      0
 pr_code:        db      0
 pr_name_ptr:    dw      0
-pr_dest:        dw      0
 pr_home:        dw      0
 pr_entry:       dw      0
 pr_trl:         dw      0
@@ -1498,16 +1608,18 @@ pr_ptr:         dw      0
 pr_bptr:        dw      0
 pr_left:        dw      0
 pr_delta:       db      0
+pr_flags:       db      0
+pr_is_tosr:     db      0
+pr_heap_base:   dw      0
+pr_heap_bytes:  dw      0
 pr_tab:         dw      0
 pr_savesp:      dw      0
-pr_sh_seen:     db      0
-pr_sh_pend:     db      0
 pr_sh_fixed:    db      0
 pr_sh_n:        db      0
-pr_interp:      ds      32
-pr_fixed:       ds      32
+pr_interp:      ds      24
+pr_fixed:       ds      24
 pr_script:      ds      64
-pr_argptrs:     ds      16
+pr_argptrs:     ds      14
 pr_ovla:        db      0
 pr_ovla_kind:   db      0
 pr_ovla_entry:  dw      0

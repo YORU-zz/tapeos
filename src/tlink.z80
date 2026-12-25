@@ -18,8 +18,8 @@
 ; TOSD load address is the lowest placed address.
 ;
 ; Run: R TLINK, then
-;   G 4000 [-v] [-r] [-d0|-d1] OUT BASE IN1 [IN2 ...]
-;   G 4000 [-v] [-r] [-d0|-d1] OUT BASE @LIST
+;   G 4000 [-v] [-r] [-Hn] [-P] [-d0|-d1] OUT BASE IN1 [IN2 ...]
+;   G 4000 [-v] [-r] [-Hn] [-P] [-d0|-d1] OUT BASE @LIST
 ; -r writes a TOSR v1 relocatable image
 ; (interface-spec section 5, stub-less form: body +
 ; bitmap + trailer, entry 0) instead of a flat binary:
@@ -27,6 +27,13 @@
 ; time, and a legacy loader still runs it at its origin
 ; page.  All modules must be BASE REL and the image
 ; origin (the lowest placed address) page-aligned.
+; -Hn (n = decimal heap blocks 0-255, -r only) records
+; a heap requirement in the trailer (spec 5.3/5.4:
+; heap blocks at +7, heap-required flag bit6 when
+; nonzero); the generic loader provides a zeroed heap
+; after the image, HL=heap base, BC=heap bytes,
+; DE=image base at entry.  Host form: tlink.py
+; --reloc --heap n, byte-identical output.
 ; The bitmap marks the high byte of every A16/H8
 ; relocation whose symbol is image-relative
 ; (PUB/LOC/@SEG/__end, plus RELB bitmap records);
@@ -251,6 +258,29 @@ pa_opt:
         jr      z, pa_reloc
         ld      a, (lk_idx)
         call    arg_nth
+        ld      de, msg_pure_short
+        call    vc_eq                   ; "-P" pure body?
+        jr      z, pa_pure
+        ld      a, (lk_idx)
+        call    arg_nth                 ; "-Hn" heap blocks?
+        ld      a, (hl)
+        cp      '-'
+        jr      nz, pa_notheap
+        inc     hl
+        ld      a, (hl)
+        cp      'H'
+        jr      z, pa_heap
+        cp      'h'                     ; -hn alias
+        jr      nz, pa_notheap
+pa_heap:
+        inc     hl
+        call    pa_heapnum              ; decimal 0-255
+        jp      c, fail_usage
+        ld      (lk_heap), a
+        jr      pa_adv
+pa_notheap:
+        ld      a, (lk_idx)
+        call    arg_nth
         ld      de, msg_d0
         call    vc_eq                   ; "-d0"?
         jr      z, pa_d0
@@ -268,6 +298,10 @@ pa_reloc:
         ld      a, 1
         ld      (lk_reloc), a
         jr      pa_adv
+pa_pure:
+        ld      a, 1
+        ld      (lk_pure), a
+        jr      pa_adv
 pa_d0:
         xor     a
         ld      (fs_drv), a
@@ -281,7 +315,52 @@ pa_adv:
         ld      hl, lk_idx
         inc     (hl)
         jp      pa_opt
+; pa_heapnum: HL = decimal digits -> A = value 0-255,
+; carry = empty / non-digit / overflow.
+pa_heapnum:
+        ld      b, 0                    ; value
+        ld      c, 0                    ; digits seen
+pa_hn_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, pa_hn_done
+        sub     '0'
+        cp      10
+        jr      nc, pa_hn_bad
+        ld      d, a                    ; digit
+        ld      a, b
+        cp      26                      ; value*10+digit
+        jr      nc, pa_hn_bad           ; would exceed 255
+        add     a, a                    ; x2
+        ld      e, a
+        add     a, a                    ; x4
+        add     a, a                    ; x8
+        add     a, e                    ; x10
+        add     a, d
+        jr      c, pa_hn_bad
+        ld      b, a
+        inc     c
+        inc     hl
+        jr      pa_hn_lp
+pa_hn_done:
+        ld      a, c
+        or      a
+        jr      z, pa_hn_bad
+        ld      a, b
+        or      a
+        ret
+pa_hn_bad:
+        scf
+        ret
 pa_operands:
+        ld      a, (lk_heap)            ; -Hn/-P need -r
+        ld      hl, lk_pure
+        or      (hl)
+        jr      z, pa_op_ok
+        ld      a, (lk_reloc)
+        or      a
+        jp      z, fail_usage
+pa_op_ok:
         ld      a, (lk_argc)
         ld      hl, lk_idx
         sub     (hl)                    ; operand count
@@ -3098,16 +3177,32 @@ build_trailer:
         call    bt_put
         ld      a, 1                    ; version
         call    bt_put
-        ld      a, 4                    ; entry valid
+        ld      a, 4                    ; flags: entry valid
+        ld      hl, lk_heap             ; +heap-required bit6
+        ld      c, a                    ; if -Hn > 0, +pure
+        ld      a, (hl)                 ; bit5 if -P (5.4)
+        or      a
+        ld      a, c
+        jr      z, bt_nheap
+        or      040h
+bt_nheap:
+        ld      hl, lk_pure
+        ld      c, a
+        ld      a, (hl)
+        or      a
+        ld      a, c
+        jr      z, bt_flags
+        or      020h
+bt_flags:
         call    bt_put
         ld      a, (lk_lo + 1)
         call    bt_put                  ; origin page
         xor     a
-        call    bt_put                  ; entry 0, heap 0
+        call    bt_put                  ; entry offset 0
         xor     a
         call    bt_put
-        xor     a
-        call    bt_put
+        ld      a, (lk_heap)
+        call    bt_put                  ; heap blocks
         ld      a, (lk_span)
         call    bt_put
         ld      a, (lk_span + 1)
@@ -3869,12 +3964,13 @@ fw_print:
 msg_verb_short: db      "-v", 0
 msg_verb_long:  db      "--verbose", 0
 msg_reloc_short: db     "-r", 0
+msg_pure_short: db      "-P", 0
 msg_d0:         db      "-d0", 0
 msg_d1:         db      "-d1", 0
 msg_banner:     db      "TLINK TOSOBJ LINKER", 13, 10, 0
-msg_usage:      db      "G 4000 [-v][-r][-dN] OUT BASE IN1 [IN2...]", 13, 10
-                db      "G 4000 [-v][-r][-dN] OUT BASE @LIST", 13, 10
-                db      "BASE=HEX", 13, 10, 0
+msg_usage:      db      "G 4000 [-v][-r][-Hn][-P][-dN] OUT BASE IN1 [IN2...]", 13, 10
+                db      "G 4000 [-v][-r][-Hn][-dN] OUT BASE @LIST", 13, 10
+                db      "BASE=HEX Hn=HEAP BLOCKS(-r)", 13, 10, 0
 msg_linked:     db      "LINKED ", 0
 msg_emmhead:    db      "EMM HEAD ", 0
 msg_emmerr:     db      "EMM ERR ", 0
@@ -3925,6 +4021,8 @@ lk_argc:        db      0
 lk_idx:         db      0
 lk_verb:        db      0
 lk_reloc:       db      0
+lk_heap:        db      0
+lk_pure:        db      0
 lk_absmod:      db      0
 rel_flag:       db      0
 relb_base:      db      0

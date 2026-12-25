@@ -5934,7 +5934,13 @@ ct_fdn:
         inc     hl
         ld      (hl), 1                 ; version
         inc     hl
-        ld      (hl), 006h              ; flags: stub + entry
+        ld      a, (heap)               ; flags: stub+entry,
+        or      a                       ; +heap-required (bit6,
+        ld      a, 046h                 ; spec 5.4) when RELOC
+        jr      nz, ct_flags            ; asks for heap blocks
+        ld      a, 006h
+ct_flags:
+        ld      (hl), a
         inc     hl
         ld      de, (origin)
         ld      (hl), d                 ; origin page

@@ -1,0 +1,138 @@
+; heapdemo.z80 - HEAPDEMO: TOSR heap consumer sample
+; (spec 5.3/5.4, shelf B10).  Built as a stub-less
+; TOSR image by tools/mkreloc --heap 4 --pure
+; (origin 0x0700, the first MM0: low-zone block):
+; the trailer asks for 4 heap blocks with the
+; heap-required flag (bit6) and declares the body
+; pure (bit5: no writable statics, no self-modifying
+; code; all writable state lives in the heap).  The
+; generic loader (PATHRUN -x / DDMAP exec) provides
+; a zeroed heap page-aligned after the image,
+; passing HL=heap base, BC=heap bytes, DE=image
+; base at entry.  This sample checks that contract
+; in registers only: BC=1024, DE=its own base (a
+; relocated word's page), HL page-aligned past the
+; image, heap first/last bytes zero, then writes
+; and reads back a pattern at both heap ends.
+; Prints "HEAP PASS @BB HH" (BB=image base page,
+; HH=heap page) or "HEAP FAIL"; exit code 0/1 in
+; ARGBUF+63.  Purity is what makes the loader's
+; relocated marking (bit4) useful here: the body
+; never mutates, so the trailer checksum stays
+; valid after a run and a saved-back copy
+; (DDMAP get) relocates again from its current
+; page.  An impure body would break its own
+; checksum by running; the loaders refuse such a
+; bit4 copy instead of running it flat.
+IOCS_BASE       equ     0e400h
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+C_ARGADR        equ     IOCS_BASE + 3 * 32
+
+        include "src/heapdemo.inc"
+        org     LOADADDR
+hp_start:
+        push    hl
+        pop     ix                      ; ix = heap base
+        push    de
+        pop     iy                      ; iy = image base
+        ; BC must be 1024 (4 blocks)
+        ld      hl, 1024
+        or      a
+        sbc     hl, bc
+        jr      nz, hp_fail
+        ; DE must be the image base: page-aligned,
+        ; page equal to a relocated word's page
+        ld      a, e
+        or      a
+        jr      nz, hp_fail
+        ld      hl, hp_msg
+        ld      a, d
+        cp      h
+        jr      nz, hp_fail
+        ; heap base page-aligned and past the base
+        push    ix
+        pop     hl
+        ld      a, l
+        or      a
+        jr      nz, hp_fail
+        ld      a, h
+        cp      d
+        jr      c, hp_fail
+        jr      z, hp_fail
+        ; heap zeroed at both ends
+        ld      a, (ix + 0)
+        or      a
+        jr      nz, hp_fail
+        call    hp_last
+        ld      a, (hl)
+        or      a
+        jr      nz, hp_fail
+        ; write/read pattern at both ends
+        ld      (ix + 0), 05ah
+        call    hp_last
+        ld      (hl), 0a5h
+        ld      a, (hl)
+        cp      0a5h
+        jr      nz, hp_fail
+        ld      a, (ix + 0)
+        cp      05ah
+        jr      nz, hp_fail
+        ; pass: HEAP PASS @BB HH
+        ld      hl, hp_msg
+        call    C_PRTMSG
+        push    iy
+        pop     hl
+        ld      a, h
+        call    hp_hex
+        ld      a, ' '
+        call    C_CONOUT
+        push    ix
+        pop     hl
+        ld      a, h
+        call    hp_hex
+        call    C_CRLF
+        xor     a
+        jr      hp_exit
+hp_fail:
+        ld      hl, hp_fmsg
+        call    C_PRTMSG
+        call    C_CRLF
+        ld      a, 1
+hp_exit:
+        push    af
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        pop     af
+        ld      (hl), a
+        ret
+; hp_last: hl = heap base + 1023
+hp_last:
+        push    ix
+        pop     hl
+        ld      de, 1023
+        add     hl, de
+        ret
+hp_hex:
+        push    af
+        rrca
+        rrca
+        rrca
+        rrca
+        call    hp_nib
+        pop     af
+hp_nib:
+        and     0fh
+        cp      10
+        jr      c, hp_num
+        add     a, 'A' - 10
+        jr      hp_out
+hp_num:
+        add     a, '0'
+hp_out:
+        jp      C_CONOUT
+hp_msg:         db      "HEAP PASS @", 0
+hp_fmsg:        db      "HEAP FAIL", 0
+        ds      300, 0                  ; body > 1 block

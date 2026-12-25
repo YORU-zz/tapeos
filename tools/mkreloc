@@ -33,7 +33,14 @@ origin page, entry offset 0, body/bitmap sizes, checksum.
 
 usage (run from the tapeos/ directory):
     mkreloc <entry.z80> <machine.inc> <std.bin> <out.tosr>
-            [--equ NAME=VALUE ...]
+            [--heap BLOCKS] [--pure] [--equ NAME=VALUE ...]
+
+--heap BLOCKS (0-255) records a heap requirement in the
+trailer (spec 5.3/5.4: heap blocks at +7, heap-required
+flag bit6 when nonzero); default 0 (the shell body and
+DDHELLO).  The generic loader provides a zeroed heap
+after the image, HL=heap base, BC=heap bytes,
+DE=image base at entry.
 
     Extra --equ options are passed to pasmo for the variant
     assemblies; they must match the defines the standard
@@ -125,13 +132,32 @@ def main():
     if len(sys.argv) < 5:
         raise SystemExit(__doc__)
     entry, machine_inc, std_path, out_path = sys.argv[1:5]
-    extra = sys.argv[5:]
-    it = iter(extra)
+    extra = []
+    heap = 0
+    pure = False
+    it = iter(sys.argv[5:])
     for a in it:
         if a == "--equ":
-            if next(it, None) is None:
+            v = next(it, None)
+            if v is None:
                 raise SystemExit(__doc__)
-        elif not a.startswith("--equ="):
+            extra += [a, v]
+        elif a.startswith("--equ="):
+            extra.append(a)
+        elif a == "--heap":
+            v = next(it, None)
+            if v is None:
+                raise SystemExit(__doc__)
+            heap = int(v, 0)
+            if not 0 <= heap <= 255:
+                raise SystemExit("--heap blocks out of range 0-255")
+        elif a == "--pure":
+            pure = True
+        elif a.startswith("--heap="):
+            heap = int(a[7:], 0)
+            if not 0 <= heap <= 255:
+                raise SystemExit("--heap blocks out of range 0-255")
+        else:
             raise SystemExit(__doc__)
     tapeos_dir = os.getcwd()
     if not os.path.isdir(os.path.join(tapeos_dir, "src")):
@@ -199,10 +225,11 @@ def main():
     trailer = bytearray(16)
     trailer[0:2] = b"TR"
     trailer[2] = 1                    # format version
-    trailer[3] = 0x04                 # flags: entry offset valid
+    trailer[3] = (0x04 | (0x40 if heap else 0)
+                  | (0x20 if pure else 0))  # flags
     trailer[4] = (base >> 8) & 0xFF   # origin page
     struct.pack_into("<H", trailer, 5, 0)          # entry offset
-    trailer[7] = 0                                 # heap blocks
+    trailer[7] = heap                              # heap blocks
     struct.pack_into("<H", trailer, 8, size)       # body size
     struct.pack_into("<H", trailer, 10, len(bitmap))
     struct.pack_into("<H", trailer, 12, 0)         # external refs

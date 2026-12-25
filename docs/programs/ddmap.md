@@ -253,6 +253,35 @@ DDHELLO は mkreloc 生成のスタブ無し TOSR サンプルで、
 `install` では配置先ページが表示され、再配置が
 効いていることが分かります。
 
+## TOSR ヒープと再配置済み標識（棚卸しB10、2026-12-25）
+
+DDMAP exec は汎用ローダの一つです（interface-spec §5.10）。
+TOSR 像のヒープ要求（トレーラ +7、bit6＝ヒープ必須）は、
+像直後をページ整列した位置にゼロ初期化して渡し、入口
+レジスタは HL＝ヒープ先頭（無ければ 0）、BC＝ヒープ
+バイト数、DE＝像基底です。SYS: 経由では確保と台帳
+エントリのサイズがヒープ分だけ大きくなります（像を
+一度読み直して確保し直します）。MM0: その場実行は原点
+一致に加えて直後のヒープブロックが全て空きの場合だけ
+で、塞がっていれば SYS: 経由になります。パッチした像
+には bit4（再配置済み）が立ち、原点欄とスタブ +62 即値が
+現在ページへ書き換わりチェックサムが更新されるため、
+`get` で保存し直したコピーは現在ページから再配置
+できます（本体が純粋＝bit5 の場合。書込み静的変数で
+変異した bit4 像はチェックサム不一致で拒否します）。
+bit7（非互換拡張）／bit0（外部参照）／ラップ＋スタブ
+併用も拒否します。常駐 `install` は再配置と bit4 標識を
+行いますがヒープ確保は空きセルです。
+
+HEAPDEMO（ddmap.d88 収録）は mkreloc `--heap 4 --pure`
+生成のヒープ消費者サンプルです。入口レジスタ・ヒープ
+ゼロ初期化・両端の書込み／読戻しを検査し
+`HEAP PASS @BB HH`（BB＝像基底ページ、HH＝ヒープ
+ページ）を表示します。`put heapdemo mm0:heapdemo` →
+`exec mm0:heapdemo` の連続実行と、`get mm0:heapdemo
+fd0:heap2` 後の PATHRUN `-x -r 5000 heap2` 再配置を
+xmil で実証しました。実機は未検証です。
+
 ## 対称性・網羅性（デバイス対応表）
 
 | 操作 | MM0: | EM0:/EM1: | GR0: | SG0: | SYS: | FD0:/RD0: | テープ FS1T/MT | HD0: |
@@ -397,7 +426,7 @@ puts のみにしています。
 
 ## 収録ディスク
 
-- `ddmap.d88`（DDMAP＋DDHELLO＋RRELDEMO＋CCHELLO＋TLINK＋
+- `ddmap.d88`（DDMAP＋DDHELLO＋HEAPDEMO＋RRELDEMO＋CCHELLO＋TLINK＋
   CCRT.OBJ／CCHELL.OBJ／CLIB.A／CCHELLO.C＋PATHRUN＋
   .CFIO＋.CFDDOVL＋.CFHDOVL＋HDDRV＋DDTST＋常駐一式。
   容量のため TISH は外しました）

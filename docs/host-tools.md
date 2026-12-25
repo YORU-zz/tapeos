@@ -376,6 +376,11 @@ tools/mktape --loader BIN --script SCM --out CMT \
 tools/lstape FILE.cmt [--expect-script-text TEXTFILE]
 ```
 
+データブロック末尾に TOSR トレーラ（interface-spec §5）が
+あるファイルは、フラグ／原点ページ／入口／ヒープ要求／
+本体サイズも表示します。テープ標識は拡張 `"Sys"` ではなく
+トレーラ自体である、という確定（§5.6）のホスト側消費者です。
+
 ### checkmktape
 
 MKTAPE が記録した .cmt のプログラム一式を検査します
@@ -405,7 +410,7 @@ tools/wavclean in.wav out.cmt [--4800]
 
 | ツール | 用途 | 呼び出し形 |
 |---|---|---|
-| mkreloc | 核／TMSHの TOSR 再配置イメージ生成（多重 ORG 差分法）。標準ビルドと同じ `--equ`（KernelConfig の `KCFG_RAMDISK_NOVEL64`／`TAPE4800` 等）を末尾に渡すこと（不一致は差分検査が拒否する） | `tools/mkreloc <entry.z80> <machine.inc> <std.bin> <out.tosr> [--equ 名=値 ...]`（tapeos/ から実行、PASMO 環境変数可） |
+| mkreloc | 核／TMSHの TOSR 再配置イメージ生成（多重 ORG 差分法）。標準ビルドと同じ `--equ`（KernelConfig の `KCFG_RAMDISK_NOVEL64`／`TAPE4800` 等）を末尾に渡すこと（不一致は差分検査が拒否する） | `tools/mkreloc <entry.z80> <machine.inc> <std.bin> <out.tosr> [--heap ブロック数] [--pure] [--equ 名=値 ...]`（tapeos/ から実行、PASMO 環境変数可。`--heap` はヒープ要求＋bit6、`--pure` は純粋宣言 bit5。interface-spec §5.4） |
 | mkrdbg | RDBG スタンドアロンデバッガの TOSR 化＋自己検証 | `tools/mkrdbg`（引数なし、build/ へ出力） |
 | mklibtab | TinyBASIC ライブラリ表 libtab.inc 生成 | `tools/mklibtab <tblib.z80> <pasmo> <outdir>` |
 | mkclibtab | Small-C ライブラリ表 libtab.inc 生成 | `tools/mkclibtab <clib.z80> <pasmo> <outdir>` |

@@ -100,13 +100,13 @@ pl_direct_scan:
         or      a
         jp      z, pl_bare
         cp      ':'
-        jp      z, pl_direct
+        jr      z, pl_direct
         cp      '/'
-        jp      z, pl_direct
+        jr      z, pl_direct
         cp      05ch
-        jp      z, pl_direct
+        jr      z, pl_direct
         inc     hl
-        jp      pl_direct_scan
+        jr      pl_direct_scan
 pl_direct:
         ld      a, (pl_cur)
         ld      (pl_try_drv), a
@@ -114,43 +114,43 @@ pl_direct:
         ld      a, (hl)
         call    pl_upcase
         cp      'F'
-        jp      z, pl_direct_fd
+        jr      z, pl_direct_fd
         IF      DEFINED PL_HDIO
         cp      'H'
-        jp      z, pl_direct_hd
+        jr      z, pl_direct_hd
         ENDIF
         cp      'R'
-        jp      nz, pl_direct_go
+        jr      nz, pl_direct_go
         inc     hl
         ld      a, (hl)
         call    pl_upcase
         cp      'D'
-        jp      nz, pl_direct_go
+        jr      nz, pl_direct_go
         inc     hl
         ld      a, (hl)
         cp      '0'
-        jp      nz, pl_direct_go
+        jr      nz, pl_direct_go
         inc     hl
         ld      a, (hl)
         cp      ':'
-        jp      nz, pl_direct_go
+        jr      nz, pl_direct_go
         ld      a, 1
         ld      (pl_try_drv), a
-        jp      pl_direct_go
+        jr      pl_direct_go
 pl_direct_fd:
         inc     hl
         ld      a, (hl)
         call    pl_upcase
         cp      'D'
-        jp      nz, pl_direct_go
+        jr      nz, pl_direct_go
         inc     hl
         ld      a, (hl)
         cp      '0'
-        jp      nz, pl_direct_go
+        jr      nz, pl_direct_go
         inc     hl
         ld      a, (hl)
         cp      ':'
-        jp      nz, pl_direct_go
+        jr      nz, pl_direct_go
         xor     a
         ld      (pl_try_drv), a
         IF      DEFINED PL_HDIO
@@ -159,15 +159,15 @@ pl_direct_hd:
         ld      a, (hl)
         call    pl_upcase
         cp      'D'
-        jp      nz, pl_direct_go
+        jr      nz, pl_direct_go
         inc     hl
         ld      a, (hl)
         cp      '0'
-        jp      nz, pl_direct_go        ; HD1:: FS2_PATH refuses
+        jr      nz, pl_direct_go        ; HD1:: FS2_PATH refuses
         inc     hl
         ld      a, (hl)
         cp      ':'
-        jp      nz, pl_direct_go
+        jr      nz, pl_direct_go
         ld      a, 3
         ld      (pl_try_drv), a
         ENDIF
@@ -191,9 +191,9 @@ pl_bare:
         ; 2: PATH/LIBPATH entries
         ld      a, (pl_kind)
         or      a
-        jp      z, pl_entries_path
+        jr      z, pl_entries_path
         call    pl_env_lib
-        jp      pl_entries
+        jr      pl_entries
 pl_entries_path:
         call    pl_env_path
 pl_entries:
@@ -212,9 +212,9 @@ pl_ent_loop:
 pl_ent_copy:
         ld      a, (hl)
         or      a
-        jp      z, pl_ent_done
+        jr      z, pl_ent_done
         cp      ';'
-        jp      z, pl_ent_done
+        jr      z, pl_ent_done
         ld      (de), a
         inc     hl
         inc     de
@@ -228,11 +228,11 @@ pl_ent_copy:
 pl_ent_scan:
         ld      a, (hl)
         or      a
-        jp      z, pl_ent_done
+        jr      z, pl_ent_done
         cp      ';'
-        jp      z, pl_ent_done
+        jr      z, pl_ent_done
         inc     hl
-        jp      pl_ent_scan
+        jr      pl_ent_scan
 pl_ent_done:
         ld      (pl_ent_next), hl       ; at ';' or NUL
         xor     a
@@ -242,18 +242,18 @@ pl_ent_done:
         ld      a, (hl)
         call    pl_upcase
         cp      'F'
-        jp      z, pl_ent_fd
+        jr      z, pl_ent_fd
         IF      DEFINED PL_HDIO
         cp      'H'
-        jp      z, pl_ent_hd
+        jr      z, pl_ent_hd
         ENDIF
         cp      'R'
-        jp      nz, pl_ent_nodrv
+        jr      nz, pl_ent_nodrv
         inc     hl
         ld      a, (hl)
         call    pl_upcase
         cp      'D'
-        jp      nz, pl_ent_nodrv
+        jr      nz, pl_ent_nodrv
         inc     hl
         ld      a, (hl)
         cp      '0'
@@ -263,24 +263,24 @@ pl_ent_done:
         inc     hl
         ld      a, (hl)
         cp      ':'
-        jp      nz, pl_ent_nodrv
+        jr      nz, pl_ent_nodrv
         ld      a, 2
         ld      (pl_try_drv), a
-        jp      pl_ent_join
+        jr      pl_ent_join
 pl_ent_rd0:
         inc     hl
         ld      a, (hl)
         cp      ':'
-        jp      nz, pl_ent_nodrv
+        jr      nz, pl_ent_nodrv
         ld      a, 1
         ld      (pl_try_drv), a
-        jp      pl_ent_join
+        jr      pl_ent_join
 pl_ent_fd:
         inc     hl
         ld      a, (hl)
         call    pl_upcase
         cp      'D'
-        jp      nz, pl_ent_nodrv
+        jr      nz, pl_ent_nodrv
         inc     hl
         ld      a, (hl)
         cp      '0'
@@ -288,17 +288,17 @@ pl_ent_fd:
         inc     hl
         ld      a, (hl)
         cp      ':'
-        jp      nz, pl_ent_nodrv
+        jr      nz, pl_ent_nodrv
         xor     a
         ld      (pl_try_drv), a
-        jp      pl_ent_join
+        jr      pl_ent_join
         IF      DEFINED PL_HDIO
 pl_ent_hd:
         inc     hl
         ld      a, (hl)
         call    pl_upcase
         cp      'D'
-        jp      nz, pl_ent_nodrv
+        jr      nz, pl_ent_nodrv
         inc     hl
         ld      a, (hl)
         cp      '0'
@@ -306,10 +306,10 @@ pl_ent_hd:
         inc     hl
         ld      a, (hl)
         cp      ':'
-        jp      nz, pl_ent_nodrv
+        jr      nz, pl_ent_nodrv
         ld      a, 3
         ld      (pl_try_drv), a
-        jp      pl_ent_join
+        jr      pl_ent_join
         ENDIF
 pl_ent_nodrv:
         ; a ':' anywhere else names an unknown device
@@ -317,11 +317,11 @@ pl_ent_nodrv:
 pl_ent_colon:
         ld      a, (hl)
         or      a
-        jp      z, pl_ent_join
+        jr      z, pl_ent_join
         cp      ':'
-        jp      z, pl_ent_skip
+        jr      z, pl_ent_skip
         inc     hl
-        jp      pl_ent_colon
+        jr      pl_ent_colon
 pl_ent_join:
         ; root-ok for ver.0: entry is "", ".", "FD0:",
         ; "FD0:/", "RD0:", "RD0:/" (after drive strip the
@@ -330,7 +330,7 @@ pl_ent_join:
         ld      a, (hl)
         cp      ':'
         ld      hl, pl_cand
-        jp      nz, pl_ent_rootchk
+        jr      nz, pl_ent_rootchk
         ; drive named: skip "XX0:" prefix
         ld      de, 4
         add     hl, de
@@ -339,24 +339,24 @@ pl_ent_rootchk:
         ld      (pl_root_ok), a
         ld      a, (hl)
         or      a
-        jp      z, pl_ent_root
+        jr      z, pl_ent_root
         cp      '/'
-        jp      z, pl_ent_slash
+        jr      z, pl_ent_slash
         cp      '.'
-        jp      nz, pl_ent_append
+        jr      nz, pl_ent_append
         inc     hl
         ld      a, (hl)
         or      a
-        jp      nz, pl_ent_append
+        jr      nz, pl_ent_append
 pl_ent_root:
         ld      a, 1
         ld      (pl_root_ok), a
-        jp      pl_ent_append
+        jr      pl_ent_append
 pl_ent_slash:
         inc     hl
         ld      a, (hl)
         or      a
-        jp      z, pl_ent_root
+        jr      z, pl_ent_root
 pl_ent_append:
         ; de = end of cand; add '/' unless cand empty or
         ; ends with ':' or '/'
@@ -365,22 +365,22 @@ pl_ent_append:
 pl_ent_end:
         ld      a, (hl)
         or      a
-        jp      z, pl_ent_atend
+        jr      z, pl_ent_atend
         inc     hl
-        jp      pl_ent_end
+        jr      pl_ent_end
 pl_ent_atend:
         ex      de, hl                  ; de = end
         ld      hl, pl_cand
         or      a
         sbc     hl, de
-        jp      z, pl_ent_name          ; empty entry: cwd
+        jr      z, pl_ent_name          ; empty entry: cwd
         dec     de
         ld      a, (de)
         inc     de
         cp      ':'
-        jp      z, pl_ent_name
+        jr      z, pl_ent_name
         cp      '/'
-        jp      z, pl_ent_name
+        jr      z, pl_ent_name
         ld      a, '/'
         ld      (de), a
         inc     de
@@ -391,7 +391,7 @@ pl_ent_ncopy:
         ld      a, (hl)
         ld      (de), a
         or      a
-        jp      z, pl_ent_try
+        jr      z, pl_ent_try
         inc     hl
         inc     de
         djnz    pl_ent_ncopy
@@ -405,7 +405,7 @@ pl_ent_skip:
         ld      hl, (pl_ent_next)
         ld      a, (hl)
         or      a
-        jp      z, pl_notfound
+        jr      z, pl_notfound
         inc     hl                      ; past ';'
         ld      (pl_ent_ptr), hl
         jp      pl_ent_loop
@@ -439,10 +439,10 @@ pl_res_minfo:
 pl_res_desc:
         ld      a, (DIRBUF + 4)
         cp      3
-        jp      nz, pl_res_ver0
+        jr      nz, pl_res_ver0
         ld      a, (DIRBUF + 14)
         and     2
-        jp      z, pl_res_ver0
+        jr      z, pl_res_ver0
         ; ver.1: FS2_PATH with that drive's cwd
         ld      hl, PL_PB
         ld      b, 64
@@ -465,7 +465,7 @@ pl_res_clr:
         ret     c
         ld      a, (PL_PB + 1)
         and     2
-        jp      nz, pl_res_no           ; a directory
+        jr      nz, pl_res_no           ; a directory
         ld      a, (PL_PB)
         ld      (pl_f_drv), a
         ld      a, 1
@@ -494,11 +494,11 @@ pl_res_ver0:
         IF      DEFINED PL_HDIO
         ld      a, (pl_try_drv)
         cp      3
-        jp      z, pl_res_no             ; HD0: FS2 volumes only
+        jr      z, pl_res_no             ; HD0: FS2 volumes only
         ENDIF
         ld      a, (pl_root_ok)
         or      a
-        jp      z, pl_res_no
+        jr      z, pl_res_no
         ; component = after last ':' or '/'; a '/' is
         ; only allowed as the root slash (position 0 or
         ; right after a drive prefix at position 4)
@@ -508,32 +508,32 @@ pl_res_ver0:
 pl_res_scan:
         ld      a, (hl)
         or      a
-        jp      z, pl_res_name
+        jr      z, pl_res_name
         cp      ':'
-        jp      z, pl_res_sep
+        jr      z, pl_res_sep
         cp      '/'
-        jp      z, pl_res_slash
+        jr      z, pl_res_slash
         cp      05ch                    ; backslash (D5)
-        jp      z, pl_res_no
+        jr      z, pl_res_no
         inc     hl
         inc     b
-        jp      pl_res_scan
+        jr      pl_res_scan
 pl_res_slash:
         ld      a, b
         or      a
-        jp      z, pl_res_sep
+        jr      z, pl_res_sep
         cp      4
-        jp      nz, pl_res_no
+        jr      nz, pl_res_no
 pl_res_sep:
         inc     hl
         ld      (pl_comp), hl
         inc     b
-        jp      pl_res_scan
+        jr      pl_res_scan
 pl_res_name:
         ld      hl, (pl_comp)
         ld      a, (hl)
         or      a
-        jp      z, pl_res_no
+        jr      z, pl_res_no
         ; PL_NAMEBUF = component, 10 space-padded, case preserved
         ld      de, PL_NAMEBUF
         ld      b, 10
@@ -548,14 +548,14 @@ pl_res_npad:
 pl_res_ncopy:
         ld      a, (hl)
         or      a
-        jp      z, pl_res_find
+        jr      z, pl_res_find
         ld      (de), a
         inc     hl
         inc     de
         djnz    pl_res_ncopy
         ld      a, (hl)                 ; name over 10 chars
         or      a
-        jp      nz, pl_res_no
+        jr      nz, pl_res_no
 pl_res_find:
         ld      a, (CUR_DRV)
         ld      (pl_save_drv), a
@@ -563,10 +563,10 @@ pl_res_find:
         ld      (CUR_DRV), a
         rst     008h
         db      042h                    ; FS_BEGIN
-        jp      c, pl_res_restore
+        jr      c, pl_res_restore
         rst     008h
         db      047h                    ; FS_FIND
-        jp      c, pl_res_restore
+        jr      c, pl_res_restore
         ; hl = entry: name10 start+10 size+12 load+14
         push    hl
         ld      de, 10
@@ -649,17 +649,17 @@ pl_load:
         ld      hl, (pl_f_size)
         ld      a, h
         or      l
-        jp      z, pl_ld_no             ; empty: not loadable
+        jr      z, pl_ld_no             ; empty: not loadable
         ld      de, (pl_ld_cap)
         or      a
         sbc     hl, de
-        jp      z, pl_ld_fits
-        jp      nc, pl_ld_no
+        jr      z, pl_ld_fits
+        jr      nc, pl_ld_no
 pl_ld_fits:
         ld      hl, (pl_ld_dst)
         ld      a, h
         or      l
-        jp      nz, pl_ld_have
+        jr      nz, pl_ld_have
         ld      hl, (pl_f_load)
         ld      (pl_ld_dst), hl
 pl_ld_have:
@@ -675,27 +675,27 @@ pl_ld_have:
         ld      hl, (pl_f_start + 2)
         ld      a, h
         or      l
-        jp      nz, pl_ld_no            ; start past 64K blocks
+        jr      nz, pl_ld_no            ; start past 64K blocks
 pl_ld_loop:
         ld      a, (pl_ld_sec)
         or      a
-        jp      z, pl_ld_done
+        jr      z, pl_ld_done
         dec     a
         ld      (pl_ld_sec), a
         ld      de, (pl_ld_rec)
         ld      hl, (pl_ld_dst)
         ld      a, (pl_f_drv)
         or      a
-        jp      nz, pl_ld_rd
+        jr      nz, pl_ld_rd
         call    C_DREAD
-        jp      pl_ld_chk
+        jr      pl_ld_chk
 pl_ld_rd:
         IF      DEFINED PL_HDIO
         cp      3
         jr      nz, pl_ld_ram
         ld      a, 1
         call    pl_hd_io                ; de/hl already set
-        jp      pl_ld_chk
+        jr      pl_ld_chk
 pl_ld_ram:
         ENDIF
         call    C_RREAD
@@ -708,7 +708,7 @@ pl_ld_chk:
         ld      hl, (pl_ld_rec)
         inc     hl
         ld      (pl_ld_rec), hl
-        jp      pl_ld_loop
+        jr      pl_ld_loop
 pl_ld_done:
         ld      hl, (pl_f_size)
         ld      de, (pl_ld_home)
@@ -760,5 +760,5 @@ pl_f_start:     ds      4
 pl_f_size:      ds      4
 pl_f_load:      dw      0
 pl_f_name:      ds      16
-pl_cand:        ds      64
+pl_cand:        ds      60      ; 40 entry + / + 17 name + NUL
 pl_f_path:      ds      64

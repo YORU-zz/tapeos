@@ -10,6 +10,13 @@ The info block is 32 bytes + LE16 byte-sum; the data block
 has no trailing checksum.  For the SCRIPT file the
 fixed-length script block header is validated too.
 
+A data block carrying a TOSR trailer (spec 5) is
+reported with its flags / origin page / heap blocks:
+the tape marker decision (shelf B10, spec 5.6) is
+that the extension stays "Sys" and the trailer in
+the data block is the marker, so this listing is
+where a tape TOSR image is identified before load.
+
 usage: lstape FILE.cmt [--expect-script-text TEXTFILE]
 Exit status 0 on a clean parse (and matching script text
 when requested), 1 otherwise.
@@ -104,6 +111,25 @@ def parse(path):
     return files
 
 
+def tos_r_info(data):
+    """TOSR trailer summary, or None (spec 5.3/5.4)."""
+    if len(data) < 32:
+        return None
+    t = data[-16:]
+    if t[0:2] != b"TR" or t[2] != 1:
+        return None
+    body, bitmap, ext = struct.unpack_from("<HHH", t, 8)
+    if body + bitmap + ext + 16 != len(data):
+        return None
+    if struct.unpack_from("<H", t, 14)[0] != \
+            (sum(data[:-2]) & 0xFFFF):
+        return None
+    return ("TOSR flags=%02X origin=%02X00 entry=%d "
+            "heap=%d body=%d"
+            % (t[3], t[4], struct.unpack_from("<H", t, 5)[0],
+               t[7], body))
+
+
 def check_script(f):
     d = f["data"]
     if len(d) != 4096:
@@ -132,6 +158,9 @@ def main():
         print("%d: %s.%s flag=%d load=%04X exec=%04X size=%d"
               % (i + 1, f["name"].strip(), f["ext"].strip(),
                  f["flag"], f["load"], f["exec"], f["size"]))
+        info = tos_r_info(f["data"])
+        if info:
+            print("   " + info)
         if f["name"].strip() == "SCRIPT":
             err = check_script(f)
             if err:
