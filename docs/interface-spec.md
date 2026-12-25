@@ -4091,6 +4091,28 @@ COPY は `COPY FD0: RD0: [Y]`（ルート形 `FD0:/ RD0:/` も可）で
 同じ名前空間で `/DEV/PIPE/<署名><順>` 形を想定する後続で、
 所有者名はその前提として着地した。
 
+統一管理コマンド DEVCTRL（2026-12-24 ユーザー提案、
+2026-12-25 実装）：`DEVCTRL /dev/<name> <sub> [args...]` を
+デバイス操作の統一入口とする。DEVCTRL 自体は新しい層では
+なく、MT0／FS1T は MT、LO0 は USELOOP、ドライバ名
+（RMM／BLINK／KEYMON／HOOKSV／JCON／IME／HDDRV／MMLDRV／
+SEDRV／GTLEDIT）は USE へ戻り実行（EMM プール＋PATHRUN、
+`src/rexec.h`）で委譲し、AUX は搬送のみ MT へ委譲する。
+操作コマンドを持たないデバイス（FD0／RD0／RD1／HD0／MM0／
+EM0／EM1／GR0／SG0／SYS／NULL／ZERO／CON／MML）は
+info／status を自前で答え（FD0／RD0／RD1 は MINFO の
+総ブロック数等付き）、他は代替手段を案内して拒否する。
+既存の MT／USE／USELOOP は廃止せず併存する。デバイス名は
+大小不問、`/` と `DEV/` の省略・末尾コロン可。操作系は
+成功時無言、list／info／status は常時出力、終了コードは
+子を伝播（子不在 127）、未知は 1。収録は ddmap.d88
+（MT／USE／USELOOP／PATHRUN／`.EPOOL` と同席。tools.d88
+`/BIN` は空き 6 レコードで入らない）。デバイス×操作の
+マトリクスと空きセル（ドライバ個別照会、HD0 の install は
+`/dev/hddrv` 側、CON の stop 無し、`/DEV/GRAM`・
+`/DEV/EMM`・名前付きパイプ・`/DEV/SE` は後続）は
+programs/devctrl.md に表で記録する。
+
 未実装・判断事項：`/DEV/GRAM`・`/DEV/EMM`（プール資源の名前
 アクセス。所有者名は上記のとおり着地済みで、残りは名前解決
 経路そのもの）、名前付きパイプ、`/DEV/SE`・表示／PSG 直接。

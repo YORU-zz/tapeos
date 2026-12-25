@@ -14,7 +14,9 @@ GTLEDIT だけはインストーラ形でないため、像を席へロードす
 
 収録は tos.d88（RMM／BLINK／GTLEDIT と同席）、ddmap.d88、
 tools.d88 `/BIN` です。X1 classic のみです（名前付き
-プール領域を使うため）。
+プール領域を使うため）。統一入口 [DEVCTRL](devctrl.md) の
+`DEVCTRL <DRIVER> install|stop|detach|status` からも同じ
+操作ができます（status は個別照会が無いため全体一覧）。
 
 ## 起動と引数
 

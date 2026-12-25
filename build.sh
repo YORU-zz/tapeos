@@ -2103,6 +2103,13 @@ EOF
 # ARGTEST came off fd.d88 on 2026-12-23 (.FS2UTL
 # grew by the embedded SASI body on a full disk;
 # the test remains buildable from src/).
+# DEVCTRL (2026-12-25, unified device control,
+# docs/programs/devctrl.md) and MT joined ddmap.d88
+# so all three delegates (MT / USE / USELOOP) sit
+# beside PATHRUN + .EPOOL, which its returning-exec
+# delegation needs; tools.d88 /BIN (the first
+# choice) has 6 free records, far under DEVCTRL,
+# and evicting a resident there was not worth it.
 # dd-mmap exhibit disk (spec 3.7.8): bootable shell
 # + EPOOL (EM0: backing) + PATHRUN (TOSR system
 # loader) + DDMAP + DDHELLO sample + CFIO with its
@@ -2138,6 +2145,8 @@ python3 tools/putfiles build/ddmap.d88 --fs0 \
     build/cfloovl.bin .CFLOOVL 0xc800 \
     build/useloop.bin USELOOP 0x4000 \
     build/use.bin USE 0x4000 \
+    build/mt.bin MT 0x4000 \
+    build/cc/DEVCTRL DEVCTRL 0x4000 \
     build/dd.bin DD 0x4000 \
     build/lotst.bin LOTST 0x4000 \
     build/cfiotst.bin CFIOTST 0x4000 \

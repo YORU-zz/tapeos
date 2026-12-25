@@ -212,10 +212,11 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | MKTOSD | 起動可能FDの作成（源ディスクから複写） | shell.d88、fd.d88 | [programs/mktosd.md](programs/mktosd.md) |
 | MKTAPE | 起動可能テープの作成（源ディスクから複写） | shell.d88、fd.d88 | [programs/mktape.md](programs/mktape.md) |
 | FS1T | テープ・ブロックデバイス（FS2 ボリュームのテープ保管・交換） | fd.d88 | [programs/fs1t.md](programs/fs1t.md) |
-| MT | テープ操作（mt 相当：巻き戻し／早送り／再生／録音／一覧／読み戻し確認／書込み確認） | fd.d88、uni2.d88、tools.d88 `/BIN` | [programs/mt.md](programs/mt.md) |
+| MT | テープ操作（mt 相当：巻き戻し／早送り／再生／録音／一覧／読み戻し確認／書込み確認） | fd.d88、uni2.d88、tools.d88 `/BIN`、ddmap.d88 | [programs/mt.md](programs/mt.md) |
 | WAVTAPE | テープ音声と WAV の往復、T1B1 圧縮・展開・PSG ミュージックプレイヤー（8000Hz 1ビット矩形波） | uni2.d88 | [programs/wavtape.md](programs/wavtape.md) |
 | USELOOP | ループデバイス LO0: へのファイル束縛（一瞬のマウント） | ddmap.d88 | [programs/useloop.md](programs/useloop.md) |
 | USE | ドライバの組み込み／切り離し（INITRC 統一インターフェース） | tos.d88、ddmap.d88、tools.d88 `/BIN` | [programs/use.md](programs/use.md) |
+| DEVCTRL | 統一デバイス管理（`/dev/<name> <sub>` 入口、MT／USE／USELOOP へ委譲） | ddmap.d88 | [programs/devctrl.md](programs/devctrl.md) |
 | DD | ブロックコピー（if=/of=/bs=/count=/skip=/seek=） | ddmap.d88 | [programs/dd.md](programs/dd.md) |
 | TAR | ustar アーカイブの作成・一覧・展開（LZRC 圧縮対応） | shell.d88、fd.d88 | [programs/tar.md](programs/tar.md) |
 | COPY | TOSD ファイルのドライブ間複写・再帰複写と FD 丸ごと複写 | root.d88、tools.d88、cc2.d88、cc3.d88（`/BIN`） | [programs/copy.md](programs/copy.md) |
@@ -455,7 +456,7 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 
 ### MT：テープ操作（mt 相当）
 
-- FS1T／MKTAPE が扱わない素のテープ操作です（原作に明示なし、再現側の味付け。interface-spec §4.8）。引数形式は `g 4000 [-v] rew|ff|stop|eject|play|rec Y|status|list|check|eot|fsf [N]|wtest Y`（別名 rewind／offline）、引数なしは対話形式、成功時は無言（status／list／check／wtest の表示を除く）、`-V` はバナーのみです。list／check／eot は巻き戻してから走査しテープ末尾で終わり、fsf は現在位置から前へスキップします。wtest はテープを消す書込み確認で、引数形式では `Y` 必須です。状態・位置の読出し IOCS が無いため status は位置不明と表示し、後退スキップ（bsf）はありません（rew＋fsf で代替）。24576 バイト超のプログラムはスキップ／確認できません。MZ-80K では FF／REW が無操作です。X1／MZ-80B／MZ-80K 版（PC-8801 はテープ IOCS が無いため無し）。
+- FS1T／MKTAPE が扱わない素のテープ操作です（原作に明示なし、再現側の味付け。interface-spec §4.8）。引数形式は `g 4000 [-v] rew|ff|stop|eject|play|rec Y|status|list|check|eot|fsf [N]|wtest Y`（別名 rewind／offline）、引数なしは対話形式、成功時は無言（status／list／check／wtest の表示を除く）、`-V` はバナーのみです。list／check／eot は巻き戻してから走査しテープ末尾で終わり、fsf は現在位置から前へスキップします。wtest はテープを消す書込み確認で、引数形式では `Y` 必須です。状態・位置の読出し IOCS が無いため status は位置不明と表示し、後退スキップ（bsf）はありません（rew＋fsf で代替）。24576 バイト超のプログラムはスキップ／確認できません。MZ-80K では FF／REW が無操作です。収録は fd.d88／uni2.d88／tools.d88 `/BIN`／ddmap.d88（2026-12-25 追加、DEVCTRL 委譲先）。X1／MZ-80B／MZ-80K 版（PC-8801 はテープ IOCS が無いため無し）。
 - 詳細：[programs/mt.md](programs/mt.md)
 
 ### WAVTAPE：テープ音声と WAV の往復
@@ -472,6 +473,11 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 
 - 常駐ドライバを組み込み／切り離す統一インターフェースです（2026-12-23、USELOOP の一般化。原作に明示なし、再現側の味付け）。引数形式は `g 4000 [-v] DRIVER [args...]`（組み込み、追加引数はインストーラへ素通し）、`g 4000 [-v] -s DRIVER`（停止のみ、常駐体・登録保持）、`g 4000 [-v] -u DRIVER`（切り離し＋プール領域解放）、`g 4000 [-l]`（一覧）、`-V` はバナーのみです。組み込み・切り離しとも冪等で、成功時は無言（`-v` で状態行、インストーラ自身の表示は出ます）。対応は RMM／BLINK／KEYMON／HOOKSV／JCON／IME／HDDRV／MMLDRV／SEDRV／GTLEDIT（席像形）で、BLINK／KEYMON は RMM を、JCON／IME は HOOKSV を先に自動組み込みし、依存中はサービス層（RMM／HOOKSV）の切り離しを拒否します（HOOKSV は登録者照会で判定、2026-12-23 是正）。台帳は名前付き領域 USEDRV です。INITRC に `USE SEDRV` と書くことで盤毎のドライバ構成を変更できます。台帳形 RMM／BLINK／KEYMON の最終除去は ddmap cleanup→del、HDDRV は停止・切り離し作法が無く `-s`／`-u` 拒否です。tos.d88、ddmap.d88、tools.d88 `/BIN` に収録。X1 専用。
 - 詳細：[programs/use.md](programs/use.md)
+
+### DEVCTRL：統一デバイス管理
+
+- `DEVCTRL /dev/<name> <sub> [args...]` でデバイス操作を一つの入口から行います（2026-12-24 ユーザー提案、原作に明示なし、再現側の味付け。interface-spec §3.7.7）。テープ（MT0／FS1T）は MT へ、ループデバイス LO0 は USELOOP へ、ドライバ名（RMM／BLINK／KEYMON／HOOKSV／JCON／IME／HDDRV／MMLDRV／SEDRV／GTLEDIT）は USE へ、戻り実行（要 EMM プール＋PATHRUN）で委譲します。既存コマンドは廃止せず併存します。AUX は搬送（play／rec／stop）を MT へ委譲し info は自前、FD0／RD0／RD1／HD0／MM0／EM0／EM1／GR0／SG0／SYS／NULL／ZERO／CON／MML は info／status の自前表示（FD0／RD0／RD1 は MINFO の総ブロック数等付き）で、それ以外のサブコマンドは代替手段（DD／COPY／DDMAP 等）を案内して拒否します。引数なし／`list`／`-l` はデバイス一覧、`-V` はバナーのみ、`-h` は usage、サブコマンド省略は status 相当、デバイス名は大小不問で `/` と `DEV/` の省略・末尾コロン可、`-v` は子へ引き継ぎます。操作系は成功時無言（委譲先の無言を継承）、list／info／status は常時出力、終了コードは子を伝播（子不在 127）、未知デバイス／サブコマンドは 1 です。ddmap.d88 に収録（MT も同席追加。tools.d88 `/BIN` は空き不足で見送り）。X1 専用（委譲先 USE が X1 classic のみのため。list／info 自体は機種非依存ですが、収録と検証は X1 のみ）。
+- 詳細：[programs/devctrl.md](programs/devctrl.md)
 
 ### DD：ブロックコピー
 

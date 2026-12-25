@@ -419,7 +419,7 @@ def main():
                "lint", "lint2", "fmt", "prof", "prof2", "toolio",
                "kprof",
                "sdbg", "sdbg2", "rexec", "cfiler",
-               "cfiler2", "cfiler3"]:
+               "cfiler2", "cfiler3", "devctrl"]:
         # THSP stays at -O1: its buffers are sized
         # to fit the seat plus stack margin at -O1
         # (assert below).  The -Os crash seen here
@@ -1074,6 +1074,7 @@ crt_main_call:
                      ("lint", "LINT"),
                      ("fmt", "FMT"),
                      ("cfiler", "CFILER"),
+                     ("devctrl", "DEVCTRL"),
                      ("prof", "PROF"),
                      ("kprof", "KPROF"),
                      ("sdbg", "SDBG"),
@@ -1142,7 +1143,7 @@ crt_main_call:
             "ccrt_cc" if tu in ("tpython", "tforth", "tcasl", "terl", "thsp", "tlucid", "trust", "tpjs",
                                 "tiad", "tupl",
                                 "tcobol", "tfort",
-                                "tpascal", "cfiler") \
+                                "tpascal", "cfiler", "devctrl") \
             else "ccrt"
         run([sys.executable, TLINK, "--out",
              f"{OUT}/{name}", "--map",
@@ -1173,7 +1174,7 @@ crt_main_call:
             # KPROF must not overwrite it
             assert tool_sizes[name] < 0x2e00, \
                 name + " over the profiler table"
-        if tu == "cfiler":
+        if tu in ("cfiler", "devctrl"):
             # No CFIO seat to respect (direct FSMOD
             # services), but the image must end
             # below the 0xD000 EPOOL/FS2MOD driver

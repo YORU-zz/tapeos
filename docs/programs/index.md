@@ -117,6 +117,7 @@
 | [wavtape.md](wavtape.md) | WAVTAPE：テープ音声と WAV の往復（/DEV/AUX） |
 | [useloop.md](useloop.md) | USELOOP：ループデバイス LO0: の束縛 |
 | [use.md](use.md) | USE：ドライバの組み込み／切り離し |
+| [devctrl.md](devctrl.md) | DEVCTRL：統一デバイス管理（/dev/<name> 入口） |
 | [pm.md](pm.md) | PM：プロセス管理 exec サービス |
 | [dd.md](dd.md) | DD：ブロックコピー |
 | [tar.md](tar.md) | TAR：ustar アーカイバ（LZRC 圧縮対応） |

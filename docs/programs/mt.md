@@ -12,8 +12,11 @@ MT は、素のテープ操作コマンドです。FS1T（テープ・ブロッ�
 容器の生レコード列を指します（CFIO 版7、仕様 §3.7.7。
 ステージと書込み武装の条件は [fs1t.md](fs1t.md)）。
 
-収録は fd.d88（FS1T と同席）、uni2.d88（WAVTAPE と同席）と
-tools.d88 の `/BIN` です（shell.d88 は満杯のため未収録）。X1 版と
+収録は fd.d88（FS1T と同席）、uni2.d88（WAVTAPE と同席）、
+tools.d88 の `/BIN` と ddmap.d88 です（shell.d88 は満杯のため
+未収録。ddmap.d88 は 2026-12-25 に DEVCTRL の委譲先として
+追加）。統一入口 [DEVCTRL](devctrl.md) の `/dev/mt0`／
+`/dev/fs1t`／`/dev/aux` からも同じ操作ができます。X1 版と
 MZ-80B／K 版があり、PC-8801 版はありません（テープ IOCS が
 無いため）。
 

@@ -9,6 +9,8 @@ USELOOP は通常ファイルをループデバイス `LO0:`（`/DEV/LO0`）に
 セクタ単位のコピーは相方の [DD](dd.md) が担います。
 
 収録は ddmap.d88（DD／LOTST／`.CFLOOVL` と同席）です。
+統一入口 [DEVCTRL](devctrl.md) の `/dev/lo0 bind|unbind|status`
+からも同じ操作ができます。
 ストリーム本体の `.CFLOOVL` オーバーレイは fd.d88 と
 tools.d88 `/SHARE` にも入っていますが、USELOOP／DD 本体は
 容量都合で ddmap.d88 のみです（shell.d88 と UNI# セットは
