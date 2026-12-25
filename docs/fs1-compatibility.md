@@ -13,15 +13,15 @@
 
 | 分類 | 件数 | 意味 |
 |---|---:|---|
-| A 両対応・階層 | 44 | FS2 階層パス/16文字と ver.0 ルートの両方 |
+| A 両対応・階層 | 45 | FS2 階層パス/16文字と ver.0 ルートの両方 |
 | B 両対応・ルート互換 | 42 | 両形式で動くがルート10文字まで |
 | C FS2のみ | 4 | ver.0 に対応物なし。非v1 は明示拒否 |
 | D ver.0のみ・安全 | 10 | FS2 では拒否/空/意図的整形。無言破壊なし |
 | M 混在 | 6 | 副機能ごとに A/B/D が割れる |
 | E FS操作なし | 55 | 表示・ドライバ・診断・テープ・メモリのみ |
-| 合計 | 161 | docs/programs の文書単位（1文書に複数コマンドを含む場合がある） |
+| 合計 | 162 | docs/programs の文書単位（1文書に複数コマンドを含む場合がある） |
 
-## A 両対応・階層（44）
+## A 両対応・階層（45）
 
 FS2 階層パス/16文字と ver.0 ルートの両方。
 
@@ -39,6 +39,7 @@ FS2 階層パス/16文字と ver.0 ルートの両方。
 | [devctrl](programs/devctrl.md) | 委譲先 MT/USE/USELOOP/PIPE＋PATHRUN 解決 |
 | [diffpatch](programs/diffpatch.md) | DIFF/PATCH |
 | [dir](programs/dir.md) |  |
+| [dterm](programs/dterm.md) | ファイル操作なし、CON/SE 直結 |
 | [edas](programs/edas.md) |  |
 | [filer](programs/filer.md) | TSCM 原始手続き経由 |
 | [grep](programs/grep.md) | 記述子対応 |
