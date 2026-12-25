@@ -1,3 +1,4 @@
+changequote(`[[', `]]')dnl m4 source linker: see docs/m4-source-linker.md
 ; jcontst.z80 - JCONTST: Japanese console check.
 ; TOSD program, load 0x4000 (X1 classic). HOOKSV
 ; and JCON must be installed first:
@@ -42,8 +43,11 @@ STATUS          equ     0e680h
         org     04000h
         jp      start
 
-        include "src/arglib.inc"
-        include "src/nmlib.inc"
+include([[src/m4lib/arglib.m4]])dnl
+include([[src/m4lib/nmlib.m4]])dnl
+USE_GET_ARGC()dnl
+USE_ARG_NTH()dnl
+USE_NM_FIND()dnl
 
 start:
         rst     008h

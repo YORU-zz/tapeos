@@ -1,3 +1,4 @@
+changequote(`[[', `]]')dnl m4 source linker: see docs/m4-source-linker.md
 ; true.z80 - TRUE: succeed (TOSD program, load
 ; 0x4000).  External-command form of the TISH
 ; built-in true (user request 2026-12-16): TMAKE
@@ -22,7 +23,8 @@ tr_main:
         ld      (hl), a
         ret
 
-        include "src/arglib.inc"
-        include "src/veropt.inc"
+include([[src/m4lib/arglib.m4]])dnl
+include([[src/m4lib/veropt.m4]])dnl
+USE_VER_CHECK()dnl
 
 msg_banner:     db      "TRUE - SUCCEED", 13, 10, 0

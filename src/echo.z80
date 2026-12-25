@@ -1,3 +1,4 @@
+changequote(`[[', `]]')dnl m4 source linker: see docs/m4-source-linker.md
 ; echo.z80 - ECHO: print arguments (TOSD program,
 ; load 0x4000).  External-command form of the TISH
 ; built-in echo (user request 2026-12-16): TMAKE
@@ -81,8 +82,9 @@ ec_exit0:
         ld      (hl), a
         ret
 
-        include "src/arglib.inc"
-        include "src/veropt.inc"
+include([[src/m4lib/arglib.m4]])dnl
+include([[src/m4lib/veropt.m4]])dnl
+USE_VER_CHECK()dnl
 
 msg_n:          db      "-n", 0
 msg_banner:     db      "ECHO - PRINT ARGUMENTS", 13, 10, 0

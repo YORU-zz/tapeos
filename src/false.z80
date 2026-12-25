@@ -1,3 +1,4 @@
+changequote(`[[', `]]')dnl m4 source linker: see docs/m4-source-linker.md
 ; false.z80 - FALSE: fail (TOSD program, load
 ; 0x4000).  External-command form of the TISH
 ; built-in false (user request 2026-12-16): TMAKE
@@ -26,7 +27,8 @@ fa_exit:
         ld      (hl), a
         ret
 
-        include "src/arglib.inc"
-        include "src/veropt.inc"
+include([[src/m4lib/arglib.m4]])dnl
+include([[src/m4lib/veropt.m4]])dnl
+USE_VER_CHECK()dnl
 
 msg_banner:     db      "FALSE - FAIL", 13, 10, 0

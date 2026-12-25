@@ -18,7 +18,7 @@
 | [disasm.d88](#disasm-d88) | DISASM 専用盤 | FS0 | 可 | 5 | 1119 レコード |
 | [edas.d88](#edas-d88) | EDAS 専用盤 | FS0 | 可 | 6 | 1086 レコード |
 | [ep56.d88](#ep56-d88) | 二層リモートデバッガ盤 | FS0 | 可 | 17 | 993 レコード |
-| [fd.d88](#fd-d88) | FS2 システム・実証盤 | FS2 | 可 | 79 | 2 レコード |
+| [fd.d88](#fd-d88) | FS2 システム・実証盤 | FS2 | 可 | 79 | 5 レコード |
 | [font.d88](#font-d88) | 漢字フォント盤 | FS0 | 可 | 7 | 921 レコード |
 | [man.d88](#man-d88) | man ページ盤 1/4 | FS2 | 可 | 55 | 132 レコード |
 | [man2.d88](#man2-d88) | man ページ盤 2/4 | FS2 | 可 | 56 | 132 レコード |
@@ -122,10 +122,10 @@ TCASL（CASLⅡアセンブラ＋COMETⅡエミュレータ）と HELLO.CASL サ
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
-| `ECHO` | 252 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `FALSE` | 143 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `TCASL` | 32096 | 0x4000 | CASLⅡ＋COMETⅡエミュレータ（[個別文書](programs/tcasl.md)） |
-| `TRUE` | 141 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `TRUE` | 136 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 
 ### データ
 
@@ -336,8 +336,8 @@ LINT／PROF／SDBG とそのサンプルを収めた起動盤です。
 | `CFILER` | 28243 | 0x4000 | C 実装の簡易ファイルマネージャー（戻る exec 基盤 rexec）（[個別文書](programs/cfiler.md)） |
 | `COPY` | 9454 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
 | `DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
-| `ECHO` | 252 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `FALSE` | 143 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `FMT` | 12110 | 0x4000 | ソースフォーマッタ（[個別文書](programs/fmt.md)） |
 | `KPROF` | 11200 | 0x4000 | カーネルプロファイラ表示（KPROF構成の計測表）（[個別文書](programs/kprof.md)） |
 | `LINT` | 20208 | 0x4000 | C ソース静的チェッカ（[個別文書](programs/lint.md)） |
@@ -347,7 +347,7 @@ LINT／PROF／SDBG とそのサンプルを収めた起動盤です。
 | `SCED` | 9957 | 0x4000 | モーダル tiny-vim 風エディタ（[個別文書](programs/sced.md)） |
 | `SDBG` | 18244 | 0x4000 | シンボリックデバッガ（[個別文書](programs/sdbg.md)） |
 | `TMAKE` | 14838 | 0x4000 | Tiny Make（依存関係による再ビルド）（[個別文書](programs/tmake.md)） |
-| `TRUE` | 141 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `TRUE` | 136 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 
 ### ライブラリ（/LIB）
 
@@ -524,7 +524,7 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 
 外来形式対応、テープ操作、常駐ドライバ群と実証プログラムを広く収めた FS2 起動盤です。
 
-- 形式：FS2／ファイル数：79／空き：2 レコード（512 バイト）
+- 形式：FS2／ファイル数：79／空き：5 レコード（1280 バイト）
 
 ### 起動・システム要素
 
@@ -582,7 +582,7 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 | `BIN/HDDTST` | 1776 | 0x4000 | SASI HDD ブロックドライバと実証（[個別文書](programs/hddrv.md)） |
 | `BIN/HDFTST` | 1584 | 0x4000 | 収録ファイル |
 | `BIN/HOOKTST` | 2969 | 0x4000 | フック管理者（KEYIN／CONOUT チェーン＋GETLIN 単一所有）と実証（[個別文書](programs/hooksv.md)） |
-| `BIN/JCONTST` | 1729 | 0x4000 | 日本語コンソールドライバ（全角2セル表示＋SKK変換）と実証（[個別文書](programs/jcon.md)） |
+| `BIN/JCONTST` | 927 | 0x4000 | 日本語コンソールドライバ（全角2セル表示＋SKK変換）と実証（[個別文書](programs/jcon.md)） |
 | `BIN/KEYMON` | 2530 | 0x4000 | キー監視サンプル常駐モジュール（RMM 上） |
 | `BIN/MKTAPE` | 3528 | 0x4000 | 起動可能テープの作成（[個別文書](programs/mktape.md)） |
 | `BIN/MKTOSD` | 3710 | 0x4000 | 起動可能FDの作成（[個別文書](programs/mktosd.md)） |
@@ -1176,7 +1176,7 @@ Minix root disk 的な1枚完結起動盤です。dd-mmap 環境、TISH 初期�
 | `BIN/DDMAP` | 14314 | 0x4000 | デバイス直結 mmap（dd-mmap）（[個別文書](programs/ddmap.md)） |
 | `BIN/DEL` | 3426 | 0x4000 | ファイルの削除（[個別文書](programs/del.md)） |
 | `BIN/DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
-| `BIN/FALSE` | 143 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `BIN/FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/FCOPY` | 12277 | 0x4000 | 外来形式⇔TOSD のファイル複写（[個別文書](programs/fcopy.md)） |
 | `BIN/FDIR` | 10157 | 0x4000 | 外来形式ディスクの一覧（[個別文書](programs/fdir.md)） |
 | `BIN/FNEW` | 9173 | 0x4000 | 外来ディスクの新規フォーマット（[個別文書](programs/fnew.md)） |
@@ -1195,7 +1195,7 @@ Minix root disk 的な1枚完結起動盤です。dd-mmap 環境、TISH 初期�
 | `BIN/TIME` | 680 | 0x4000 | 日時・カレンダー（[個別文書](programs/datetime.md)） |
 | `BIN/TISH` | 6562 | 0x4000 | 小さいシェル（[個別文書](programs/tshell.md)） |
 | `BIN/TOUCH` | 3618 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `BIN/TRUE` | 141 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `BIN/TRUE` | 136 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/TSCM` | 17303 | 0x4000 | 単体版 Tiny Scheme（[個別文書](programs/tscm.md)） |
 | `BIN/TSCMSH` | 17303 | 0x4000 | 拡張シェル（TSCMSH＋.SHBODY）（[個別文書](programs/tscmsh.md)） |
 | `BIN/TVI` | 7055 | 0x4000 | 小さい vi 風スクリーンエディタ（[個別文書](programs/tvi.md)） |
@@ -1418,10 +1418,10 @@ Tiny ash（POSIX sh サブセット）とオーバーレイ、HELLO.SH サンプ
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `BIN/DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
-| `BIN/ECHO` | 252 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `BIN/FALSE` | 143 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `BIN/ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `BIN/FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/TASH` | 54528 | 0x4000 | Tiny ash（POSIX sh サブセット） |
-| `BIN/TRUE` | 141 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `BIN/TRUE` | 136 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `DDHELLO` | 411 | 0xBC00 | dd-mmap 実行サンプル（TOSR） |
 
 ### サンプル・文書・設定
@@ -1457,12 +1457,12 @@ TCOBOL／TFORT／TPASCAL と HELLO サンプルを収めた起動盤です。
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
-| `ECHO` | 252 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `FALSE` | 143 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `TCOBOL` | 27570 | 0x4000 | Tiny古典言語（[個別文書](programs/tclas.md)） |
 | `TFORT` | 28396 | 0x4000 | Tiny古典言語（[個別文書](programs/tclas.md)） |
 | `TPASCAL` | 29962 | 0x4000 | Tiny古典言語（[個別文書](programs/tclas.md)） |
-| `TRUE` | 141 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `TRUE` | 136 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 
 ### サンプル・文書・設定
 
@@ -1506,10 +1506,10 @@ TERL（Tiny Erlang、プロセス／receive 中心）と HELLO.ERL サンプル�
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
-| `ECHO` | 252 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `FALSE` | 143 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `TERL` | 31637 | 0x4000 | Tiny Erlang（プロセス・パターンマッチ・receive）（[個別文書](programs/terl.md)） |
-| `TRUE` | 141 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `TRUE` | 136 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 
 ### データ
 
@@ -1544,10 +1544,10 @@ TFORTH と HELLO.FTH サンプルを収めた起動盤です。
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
-| `ECHO` | 252 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `FALSE` | 143 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `TFORTH` | 38298 | 0x4000 | Tiny Forth（スタック・コロン定義・制御構造）（[個別文書](programs/tforth.md)） |
-| `TRUE` | 141 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `TRUE` | 136 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 
 ### データ
 
@@ -1593,10 +1593,10 @@ TGO（Tiny Go、goroutine／channel 中心）と HELLO.GO サンプルを収め�
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
-| `ECHO` | 252 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `FALSE` | 143 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `TGO` | 32540 | 0x4000 | Tiny Go（goroutine・channel・クロージャ）（[個別文書](programs/tgo.md)） |
-| `TRUE` | 141 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `TRUE` | 136 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 
 ### データ
 
@@ -1631,10 +1631,10 @@ THSP と HELLO.HSP サンプルを収めた起動盤です。
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
-| `ECHO` | 252 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `FALSE` | 143 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `THSP` | 38880 | 0x4000 | Tiny HSP（repeat・goto/gosub・deffunc）（[個別文書](programs/thsp.md)） |
-| `TRUE` | 141 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `TRUE` | 136 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 
 ### データ
 
@@ -1669,10 +1669,10 @@ TIAD（パッド GUI 環境）と TUPL、サンプルアプリを収めた起動
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
-| `ECHO` | 252 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `FALSE` | 143 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `TIAD` | 40904 | 0x4000 | Tiny Intelligent Action Pad（テキストモードのパッドGUI）（[個別文書](programs/tiad.md)） |
-| `TRUE` | 141 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `TRUE` | 136 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `TUPL` | 15014 | 0x4000 | Tiny Update Propagation Language（スロット伝播、旧TIAD）（[個別文書](programs/tupl.md)） |
 
 ### データ
@@ -1756,10 +1756,10 @@ TJULIA と HELLO.JL サンプルを収めた起動盤です。
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `BIN/DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
-| `BIN/ECHO` | 252 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `BIN/FALSE` | 143 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `BIN/ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `BIN/FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/TJULIA` | 122880 | 0x4000 | Tiny Julia（多重ディスパッチ・構造体・内包表記）（[個別文書](programs/tjulia.md)） |
-| `BIN/TRUE` | 141 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `BIN/TRUE` | 136 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 
 ### データ
 
@@ -1795,10 +1795,10 @@ TLUA と HELLO.LUA サンプルを収めた起動盤です。
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `BIN/DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
-| `BIN/ECHO` | 252 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `BIN/FALSE` | 143 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `BIN/ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `BIN/FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/TLUA` | 66304 | 0x4000 | Tiny Lua（テーブル・第一級関数・多値返却）（[個別文書](programs/tlua.md)） |
-| `BIN/TRUE` | 141 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `BIN/TRUE` | 136 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 
 ### データ
 
@@ -1833,10 +1833,10 @@ TLUCID（Tiny Lucid、時系列ストリーム／fby・asa・upon・wvr 中心�
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
-| `ECHO` | 252 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `FALSE` | 143 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `TLUCID` | 40042 | 0x4000 | Tiny Lucid（時系列ストリーム・fby・asa／upon／wvr）（[個別文書](programs/tlucid.md)） |
-| `TRUE` | 141 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `TRUE` | 136 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 
 ### データ
 
@@ -2018,10 +2018,10 @@ TOZ（Tiny Oz、データフロー変数／thread／ポート・ストリーム�
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
-| `ECHO` | 252 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `FALSE` | 143 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `TOZ` | 32582 | 0x4000 | Tiny Oz（データフロー変数・thread・ポート／ストリーム）（[個別文書](programs/toz.md)） |
-| `TRUE` | 141 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `TRUE` | 136 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 
 ### データ
 
@@ -2092,10 +2092,10 @@ TPJS と HELLO.JS サンプルを収めた起動盤です。
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
-| `ECHO` | 252 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `FALSE` | 143 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `TPJS` | 34742 | 0x4000 | Tiny PocketJS（関数・配列・console.log）（[個別文書](programs/tpjs.md)） |
-| `TRUE` | 141 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `TRUE` | 136 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 
 ### サンプル・文書・設定
 
@@ -2131,10 +2131,10 @@ TPROLOG と FAMILY.PRO サンプルを収めた起動盤です。
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `BIN/DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
-| `BIN/ECHO` | 252 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `BIN/FALSE` | 143 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `BIN/ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `BIN/FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/TPROLOG` | 69120 | 0x4000 | Tiny Prolog（単一化・バックトラッキング・カット）（[個別文書](programs/tprolog.md)） |
-| `BIN/TRUE` | 141 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `BIN/TRUE` | 136 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 
 ### サンプル・文書・設定
 
@@ -2169,10 +2169,10 @@ TPYTHON と HELLO.PY サンプルを収めた起動盤です。
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
-| `ECHO` | 252 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `FALSE` | 143 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `TPYTHON` | 35253 | 0x4000 | Tiny Python（関数・リスト・インデントブロック）（[個別文書](programs/tpython.md)） |
-| `TRUE` | 141 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `TRUE` | 136 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 
 ### サンプル・文書・設定
 
@@ -2218,9 +2218,9 @@ TRUST（Tiny Rust、所有権・借用／let mut／match／Option・Result 中�
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `DIR` | 7552 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
-| `ECHO` | 252 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `FALSE` | 143 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `TRUE` | 141 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
+| `TRUE` | 136 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `TRUST` | 32287 | 0x4000 | Tiny Rust（所有権・借用・match・Option／Result）（[個別文書](programs/trust.md)） |
 
 ### データ

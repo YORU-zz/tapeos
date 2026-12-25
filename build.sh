@@ -335,6 +335,17 @@ PASMO="${PASMO:-pasmo}"
 
 mkdir -p build
 
+# m4 source linker (docs/m4-source-linker.md): programs
+# that expand only the library routines they use are
+# run through tools/m4expand.py first (a host m4 is not
+# required; the same sources expand under GNU m4 and
+# the on-machine M4).  asm_m4 <name> assembles
+# src/<name>.z80 to build/<name>.bin/.lst.
+asm_m4() {
+    python3 tools/m4expand.py "src/$1.z80" > "build/$1.m4.z80"
+    "$PASMO" "build/$1.m4.z80" "build/$1.bin" "build/$1.lst"
+}
+
 # KernelConfig (build-stage configuration selection, spec
 # 11.0): KCFG names a preset in config/; kcgen validates it
 # and generates build/kcfg.sh (+ kcfg.inc/kcfg.json).  The
@@ -485,9 +496,9 @@ PYEOF
 # not fit there).  CFIOTST moved uni3 -> fd
 # to make room on uni3.
 "$PASMO" src/touch.z80 build/touch.bin build/touch.lst
-"$PASMO" src/echo.z80 build/echo.bin build/echo.lst
-"$PASMO" src/true.z80 build/true.bin build/true.lst
-"$PASMO" src/false.z80 build/false.bin build/false.lst
+asm_m4 echo
+asm_m4 true
+asm_m4 false
 python3 - <<'PYEOF'
 import os
 for n in ("touch", "echo", "true", "false"):
@@ -1162,7 +1173,7 @@ PY
 # two-cell glyphs, SKK over the shared KJDICT.
 # Packed on uni3.d88 with HOOKSV.
 "$PASMO" src/jcon.z80 build/jcon.bin build/jcon.lst
-"$PASMO" src/jcontst.z80 build/jcontst.bin build/jcontst.lst
+asm_m4 jcontst
 python3 - <<'PY'
 import re, sys
 lst = open("build/jcon.lst").read()

@@ -26,6 +26,9 @@ TapeOS の公開文書の一覧です。目的別に並べています。
 - [ホスト開発一巡](host-toolchain.md) ― ホスト編集→hostscc
   （実 SCC をホストで実行）→tostools put→RetroArch／xmil
   テストの一巡と、pasmo／TLINK／tostools の役割分担。
+- [m4ソースリンカー](m4-source-linker.md) ― アセンブリ
+  ライブラリをルーチンごとのm4マクロに分割し、使う分だけ
+  展開してバイナリを小さくする仕組み。
 - [ホストツール リファレンス](host-tools.md) ― tools/ 配下の
   ホスト側コマンド全件（putfiles の --rawname 等を含む）。
 - [tos-mdv](tos-mdv.md) ― ゲスト側 MDV 互換のホスト用
