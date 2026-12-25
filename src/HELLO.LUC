@@ -1,0 +1,25 @@
+// HELLO.LUC - Tiny Lucid sample: streams,
+// fby, fib, asa, upon, wvr, where, functions.
+// Every variable is an infinite stream;
+// show demands the first N values.
+print "hello from Tiny Lucid";
+nat = 0 fby nat + 1;
+show "nat", nat, 10;
+fib = 0 fby (1 fby fib + next fib);
+show "fib", fib, 12;
+sq(x) = x * x;
+show "squares", sq(nat), 8;
+evens = nat wvr nat mod 2 == 0;
+show "evens", evens, 8;
+slow = nat upon nat mod 2 == 0;
+show "upon", slow, 10;
+big = nat asa nat > 5;
+print "asa>5", big;
+fact = 1 fby fact * (nat + 1);
+show "fact", fact, 8;
+show "where", (y where y = 1 fby y * 2 end), 8;
+pow2(n) = if n == 0 then 1
+          else 2 * pow2(n - 1) fi;
+show "pow2", pow2(nat), 8;
+show "first/next", first fib + next nat, 5;
+print "done";

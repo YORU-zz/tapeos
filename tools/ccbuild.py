@@ -404,6 +404,8 @@ def main():
                "toz5", "toz6", "toz7", "toz8",
                "toz9", "toz10", "toz11", "toz12",
                "toz13", "tozovl",
+               "tlucid", "tlucid2", "tlucid3",
+               "tlucid4",
                "tclas", "tclas2",
                "tclas3", "tclas4", "tclas5", "tclas6",
                "tcobol", "tfort", "tpascal",
@@ -425,6 +427,7 @@ def main():
                    or tu.startswith("tgo")
                    or tu.startswith("terl")
                    or tu.startswith("toz")
+                   or tu.startswith("tlucid")
                    else None)
     # ccrt full (library) and truncated (CC resident:
     # cut the CFIO/signal/exec tail, library-only)
@@ -1058,6 +1061,7 @@ crt_main_call:
                      ("tforth", "TFORTH"),
                      ("tcasl", "TCASL"),
                      ("thsp", "THSP"),
+                     ("tlucid", "TLUCID"),
                      ("tpjs", "TPJS"),
                      ("lint", "LINT"),
                      ("fmt", "FMT"),
@@ -1093,6 +1097,10 @@ crt_main_call:
             if tu == "terl" else \
             [f"{OBJ}/thsp{c}.obj" for c in "2345678"] \
             if tu == "thsp" else \
+            [f"{OBJ}/tlucid2.obj",
+             f"{OBJ}/tlucid3.obj",
+             f"{OBJ}/tlucid4.obj"] \
+            if tu == "tlucid" else \
             [f"{OBJ}/tpjs{c}.obj" for c in "23456"] \
             if tu == "tpjs" else \
             [f"{OBJ}/tclas{c}.obj"
@@ -1120,7 +1128,7 @@ crt_main_call:
             if tu in ("lint", "prof", "sdbg") \
             else []
         crt = "ccrt_m4" if tu == "m4" else \
-            "ccrt_cc" if tu in ("tpython", "tforth", "tcasl", "terl", "thsp", "tpjs",
+            "ccrt_cc" if tu in ("tpython", "tforth", "tcasl", "terl", "thsp", "tlucid", "tpjs",
                                 "tiad", "tupl",
                                 "tcobol", "tfort",
                                 "tpascal", "cfiler") \
@@ -1162,7 +1170,7 @@ crt_main_call:
             # rexec_alloc reloads EPOOL there.
             assert tool_sizes[name] < 0x8000, \
                 name + " over the driver seat budget"
-        if tu in ("tpython", "tforth", "tcasl", "terl", "thsp", "tpjs", "tiad",
+        if tu in ("tpython", "tforth", "tcasl", "terl", "thsp", "tlucid", "tpjs", "tiad",
                   "tupl",
                   "tcobol", "tfort",
                   "tpascal"):

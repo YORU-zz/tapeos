@@ -94,6 +94,8 @@ DISKS = {
                 "TERL（Tiny Erlang、プロセス／receive 中心）と HELLO.ERL サンプルを収めた起動盤です。"),
     "toz.d88": ("Tiny Oz 専用盤",
                 "TOZ（Tiny Oz、データフロー変数／thread／ポート・ストリーム中心）と HELLO.OZ サンプルを収めた起動盤です。"),
+    "tlucid.d88": ("Tiny Lucid 専用盤",
+                "TLUCID（Tiny Lucid、時系列ストリーム／fby・asa・upon・wvr 中心）と HELLO.LUC サンプルを収めた起動盤です。"),
     "tgo.d88": ("Tiny Go 専用盤",
                 "TGO（Tiny Go、goroutine／channel 中心）と HELLO.GO サンプルを収めた起動盤です。"),
     "casl.d88": ("CASLⅡ／COMETⅡ専用盤",

@@ -245,6 +245,8 @@
 #                     (Tiny Erlang) and HELLO.ERL
 #   toz.d88           bootable shell disk with TOZ
 #                     (Tiny Oz) and HELLO.OZ
+#   tlucid.d88        bootable shell disk with TLUCID
+#                     (Tiny Lucid) and HELLO.LUC
 #   casl.d88          bootable shell disk with TCASL
 #                     (CASL II / COMET II) and the
 #                     HELLO.CASL sample
@@ -2806,6 +2808,32 @@ python3 tools/putfiles build/toz.d88 --fs0 \
     build/cc/.TO8.OVL .TO8.OVL 0xc000 \
     build/cc/.TO9.OVL .TO9.OVL 0xc000 \
     src/HELLO.OZ HELLO.OZ 0 \
+    build/dir.bin DIR 0x4000 \
+    build/echo.bin ECHO 0x4000 \
+    build/true.bin TRUE 0x4000 \
+    build/false.bin FALSE 0x4000
+# TLUCID disk: shell + TLUCID + HELLO.LUC
+# sample.  Script reading uses the legacy FS
+# services, so no .CFIO is needed for TLUCID
+# itself; the shell set matches toz.d88.
+# TLUCID is a single resident image (no
+# overlays): the demand-driven evaluator is
+# small enough for the program seat.
+python3 tools/mkd88 build/bootstub.bin build/tlucid.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/tlucid.d88 --fs0 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
+    build/dbgovl.bin .DBGOVL 0xefa0 \
+    build/fsmven.bin .FSMVEN 0xefa0 \
+    build/fs2mod.bin .FS2MOD 0xd000 \
+    build/fs2wrt.bin .FS2WRT 0xd000 \
+    build/fs2utl.bin .FS2UTL 0xd000 \
+    build/epool.bin .EPOOL 0xd000 \
+    build/histmod.bin .HISTMOD 0x9000 \
+    build/cfio.bin .CFIO 0x9000 \
+    build/cc/TLUCID TLUCID 0x4000 \
+    src/HELLO.LUC HELLO.LUC 0 \
     build/dir.bin DIR 0x4000 \
     build/echo.bin ECHO 0x4000 \
     build/true.bin TRUE 0x4000 \
