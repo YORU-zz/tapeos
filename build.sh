@@ -552,6 +552,17 @@ PYEOF
 # PIPE (named-pipe management, spec 3.7.7): DEVCTRL
 # delegate for /DEV/PIPE/<sig><seq>, packed beside MT.
 "$PASMO" src/pipe.z80 build/pipe.bin build/pipe.lst
+# DTERM (dumb terminal over serial, user request
+# 2026-12-19; /DEV/SE + /DEV/PTY base 2026-12-25):
+# local CON face wired to the SE face, packed on
+# ddmap.d88 beside DEVCTRL/.SEROVL.
+asm_m4 dterm
+python3 - <<'PYEOF2'
+import os
+n = os.path.getsize("build/dterm.bin")
+assert n <= 0x2000, f"dterm.bin too big: {n}"
+print(f"dterm.bin: {n} bytes (cap 8192) PASS")
+PYEOF2
 python3 - <<'PYEOF'
 import os
 n = os.path.getsize("build/pipe.bin")
@@ -2246,6 +2257,7 @@ python3 tools/putfiles build/ddmap.d88 --fs0 \
     build/use.bin USE 0x4000 \
     build/mt.bin MT 0x4000 \
     build/pipe.bin PIPE 0x4000 \
+    build/dterm.bin DTERM 0x4000 \
     build/cc/DEVCTRL DEVCTRL 0x4000 \
     build/dd.bin DD 0x4000 \
     build/lotst.bin LOTST 0x4000 \

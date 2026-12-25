@@ -1,0 +1,128 @@
+changequote(`[[', `]]')dnl m4 source linker: see docs/m4-source-linker.md
+; dterm.z80 - DTERM: dumb terminal over the
+; serial line (TOSD program, load 0x4000).
+; User request 2026-12-19 (dumb terminal over
+; serial/PPP; SSH is out of reach on 8-bit),
+; on the /DEV/SE + /DEV/PTY base landed
+; 2026-12-25.  Reproduction-side seasoning:
+; the novel does not specify it.
+;
+; Local keyboard/screen (/DEV/CON face: INKEY /
+; CONOUT) is wired straight to the serial line
+; (/DEV/SE face: SIN / SOUT / SPOLL, IOCS
+; 28-30, .SEROVL on demand).  The reverse
+; direction (operating TapeOS from an external
+; terminal) is DEVCTRL /dev/pty bind se.
+;
+; Run: G 4000 [-e] [-h] [-V]
+;   -e  local echo (default: remote echo)
+;   -h  usage
+;   -V  banner only
+; Ctrl-] (1Dh) leaves the terminal; every
+; other key, ESC included, goes to the line.
+; Received bytes are shown raw.  Exit code
+; 0, or 1 for a bad argument / no serial
+; overlay (SPOLL carry set).  X1 only.
+IOCS_BASE       equ     0e400h
+C_INKEY         equ     IOCS_BASE + 3 * 0
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+C_ARGADR        equ     IOCS_BASE + 3 * 32
+C_SIN           equ     IOCS_BASE + 3 * 28
+C_SOUT          equ     IOCS_BASE + 3 * 29
+C_SPOLL         equ     IOCS_BASE + 3 * 30
+
+        org     04000h
+        jp      dt_main
+
+dt_main:
+        call    ver_check               ; -V/--version?
+        jp      c, dt_exit0
+        xor     a
+        ld      (dt_echo), a
+        call    get_argc
+        or      a
+        jr      z, dt_run
+        cp      2
+        jr      nc, dt_usage_err
+        xor     a
+        call    arg_nth
+        ld      de, msg_echo
+        call    vc_eq
+        jr      z, dt_echo_on
+        xor     a
+        call    arg_nth
+        ld      de, msg_help
+        call    vc_eq
+        jr      z, dt_usage
+        jr      dt_usage_err
+dt_echo_on:
+        ld      a, 1
+        ld      (dt_echo), a
+dt_run:
+        call    C_SPOLL                 ; serial present?
+        jp      c, dt_noser
+        ld      hl, msg_start
+        call    C_PRTMSG
+dt_loop:
+        call    C_SPOLL
+        or      a
+        jr      z, dt_key
+        call    C_SIN
+        call    C_CONOUT
+        jr      dt_loop
+dt_key:
+        call    C_INKEY
+        or      a
+        jr      z, dt_loop
+        cp      01dh                    ; Ctrl-] leaves
+        jr      z, dt_done
+        push    af
+        call    C_SOUT
+        pop     af
+        ld      b, a
+        ld      a, (dt_echo)
+        or      a
+        jr      z, dt_loop
+        ld      a, b
+        call    C_CONOUT
+        jr      dt_loop
+dt_done:
+        call    C_CRLF
+dt_exit0:
+        xor     a
+        jr      dt_exit
+dt_usage:
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        jr      dt_exit0
+dt_usage_err:
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        ld      a, 1
+        jr      dt_exit
+dt_noser:
+        ld      hl, msg_noser
+        call    C_PRTMSG
+        ld      a, 1
+dt_exit:
+        push    af
+        call    C_ARGADR
+        ld      de, 63
+        add     hl, de
+        pop     af
+        ld      (hl), a
+        ret
+
+include([[src/m4lib/arglib.m4]])dnl
+include([[src/m4lib/veropt.m4]])dnl
+USE_VER_CHECK()dnl
+
+msg_echo:       db      "-e", 0
+msg_help:       db      "-h", 0
+msg_banner:     db      "DTERM - DUMB TERMINAL (SERIAL)", 13, 10, 0
+msg_start:      db      "DTERM: CTRL-] TO EXIT", 13, 10, 0
+msg_usage:      db      "USAGE: DTERM [-e] [-h] [-V]", 13, 10, 0
+msg_noser:      db      "DTERM: NO SERIAL (.SEROVL)", 13, 10, 0
+dt_echo:        db      0

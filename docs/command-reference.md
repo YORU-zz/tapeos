@@ -217,6 +217,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | USELOOP | ループデバイス LO0: へのファイル束縛（一瞬のマウント） | ddmap.d88 | [programs/useloop.md](programs/useloop.md) |
 | USE | ドライバの組み込み／切り離し（INITRC 統一インターフェース） | tos.d88、ddmap.d88、tools.d88 `/BIN` | [programs/use.md](programs/use.md) |
 | DEVCTRL | 統一デバイス管理（`/dev/<name> <sub>` 入口、MT／USE／USELOOP へ委譲） | ddmap.d88 | [programs/devctrl.md](programs/devctrl.md) |
+| DTERM | シリアル・ダム端末（CON⇔SE直結、Ctrl-]終了） | ddmap.d88 | [programs/dterm.md](programs/dterm.md) |
 | DD | ブロックコピー（if=/of=/bs=/count=/skip=/seek=） | ddmap.d88 | [programs/dd.md](programs/dd.md) |
 | TAR | ustar アーカイブの作成・一覧・展開（LZRC 圧縮対応） | shell.d88、fd.d88 | [programs/tar.md](programs/tar.md) |
 | COPY | TOSD ファイルのドライブ間複写・再帰複写と FD 丸ごと複写 | root.d88、tools.d88、cc2.d88、cc3.d88（`/BIN`） | [programs/copy.md](programs/copy.md) |
@@ -478,6 +479,11 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 
 - `DEVCTRL /dev/<name> <sub> [args...]` でデバイス操作を一つの入口から行います（2026-12-24 ユーザー提案、原作に明示なし、再現側の味付け。interface-spec §3.7.7）。テープ（MT0／FS1T／MT／MTB／MTC。MTB はブロック面、MTC はキャラクター面、MT は MTB の別名）は MT へ、PTY は bind con|jcon|se と block／nonblock（ioctl 相当）を自前で、SE は block／nonblock を自前で、ループデバイス LO0 は USELOOP へ、ドライバ名（RMM／BLINK／KEYMON／HOOKSV／JCON／IME／HDDRV／MMLDRV／SEDRV／GTLEDIT）は USE へ、戻り実行（要 EMM プール＋PATHRUN）で委譲します。既存コマンドは廃止せず併存します。AUX は搬送（play／rec／stop）を MT へ委譲し info は自前、FD0／RD0／RD1／HD0／MM0／EM0／EM1／GR0／SG0／SYS／NULL／ZERO／CON／MML／SE／PTY は info／status の自前表示（BLOCK／CHAR 種別付き）（FD0／RD0／RD1 は MINFO の総ブロック数等付き）で、それ以外のサブコマンドは代替手段（DD／COPY／DDMAP 等）を案内して拒否します。引数なし／`list`／`-l` はデバイス一覧、`-V` はバナーのみ、`-h` は usage、サブコマンド省略は status 相当、デバイス名は大小不問で `/` と `DEV/` の省略・末尾コロン可、`-v` は子へ引き継ぎます。操作系は成功時無言（委譲先の無言を継承）、list／info／status は常時出力、終了コードは子を伝播（子不在 127）、未知デバイス／サブコマンドは 1 です。ddmap.d88 に収録（MT も同席追加。tools.d88 `/BIN` は空き不足で見送り）。X1 専用（委譲先 USE が X1 classic のみのため。list／info 自体は機種非依存ですが、収録と検証は X1 のみ）。
 - 詳細：[programs/devctrl.md](programs/devctrl.md)
+
+### DTERM：シリアル・ダム端末
+
+- ローカルのキーボード／画面（`/DEV/CON` の顔）をシリアル線（`/DEV/SE` の顔、IOCS SIN／SOUT／SPOLL）へ直結します（2026-12-19 ユーザー依頼、原作に明示なし、再現側の味付け）。引数形式は `g 4000 [-e]`（`-e` ローカルエコー、既定はリモートエコー前提）、`-h` は usage、`-V` はバナーのみです。終了は Ctrl-] で、ESC を含む他のキーは線へ送り、受信バイトは生表示します。`.SEROVL` が無い環境はエラー＋終了コード 1 です。逆方向（外部ターミナルから TapeOS を操作）は `DEVCTRL /dev/pty bind se` です。ddmap.d88 に収録。X1 専用。
+- 詳細：[programs/dterm.md](programs/dterm.md)
 
 ### DD：ブロックコピー
 
