@@ -69,6 +69,15 @@
 ;      .CFSEOVL overlay, or with .SEROVL absent
 ;      (descriptor flag bit2 clear), the defined
 ;      error 1 also passes
+;   +22 PTY + device class (spec 3.7.7, CFIO
+;      version 15): cf_ctl 20 class of FD0/MTB/
+;      MT (block) and PTY/MTC (character),
+;      cf_ctl 17 descriptor, bind CON, write,
+;      second ends refused, non-blocking read
+;      EOF, MTB/MTC/MT read refusals without a
+;      stage (the MT0 shape).  Without the
+;      .CFPTOVL overlay the defined error 1
+;      also passes
 ; Prints CFIOTST PASS / FAIL and leaves an evidence
 ; block at 0xE680: "CFVT", version, fail count,
 ; then one pass flag per group, +12 the last CFIO
@@ -174,6 +183,11 @@ g11f:
         ld      a, 1
         ld      (STATUS + 21), a
 g12f:
+        call    t_pty
+        jr      c, g13f
+        ld      a, 1
+        ld      (STATUS + 22), a
+g13f:
         call    t_cleanup
         ld      a, (CFIO_BASE + 3)
         ld      (STATUS + 12), a
@@ -219,6 +233,11 @@ fin_pipeok:
         jr      nz, fin_seok
         inc     c
 fin_seok:
+        ld      a, (STATUS + 22)
+        or      a
+        jr      nz, fin_ptyok
+        inc     c
+fin_ptyok:
         ld      a, c
         ld      (STATUS + 5), a
         or      a
@@ -1171,6 +1190,177 @@ tse_badclose:
         call    t_cleanup
         jp      tl_bad
 
+; group 13: PTY pseudo-terminal + device class.
+; Headless-safe: bound to CON, the only read is
+; non-blocking (EOF), writes go to the screen.
+t_pty:
+        ld      a, (CFIO_BASE + 2)
+        cp      15
+        jp      c, tl_bad               ; need version 15
+        ; cf_ctl 20 class: FD0/MTB/MT block,
+        ; PTY/MTC character
+        ld      hl, 4
+        ld      a, 20
+        call    CFIO_BASE + 22
+        jp      c, tpt_absent
+        ld      a, h
+        or      l
+        jp      nz, tl_bad
+        ld      hl, 18
+        ld      a, 20
+        call    CFIO_BASE + 22
+        jp      c, tl_bad
+        ld      a, l
+        cp      1
+        jp      nz, tl_bad
+        ld      hl, 19
+        ld      a, 20
+        call    CFIO_BASE + 22
+        jp      c, tl_bad
+        ld      a, h
+        or      l
+        jp      nz, tl_bad
+        ld      hl, 20
+        ld      a, 20
+        call    CFIO_BASE + 22
+        jp      c, tl_bad
+        ld      a, l
+        cp      1
+        jp      nz, tl_bad
+        ld      hl, 21
+        ld      a, 20
+        call    CFIO_BASE + 22
+        jp      c, tl_bad
+        ld      a, h
+        or      l
+        jp      nz, tl_bad
+        ; descriptor query
+        ld      hl, t_ws
+        ld      a, 17
+        call    CFIO_BASE + 22
+        jp      c, tpt_absent
+        ld      a, (t_ws)
+        cp      'P'
+        jp      nz, tl_bad
+        ld      a, (t_ws + 8)           ; class char
+        cp      1
+        jp      nz, tl_bad
+        ; bind CON; invalid backend refused
+        ld      hl, 0
+        ld      a, 18
+        call    CFIO_BASE + 22
+        jp      c, tl_bad
+        ld      hl, 3
+        ld      a, 18
+        call    CFIO_BASE + 22
+        jp      nc, tl_bad
+        ld      a, (CFIO_BASE + 3)
+        cp      7
+        jp      nz, tl_bad
+        ; write end + second writer refused
+        ld      hl, name_pty
+        ld      a, 'w'
+        call    t_open
+        jp      c, tl_bad
+        ld      (t_h1), a
+        ld      hl, 16
+        ld      a, 5ah
+        call    write_pat
+        jp      c, tpt_badclose
+        ld      a, 4                    ; flush
+        call    CFIO_BASE + 22
+        jp      c, tpt_badclose
+        ld      hl, name_pty
+        ld      a, 'w'
+        call    t_open
+        jp      nc, tpt_badclose
+        ld      a, (CFIO_BASE + 3)
+        cp      4
+        jp      nz, tpt_badclose
+        ; reader beside the writer; second reader
+        ; refused; non-blocking read is EOF
+        ld      hl, name_pty
+        ld      a, 'r'
+        call    t_open
+        jp      c, tpt_badclose
+        ld      (t_h2), a
+        ld      hl, name_pty
+        ld      a, 'r'
+        call    t_open
+        jp      nc, tpt_badclose
+        ld      a, (CFIO_BASE + 3)
+        cp      4
+        jp      nz, tpt_badclose
+        ld      hl, 1
+        ld      a, 19                   ; nonblock on
+        call    CFIO_BASE + 22
+        jp      c, tpt_badclose
+        call    CFIO_BASE + 10          ; getc: EOF
+        jr      nc, tpt_rdchk
+        jr      tpt_rdok
+tpt_rdchk:
+        ; a key was waiting: accept any byte
+        ld      a, h
+        or      a
+        jp      nz, tpt_badclose
+tpt_rdok:
+        ld      hl, 0
+        ld      a, 19                   ; blocking back
+        call    CFIO_BASE + 22
+        jp      c, tpt_badclose
+        ld      a, l
+        cp      1                       ; old flag was 1
+        jp      nz, tpt_badclose
+        call    t_close_cur             ; reader close
+        jp      c, tl_bad
+        ld      a, (t_h1)
+        call    t_select
+        jp      c, tl_bad
+        call    t_close_cur             ; writer close
+        jp      c, tl_bad
+        ; MTB/MTC/MT: tape faces, read without a
+        ; stage refuses like MT0 (error 4, or 1
+        ; without the tape overlay)
+        ld      hl, 0
+        ld      a, 6                    ; stage = none
+        call    CFIO_BASE + 22
+        jp      c, tl_bad
+        ld      hl, name_mtb
+        ld      a, 'r'
+        call    t_open
+        jp      nc, tpt_badclose
+        ld      a, (CFIO_BASE + 3)
+        cp      1
+        jr      z, tpt_facesok
+        cp      4
+        jp      nz, tl_bad
+        ld      hl, name_mtc
+        ld      a, 'r'
+        call    t_open
+        jp      nc, tpt_badclose
+        ld      a, (CFIO_BASE + 3)
+        cp      4
+        jp      nz, tl_bad
+        ld      hl, name_mt
+        ld      a, 'r'
+        call    t_open
+        jp      nc, tpt_badclose
+        ld      a, (CFIO_BASE + 3)
+        cp      4
+        jp      nz, tl_bad
+tpt_facesok:
+        or      a
+        ret
+tpt_absent:
+        ld      a, (CFIO_BASE + 3)
+        cp      1
+        jp      nz, tl_bad               ; defined failure
+        or      a
+        ret
+tpt_badclose:
+        call    t_cleanup
+        jp      tl_bad
+
 ; close anything left open; back to cap 1
 t_cleanup:
         ld      b, 1
@@ -1385,6 +1575,14 @@ name_pipe:
         db      "/DEV/PIPE/TEST01", 0
 name_se:
         db      "/DEV/SE", 0
+name_pty:
+        db      "/DEV/PTY", 0
+name_mtb:
+        db      "/DEV/MTB", 0
+name_mtc:
+        db      "/DEV/MTC", 0
+name_mt:
+        db      "/DEV/MT", 0
 name_pipename:
         db      "TEST01"
 t_h1:

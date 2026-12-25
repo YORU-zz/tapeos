@@ -422,31 +422,31 @@ struct static_dev {
 };
 
 static struct static_dev static_devs[] = {
-    { "FD0", 0, "FLOPPY VOLUME, RAW 256B SECTORS",
+    { "FD0", 0, "BLOCK FLOPPY VOLUME, RAW 256B SECTORS",
       "DATA: DD/COPY; FILES: DIR/COPY" },
-    { "RD0", 1, "RAMDISK 0 VOLUME, RAW 256B SECTORS",
+    { "RD0", 1, "BLOCK RAMDISK 0 VOLUME, RAW 256B SECTORS",
       "DATA: DD/COPY; RESIZE: SEE TOS-DISK DOC" },
-    { "RD1", 2, "RAMDISK 1 VOLUME, RAW 256B SECTORS",
+    { "RD1", 2, "BLOCK RAMDISK 1 VOLUME, RAW 256B SECTORS",
       "DATA: DD/COPY" },
-    { "HD0", -1, "SASI HDD VOLUME, RAW 256B SECTORS",
+    { "HD0", -1, "BLOCK SASI HDD VOLUME, RAW 256B SECTORS",
       "DRIVER: DEVCTRL HDDRV install; DATA: DD" },
-    { "MM0", -1, "MAIN MEMORY 64KB (DD-MMAP)",
+    { "MM0", -1, "BLOCK MAIN MEMORY 64KB (DD-MMAP)",
       "LEDGER: DDMAP dir MM0:" },
-    { "EM0", -1, "EMM MEMORY (DD-MMAP)",
+    { "EM0", -1, "BLOCK EMM MEMORY (DD-MMAP)",
       "LEDGER: DDMAP dir EM0:" },
-    { "EM1", -1, "EMM MEMORY 1 (DD-MMAP)",
+    { "EM1", -1, "BLOCK EMM MEMORY 1 (DD-MMAP)",
       "LEDGER: DDMAP dir EM1:" },
-    { "GR0", -1, "GRAM STORE (DD-MMAP)",
+    { "GR0", -1, "BLOCK GRAM STORE (DD-MMAP)",
       "LEDGER: DDMAP dir GR0:" },
-    { "SG0", -1, "UNIFIED SEGMENT VIEW (DD-MMAP)",
+    { "SG0", -1, "BLOCK UNIFIED SEGMENT VIEW (DD-MMAP)",
       "LEDGER: DDMAP dir SG0:" },
-    { "SYS", -1, "RUNTIME ALLOCATION (DD-MMAP)",
+    { "SYS", -1, "BLOCK RUNTIME ALLOCATION (DD-MMAP)",
       "ALLOC: DDMAP alloc SYS:NAME BLOCKS" },
-    { "NULL", -1, "SINK, READ IS INSTANT EOF",
+    { "NULL", -1, "CHAR SINK, READ IS INSTANT EOF",
       "USE AS A FILE: CAT /DEV/NULL" },
-    { "ZERO", -1, "INFINITE ZERO STREAM, SINK",
+    { "ZERO", -1, "CHAR INFINITE ZERO STREAM, SINK",
       "USE AS A FILE: DD if=/DEV/ZERO ..." },
-    { "CON", -1, "CONSOLE, KEYIN/CONOUT",
+    { "CON", -1, "CHAR CONSOLE, KEYIN/CONOUT",
       "USE AS A FILE: /DEV/CON" },
     /* MML and SE are not in this table: the TU1
      * data segment truncates the table tail
@@ -543,8 +543,12 @@ static int run_main(int argc, char **argv)
         verbose = 1;
         i++;
     }
-    if (eq_ci(devname, "MT0") || eq_ci(devname, "FS1T"))
+    if (eq_ci(devname, "MT0") || eq_ci(devname, "FS1T") ||
+        eq_ci(devname, "MT") || eq_ci(devname, "MTB") ||
+        eq_ci(devname, "MTC"))
         return do_mt(argc, argv, i);
+    if (eq_ci(devname, "PTY"))
+        return do_pty(argc, argv, i);
     if (devname[0] == 'P' && devname[1] == 'I' &&
         devname[2] == 'P' && devname[3] == 'E' &&
         devname[4] == '/')

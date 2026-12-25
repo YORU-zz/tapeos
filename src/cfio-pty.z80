@@ -1,0 +1,418 @@
+; cfio-pty.z80 - .CFPTOVL: pseudo-terminal
+; character-device overlay for CFIO version 15
+; (spec 3.7.7), loaded by the CFIO stub into
+; FATBUF (0xC800) via FS_LOAD and kept in the
+; per-handle context area, like .CFSEOVL (the
+; overlays reload each other by magic).  Entry
+; table: open / refill / flush / close / query /
+; ctl, magic at +18.
+;
+; /DEV/PTY is the well-behaved program's
+; console: the program opens PTY and never
+; cares which physical console is behind it.
+; The kernel-side state cell at 0E927h (the
+; documented work-page hole past FRONT_CELL;
+; magic "P", backend, flags, busy) binds the
+; PTY to CON (0, the default), JCON (1, the
+; Japanese console layer over CON) or SE (2,
+; the serial line, so an external terminal
+; drives the machine while the screen stays
+; free for graphics).  DEVCTRL bind / block /
+; nonblock and cf_ctl 18 (bind) / 19
+; (non-blocking, the ioctl/O_NONBLOCK shape)
+; switch it; the cell survives program exit,
+; so the binding is a session property, not a
+; per-program one.  A missing magic means the
+; defaults (CON, blocking) and the first PTY
+; touch initialises the cell.
+;
+; Semantics (defined): one reader and one
+; writer at once (the SE/PIPE shape; a second
+; end is error 4).  Reads are one byte at a
+; time (KEYIN on CON/JCON, SIN on SE); in
+; non-blocking mode an empty read is EOF
+; (INKEY 0 / SPOLL 0), which is the defined
+; would-block answer filters already handle.
+; Writes buffer 256 bytes and flush through
+; CONOUT / SOUT; an interactive writer
+; flushes per character with cf_ctl 4.
+; Opening a JCON-bound PTY with no resident
+; JCON, or an SE-bound PTY with no .SEROVL,
+; fails with error 1 at open, not first I/O.
+; Seek is refused by the stub (error 7).
+; cf_ctl 17 queries the descriptor, cf_ctl 20
+; answers the block/character class of any
+; device id (0 block, 1 character; the table
+; below is the one canonical copy).
+        org     0c800h
+        jp      cf_pty_open
+        jp      cf_pty_refill
+        jp      cf_pty_flush
+        jp      cf_pty_close
+        jp      cf_pty_query
+        jp      cf_pty_ctl
+        db      "CFPT"
+C_INKEY         equ     0e400h  ; IOCS 0
+C_KEYIN         equ     0e403h  ; IOCS 1
+C_CONOUT        equ     0e406h  ; IOCS 2
+C_SIN           equ     0e454h  ; IOCS 28
+C_SOUT          equ     0e457h  ; IOCS 29
+C_SPOLL         equ     0e45ah  ; IOCS 30
+C_NMADR         equ     0e469h  ; IOCS 35
+PTY_CELL        equ     0e927h  ; "P" backend flags busy
+        include "build/cfio-pty-equ.inc"
+
+; pty_init: HL = PTY_CELL, initialised if the
+; magic is absent (defaults CON/blocking).
+pty_init:
+        ld      hl, PTY_CELL
+        ld      a, (hl)
+        cp      'P'
+        ret     z
+        ld      (hl), 'P'
+        inc     hl
+        xor     a
+        ld      (hl), a         ; backend CON
+        inc     hl
+        ld      (hl), a         ; flags
+        inc     hl
+        ld      (hl), a         ; busy
+        ld      hl, PTY_CELL
+        ret
+
+; pty_backend: A = backend (0/1/2).
+pty_backend:
+        call    pty_init
+        inc     hl
+        ld      a, (hl)
+        ret
+
+; pty_nonblock: carry set when PTY non-blocking.
+pty_nonblock:
+        call    pty_init
+        inc     hl
+        inc     hl
+        bit     0, (hl)
+        ret
+
+; cf_pty_open: cf_name10[0] = 18, cf_mode set.
+cf_pty_open:
+        call    pty_init
+        inc     hl
+        inc     hl
+        inc     hl              ; busy
+        ld      a, (cf_mode)
+        cp      'w'
+        ld      b, 2            ; writer bit
+        jr      z, cfpt_obit
+        ld      b, 1            ; reader bit
+cfpt_obit:
+        ld      a, (hl)
+        and     b
+        ld      a, 4
+        jp      nz, cf_open_err
+        push    bc
+        push    hl
+        call    pty_backend
+        cp      2
+        jr      z, cfpt_ose
+        cp      1
+        jr      nz, cfpt_ooc    ; CON always there
+        ; JCON: resident name find, absent = err 1
+        call    C_NMADR
+        jr      c, cfpt_oerr
+        inc     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        push    hl
+        pop     ix              ; find entry
+        ld      hl, cfpt_jcon_name
+        xor     a               ; kind 0
+        call    cfpt_callix
+        jr      c, cfpt_oerr
+        jr      cfpt_ooc
+cfpt_callix:
+        jp      (ix)
+cfpt_jcon_name: db      "JCON      "
+cfpt_ose:
+        call    C_SPOLL         ; .SEROVL present?
+        jr      c, cfpt_oerr
+cfpt_ooc:
+        pop     hl
+        pop     bc
+        ld      a, (hl)
+        or      b
+        ld      (hl), a
+        ld      a, 7
+        ld      (cf_fkind), a
+        ld      a, 4
+        ld      (fs_mode), a
+        jp      cfo_ok
+cfpt_oerr:
+        pop     hl
+        pop     bc
+        ld      a, 1
+        jp      cf_open_err
+
+; cf_pty_refill: one byte, or EOF (carry) when
+; non-blocking and nothing waits.
+cf_pty_refill:
+        call    pty_backend
+        cp      2
+        jr      z, cfpt_rse
+        call    pty_nonblock
+        jr      z, cfpt_rkey
+        call    C_INKEY
+        or      a
+        ret     z               ; would-block: EOF
+        jr      cfpt_rgot
+cfpt_rkey:
+        call    C_KEYIN
+cfpt_rgot:
+        ld      (cf_buf), a
+        jr      cfpt_rlen
+cfpt_rse:
+        call    pty_nonblock
+        jr      z, cfpt_rsin
+        call    C_SPOLL
+        ret     c               ; no .SEROVL: EOF
+        or      a
+        scf
+        ret     z               ; would-block: EOF
+cfpt_rsin:
+        call    C_SIN
+        ret     c
+        ld      (cf_buf), a
+cfpt_rlen:
+        ld      hl, 1
+        ld      (cf_len), hl
+        ld      hl, 0
+        ld      (cf_pos), hl
+        or      a
+        ret
+
+; cf_pty_flush: CONOUT/SOUT the buffered bytes;
+; the buffer clears first (the SE rule).
+cf_pty_flush:
+        ld      hl, (cf_wlen)
+        ld      a, h
+        or      l
+        ret     z
+        ld      bc, (cf_wlen)
+        ld      hl, 0
+        ld      (cf_wlen), hl
+        push    bc
+        call    pty_backend
+        ld      (cf_seek_blk), a
+        pop     bc
+        ld      hl, cf_buf
+cfpt_fl:
+        push    bc
+        push    hl
+        ld      a, (cf_seek_blk)
+        cp      2
+        jr      nz, cfpt_fcon
+        ld      a, (hl)
+        call    C_SOUT
+        jr      cfpt_fnext
+cfpt_fcon:
+        ld      a, (hl)
+        call    C_CONOUT
+        or      a
+cfpt_fnext:
+        pop     hl
+        pop     bc
+        ret     c
+        inc     hl
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, cfpt_fl
+        or      a
+        ret
+
+; cf_pty_close: flush a writer, release the end
+; (both modes close through here).
+cf_pty_close:
+        ld      a, (cf_mode)
+        cp      'w'
+        jr      nz, cfpt_crel
+        call    cf_pty_flush
+        push    af
+        call    cfpt_release
+        pop     af
+        jp      c, cfc_err2
+        jp      cfc_ok
+cfpt_crel:
+        call    cfpt_release
+        jp      cfc_ok
+cfpt_release:
+        call    pty_init
+        inc     hl
+        inc     hl
+        inc     hl
+        ld      a, (cf_mode)
+        cp      'w'
+        ld      b, 0fdh
+        jr      z, cfpt_rbit
+        ld      b, 0feh
+cfpt_rbit:
+        ld      a, (hl)
+        and     b
+        ld      (hl), a
+        ret
+
+; cf_pty_query: 32-byte descriptor at
+; (cf_seek_blk).  Refused while a PTY handle is
+; open (the overlay seat is the handle context).
+; Layout: "PTY",0 ver flags backend nonblock
+; class(1=character) reserved, state-cell LE16,
+; reserved, "PTY" name 12.
+; flags bit0 read, bit1 write, bit2 bound SE,
+; bit3 non-blocking.
+cf_pty_query:
+        call    pty_init
+        inc     hl
+        inc     hl
+        inc     hl
+        ld      a, (hl)
+        or      a
+        ld      a, 7
+        jp      nz, cf_err
+        call    pty_backend
+        ld      b, 3
+        cp      2
+        jr      nz, cfpt_qnb
+        set     2, b
+cfpt_qnb:
+        push    bc
+        call    pty_nonblock
+        pop     bc
+        jr      z, cfpt_qgo
+        set     3, b
+cfpt_qgo:
+        push    bc
+        ld      hl, cfpt_desc
+        ld      de, (cf_seek_blk)
+        ld      bc, 32
+        ldir
+        pop     bc
+        ld      hl, (cf_seek_blk)
+        push    hl
+        ld      de, 5
+        add     hl, de
+        ld      (hl), b          ; flags
+        inc     hl
+        push    hl
+        call    pty_backend
+        pop     hl
+        ld      (hl), a          ; backend
+        inc     hl
+        push    hl
+        call    pty_nonblock
+        ld      a, 0
+        jr      z, cfpt_qn0
+        inc     a
+cfpt_qn0:
+        pop     hl
+        ld      (hl), a          ; nonblock
+        pop     hl
+        or      a
+        ret
+cfpt_desc:
+        db      "PTY", 0, 1, 3, 0, 0, 1, 0
+        dw      PTY_CELL
+        dw      0
+        db      "PTY         "
+        db      0, 0, 0, 0, 0, 0
+
+; cf_pty_ctl: entry 15, cf_seek_blk[0] =
+; function, [1] = argument, [2] = current
+; device id.  18 bind backend, 19 non-blocking
+; for the current PTY/SE handle, 20 class of
+; device id in [1].  -> HL = old value / class.
+cf_pty_ctl:
+        ld      a, (cf_seek_blk)
+        cp      18
+        jr      z, cfpt_bind
+        cp      19
+        jr      z, cfpt_nbctl
+        cp      20
+        jr      z, cfpt_class
+        ld      a, 7
+        jp      cf_err
+cfpt_bind:
+        ld      a, (cf_seek_blk + 1)
+        cp      3
+        jr      nc, cfpt_bad
+        call    pty_init
+        inc     hl
+        ld      b, (hl)         ; old backend
+        ld      a, (cf_seek_blk + 1)
+        ld      (hl), a
+        ld      l, b
+        ld      h, 0
+        or      a
+        ret
+cfpt_nbctl:
+        ld      a, (cf_seek_blk + 2)
+        cp      18
+        ld      b, 1            ; PTY flag bit0
+        jr      z, cfpt_nbgo
+        cp      17
+        ld      b, 2            ; SE flag bit1
+        jr      nz, cfpt_bad
+cfpt_nbgo:
+        call    pty_init
+        inc     hl
+        inc     hl              ; flags
+        ld      a, (hl)
+        and     b
+        ld      c, a            ; old (masked)
+        ld      a, (cf_seek_blk + 1)
+        or      a
+        ld      a, (hl)
+        jr      z, cfpt_nbclr
+        or      b
+        jr      cfpt_nbset
+cfpt_nbclr:
+        ld      a, b
+        cpl
+        and     (hl)
+cfpt_nbset:
+        ld      (hl), a
+        ld      a, c
+        or      a
+        ld      l, 0
+        jr      z, cfpt_nbret
+        inc     l
+cfpt_nbret:
+        ld      h, 0
+        or      a
+        ret
+cfpt_class:
+        ld      a, (cf_seek_blk + 1)
+        cp      22
+        jr      nc, cfpt_bad
+        ld      e, a
+        ld      d, 0
+        ld      hl, cfpt_classtab
+        add     hl, de
+        ld      l, (hl)
+        ld      h, 0
+        or      a
+        ret
+cfpt_bad:
+        ld      a, 7
+        jp      cf_err
+; class table, ids 0..21: 0 block, 1 character.
+; NULL ZERO CON MML FD0 RD0 RD1 MM0 EM0 SG0
+; GR0 MT0 FS1T HD0 LO0 AUX PIPE SE PTY MTB MTC MT
+cfpt_classtab:
+        db      1, 1, 1, 1, 0, 0, 0, 0
+        db      0, 0, 0, 0, 0, 0, 0, 1
+        db      1, 1, 1, 0, 1, 0
+        end

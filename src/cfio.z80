@@ -223,6 +223,21 @@
 ;         cf_ctl 14 (HL = 6-char name) removes a
 ;         pipe with no open end.  Without EMM /
 ;         the overlay, pipe opens fail error 1.
+;   PTY   pseudo-terminal (version 15): the
+;         well-behaved program's console.  The
+;         kernel-side state cell 0E927h ("P",
+;         backend, flags, busy) binds it to CON
+;         (default), JCON or SE; DEVCTRL bind /
+;         block / nonblock and cf_ctl 18/19
+;         switch it (ioctl/O_NONBLOCK shape).
+;         Stream code is .CFPTOVL.  cf_ctl 17
+;         queries the descriptor (class char),
+;         cf_ctl 20 queries any device id's
+;         block/character class (HL = 0/1).
+;   MTB/MTC/MT  tape faces (version 15): MTB
+;         is the block (record) face, MTC the
+;         character (byte-stream) face, MT is
+;         MTB; all three open the MT0 stream.
 ;   SE    serial (version 14): RS-232C byte
 ;         stream over IOCS SIN/SOUT/SPOLL (the
 ;         .SEROVL bodies, 9600 8N1).  The stream
@@ -276,7 +291,7 @@ STAGE           equ     FATBUF          ; TOSD write staging
 STAGE_MAX       equ     2048            ; FATBUF..CPMDIR end
 
         org     09000h
-        db      "CF", 14, 0
+        db      "CF", 15, 0
         jp      cf_open
         jp      cf_close
         jp      cf_getc
@@ -1600,15 +1615,14 @@ cf_close:
         jr      nz, cfc_rd_rel
         ld      a, (cf_name10)
         cp      16
+        jr      z, cfc_ovl_close
+        cp      18
         jr      nz, cfc_rd_rel
+cfc_ovl_close:
         ld      bc, 0902h
         jp      cf_ovl_disp             ; reader close
 cfc_rd_rel:
-        call    cf_t1_release           ; tape read close
-        call    cf_hd_release           ; HD read close
-        call    cf_lo_release           ; LO read close
-        call    cf_aux_release          ; AUX read close
-        call    cf_se_release           ; SE read close
+        call    cf_release_all          ; read close
         jr      cfc_ok
 cfc_write:
         ld      a, (cf_fkind)
@@ -2000,6 +2014,14 @@ cf_ctl:
         jp      z, cf_ctl_sequery
         dec     a
         jp      z, cf_ctl_sepoll
+        dec     a
+        jp      z, cf_ctl_ptyquery
+        dec     a
+        jp      z, cf_ctl_ptybind
+        dec     a
+        jp      z, cf_ctl_nonblock
+        dec     a
+        jp      z, cf_ctl_devclass
 cf_ctl_err:
         ld      a, 7                    ; bad argument
         jp      cf_err
@@ -2368,6 +2390,35 @@ cf_ctl_qgo:
 cf_ctl_ovl15:
         ld      bc, 0f03h
         jp      cf_ovl_disp
+; cf_ctl 17: HL = 32-byte PTY descriptor buffer.
+cf_ctl_ptyquery:
+        ld      a, 18
+        jp      cf_ctl_qgo
+; cf_ctl 18: HL = PTY backend (0 CON, 1 JCON,
+; 2 SE) -> HL = old backend.  cf_ctl 19: HL =
+; 0/1 non-blocking for the current PTY/SE handle
+; (ioctl/O_NONBLOCK shape) -> HL = old flag.
+; cf_ctl 20: HL = device id -> HL = class
+; (0 block, 1 character).  All three ride the
+; PTY overlay entry 15 with the function and
+; argument in cf_seek_blk[0..1] and the current
+; device id in cf_seek_blk[2].
+cf_ctl_ptybind:
+        ld      a, 18
+        jr      cf_ctl_ptyctl
+cf_ctl_nonblock:
+        ld      a, 19
+        jr      cf_ctl_ptyctl
+cf_ctl_devclass:
+        ld      a, 20
+cf_ctl_ptyctl:
+        ld      (cf_seek_blk), a
+        ld      a, l
+        ld      (cf_seek_blk + 1), a
+        ld      a, (cf_name10)
+        ld      (cf_seek_blk + 2), a
+        ld      a, 18
+        jp      cf_ctl_ovl15
 
 ; -------------------------------------------------
 ; named devices (/DEV/NAME, spec 3.7.7)
@@ -2376,7 +2427,8 @@ cf_ctl_ovl15:
 ; (MM0/EM0/SG0/GR0), 11 MT0, 12 FS1T (tape),
 ; 13 HD0 (SASI HDD raw), 14 LO0 (loop device),
 ; 15 AUX (tape audio PCM), 16 PIPE/<sig><seq>,
-; 17 SE (serial)
+; 17 SE (serial), 18 PTY, 19 MTB, 20 MTC,
+; 21 MT (= MTB)
 cf_dev_raw:                             ; bare descriptor
         ld      a, (cf_drv)             ; 0 FD, 1 RD0, 2 RD1
         add     a, 4
@@ -2515,8 +2567,15 @@ cf_devtab:      db      "NULL", "ZERO", "CON", 0
                                 ; means all later bytes
                                 ; are NUL too)
                 db      "SE", 0, 0
+                db      "PTY", 0
+                db      "MTB", 0, "MTC", 0
+                db      "MT", 0, 0
 ; cf_dev_open: A = device id
 cf_dev_open:
+        cp      19              ; MTB/MTC/MT faces
+        jr      c, cfdo_id
+        ld      a, 11           ; open the MT0 stream
+cfdo_id:
         ld      (cf_name10), a
         ld      a, (cf_mode)
         cp      'r'
@@ -2877,17 +2936,40 @@ cf_t1_bare:                             ; SRCNAM = "MT0:"?
         ld      a, 11
         jp      cf_bare_go              ; shared bare check
 cf_t1_barename: db      "MT0:"
-; cf_t1_release: clear the busy flag when the current
-; handle is a tape handle (read close path).
-cf_t1_release:
+; cf_release_all: clear the busy flag of the
+; current device on read close (version 15
+; unification).  The busy cells are consecutive
+; (t1/hd/lo/aux/se_r/se_w): ids 11/12 map to
+; offset 0, ids 13..15 to offsets 1..3, id 17
+; (SE reader) to offset 4;
+; PIPE/PTY close through their overlays.
+cf_release_all:
         ld      a, (cf_fkind)
         cp      7
         ret     nz
         ld      a, (cf_name10)
         cp      11
         ret     c
+        cp      16
+        ret     z
+        cp      18
+        ret     nc
+        cp      13              ; MT0/FS1T: offset 0
+        jr      nc, cfra_sub
         xor     a
-        ld      (cf_t1_busy), a
+        jr      cfra_ok
+cfra_sub:
+        sub     12
+        cp      5               ; SE: offset 4
+        jr      nz, cfra_ok
+        ld      a, 4
+cfra_ok:
+        ld      e, a
+        ld      d, 0
+        ld      hl, cf_t1_busy
+        add     hl, de
+        xor     a
+        ld      (hl), a
         ret
 cf_t1_ensure:
         ld      hl, FATBUF + 15
@@ -2962,7 +3044,7 @@ cf_ovl_tab:
         dw      cf_t1_ensure, cf_t1_ensure
         dw      cf_hd_ensure, cf_lo_ensure
         dw      cf_aux_magic, cf_pipe_magic
-        dw      cf_se_magic
+        dw      cf_se_magic, cf_pty_magic
 
 ; HD0 SASI HDD stub (spec 2.17/3.7.7): the stream
 ; code lives in the .CFHDOVL overlay, loaded into
@@ -3011,27 +3093,6 @@ cfb_no:
         ret
 cf_hd_barename: db      "HD0:"
 cf_lo_barename: db      "LO0:"
-; cf_hd_release / cf_lo_release: clear the busy
-; flag when the current handle is that device
-; (read close).
-cf_hd_release:
-        ld      hl, cf_hd_busy
-        ld      a, 13
-        jr      cf_release_go
-cf_lo_release:
-        ld      hl, cf_lo_busy
-        ld      a, 14
-cf_release_go:
-        ld      b, a
-        ld      a, (cf_fkind)
-        cp      7
-        ret     nz
-        ld      a, (cf_name10)
-        cp      b
-        ret     nz
-        xor     a
-        ld      (hl), a
-        ret
 ; Entry stubs: ensure the overlay, then jump to
 ; FATBUF + offset (open 0, refill 3, flush 6,
 ; close 9, query 12, seek 15).
@@ -3047,14 +3108,19 @@ cf_ensure_go:
         ld      b, 4
         call    memcmp4
         jr      z, cf_ensure_ok
+        ; build ".CFxxOVL  " in NAMEBUF from the
+        ; magic "CFxx" (the name strings cost
+        ; 10 bytes each; the template is shared)
+        ld      hl, cf_ovlname_tmpl
+        ld      de, 0e358h              ; NAMEBUF
+        ld      bc, 10
+        ldir
         pop     hl
         push    hl
         inc     hl
-        inc     hl
-        inc     hl
-        inc     hl                      ; overlay name
-        ld      de, 0e358h              ; NAMEBUF
-        ld      bc, 10
+        inc     hl                      ; magic + 2
+        ld      de, 0e358h + 3
+        ld      bc, 2
         ldir
         ld      hl, FATBUF
         ld      (0e922h), hl            ; fr_ovr
@@ -3074,9 +3140,7 @@ cf_ensure_ng:
         scf
         ret
 cf_hd_magic:    db      "CFHD"
-cf_hd_ovlname:  db      ".CFHDOVL  "
 cf_lo_magic:    db      "CFLO"
-cf_lo_ovlname:  db      ".CFLOOVL  "
 
 ; AUX tape-audio stub (spec 3.7.7): the stream
 ; code lives in the .CFAUOVL overlay, loaded into
@@ -3087,19 +3151,13 @@ cf_lo_ovlname:  db      ".CFLOOVL  "
 ; FATBUF+18.  Without the overlay file on the
 ; current drive (or /SHARE, old /LIB) AUX opens and queries
 ; fail with error 1.
-cf_aux_release:
-        ld      hl, cf_aux_busy
-        ld      a, 15
-        jp      cf_release_go
 cf_aux_magic:   db      "CFAU"
-cf_aux_ovlname: db      ".CFAUOVL  "
 
 ; PIPE named-pipe stub (spec 3.7.7, version 13):
 ; stream code in .CFPIOVL, same FATBUF seat and
 ; entry table shape as .CFAUOVL (open / refill /
 ; flush / close / query / remove, magic "CFPI").
 cf_pipe_magic:  db      "CFPI"
-cf_pipe_ovlname: db     ".CFPIOVL  "
 
 ; SE serial stub (spec 3.7.7, version 14):
 ; stream code in .CFSEOVL, same FATBUF seat and
@@ -3107,12 +3165,12 @@ cf_pipe_ovlname: db     ".CFPIOVL  "
 ; flush / close / query / poll, magic "CFSE").
 ; The read close releases the reader here; the
 ; write close releases the writer in the overlay.
-cf_se_release:
-        ld      hl, cf_se_rbusy
-        ld      a, 17
-        jp      cf_release_go
 cf_se_magic:    db      "CFSE"
-cf_se_ovlname:  db      ".CFSEOVL  "
+cf_ovlname_tmpl: db     ".CF  OVL  "
+; PTY stub (spec 3.7.7, version 15): stream code
+; in .CFPTOVL, same seat/entry shape (open /
+; refill / flush / close / query / ctl, "CFPT").
+cf_pty_magic:   db      "CFPT"
 
         ; the code must end below the buffer block
         ; (0xC400); the build gate checks the size

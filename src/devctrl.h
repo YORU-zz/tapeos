@@ -18,3 +18,4 @@ int err_sub(char *valid);
 int do_pipe(int argc, char **argv, int sub);
 int do_mml(int argc, char **argv, int sub);
 int do_se(int argc, char **argv, int sub);
+int do_pty(int argc, char **argv, int sub);

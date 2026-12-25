@@ -1,5 +1,6 @@
 ; cfio-se.z80 - .CFSEOVL: serial (RS-232C)
 ; character-device overlay for CFIO version 14
+; (non-blocking flag added in version 15)
 ; (spec 3.7.7), loaded by the CFIO stub into
 ; FATBUF (0xC800) via FS_LOAD and kept in the
 ; per-handle context area, like .CFAUOVL (the
@@ -95,6 +96,22 @@ cf_se_open:
 ; /DEV/CON shape.  Carry (the .SEROVL seat
 ; could not reload) reads as EOF.
 cf_se_refill:
+        ; non-blocking (cf_ctl 19 / DEVCTRL, PTY
+        ; state cell flags bit1): empty = EOF
+        ld      hl, 0e927h
+        ld      a, (hl)
+        cp      'P'
+        jr      nz, cfse_rsin
+        inc     hl
+        inc     hl
+        bit     1, (hl)
+        jr      z, cfse_rsin
+        call    C_SPOLL
+        ret     c
+        or      a
+        scf
+        ret     z
+cfse_rsin:
         call    C_SIN
         ret     c
         ld      (cf_buf), a

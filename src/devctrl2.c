@@ -2,6 +2,10 @@
  * TU: one TU hits CC's relocation cap, the COBASE
  * precedent).  See devctrl.c. */
 #include "devctrl.h"
+int __cc_peek(int addr);
+int __cc_poke(int addr, int val);
+#define PTY_CELL 0xE927
+static void pty_cell_init(void);
 
 void banner(void)
 {
@@ -15,17 +19,18 @@ void usage(void)
     out_line("       DEVCTRL [-v] /dev/<name> <sub> [args...]");
     out_line("  NAME: MT0 FS1T AUX LO0 FD0 RD0 RD1 HD0");
     out_line("        MM0 EM0 EM1 GR0 SG0 SYS NULL ZERO");
-    out_line("        CON MML SE PIPE/<SIG><SEQ> DRIVER(USE)");
+    out_line("        CON MML SE PTY MT MTB MTC PIPE/<SIG><SEQ>");
+    out_line("        DRIVER(USE)");
     out_line("  NO SUBCOMMAND = status/info");
 }
 
 void list_devices(void)
 {
     banner();
-    out_s("/DEV/MT0   tape: rew ff stop eject play rec\r\n           status list check eot fsf wtest (MT)\r\n/DEV/FS1T  alias of MT0\r\n/DEV/AUX   tape audio PCM: play rec stop info\r\n/DEV/LO0   loop: bind [-r] FILE, unbind, status\r\n/DEV/FD0   floppy volume: info (DD/COPY move data)\r\n");
-    out_s("/DEV/RD0   RAMDISK 0: info\r\n/DEV/RD1   RAMDISK 1: info\r\n/DEV/HD0   SASI HDD volume: info (HDDRV driver)\r\n/DEV/MM0   main memory (dd-mmap): info\r\n/DEV/EM0   EMM memory (dd-mmap): info\r\n/DEV/EM1   EMM memory 1 (dd-mmap): info\r\n");
-    out_s("/DEV/GR0   GRAM store (dd-mmap): info\r\n/DEV/SG0   unified segment view (dd-mmap): info\r\n/DEV/SYS   runtime allocation (dd-mmap): info\r\n/DEV/NULL  sink / instant EOF: info\r\n/DEV/ZERO  zero stream: info\r\n/DEV/CON   console: info\r\n");
-    out_s("/DEV/MML   MML play sink: info (MMLDRV driver)\r\n/DEV/SE    serial RS-232C 9600 8N1: info\r\n/DEV/PIPE/<SIG><SEQ> named pipe: create/info/remove/list (PIPE)\r\nDRIVERS    RMM BLINK KEYMON HOOKSV JCON IME\r\n           HDDRV MMLDRV SEDRV GTLEDIT:\r\n           install [args], stop, detach, status\r\n\r\n");
+    out_s("/DEV/MT0   BLOCK tape: rew ff stop eject play rec\r\n           status list check eot fsf wtest (MT)\r\n/DEV/FS1T  BLOCK alias of MT0\r\n/DEV/MT    BLOCK alias of MTB\r\n/DEV/MTB   BLOCK tape record face (= MT0)\r\n/DEV/MTC   CHAR tape byte-stream face (= MT0)\r\n/DEV/AUX   CHAR tape audio PCM: play rec stop info\r\n/DEV/LO0   BLOCK loop: bind [-r] FILE, unbind, status\r\n/DEV/FD0   BLOCK floppy volume: info (DD/COPY move data)\r\n");
+    out_s("/DEV/RD0   BLOCK RAMDISK 0: info\r\n/DEV/RD1   BLOCK RAMDISK 1: info\r\n/DEV/HD0   BLOCK SASI HDD volume: info (HDDRV)\r\n/DEV/MM0   BLOCK main memory (dd-mmap): info\r\n/DEV/EM0   BLOCK EMM memory (dd-mmap): info\r\n/DEV/EM1   BLOCK EMM memory 1 (dd-mmap): info\r\n");
+    out_s("/DEV/GR0   BLOCK GRAM store (dd-mmap): info\r\n/DEV/SG0   BLOCK unified segment view: info\r\n/DEV/SYS   BLOCK runtime allocation: info\r\n/DEV/NULL  CHAR sink / instant EOF: info\r\n/DEV/ZERO  CHAR zero stream: info\r\n/DEV/CON   CHAR console: info\r\n");
+    out_s("/DEV/MML   CHAR MML play sink: info (MMLDRV)\r\n/DEV/SE    CHAR serial RS-232C 9600 8N1: info block nonblock\r\n/DEV/PTY   CHAR pseudo-terminal: info bind con|jcon|se block nonblock\r\n/DEV/PIPE/<SIG><SEQ> CHAR named pipe: create/info/remove/list (PIPE)\r\nDRIVERS    RMM BLINK KEYMON HOOKSV JCON IME\r\n           HDDRV MMLDRV SEDRV GTLEDIT:\r\n           install [args], stop, detach, status\r\n\r\n");
 }
 
 
@@ -91,15 +96,99 @@ static int do_static2(char *desc, char *hint,
 
 int do_mml(int argc, char **argv, int sub)
 {
-    return do_static2("MML TEXT SINK, PLAYS ON CLOSE",
+    return do_static2("CHAR MML TEXT SINK, PLAYS ON CLOSE",
                       "DRIVER: DEVCTRL MMLDRV install",
                       argc, argv, sub);
 }
 
 int do_se(int argc, char **argv, int sub)
 {
+    if (sub < argc && (eq_ci(argv[sub], "block") ||
+                       eq_ci(argv[sub], "nonblock"))) {
+        int flags;
+        pty_cell_init();
+        flags = __cc_peek(PTY_CELL + 2);
+        if (eq_ci(argv[sub], "nonblock"))
+            flags |= 2;
+        else
+            flags &= ~2;
+        __cc_poke(PTY_CELL + 2, flags);
+        return 0;
+    }
     return do_static2(
-        "SERIAL RS-232C, 9600 8N1 (SIN/SOUT)",
-        "USE AS A FILE: /DEV/SE (CFIO V14, .CFSEOVL)",
+        "CHAR SERIAL RS-232C, 9600 8N1 (SIN/SOUT)",
+        "USE AS A FILE: /DEV/SE (CFIO V15, .CFSEOVL); block/nonblock",
         argc, argv, sub);
+}
+
+/* ---- PTY / SE ioctl shape (2026-12-25) ----
+ * The PTY state cell 0E927h: "P", backend
+ * (0 CON, 1 JCON, 2 SE), flags (bit0 PTY
+ * non-blocking, bit1 SE non-blocking), busy.
+ * DEVCTRL bind/block/nonblock is the ioctl /
+ * O_NONBLOCK counterpart; CFIO cf_ctl 18/19
+ * is the program-side form. */
+static void pty_cell_init(void)
+{
+    if (__cc_peek(PTY_CELL) != 'P') {
+        __cc_poke(PTY_CELL, 'P');
+        __cc_poke(PTY_CELL + 1, 0);
+        __cc_poke(PTY_CELL + 2, 0);
+        __cc_poke(PTY_CELL + 3, 0);
+    }
+}
+
+static char *pty_backend_name(int b)
+{
+    if (b == 1)
+        return "JCON";
+    if (b == 2)
+        return "SE";
+    return "CON";
+}
+
+int do_pty(int argc, char **argv, int sub)
+{
+    int flags;
+    pty_cell_init();
+    flags = __cc_peek(PTY_CELL + 2);
+    if (sub >= argc || eq_ci(argv[sub], "info") ||
+        eq_ci(argv[sub], "status")) {
+        out_s("/DEV/PTY: CHAR PSEUDO-TERMINAL, BOUND TO /DEV/");
+        out_line(pty_backend_name(__cc_peek(PTY_CELL + 1)));
+        out_s(flags & 1 ? "  NONBLOCKING INPUT"
+                        : "  BLOCKING INPUT");
+        out_line(", USE AS A FILE: /DEV/PTY (CFIO V15)");
+        out_line("  bind con|jcon|se, block, nonblock");
+        return 0;
+    }
+    if (eq_ci(argv[sub], "bind")) {
+        int b;
+        if (sub + 1 >= argc)
+            return err_sub("bind con|jcon|se");
+        if (eq_ci(argv[sub + 1], "con"))
+            b = 0;
+        else if (eq_ci(argv[sub + 1], "jcon"))
+            b = 1;
+        else if (eq_ci(argv[sub + 1], "se"))
+            b = 2;
+        else
+            return err_sub("bind con|jcon|se");
+        __cc_poke(PTY_CELL + 1, b);
+        if (verbose) {
+            out_s("/DEV/PTY BOUND TO /DEV/");
+            out_line(pty_backend_name(b));
+        }
+        return 0;
+    }
+    if (eq_ci(argv[sub], "block") ||
+        eq_ci(argv[sub], "nonblock")) {
+        if (eq_ci(argv[sub], "nonblock"))
+            flags |= 1;
+        else
+            flags &= ~1;
+        __cc_poke(PTY_CELL + 2, flags);
+        return 0;
+    }
+    return err_sub("bind/block/nonblock/info");
 }

@@ -54,7 +54,9 @@ g 4000 [-v] /dev/<name> <sub> [args...]
 
 ## デバイス別サブコマンド
 
-- **MT0／FS1T**（テープ）：全サブコマンドを MT へ委譲します。
+- **MT0／FS1T／MT／MTB／MTC**（テープ）：全サブコマンドを MT へ委譲します。
+  MTB はブロック面、MTC はキャラクター面、MT は MTB の別名です
+  （CFIO 版15。開くストリームは MT0 と同じです）。
   `rew`（別名 `rewind`）／`ff`／`stop`／`eject`（別名
   `offline`）／`play`／`rec Y`／`status`／`list`／`check`／
   `eot`／`fsf [N]`／`wtest Y`。サブコマンド無しと `info` は
@@ -81,9 +83,16 @@ g 4000 [-v] /dev/<name> <sub> [args...]
   MINFO（IOCS 31）で取れる総ブロック数・データ開始・
   記述子世代・フラグを表示します（読めない媒体ではその旨を
   表示します）。
+- **PTY**（擬似端末、キャラクター）：`info`／`status`／省略で
+  繋ぎ先とブロッキング状態を表示し、`bind con|jcon|se` で
+  繋ぎ替え、`block`／`nonblock` で入力のブロッキングを
+  切り替えます（ioctl／`O_NONBLOCK` 相当。状態セル 0E927h に
+  残り、プログラムを跨いで効きます）。お行儀の良いプログラムは
+  `/DEV/PTY` をコンソールとして使います。
+- **SE**：`block`／`nonblock` で入力のブロッキングを切り替えます。
 - **HD0／MM0／EM0／EM1／GR0／SG0／SYS／NULL／ZERO／CON／
   MML／SE**：`info`／`status`／省略で静的説明と代替手段を
-  表示します。MINFO にはこれらのドライブ番号が無いため、
+  表示します（種別 BLOCK／CHAR 付き）。MINFO にはこれらのドライブ番号が無いため、
   容量等の動的表示はしません（HD0 の容量照会は CFIO
   cf_ctl 8、dd-mmap 系の台帳は DDMAP が担当です）。SE
   （シリアル、CFIO 版14）は送受信が `/DEV/SE` の読み書き
@@ -106,7 +115,9 @@ g 4000 [-v] /dev/<name> <sub> [args...]
 | MML | ○ 自前（静的） | × | × | × | × | 組み込みは `/dev/mmldrv install` 側。演奏は `/DEV/MML` 書き込み |
 | GRAM／EMM（`/DEV/GRAM`・`/DEV/EMM`） | × | × | × | × | × | デバイス名自体が未実装（§3.7.7 未実装事項）。名前解決が着地したら行を足す |
 | 名前付きパイプ（`/DEV/PIPE/<署名><順>`） | 委 PIPE info | 委 PIPE create | × | 委 PIPE remove | 委 PIPE list | 停止に相当する概念が無い（端の開閉は CFIO 側） |
-| SE（`/DEV/SE`） | ○ 自前（静的） | × | × | × | × | 送受信は `/DEV/SE` 読み書き（cf_ctl 15 記述子・16 poll）。開始・停止の概念が無い |
+| SE（`/DEV/SE`） | ○ 自前（静的） | × | × | × | ○ block/nonblock | 送受信は `/DEV/SE` 読み書き（cf_ctl 15 記述子・16 poll・19 切替え）。開始・停止の概念が無い |
+| PTY（`/DEV/PTY`） | ○ 自前（繋ぎ先・状態） | ○ bind con/jcon/se | × | × | ○ block/nonblock | 停止はコンソールを殺すため作らない。繋ぎ先の開始は各デバイス側 |
+| MTB／MTC／MT | 委 MT status | 委 play/rec | 委 stop/eject | ― | 委 MT 全般 | MT0 と同じストリーム。面の違いは種別（MTB/MT=BLOCK、MTC=CHAR） |
 
 セルフビルドキットについては、平坦 C ツール群に
 `DEVCTRL.LST` のような個別キットの慣習が無い（CFILER も
