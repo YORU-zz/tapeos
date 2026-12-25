@@ -7,12 +7,22 @@
 ; prt_init / prt_byte at the bottom of this file.
 ;
 ; Usage: R PRT / G 4000, then answer the FILE? prompt.
+; The file specification follows the common file
+; specification (docs/file-specification.md, B14):
+; an optional FD0:/RD0:/RD1: descriptor and, on an
+; FS2 volume, a hierarchical path with components
+; of up to 16 chars (resolved through FS2_PATH in
+; that drive's cwd); on a ver.0 / legacy volume a
+; root name of at most 10 chars.  A bare name
+; still means the FD root, as before.  Other
+; descriptors (HD0:/LO0:/SG0:/DEV) are refused
+; explicitly: the sector layer here is FD/RD.
 ; Argument form (roadmap 172, consuming the roadmap 82
 ; argument service): G 4000 FILE prints FILE with no
 ; prompt - exactly as if the name had been typed at FILE?.
 ; Only argv[0] is consumed; further arguments are ignored.
 ; With no argument the FILE? prompt runs as before.
-; The file comes from the FD (drive 0). Two kinds of file:
+; Two kinds of file:
 ;
 ;   text    printed as-is, except that a lone LF is expanded
 ;           to CR LF (printers need the carriage return;
@@ -54,7 +64,6 @@ prt_main:
 pm_name:
         or      a
         ret     z                       ; empty: back to shell
-        call    parse_name
         call    fopen                   ; terminal errors jump out
         call    sr_getc
         jr      c, prt_first_eof
@@ -113,49 +122,178 @@ af_none:
         ret
 
 ; ---------------------------------------------------------------
-; parse_name: LINEBUF -> PRTNAME (10 bytes, space padded,
-; a-z folded to A-Z, stops at space / NUL).
+; File specification (B14): LINEBUF holds the spec
+; text (argument or FILE? answer).  spec_parse
+; trims it to one token, picks the drive from an
+; FD0:/RD0:/RD1: descriptor (default FD, the
+; historical bare-name meaning) and refuses any
+; other ?D<digit>: descriptor.  (spec_ptr) keeps
+; the whole token for FS2_PATH; (spec_rest) is
+; past the descriptor for the ver.0 root parse.
 ; ---------------------------------------------------------------
-parse_name:
+F2PB            equ     0e9c0h
+CURDRV_CELL     equ     0e904h          ; spec 11 cur_drv
+spec_parse:
         ld      hl, LINEBUF
-pn_skip:
+sp_skip:
         ld      a, (hl)
         cp      ' '
+        jr      nz, sp_go
+        inc     hl
+        jr      sp_skip
+sp_go:
+        ld      (spec_ptr), hl
+        ld      (spec_rest), hl
+        xor     a
+        ld      (prt_drv), a
+        ; terminate the token at the first blank
+        push    hl
+sp_term:
+        ld      a, (hl)
+        or      a
+        jr      z, sp_tdone
+        cp      021h
+        jr      nc, sp_tnext
+        xor     a
+        ld      (hl), a
+        jr      sp_tdone
+sp_tnext:
+        inc     hl
+        jr      sp_term
+sp_tdone:
+        pop     hl
+        ; descriptor? ?D<digit>:
+        ld      a, (hl)
+        or      a
+        jp      z, prt_nofile
+        inc     hl
+        ld      a, (hl)
+        call    prt_upcase
+        cp      'D'
+        ret     nz                      ; bare name
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jr      c, sp_bare
+        cp      '9' + 1
+        jr      nc, sp_bare
+        inc     hl
+        ld      a, (hl)
+        cp      ':'
+        jr      nz, sp_bare
+        ; a descriptor: FD0: / RD0: / RD1: only
+        ld      hl, (spec_ptr)
+        ld      a, (hl)
+        call    prt_upcase
+        cp      'F'
+        jr      z, sp_fd
+        cp      'R'
+        jp      nz, prt_nofile
+        ld      a, (hl)
+        inc     hl
+        inc     hl
+        ld      a, (hl)                 ; digit
+        cp      '0'
+        jr      z, sp_rd0
+        cp      '1'
+        jp      nz, prt_nofile
+        ld      a, 2                    ; RD1:
+        jr      sp_set
+sp_rd0:
+        ld      a, 1                    ; RD0:
+        jr      sp_set
+sp_fd:
+        inc     hl
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jp      nz, prt_nofile
+        xor     a                       ; FD0:
+sp_set:
+        ld      (prt_drv), a
+        ld      hl, (spec_ptr)
+        ld      de, 4
+        add     hl, de
+        ld      (spec_rest), hl
+        ret
+sp_bare:
+        ret
+
+prt_upcase:
+        cp      'a'
+        ret     c
+        cp      'z' + 1
+        ret     nc
+        sub     020h
+        ret
+
+; parse_name: (spec_rest) -> PRTNAME (10 bytes,
+; space padded, a-z folded to A-Z).  Carry set
+; when the root name is empty, over 10 chars, or
+; contains a separator / colon / backslash:
+; hierarchy on a ver.0 volume is refused, never
+; truncated to a different file.
+parse_name:
+        ld      hl, (spec_rest)
+        ld      a, (hl)
+        cp      '/'
         jr      nz, pn_go
         inc     hl
-        jr      pn_skip
 pn_go:
         ld      de, PRTNAME
         ld      b, 10
 pn_lp:
         ld      a, (hl)
-        cp      021h                    ; NUL..space end the token
-        jr      c, pn_pad               ; (spec 3.4: TAB too)
-        cp      'a'
-        jr      c, pn_st
-        cp      'z' + 1
-        jr      nc, pn_st
-        sub     020h
-pn_st:
+        or      a
+        jr      z, pn_pad
+        cp      021h
+        jr      c, pn_bad
+        cp      '/'
+        jr      z, pn_bad
+        cp      05ch
+        jr      z, pn_bad
+        cp      ':'
+        jr      z, pn_bad
+        call    prt_upcase
         ld      (de), a
         inc     hl
         inc     de
         djnz    pn_lp
+        ld      a, (hl)
+        or      a
+        jr      nz, pn_bad              ; over 10 chars
+        or      a
         ret
 pn_pad:
+        ld      a, b
+        cp      10
+        jr      z, pn_bad               ; empty name
+pn_plp:
         ld      a, ' '
         ld      (de), a
         inc     de
-        djnz    pn_pad
+        djnz    pn_plp
+        or      a
+        ret
+pn_bad:
+        scf
         ret
 
 ; ---------------------------------------------------------------
-; Read-only TOSD file layer (FD only): the directory is
-; reached through MINFO (spec 3.6) and paged (spec 3.7),
-; so FS1 disks are read in full. Entries are 16 bytes
-; (name 10 / start / size / load), data from record 48.
+; Read-only file layer.  On an FS2 volume the spec
+; resolves through FS2_PATH (FSMOD, spec 3.7.2)
+; in the drive's cwd; on ver.0 / legacy the root
+; directory is paged as before (entries 16 bytes:
+; name 10 / start / size / load).  Data records
+; are read by sr_fill on (prt_drv).
 ; ---------------------------------------------------------------
 fopen:
+        call    spec_parse
+        call    f2_is_ver1
+        jr      nc, fo_fs2
+        ; ver.0 / legacy root
+        call    parse_name
+        jp      c, prt_nofile
         call    dir_begin
         jp      c, prt_nofile
         ld      hl, PRTNAME
@@ -173,33 +311,120 @@ fopen:
         inc     hl
         ld      d, (hl)
         ld      (sr_rem), de
+        jr      fo_tail
+fo_fs2:
+        call    f2_path
+        jp      c, prt_nofile
+        ld      a, (F2PB + 1)
+        and     2
+        jp      nz, prt_nofile          ; directory
+        ld      hl, (F2PB + 28)
+        ld      a, h
+        or      l
+        jp      nz, prt_nofile          ; size past 64K
+        ld      hl, (F2PB + 22)
+        ld      (sr_rec), hl
+        ld      hl, (F2PB + 26)
+        ld      (sr_rem), hl
+fo_tail:
         xor     a
         ld      (sr_pos), a
         ld      (sr_err), a
-        ld      a, d
-        or      e
+        ld      hl, (sr_rem)
+        ld      a, h
+        or      l
         ret     z                       ; empty file: no fill
         jp      sr_fill
+
+; f2_is_ver1: carry clear when (prt_drv) claims
+; FS2 (descriptor generation 3 + flag bit1).
+f2_is_ver1:
+        ld      a, (prt_drv)
+        ld      hl, DIRBUF
+        call    C_MINFO
+        ret     c
+        ld      a, (DIRBUF + 4)
+        cp      3
+        jr      nz, f2v_no
+        ld      a, (DIRBUF + 14)
+        and     2
+        jr      z, f2v_no
+        or      a
+        ret
+f2v_no:
+        scf
+        ret
+
+; f2_path: FS2_PATH on (spec_ptr) with (prt_drv)
+; and that drive's ENV cwd as the base.
+f2_path:
+        ld      hl, F2PB
+        ld      b, 64
+        xor     a
+f2p_clr:
+        ld      (hl), a
+        inc     hl
+        djnz    f2p_clr
+        ld      a, (prt_drv)
+        ld      (F2PB), a
+        ld      b, a
+        ld      a, 4                    ; ENV get cwd
+        rst     008h
+        db      05fh
+        jr      c, f2p_go               ; no ENV: root
+        ld      de, F2PB + 18
+        ld      bc, 4
+        ldir
+f2p_go:
+        ld      hl, (spec_ptr)
+        ld      (F2PB + 36), hl
+        rst     008h
+        db      059h                    ; FS2_PATH
+        ret
 
 ; ---------------------------------------------------------------
 ; FS1 directory layer (spec 3.6/3.7), read-only: dir_begin
 ; queries MINFO (the descriptor is the authority - record
 ; 32 is never trusted directly) and loads block 0;
 ; find_entry pages all directory blocks, so files past
-; entry 15 are found on FS1 disks.
+; entry 15 are found on FS1 disks.  The drive is
+; (prt_drv): FD directory records sit at DIRREC,
+; RAMDISK records at the block number itself.
 ; ---------------------------------------------------------------
 dir_load_n:
         ld      a, (dirblk)
         ld      e, a
         ld      d, 0
+        ld      a, (prt_drv)
+        or      a
+        jr      nz, dln_rd
         ld      hl, DIRREC
         add     hl, de
         ex      de, hl
         ld      hl, DIRBUF
         jp      C_DREAD
+dln_rd:
+        ld      hl, DIRBUF
+        jp      rd_read                 ; de = record
+
+; rd_read: DIRBUF/SECBUF (hl) <- record de on
+; (prt_drv), selecting the RAMDISK unit through
+; the cur_drv cell and restoring it.  Carry =
+; error, preserved across the restore.
+rd_read:
+        ld      a, (CURDRV_CELL)
+        ld      (prt_savdrv), a
+        ld      a, (prt_drv)
+        ld      (CURDRV_CELL), a
+        call    C_RREAD
+        push    af
+        ld      a, (prt_savdrv)
+        ld      (CURDRV_CELL), a
+        pop     af
+        ret
 
 dir_begin:
-        xor     a                       ; MINFO: a = drive (FD)
+        ld      a, (prt_drv)
         ld      hl, DIRBUF
         call    C_MINFO
         ret     c
@@ -266,7 +491,14 @@ fe_nf:
 sr_fill:
         ld      de, (sr_rec)
         ld      hl, SECBUF
+        ld      a, (prt_drv)
+        or      a
+        jr      nz, srf_rd
         call    C_DREAD
+        jr      srf_chk
+srf_rd:
+        call    rd_read
+srf_chk:
         jr      nc, srf_ok
         ld      a, 1
         ld      (sr_err), a
@@ -748,6 +980,14 @@ fs_nblk:
         db      1
 fe_name:
         dw      0
+spec_ptr:
+        dw      0
+spec_rest:
+        dw      0
+prt_drv:
+        db      0
+prt_savdrv:
+        db      0
 fe_ptr:
         dw      0
 sr_rec:

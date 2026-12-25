@@ -7,8 +7,10 @@
  * fails with ERR dir? (C stdio has no directory
  * interface).
  *
- * One table = one file NAME.OB on the current
- * drive, NAME 1..6 chars without a dot.  First
+ * One table = one file NAME.OB; NAME is a
+ * file-specification path (descriptor and
+ * directories allowed, B14) whose final
+ * component is 1..12 chars without a dot.  First
  * line is the column names, then one record per
  * line, fields separated by single spaces, LF
  * line ends, values without spaces or commas.

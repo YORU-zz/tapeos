@@ -1998,6 +1998,10 @@ python3 tools/mkd88 build/bootstub.bin build/shell.d88 0x2000 0x2000 full tp=1c
 # kernel function separation: .SCHOVL joins the seat
 # overlays and overflowed the cap; the sample remains
 # on uni2.d88).
+# DATE came off shell.d88 (2026-12-25, inventory B14:
+# TSCM hierarchical file/stream primitives grew
+# .TSCMOVL past the 1280-record cap by 2 blocks;
+# DATE remains on fd.d88, the UNI# set and tools.d88).
 # DIFF came off shell.d88 (2026-12-19, inventory B3:
 # .SYSOVL grew 541 -> 1620 bytes with the GRAM_EVICT
 # body and overflowed the disk; DIFF remains on
@@ -2073,7 +2077,6 @@ build/less.bin /BIN/LESS 0x4000
 build/tvi.bin /BIN/TVI 0x4000
 build/tshell.bin /BIN/TISH 0x4000
 build/fsutil.bin /BIN/FSUTIL 0x4000
-build/date.bin /BIN/DATE 0x4000
 build/scmcore.bin /SHARE/.SCMCORE 0x9000
 build/scmcore2.bin /SHARE/.SCMCORE2 0xc800
 build/cfio.bin /SHARE/.CFIO 0x9000

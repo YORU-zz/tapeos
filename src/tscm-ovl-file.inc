@@ -47,7 +47,7 @@ p_fileexists:
         call    pa_end
         pop     hl
         ld      (op_a), hl
-        call    file_find
+        call    fp_resolve
         jp      nc, ret_true
         ld      hl, (op_a)
         call    name_to_cfio
@@ -77,10 +77,9 @@ lb_read:
         ld      (tscm_fdest), hl
         ld      hl, 512
         ld      (tscm_fcap), hl
-        ld      hl, (op_a)
-        call    file_find
+        call    fp_resolve
         jr      c, lb_foreign
-        call    file_read_data
+        call    file_read_sectors
         ret     nc
 lb_foreign:
         ld      hl, (op_a)
@@ -115,6 +114,11 @@ p_filewrite:
         jr      z, pfw_foreign
         cp      6
         jr      z, pfw_foreign
+        call    fp_write_all
+        jp      nc, ret_true
+        ld      a, (fp_flag)
+        or      a
+        jp      nz, throw_tape          ; FS2 form failed
         ld      hl, (op_a)
         call    name_from_string
         jp      c, throw_tape
@@ -1661,3 +1665,250 @@ fwd_fail:
         scf
         ret
 
+; ---- B14: hierarchical file-specification forms ----
+; load / file-read / file-exists / file-write and
+; stream-open (via the exported fp_resolve /
+; fp_alloc stubs) accept the common file
+; specification on the current drive: on an FS2
+; volume a hierarchical path with components of
+; up to 16 chars (at most 63 chars of path text,
+; the linebuf half), resolved through FS2_PATH
+; in the drive's cwd; a current-drive FD0:/RD0:
+; prefix is accepted and stripped, another
+; drive is refused (fp_stripdrv, as delete-file
+; already did).  On ver.0 / legacy media only a
+; bare root name works, exactly as before.
+; OBASE / SCALC / TSCMSH inherit this through
+; stream-open / file-write / load.
+
+; fp_resolve: (op_a) = name STR -> carry clear
+; with (tscm_fstart)/(tscm_filelen) set and the
+; layer established on the current drive;
+; carry set = absent / directory / bad spec /
+; unreadable medium (the caller then tries the
+; foreign-format layer, as before).
+fp_resolve:
+        ld      hl, (op_a)
+        ld      de, linebuf
+        call    fp_strcpy
+        ret     c
+        call    file_begin
+        ret     c
+        call    fs_is_ver1
+        jr      c, fpr_v1
+        ld      hl, linebuf
+        call    fp_stripdrv
+        ret     c
+        call    fp_bare
+        ret     c
+        call    find_entry
+        ret     c
+        ld      de, 10
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (tscm_fstart), de
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (tscm_filelen), de
+        or      a
+        ret
+fpr_v1:
+        ld      hl, linebuf
+        call    fp_stripdrv
+        ret     c
+        call    fp_path
+        ret     c                       ; absent / error
+        ld      a, (FSMPB + 1)
+        and     6                       ; directory / trailing /
+        jp      nz, fpr_bad
+        ld      hl, (FSMPB + 28)
+        ld      a, h
+        or      l
+        jp      nz, fpr_bad              ; size past 64K
+        ld      hl, (FSMPB + 22)
+        ld      (tscm_fstart), hl
+        ld      hl, (FSMPB + 26)
+        ld      (tscm_filelen), hl
+        or      a
+        ret
+fpr_bad:
+        scf
+        ret
+
+; fp_alloc: (op_a) = name STR -> FS2 ALLOC
+; (no-reuse, reserve-max) on the current drive.
+; Carry clear: (fp_start) = start record,
+; (fp_units) = reserved sectors, and the name /
+; parent fields are saved in st_wname / st_wdir
+; for the COMMIT (the PB itself may be reused
+; by readers while a stream writer is open).
+; Carry set with (fp_flag) = 0: not an FS2
+; volume (the caller takes its legacy path);
+; (fp_flag) = 1: FS2 form refused / failed.
+fp_alloc:
+        xor     a
+        ld      (fp_flag), a
+        ld      hl, (op_a)
+        ld      de, linebuf
+        call    fp_strcpy
+        jp      c, fpa_bad
+        call    file_begin
+        jp      c, fpa_bad
+        call    fs_is_ver1
+        jr      nc, fpa_legacy          ; not FS2
+        ld      a, 1
+        ld      (fp_flag), a
+        ld      hl, linebuf
+        call    fp_stripdrv
+        jp      c, fpa_bad
+        call    fp_path
+        jr      nc, fpa_exists
+        or      a
+        jp      nz, fpa_bad             ; A=1: error
+        jr      fpa_go                  ; absent: create
+fpa_exists:
+        ld      a, (FSMPB + 1)
+        and     6
+        jp      nz, fpa_bad             ; directory
+fpa_go:
+        call    fp_save_name
+        call    fp_save_dir
+        ld      hl, fp_name
+        ld      de, st_wname
+        ld      bc, 16
+        ldir
+        ld      hl, fp_dir
+        ld      de, st_wdir
+        ld      bc, 4
+        ldir
+        call    fp_pb_namedir
+        ld      a, 3                    ; no-reuse + reserve-max
+        ld      (FSMPB + 1), a
+        call    svc_wrap
+        db      054h                    ; FS2_ALLOC
+        jp      c, fpa_bad
+        ld      hl, (FSMPB + 22)
+        ld      (fp_start), hl
+        ld      hl, (FSMPB + 27)
+        ld      (fp_units), hl
+        or      a
+        ret
+fpa_legacy:
+        scf
+        ret
+fpa_bad:
+        ld      a, 1
+        ld      (fp_flag), a
+        scf
+        ret
+
+; fp_write_all: file-write body.  Carry clear =
+; written through the FS2 form; carry set with
+; (fp_flag) = 0 = not FS2 (legacy path next),
+; (fp_flag) = 1 = FS2 failure.  The text is
+; (tscm_wsrc2)/(tscm_wlen); sectors go through
+; tscm_loadbuf on the current drive.
+fp_write_all:
+        call    fp_alloc
+        ret     c
+        ld      hl, (tscm_wlen)
+        ld      de, (fp_units)
+        ld      a, d
+        or      a
+        jr      nz, fpw_capok           ; >= 256 sectors
+        ld      d, e
+        ld      e, 0                    ; de = reserved*256
+        or      a
+        sbc     hl, de
+        jr      c, fpw_capok
+        jp      nz, fpw_bad             ; over reservation
+fpw_capok:
+        ld      hl, (fp_start)
+        ld      (fp_dst), hl
+        ld      hl, 0
+        ld      (fp_done), hl
+fpw_lp:
+        ld      hl, (fp_done)
+        ld      de, (tscm_wlen)
+        or      a
+        sbc     hl, de
+        jr      nc, fpw_commit          ; all written
+        ; one sector: copy min(256, left) + zero pad
+        ld      hl, tscm_loadbuf
+        ld      b, 0
+        xor     a
+fpw_z:
+        ld      (hl), a
+        inc     hl
+        djnz    fpw_z
+        ld      hl, (tscm_wlen)
+        ld      de, (fp_done)
+        or      a
+        sbc     hl, de                  ; hl = left
+        ld      a, h
+        or      a
+        jr      nz, fpw_full
+        ld      a, l
+        jr      fpw_n
+fpw_full:
+        xor     a                       ; 256 -> b = 0
+fpw_n:
+        ld      b, a
+        ld      hl, (tscm_wsrc2)
+        ld      de, (fp_done)
+        add     hl, de
+        ld      de, tscm_loadbuf
+        ld      a, b
+        or      a
+        jr      z, fpw_256
+        ld      c, b
+        ld      b, 0
+        ldir
+        jr      fpw_wr
+fpw_256:
+        ld      bc, 256
+        ldir
+fpw_wr:
+        ld      de, (fp_dst)
+        ld      hl, tscm_loadbuf
+        ld      a, (fs_drv)
+        or      a
+        jr      nz, fpw_rd
+        call    C_DWRITE
+        jr      fpw_chk
+fpw_rd:
+        call    C_RWRITE
+fpw_chk:
+        jp      c, fpw_bad
+        ld      hl, (fp_dst)
+        inc     hl
+        ld      (fp_dst), hl
+        ld      hl, (fp_done)
+        ld      de, 256
+        add     hl, de
+        ld      (fp_done), hl
+        jr      fpw_lp
+fpw_commit:
+        call    fsm_pb0
+        ld      hl, st_wname
+        ld      de, FSMPB + 2
+        ld      bc, 16
+        ldir
+        ld      hl, st_wdir
+        ld      de, FSMPB + 18
+        ld      bc, 4
+        ldir
+        ld      hl, (tscm_wlen)
+        ld      (FSMPB + 26), hl
+        call    svc_wrap
+        db      055h                    ; FS2_COMMIT
+        ret     nc
+fpw_bad:
+        ld      a, 1
+        ld      (fp_flag), a
+        scf
+        ret

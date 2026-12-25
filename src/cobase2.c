@@ -30,7 +30,7 @@ int __cc_cfio_putc(int c);
 
 int tlen;
 int ncols;
-char tname[7];
+char tname[64];
 int isopen;
 int hend;        /* header line length + LF */
 /* tbl last: with the big array first, CC placed
@@ -112,14 +112,56 @@ int bad_comma(char *s)
     return bad_char(s, ",");
 }
 
+/* Table spec (B14): a file-specification path
+ * whose final component is the table base name
+ * (1..12 chars, no dot, so NAME.OB / NAME.CSV
+ * stay within the 16-char component cap).
+ * Components are at most 16 chars, the whole
+ * spec at most 59 chars (CFIO name cap 63 minus
+ * ".CSV").  A descriptor, when present, is the
+ * usual ?D<digit>: form; CFIO resolves it and
+ * refuses unknown devices.  Backslash and
+ * wildcards are refused, never truncated. */
 int ok_name(char *n)
 {
     int len;
-    return (len = slen(n)) >= 1 && len <= 6 &&
-           !bad_char(n, ".:/");
+    int i;
+    int comp;
+    int last;
+    len = slen(n);
+    if (len < 1 || len > 59)
+        return 0;
+    if (bad_char(n, "\\*?"))
+        return 0;
+    comp = 0;
+    last = 0;
+    for (i = 0; i < len; i++) {
+        if (n[i] == '/') {
+            if (comp == 0 && i != 0 &&
+                n[i - 1] != ':')
+                return 0;
+            comp = 0;
+            last = i + 1;
+        } else if (n[i] == ':') {
+            if (i != 3 || comp != 3)
+                return 0;
+            comp = 0;
+            last = i + 1;
+        } else {
+            comp++;
+            if (comp > 16)
+                return 0;
+        }
+    }
+    if (comp < 1 || comp > 12)
+        return 0;
+    for (i = last; i < len; i++)
+        if (n[i] == '.')
+            return 0;
+    return 1;
 }
 
-/* build "NAME.OB" (csv=0) / "NAME.CSV" in buf[11] */
+/* build "NAME.OB" (csv=0) / "NAME.CSV" in buf[64] */
 void fname(char *buf, char *name, int csv)
 {
     char *ext;
@@ -153,7 +195,7 @@ int write_bytes(char *fn, char *buf,
 
 int flush(void)
 {
-    char fn[11];
+    char fn[64];
     if (!isopen)
         return 1;
     fname(fn, tname, 0);
@@ -176,7 +218,7 @@ int next_line(char *b, int pos, int len)
  * the cap (tbl clobbered on 2/3). */
 int load_file(char *name)
 {
-    char fn[11];
+    char fn[64];
     char *b;
     int c, n, r, pos, e, i, fields, nc;
     fname(fn, name, 0);
@@ -299,7 +341,7 @@ int join_tok(char **tok, int start, int n,
 
 int cmd_create(char **tok, int ntok)
 {
-    char fn[11];
+    char fn[64];
     int i, n, nc;
     if (!ok_name(tok[1]))
         return errc(E_NAME);
@@ -415,7 +457,7 @@ int cmd_update(char **tok)
 
 int cmd_export(char *name)
 {
-    char fn[11];
+    char fn[64];
     int ok, r;
     if (!ok_name(name))
         return errc(E_NAME);

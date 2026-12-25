@@ -353,7 +353,7 @@ def main():
                "tpython",
                "tpython2", "tpython3",
                "tpython4", "tpython5",
-               "tpython6", "tforth", "tforth2",
+               "tpython6", "tpython7", "tforth", "tforth2",
                "tforth3", "tforth4", "tforth5",
                "tforth6", "tforth7",
                "thsp", "thsp2", "thsp3",
@@ -373,7 +373,7 @@ def main():
                "tjulia56", "tjulia57", "tjulia58", "tjulia59",
                "tjulia60", "tjulia61", "tjulia62",
                "tjulia63", "tjulia64", "tjulia65",
-               "tjulia66",
+               "tjulia66", "tjulia67",
                "tjuliaovl",
                "tprolog", "tprolog2",
                "tprolog3", "tprolog4", "tprolog5",
@@ -396,16 +396,16 @@ def main():
                "tlua3", "tlua4", "tlua5",
                "tlua6", "tlua7", "tlua8",
                "tlua9", "tlua10", "tlua11", "tlua12",
-               "tlua13", "tlua14", "tlua15",
+               "tlua13", "tlua14", "tlua15", "tlua16",
                "tluaovl", "tcasl", "tcasl2", "tcasl3", "tcasl4",
                "tgo", "tgo2", "tgo3", "tgo4", "tgo5", "tgo6",
                "tgo7", "tgo8", "tgo9", "tgo10", "tgo11",
                "tgo12", "tgo13", "tgo14", "tgo15", "tgo16",
-               "tgo17", "tgo18", "tgo19", "tgoovl",
+               "tgo17", "tgo18", "tgo19", "tgo20", "tgoovl",
                "terl", "terl2", "terl3", "terl4", "terl5",
                "terl6", "terl7", "terl8", "terl9",
                "terl10", "terl11", "terl12", "terl13",
-               "terlovl", "terl14",
+               "terlovl", "terl14", "terl15",
                "toz", "toz2", "toz3", "toz4",
                "toz5", "toz6", "toz7", "toz8",
                "toz9", "toz10", "toz11", "toz12",
@@ -418,9 +418,9 @@ def main():
                "trust10", "trust11", "trust12",
                "trust13", "trust14", "trust15",
                "trust16", "trust17", "trust18",
-               "trust19", "trust20", "trustovl",
+               "trust19", "trust20", "trust21", "trustovl",
                "tclas", "tclas2",
-               "tclas3", "tclas4", "tclas5", "tclas6",
+               "tclas3", "tclas4", "tclas5", "tclas6", "tclas7",
                "tcobol", "tfort", "tpascal",
                "lint", "lint2", "fmt", "prof", "prof2", "toolio",
                "kprof",
@@ -1137,7 +1137,7 @@ crt_main_call:
             if tu == "rgedit" else \
             [f"{OBJ}/m4{c}.obj" for c in "bcdefgh"] \
             if tu == "m4" else \
-            [f"{OBJ}/tpython{c}.obj" for c in "23456"] \
+            [f"{OBJ}/tpython{c}.obj" for c in "234567"] \
             if tu == "tpython" else \
             [f"{OBJ}/tforth{c}.obj" for c in "234567"] \
             if tu == "tforth" else \
@@ -1162,7 +1162,7 @@ crt_main_call:
              for c in ["", {"tcobol": "2",
                             "tfort": "3",
                             "tpascal": "4"}[tu],
-                       "5", "6"]] \
+                       "5", "6", "7"]] \
             if tu in ("tcobol", "tfort",
                       "tpascal") else \
             [f"{OBJ}/tiad2.obj", f"{OBJ}/tiad3.obj",
@@ -2050,7 +2050,7 @@ crt_main_call:
               "tjulia56", "tjulia57", "tjulia58", "tjulia59",
               "tjulia60", "tjulia61", "tjulia62",
               "tjulia63", "tjulia64", "tjulia65",
-              "tjulia66"]
+              "tjulia66", "tjulia67"]
     tj_resident = ["ccrt_tp", "ccosrt", "tjulia13",
                    "tjulia",
                    "tjulia14", "tjulia8", "tjulia7",
@@ -2266,7 +2266,7 @@ crt_main_call:
                  ["tlua7"],
                  ["tlua14"],
                  ["tlua10", "tlua11"],
-                 ["tlua12"]]
+                 ["tlua12", "tlua16"]]
     tl_tus = [tu for grp in tl_groups for tu in grp]
     tl_resident = ["ccrt_tl", "ccosrt", "tlua",
                    "tlua5", "tlua15", "tluaovl"]
@@ -2460,7 +2460,7 @@ crt_main_call:
                  ["tgo8"],
                  ["tgo14"],
                  ["tgo15", "tgo16"],
-                 ["tgo18", "tgo19"]]
+                 ["tgo18", "tgo19", "tgo20"]]
     tg_tus = [tu for grp in tg_groups for tu in grp]
     tg_resident = ["ccrt_tl", "ccosrt", "tgo",
                    "tgo11", "tgoovl"]
@@ -2644,7 +2644,7 @@ crt_main_call:
     # cap 6144).  All mutable state lives in
     # the resident TUs so overlay reloads do
     # not lose it.
-    te_groups = [["terl2"],
+    te_groups = [["terl2", "terl15"],
                  ["terl6", "terl7"],
                  ["terl8", "terl10"],
                  ["terl9"],
@@ -3026,7 +3026,7 @@ crt_main_call:
     # cap 6144).  All mutable state lives in
     # the resident TUs so overlay reloads do
     # not lose it.
-    tr_groups = [["trust2"],
+    tr_groups = [["trust2", "trust21"],
                  ["trust6"],
                  ["trust14"],
                  ["trust7"],

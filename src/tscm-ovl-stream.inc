@@ -209,20 +209,12 @@ p_streamopen:
         jp      nz, throw_type
 pso_read:
         call    st_freeslot
-        ld      hl, (op_a)
-        call    file_find               ; hl = entry
+        call    fp_resolve              ; B14 path form
         jp      c, throw_tape
-        ld      de, 10
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
-        ld      (st_tmp2), de           ; start
-        inc     hl
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
-        ld      (st_tmp3), de           ; size
+        ld      hl, (tscm_fstart)
+        ld      (st_tmp2), hl           ; start
+        ld      hl, (tscm_filelen)
+        ld      (st_tmp3), hl           ; size
         ld      hl, (st_ptr)
         ld      (hl), 1
         inc     hl
@@ -243,7 +235,7 @@ pso_read:
         ld      (hl), a
         inc     hl
         ld      (hl), a
-        jr      pso_ret
+        jp      pso_ret
 pso_write:
         call    st_nowriter
         call    st_freeslot
@@ -254,6 +246,13 @@ pso_write:
         jp      z, throw_tape
         cp      6
         jp      z, throw_tape
+        xor     a
+        ld      (st_fs2), a
+        call    fp_alloc                ; B14 FS2 form
+        jp      nc, pso_fs2
+        ld      a, (fp_flag)
+        or      a
+        jp      nz, throw_tape          ; FS2 form failed
         ld      hl, (op_a)
         call    name_from_string
         jp      c, throw_tape
@@ -279,6 +278,19 @@ pso_write:
         ld      (K_FW_LEN), hl
         call    svc_wrap
         db      052h                    ; FS_COMMIT
+        jp      throw_tape
+pso_fs2:
+        ld      a, 1
+        ld      (st_fs2), a
+        ld      hl, (fp_start)
+        ld      (st_tmp2), hl
+        ld      hl, (fp_units)
+        ld      (st_tmp3), hl
+        ld      a, h
+        or      l
+        jr      nz, pso_wok
+        ; nothing reserved: commit empty, then fail
+        call    st_commit_fs2_empty
         jp      throw_tape
 pso_wok:
         ld      hl, (st_ptr)
@@ -538,6 +550,9 @@ psc_write:
 ; st_commit: commit the writer at (st_ptr) and free
 ; the slot.  Carry = failure (slot freed either way).
 st_commit:
+        ld      a, (st_fs2)
+        or      a
+        jr      nz, st_commit_fs2
         call    st_pos
         ld      (K_FW_LEN), hl
         ld      hl, 0
@@ -571,4 +586,61 @@ stcw_go:
         ld      (st_ptr), hl
         jp      st_commit
 
+; st_commit_fs2: FS2_COMMIT for the writer at
+; (st_ptr); the name/parent saved at ALLOC time
+; ride in st_wname/st_wdir (B14).  Slot freed
+; either way; carry = failure.
+st_commit_fs2:
+        call    st_pos
+        ld      (st_tmp2), hl           ; length
+        call    fsm_pb0
+        ld      hl, st_wname
+        ld      de, FSMPB + 2
+        ld      bc, 16
+        ldir
+        ld      hl, st_wdir
+        ld      de, FSMPB + 18
+        ld      bc, 4
+        ldir
+        ld      hl, (st_tmp2)
+        ld      (FSMPB + 26), hl
+        ld      hl, (st_ptr)
+        inc     hl
+        ld      a, (hl)
+        ld      (FSMPB), a
+        call    svc_wrap
+        db      055h                    ; FS2_COMMIT
+        push    af
+        xor     a
+        ld      (st_fs2), a
+        ld      hl, (st_ptr)
+        ld      (hl), 0
+        pop     af
+        ret
 
+; st_commit_fs2_empty: commit a zero-length
+; FS2 reservation (the ALLOC granted nothing).
+st_commit_fs2_empty:
+        ld      hl, (st_ptr)
+        ld      (hl), 2
+        inc     hl
+        ld      a, (CUR_DRV)
+        ld      (hl), a
+        ld      hl, 0
+        ld      (st_tmp2), hl
+        call    fsm_pb0
+        ld      hl, st_wname
+        ld      de, FSMPB + 2
+        ld      bc, 16
+        ldir
+        ld      hl, st_wdir
+        ld      de, FSMPB + 18
+        ld      bc, 4
+        ldir
+        call    svc_wrap
+        db      055h                    ; FS2_COMMIT
+        xor     a
+        ld      (st_fs2), a
+        ld      hl, (st_ptr)
+        ld      (hl), 0
+        ret

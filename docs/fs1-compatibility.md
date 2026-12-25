@@ -13,15 +13,15 @@
 
 | 分類 | 件数 | 意味 |
 |---|---:|---|
-| A 両対応・階層 | 47 | FS2 階層パス/16文字と ver.0 ルートの両方 |
-| B 両対応・ルート互換 | 42 | 両形式で動くがルート10文字まで |
+| A 両対応・階層 | 72 | FS2 階層パス/16文字と ver.0 ルートの両方 |
+| B 両対応・ルート互換 | 18 | 両形式で動くがルート10文字まで |
 | C FS2のみ | 4 | ver.0 に対応物なし。非v1 は明示拒否 |
 | D ver.0のみ・安全 | 9 | FS2 では拒否/空/意図的整形。無言破壊なし |
-| M 混在 | 6 | 副機能ごとに A/B/D が割れる |
-| E FS操作なし | 55 | 表示・ドライバ・診断・テープ・メモリのみ |
+| M 混在 | 4 | 副機能ごとに A/B/D が割れる |
+| E FS操作なし | 56 | 表示・ドライバ・診断・テープ・メモリのみ |
 | 合計 | 163 | docs/programs の文書単位（1文書に複数コマンドを含む場合がある） |
 
-## A 両対応・階層（47）
+## A 両対応・階層（72）
 
 FS2 階層パス/16文字と ver.0 ルートの両方。
 
@@ -31,6 +31,7 @@ FS2 階層パス/16文字と ver.0 ルートの両方。
 | [cc](programs/cc.md) | FS2_PATH 階層・16文字（2026-12-22）。poolload は v1 未対応 |
 | [cfiler](programs/cfiler.md) | FS2 サービス直接＋旧形式ルート |
 | [cfiotst](programs/cfiotst.md) | CFIO 検証 |
+| [cobase](programs/cobase.md) | 表パス指定（B14） |
 | [copy](programs/copy.md) | 再帰 -r 含む |
 | [cpp](programs/cpp.md) | FS2_PATH 階層・16文字（2026-12-22） |
 | [cwd](programs/cwd.md) | FSUTIL 標準名版（CD 別名）。v0 はルート形式のみ |
@@ -42,40 +43,64 @@ FS2 階層パス/16文字と ver.0 ルートの両方。
 | [dterm](programs/dterm.md) | CON/SE 直結、エスケープ子は PATHRUN 解決 |
 | [edas](programs/edas.md) |  |
 | [filer](programs/filer.md) | TSCM 原始手続き経由 |
+| [fmt](programs/fmt.md) | CFIO 経由階層（B14確認） |
 | [grep](programs/grep.md) | 記述子対応 |
 | [head](programs/head.md) | 記述子対応 |
 | [init](programs/init.md) | INITRC/SHELL= は階層解決 |
 | [jcon](programs/jcon.md) | フォント/辞書はFS2_PATH /SHARE+ルート、旧形式検索も |
+| [lint](programs/lint.md) | CFIO 経由階層（B14確認） |
+| [m4](programs/m4.md) | CFIO 経由階層（B14確認） |
 | [man](programs/man.md) | 記述子対応 |
 | [mced](programs/mced.md) |  |
 | [mdv](programs/mdv.md) |  |
 | [newasm](programs/newasm.md) |  |
 | [newfile](programs/newfile.md) |  |
+| [obase](programs/obase.md) | 表パス指定、TSCM経由（B14） |
 | [pagebin](programs/pagebin.md) | pl_search 解決。64KB超容器は FS2 のみ置ける |
 | [pager](programs/pager.md) | CAT/MORE/LESS |
 | [pipe](programs/pipe.md) | 名前付きパイプ管理、CFIO/EMM 名前台帳経由 |
+| [prof](programs/prof.md) | CFIO 経由階層（B14確認） |
+| [prt](programs/prt.md) | FD0:/RD0:/RD1:＋階層（B14） |
 | [pwd](programs/pwd.md) | FSUTIL 標準名版。v0 はルート表示 |
 | [rcs](programs/rcs.md) |  |
 | [rebuild](programs/rebuild.md) | v1 は FS2_REBUILD。旧バイナリは v1 破壊（警告） |
 | [ren](programs/ren.md) |  |
 | [rgcs](programs/rgcs.md) |  |
 | [sar](programs/sar.md) |  |
+| [scalc](programs/scalc.md) | TSCM 経由階層（B14） |
 | [sced](programs/sced.md) |  |
+| [sdbg](programs/sdbg.md) | CFIO 経由階層（B14確認） |
 | [sed](programs/sed.md) | 記述子対応 |
 | [shell-f](programs/shell-f.md) | ENUM 一覧 |
 | [sort](programs/sort.md) | 記述子対応 |
 | [sxfer](programs/sxfer.md) | CFIO stdio 経由、SE 直結 |
 | [tail](programs/tail.md) | 記述子対応 |
 | [tar](programs/tar.md) |  |
+| [tash](programs/tash.md) | fs2spec 階層（B14） |
+| [tcasl](programs/tcasl.md) | fs2spec 階層（B14） |
+| [tclas](programs/tclas.md) | fs2spec 階層（B14） |
+| [terl](programs/terl.md) | fs2spec 階層（B14） |
+| [tgo](programs/tgo.md) | fs2spec 階層（B14） |
+| [tjulia](programs/tjulia.md) | fs2spec 階層（B14） |
 | [tlink](programs/tlink.md) |  |
+| [tlua](programs/tlua.md) | fs2spec 階層（B14） |
 | [touch](programs/touch.md) | 記述子対応 |
+| [toz](programs/toz.md) | fs2spec 階層（B14） |
+| [tperl](programs/tperl.md) | CFIO 経由階層（B14確認） |
+| [tpjs](programs/tpjs.md) | fs2spec 階層（B14） |
+| [tprolog](programs/tprolog.md) | fs2spec 階層（B14） |
+| [tpython](programs/tpython.md) | fs2spec 階層（B14） |
+| [trust](programs/trust.md) | fs2spec 階層（B14） |
+| [tscm](programs/tscm.md) | load/file/stream 階層（B14）。現ドライブのみ |
+| [tscmsh](programs/tscmsh.md) | TSCM 原始手続き経由階層（B14） |
+| [tupl](programs/tupl.md) | fs2spec 階層（B14） |
 | [tvi](programs/tvi.md) |  |
 | [use](programs/use.md) | pl_search 解決（PATH/LIBPATH/ルート） |
 | [useloop](programs/useloop.md) |  |
 | [vshoot](programs/vshoot.md) | fs2cons 結線済み |
 | [wc](programs/wc.md) | 記述子対応 |
 
-## B 両対応・ルート互換（42）
+## B 両対応・ルート互換（18）
 
 両形式で動くがルート10文字まで。
 
@@ -83,42 +108,18 @@ FS2 階層パス/16文字と ver.0 ルートの両方。
 |---|---|
 | [calc](programs/calc.md) | 互換接口ルート |
 | [calccfg](programs/calccfg.md) | fmtprog 層。v1 ルート対応（2026-12-20） |
-| [cobase](programs/cobase.md) | ルート10文字 |
 | [fcopy](programs/fcopy.md) | TOSD 側ルート。v1 対応（2026-12-20） |
-| [fmt](programs/fmt.md) | CFIO 経由、パス受付はルート |
-| [ksced](programs/ksced.md) | 記述子対応の対象外 |
-| [lint](programs/lint.md) | CFIO 経由、パス受付はルート |
-| [m4](programs/m4.md) | ルート名のみ明記 |
-| [obase](programs/obase.md) | ルート10文字 |
-| [prof](programs/prof.md) | CFIO 経由、パス受付はルート |
-| [prt](programs/prt.md) | 旧目次走査。v1 では空に見える |
+| [ksced](programs/ksced.md) | 容量上限10,239/10,240Bで対象外（B14実測） |
 | [resctl](programs/resctl.md) | モジュール読込はルート探索 |
-| [scalc](programs/scalc.md) | TSCM 経由ルート |
-| [sdbg](programs/sdbg.md) | CFIO 経由、パス受付はルート |
 | [shell-r](programs/shell-r.md) | 互換接口ルート |
 | [shell-w](programs/shell-w.md) | 互換接口ルート |
 | [smallc](programs/smallc.md) | CFIO ローダー。poolload は v1 未対応 |
 | [stdio](programs/stdio.md) | CFIO 経由。階層は呼び側の名前検証次第 |
-| [tash](programs/tash.md) | スクリプト/リダイレクトはルート |
-| [tcasl](programs/tcasl.md) | 旧FSサービス、ルート10文字 |
-| [tclas](programs/tclas.md) | 旧FSサービス、ルート10文字 |
-| [terl](programs/terl.md) | 旧FSサービス、ルート10文字 |
-| [tforth](programs/tforth.md) | 旧FSサービス、ルート10文字 |
-| [tgo](programs/tgo.md) | 旧FSサービス、ルート10文字 |
-| [thsp](programs/thsp.md) | 旧FSサービス、ルート10文字 |
-| [tiad](programs/tiad.md) | 旧FSサービス、ルート10文字 |
-| [tiny-scheme](programs/tiny-scheme.md) | ルート10文字 |
+| [tforth](programs/tforth.md) | 像がドライバ席0xD000を跨ぐためルート（B14空きセル） |
+| [thsp](programs/thsp.md) | 像がドライバ席0xD000を跨ぐためルート（B14空きセル） |
+| [tiad](programs/tiad.md) | 像がドライバ席0xD000を跨ぐためルート（B14空きセル） |
 | [tinybasic](programs/tinybasic.md) | tblib poolload は v1 未対応 |
-| [tjulia](programs/tjulia.md) | 旧FSサービス、ルート10文字 |
-| [tlua](programs/tlua.md) | 旧FSサービス、ルート10文字 |
-| [tlucid](programs/tlucid.md) | 旧FSサービス、ルート10文字 |
-| [toz](programs/toz.md) | 旧FSサービス、ルート10文字 |
-| [tperl](programs/tperl.md) | CFIO 経由、パス受付はルート |
-| [tpjs](programs/tpjs.md) | 旧FSサービス、ルート10文字 |
-| [tprolog](programs/tprolog.md) | 旧FSサービス、ルート10文字 |
-| [tpython](programs/tpython.md) | 旧FSサービス、ルート10文字 |
-| [trust](programs/trust.md) | 旧FSサービス、ルート10文字 |
-| [tupl](programs/tupl.md) | 旧FSサービス、ルート10文字 |
+| [tlucid](programs/tlucid.md) | 像がドライバ席0xD000を跨ぐためルート（B14空きセル） |
 | [wics](programs/wics.md) | CFIO ローダーのみ v1 対応 |
 | [wics-tools](programs/wics-tools.md) | ルート10文字 |
 | [wicsc](programs/wicsc.md) | CFIO ローダーのみ v1 対応 |
@@ -151,7 +152,7 @@ FS2 では拒否/空/意図的整形。無言破壊なし。
 | [soswrap](programs/soswrap.md) | 13+3→10文字変換。ゲスト互換 |
 | [yahbi](programs/yahbi.md) | LOAD/SAVE/FILES は v0。SAVE は v1 拒否、LOAD は空 |
 
-## M 混在（6）
+## M 混在（4）
 
 副機能ごとに A/B/D が割れる。
 
@@ -161,10 +162,8 @@ FS2 では拒否/空/意図的整形。無言破壊なし。
 | [ddmap](programs/ddmap.md) | セグメント台帳は形式中立、ファイル操作はルート互換 |
 | [diagnostics](programs/diagnostics.md) | FS2TST 等は v1、他は形式中立 |
 | [tmake](programs/tmake.md) | 対象は記述子対応、Makefile/レシピはルート |
-| [tscm](programs/tscm.md) | dir-list/delete/rename/copy は階層、load 等はルート |
-| [tscmsh](programs/tscmsh.md) | 外部実行は階層、スクリプト/リダイレクトはルート |
 
-## E FS操作なし（55）
+## E FS操作なし（56）
 
 表示・ドライバ・診断・テープ・メモリのみ。
 
@@ -222,6 +221,7 @@ FS2 では拒否/空/意図的整形。無言破壊なし。
 | [shell-v](programs/shell-v.md) | シェル組み込み |
 | [shell-x](programs/shell-x.md) | シェル組み込み |
 | [soscrn](programs/soscrn.md) |  |
+| [tiny-scheme](programs/tiny-scheme.md) | FSファイル操作なし（テープのみ、B14確認） |
 | [tshell](programs/tshell.md) | シェル前面 |
 | [wavtape](programs/wavtape.md) | テープ装置。ファイルは CFIO 経由 |
 | [width](programs/width.md) |  |

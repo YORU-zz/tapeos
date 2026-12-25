@@ -4,8 +4,11 @@
 ; first line is the column names, then one record per
 ; line, fields separated by spaces (LF line ends).
 ; Values are numbers or short strings without spaces
-; or commas.  NAME is at most 6 chars so NAME.OB and
-; NAME.CSV fit TOSD names.  Table I/O is line-streamed
+; or commas.  NAME is a file-specification path
+; (B14: descriptor/directories on the current
+; drive) whose final component is 1..12 chars
+; without a dot, so NAME.OB / NAME.CSV fit the
+; 16-char component cap.  Table I/O is line-streamed
 ; (stream-open/readline/writeline), so the old 384-byte
 ; file-read/file-write cap no longer applies; the
 ; in-memory cap is 384 bytes of header+rows: the
@@ -62,9 +65,14 @@
   (if (f (car xs)) (cons (car xs) (fl (cdr xs) f)) (fl (cdr xs) f))))
   (define (c2 c n i) (if (null? c) #f
   (if (string=? n (car c)) i (c2 (cdr c) n (+ i 1)))))
-  (define (ci n) (c2 cs n 0)) (define (ok n)
+  (define (ci n) (c2 cs n 0)) (define (ok2 n i c d)
+  (if (= i (string-length n)) (and (>= c 1) (<= c 12) (not d))
+  ((lambda (ch) (if (= ch 47) (and (or (>= c 1) (= i 0) (= (string-ref n (- i 1)) 58)) (<= c 16)
+  (ok2 n (+ i 1) 0 #f)) (if (= ch 92) #f
+  (ok2 n (+ i 1) (+ c 1) (or d (= ch 46))))))
+  (string-ref n i)))) (define (ok n)
   (and (string? n) (>= (string-length n) 1)
-  (<= (string-length n) 6) (not (sh-find n 46)))) (define (v1 v)
+  (<= (string-length n) 59) (ok2 n 0 0 #f))) (define (v1 v)
   (and (string? v) (> (string-length v) 0)
   (not (sh-find v 44)) (not (sh-find v 32)))) (define (vc xs)
   (if (null? xs) #t (and (v1 (car xs)) (vc (cdr xs))))) (define (sl xs)

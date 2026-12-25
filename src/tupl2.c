@@ -81,47 +81,11 @@ static void set_namebuf(char *name10)
     for (i = 0; i < 10; i++)
         __cc_poke(K_NAMEBUF + i, name10[i] & 255);
 }
+#include "fs2spec.h"
 static int legacy_load(char *file, char *buf,
                        int cap)
 {
-    static char name10[10];
-    int drv;
-    int old;
-    int ent;
-    int rec;
-    int left;
-    int len;
-    int i;
-    if (parse_name(file, name10, &drv) < 0)
-        return -1;
-    old = __cc_peek(K_CURDRV);
-    set_namebuf(name10);
-    __cc_poke(K_CURDRV, drv);
-    ent = 0;
-    if (__cc_fs_begin() == 0)
-        ent = __cc_fs_find();
-    __cc_poke(K_CURDRV, old);
-    if (ent == 0)
-        return -1;
-    rec = __cc_peek16(ent + 10);
-    left = __cc_peek16(ent + 12);
-    len = 0;
-    while (left > 0 && len < cap - 1) {
-        int n;
-        if (__cc_blk_read(drv, rec, secbuf) != 0)
-            break;
-        rec++;
-        n = left > 256 ? 256 : left;
-        if (n > cap - 1 - len)
-            n = cap - 1 - len;
-        for (i = 0; i < n; i++) {
-            buf[len] = secbuf[i];
-            len++;
-        }
-        left -= n;
-    }
-    buf[len] = 0;
-    return len;
+    return fs2spec_load(file, buf, cap, secbuf);
 }
 static char filebuf[2048];
 static int filelen;

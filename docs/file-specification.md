@@ -163,7 +163,7 @@ TOS/DOS 分離に伴う新用語と、現行文書の旧用語は一対一に対
 - 引数形式は無言原則（フィルター系は標準出力にデータのみ）を
   維持します。本規約は指定の文法であり、出力規約とは別です。
 
-## 全プログラム棚卸しマトリクス（2026-12-22）
+## 全プログラム棚卸しマトリクス（2026-12-22、B14 で 2026-12-25 更新）
 
 文書単位145件の形式対応分類（[fs1-compatibility.md](fs1-compatibility.md)）
 を、ファイル指定の観点（記述子・階層・成分16・ワイルドカード・
@@ -177,14 +177,14 @@ dd-mmap／/DEV・旧0/1形式）で組み直したものです。○＝規約ど
 
 | 群 | 件数 | 記述子 | 階層・成分16 | ワイルドカード | dd-mmap／/DEV | 旧0/1 | 空きセルの理由・後続 |
 |---|---:|---|---|---|---|---|---|
-| A 両対応・階層（DIR/COPY/DEL/REN/FSUTIL/NEWASM/EDAS/SCED/MCED/TVI/MDV/TAR/RCS/SAR/TLINK/TMAKE/DIFF/PATCH/NEWFILE/REBUILD/FILER 等） | 39 | ○ | ○ | DIR/DEL 等、最終成分のみ | DIR は SG0: 等台帳表示○、他は△ | 対話プロンプトに残存（下記） | — |
-| CFIO 消費者（CAT/MORE/LESS/GREP/WC/SED/AWK/HEAD/TAIL/SORT/MAN/TOUCH、fopen 系ライブラリ） | A の一部 | ○ | ○（全体63文字上限） | × 単一ファイル前提、個別文書に明記 | ○ | × 無し | 全体127文字への拡張は CFIO 名前バッファ（CPMEXT 上）の再配置が要るため後続（B14）。超過は明示エラー化済み（2026-12-22） |
-| CC／CPP | 2（B から移動） | ○ FD0:/RD0: | ○（全体127・成分16） | × 単一ファイル、明示拒否 | × 明示拒否 | × 無し | RD1:・/DEV/*・SG0: 等はセクタ I/O が FD/RD 対のため空きセル。stdio 経由（CFIO）では到達可。後続 B14 で再判断 |
-| B 両対応・ルート互換（CALC/CALCCFG/FCOPY/KSCED/LINT/M4/OBASE/COBASE/PRT/PROF/RESCTL/SCALC/SDBG/SMALLC/STDIO/TASH/TCLAS/TFORTH/THSP/TIAD/TINY-SCHEME/TINYBASIC/TPERL/TPJS/TLUA/TPROLOG/TPYTHON/TUPL/WICS/WICS-TOOLS/WICSC 等） | 33 | △ 一部のみ | × ルート10文字 | × | △ CFIO 経由の一部のみ | △ | 旧 FS サービス／自前名前検証が上限。言語処理系は各々のファイル接口（LOAD/SAVE/open 等）の再設計が要るため、後続 B14「デバイス記述子未対応群の追随」で個別に寄せる。FS2 ボリュームを無言で壊す経路は無い（明示拒否かルート互換） |
-| C FS2 のみ（FSUTIL 系標準名 MKDIR/DELDIR、FS1T） | 4 | ○ | ○ | × | × | 引数 0/1/2 が残存（FSUTIL） | 裸ドライブ引数は記述子付きパスで代替可。撤廃は破壊的変更のため B14 で一括判断 |
-| D ver.0 のみ・安全（FDIR/FNEW/JCON/KANJI/MKTAPE/MKTOSD/SHELL-I/SOSFIL/SOSWRAP/YAHBI） | 10 | × | × | × | × | △ | 外来形式専用・意図的整形・ゲスト互換が理由のものは対象外セルとして正当。YAHBI/KANJI/JCON の階層対応は B14／個別項目 |
-| M 混在（CPMWRAP/DDMAP/診断/TSCM/TSCMSH） | 5 | △ | △ | △ | △ | △ | 副機能ごとに A/B/D が割れる。TSCM の load 等がルート制限。B14 で副機能単位に寄せる。TMAKE は 2026-12-23 拡張で Makefile パス指定・依存 LIBPATH/PATH 検索・レシピ PATH 検索が入り A へ移動 |
-| E FS 操作なし（ドライバ・診断・表示・シェル組み込み等） | 53 | — | — | — | — | — | ファイル指定を持たないため対象外。モジュール読込はローダー（PATHRUN／pathlib）の規約に従う |
+| A 両対応・階層（DIR/COPY/DEL/REN/FSUTIL/NEWASM/EDAS/SCED/MCED/TVI/MDV/TAR/RCS/SAR/TLINK/DIFF/PATCH/NEWFILE/REBUILD/FILER、言語側・TASH・TSCM・OBASE/COBASE・PRT 等） | 72 | ○ | ○ | DIR/DEL 等、最終成分のみ | DIR は SG0: 等台帳表示○、他は△ | 対話プロンプトに残存（下記） | — |
+| CFIO 消費者（CAT/MORE/LESS/GREP/WC/SED/AWK/HEAD/TAIL/SORT/MAN/TOUCH、fopen 系ライブラリ） | A の一部 | ○ | ○（全体63文字上限） | × 単一ファイル前提、個別文書に明記 | ○ | × 無し | 全体127文字への拡張は CFIO 名前バッファ（CPMEXT 上）の再配置が要るため空きセル（B14 では 63 文字上限を維持と判断）。超過は明示エラー化済み（2026-12-22） |
+| CC／CPP | 2（B から移動） | ○ FD0:/RD0: | ○（全体127・成分16） | × 単一ファイル、明示拒否 | × 明示拒否 | × 無し | RD1:・/DEV/*・SG0: 等はセクタ I/O が FD/RD 対のため空きセル（B14 で維持と判断）。stdio 経由（CFIO）では到達可 |
+| B 両対応・ルート互換（CALC/CALCCFG/FCOPY/KSCED/RESCTL/SMALLC/STDIO/TFORTH/THSP/TIAD/TINYBASIC/YAHBC/WICS/WICS-TOOLS/WICSC 等） | 18 | △ 一部のみ | × ルート10文字 | × | △ CFIO 経由の一部のみ | △ | B14（2026-12-25）で言語側・TASH・TSCM・OBASE/COBASE・PRT は A へ移動。残る理由は個別：TFORTH/THSP/TIAD/TLUCID は像がドライバ席 0xD000 を跨ぎ FS2 サービス呼出で自壊するため（オーバーレイ化が後続）、KSCED は容量上限 10,239/10,240B 実測、CALC/FCOPY/RESCTL/WICS 系は互換接口・モジュール読込の設計が理由。FS2 ボリュームを無言で壊す経路は無い |
+| C FS2 のみ（FSUTIL 系標準名 MKDIR/DELDIR、FS1T） | 4 | ○ | ○ | × | × | 引数 0/1/2 が残存（FSUTIL） | 裸ドライブ引数は記述子付きパスで代替可。撤廃は破壊的変更のため B14 で「維持」と判断（下記） |
+| D ver.0 のみ・安全 | 9 | × | × | × | × | △ | 外来形式専用・意図的整形・ゲスト互換が理由のものは対象外セルとして正当。YAHBI/KANJI の階層対応は個別項目（JCON は A 済み） |
+| M 混在（CPMWRAP/DDMAP/診断/TMAKE） | 4 | △ | △ | △ | △ | △ | 副機能ごとに A/B/D が割れる。TSCM/TSCMSH は B14 で load/file/stream 階層化し A へ移動（現ドライブのみ、パス63文字まで）。TMAKE は対象が記述子対応、Makefile/レシピがルートのため M |
+| E FS 操作なし（ドライバ・診断・表示・シェル組み込み等） | 56 | — | — | — | — | — | ファイル指定を持たないため対象外。モジュール読込はローダー（PATHRUN／pathlib）の規約に従う |
 | TISH | 1 | ○ drv FD0:/RD0:（2026-12-22） | △ cd は FSUTIL 経由○、外部実行は PATH 検索○、リダイレクト先はルート | × | × | × 撤廃済み | RD1: 選択はセクタ I/O が FD/RD 対のため空きセル（表示は RD1: も出す）。リダイレクト／TMPDIR の階層指定は常駐席とモジュール席の重なりが理由 |
 | TMSH（TOS 標準シェル） | 1 | × 凍結例外 | FS0/FS1 限定 | △ | △ | ○ 0/1 凍結 | D8 の凍結例外。DOS へ持ち込まない |
 | ホストツール（tostools/fs1v1/fs1t/fs1check/mkdiskdocs） | 5 | — | ○ FS2 対応 | — | — | — | putfiles/putfile/putfont は ver.0 のみ（盤生成の主力、FS2 統一時の移行対象として空きセル）。mkmanpages は名前10文字前提 |
@@ -194,8 +194,9 @@ dd-mmap／/DEV・旧0/1形式）で組み直したものです。○＝規約ど
 引数形式では TISH `drv` を記述子化し旧形式を明示拒否しました
 （破壊的変更）。残るのは次の2群で、いずれも記述子付きパス指定が
 既に使えるため機能欠落ではなく表記の二重化です。撤廃はスクリプト・
-レシピ・対話手順への破壊的変更になるため、後続 B14 で一括して
-判断・実施します。
+レシピ・対話手順への破壊的変更になるため、B14（2026-12-25）で
+「維持」と判断しました。記述子形式が既に使え、機能欠落ではない
+ためです。再判断は展示後の FS2 統一時に行います。
 
 - 裸ドライブ引数：DIR／FSUTIL（標準名版含む）の `[0|1|2]`、
   DEL 等の先頭 `0`／`1` 引数、TVI のドライブ引数。
@@ -203,7 +204,15 @@ dd-mmap／/DEV・旧0/1形式）で組み直したものです。○＝規約ど
   REBUILD／REN／TOUCH／FSUTIL／TVI の `DRIVE (0=FD, ...)?`、
   EDAS の `U [D]`、MCED のドライブトグル。
 
-### 共通接口の現状（2026-12-22 時点）
+### 共通接口の現状（2026-12-25、B14 更新）
+
+- fs2spec（src/fs2spec.h、B14）：CC 製 tiny 言語と TASH の共通
+  ローダー。FD0:/RD0: 記述子・階層・成分16・全体127・ENV cwd
+  相対を FS2_PATH/ALLOC/COMMIT で解決し、ver.0 ではルート10文字。
+  RD1:/HD0:/LO0:/SG0:/DEV は明示拒否（セクタ層が FD/RD 対）。
+  像がドライバ席 0xD000 を跨ぐプログラム（TFORTH/THSP/TIAD/
+  TLUCID）は FS2 サービス呼出で像末尾がモジュールに上書きされる
+  ため対象外（空きセル、オーバーレイ化が後続）。
 
 - FS2_PATH（FSMOD サービス）：記述子・階層・成分16・cwd 相対を解決。
   区切りは `/` のみで `\` は明示エラー（2026-12-22、従来は受理）。

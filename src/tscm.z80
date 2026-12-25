@@ -2496,6 +2496,9 @@ st_tmp3:        ds      2
 st_src:         ds      2
 st_wlen:        ds      2
 st_rem:         ds      2
+st_fs2:         ds      1               ; writer is FS2 ALLOC (B14)
+st_wname:       ds      16              ; FS2 writer name field
+st_wdir:        ds      4               ; FS2 writer parent LE32
 GC_CONS_MAP     equ     (CONS_END - CONS_BASE) / 4 / 8 + 1
 GC_ATOM_MAP     equ     (ATOM_END - ATOM_BASE) / 8 / 8 + 1
 GC_STR_MAP      equ     (STR_END - STR_BASE) / 8

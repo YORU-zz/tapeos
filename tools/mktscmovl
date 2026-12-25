@@ -82,7 +82,7 @@ MODULES = [
      ["p_load", "p_fileexists", "p_fileread",
       "p_filewrite", "p_deletefile", "p_dirlist",
       "p_renamefile", "p_copyfile",
-      "fsm_pb0"]),
+      "fsm_pb0", "fp_resolve", "fp_alloc"]),
     ("misc", "src/tscm-ovl-misc.inc",
      ["p_arenainfo", "p_cmdline", "p_exit",
       "p_shsplit", "p_shjoin", "p_shfind",
