@@ -239,6 +239,8 @@
 #                     (Tiny Python) and the HELLO.PY
 #                     sample (cc3.d88 is full)
 #   tprolog.d88       bootable shell disk with TPROLOG
+#   tgo.d88           bootable shell disk with TGO
+#                     (Tiny Go) and HELLO.GO
 #   casl.d88          bootable shell disk with TCASL
 #                     (CASL II / COMET II) and the
 #                     HELLO.CASL sample
@@ -2680,6 +2682,41 @@ python3 tools/putfiles build/tforth.d88 --fs0 \
     build/cfio.bin .CFIO 0x9000 \
     build/cc/TFORTH TFORTH 0x4000 \
     src/HELLO.FTH HELLO.FTH 0 \
+    build/dir.bin DIR 0x4000 \
+    build/echo.bin ECHO 0x4000 \
+    build/true.bin TRUE 0x4000 \
+    build/false.bin FALSE 0x4000
+# TGO disk: shell + TGO resident + .TGn.OVL
+# overlays + HELLO.GO sample.
+# Script reading uses the legacy FS services,
+# so no .CFIO is needed for TGO itself; the
+# shell set matches tforth.d88.
+python3 tools/mkd88 build/bootstub.bin build/tgo.d88 0x2000 0x2000 full tp=1c
+python3 tools/putfiles build/tgo.d88 --fs0 \
+    build/tapeos-x1.tosr .TOSBODY 0x2000 \
+    build/shell-front.bin .SHELL 0x4000 \
+    build/gtledit-x1.bin .GTLEDIT 0xe180 \
+    build/dbgovl.bin .DBGOVL 0xefa0 \
+    build/fsmven.bin .FSMVEN 0xefa0 \
+    build/fs2mod.bin .FS2MOD 0xd000 \
+    build/fs2wrt.bin .FS2WRT 0xd000 \
+    build/fs2utl.bin .FS2UTL 0xd000 \
+    build/epool.bin .EPOOL 0xd000 \
+    build/histmod.bin .HISTMOD 0x9000 \
+    build/cfio.bin .CFIO 0x9000 \
+    build/cc/TGO TGO 0x4000 \
+    build/cc/.TG1.OVL .TG1.OVL 0xc000 \
+    build/cc/.TG2.OVL .TG2.OVL 0xc000 \
+    build/cc/.TG3.OVL .TG3.OVL 0xc000 \
+    build/cc/.TG4.OVL .TG4.OVL 0xc000 \
+    build/cc/.TG5.OVL .TG5.OVL 0xc000 \
+    build/cc/.TG6.OVL .TG6.OVL 0xc000 \
+    build/cc/.TG7.OVL .TG7.OVL 0xc000 \
+    build/cc/.TG8.OVL .TG8.OVL 0xc000 \
+    build/cc/.TG9.OVL .TG9.OVL 0xc000 \
+    build/cc/.TGA.OVL .TGA.OVL 0xc000 \
+    build/cc/.TGB.OVL .TGB.OVL 0xc000 \
+    src/HELLO.GO HELLO.GO 0 \
     build/dir.bin DIR 0x4000 \
     build/echo.bin ECHO 0x4000 \
     build/true.bin TRUE 0x4000 \

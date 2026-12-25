@@ -392,6 +392,10 @@ def main():
                "tlua9", "tlua10", "tlua11", "tlua12",
                "tlua13", "tlua14", "tlua15",
                "tluaovl", "tcasl", "tcasl2", "tcasl3", "tcasl4",
+               "tgo", "tgo2", "tgo3", "tgo4", "tgo5", "tgo6",
+               "tgo7", "tgo8", "tgo9", "tgo10", "tgo11",
+               "tgo12", "tgo13", "tgo14", "tgo15", "tgo16",
+               "tgo17", "tgo18", "tgo19", "tgoovl",
                "tclas", "tclas2",
                "tclas3", "tclas4", "tclas5", "tclas6",
                "tcobol", "tfort", "tpascal",
@@ -410,6 +414,7 @@ def main():
                    "-Os" if tu.startswith("tjulia")
                    or tu.startswith("tlua")
                    or tu.startswith("tcasl")
+                   or tu.startswith("tgo")
                    else None)
     # ccrt full (library) and truncated (CC resident:
     # cut the CFIO/signal/exec tail, library-only)
@@ -2319,6 +2324,200 @@ crt_main_call:
     for gi in range(1, len(tl_groups) + 1):
         shutil.copy(f"{OBJ}/tlabs{gi}.obj",
                     os.path.join(OUT, f"TLABS{gi}.OBJ"))
+
+    # TGO (Tiny Go): resident (ccrt_tl +
+    # ccosrt + main/common + resident state +
+    # overlay init + manager + stubs) below
+    # the 0xC000 overlay seat; lexer, parser,
+    # statements, VM and package builtins in
+    # .TGn.OVL overlays (manual groups, seat
+    # cap 6144).  All mutable state lives in
+    # the resident TUs so overlay reloads do
+    # not lose it.
+    tg_groups = [["tgo2", "tgo10"],
+                 ["tgo3"],
+                 ["tgo12", "tgo9"],
+                 ["tgo5"],
+                 ["tgo6", "tgo13"],
+                 ["tgo7"],
+                 ["tgo4", "tgo17"],
+                 ["tgo8"],
+                 ["tgo14"],
+                 ["tgo15", "tgo16"],
+                 ["tgo18", "tgo19"]]
+    tg_tus = [tu for grp in tg_groups for tu in grp]
+    tg_resident = ["ccrt_tl", "ccosrt", "tgo",
+                   "tgo11", "tgoovl"]
+    tg_objs = {tu: parse_obj(f"{OBJ}/{tu}.obj")
+               for tu in tg_tus + tg_resident}
+    tg_owner = {}
+    for tu, (size, pub, ext) in tg_objs.items():
+        for sym in pub:
+            tg_owner[sym] = tu
+    tg_group_of = {}
+    for gi, grp in enumerate(tg_groups, 1):
+        for tu in grp:
+            tg_group_of[tu] = gi
+    tg_cross = {}
+    def tg_scan(tu, mygroup):
+        for sym in tg_objs[tu][2]:
+            o = tg_owner.get(sym)
+            if o in tg_group_of and \
+                    tg_group_of[o] != mygroup:
+                tg_cross[sym] = tg_group_of[o]
+    for tu in tg_resident:
+        tg_scan(tu, 0)
+    for tu, gi in tg_group_of.items():
+        tg_scan(tu, gi)
+    tg_addr = 0x4000
+    tg_layout = {}
+    for mod in tg_resident:
+        tg_layout[mod] = tg_addr
+        tg_addr += tg_objs[mod][0]
+    tg_manager_org = tg_addr
+    tg_tmpl = open(TMPL).read()
+    tg_gen = tg_tmpl.replace(
+        "@ORG@", "0%04xh" % tg_manager_org).replace(
+        "@SEAT@", "0%04xh" % SEAT).replace(
+"@NOVL@", str(len(tg_groups))).replace(
+        "@SELF@", "TGO       ").replace("@SELFTRIM@", "TGO")
+    tg_gen = tg_gen.replace(
+        "__ovl_rec:      ds      32",
+        "__ovl_rec:      ds      24")
+    tg_gen = tg_gen.replace(
+        "__ovl_size:     ds      32",
+        "__ovl_size:     ds      24")
+    tg_gen = tg_gen.replace(
+        "__ovl_emm_addr: ds      48",
+        "__ovl_emm_addr: ds      36")
+    tg_gen = tg_gen.replace(
+        "OVL_DEPTH       equ     128",
+        "OVL_DEPTH       equ     192")
+    tg_gen = tg_gen.replace('db      "CCOV"',
+                            'db      "TGOV"')
+    open(f"{OUT}/tgovl_gen.z80", "w").write(tg_gen)
+    run([PASMO, f"{OUT}/tgovl_gen.z80",
+         f"{OUT}/tgovl_gen.bin",
+         f"{OUT}/tgovl_gen.lst"])
+    tg_mgr_size = os.path.getsize(
+        f"{OUT}/tgovl_gen.bin")
+    tg_stub_org = tg_manager_org + tg_mgr_size
+    tg_stub_size = 8 * len(tg_cross)
+    tg_resident_end = tg_stub_org + tg_stub_size
+    assert tg_resident_end <= SEAT, \
+        "TGO resident 0x%04x over seat" % \
+        tg_resident_end
+    mkobj(f"{OUT}/tgovl_gen.bin",
+          f"{OUT}/tgovl_gen.lst",
+          f"{OBJ}/tgovl_mgr.obj", "tgovl_mgr",
+          base=tg_manager_org, extra=mgr_syms_list)
+    tg_mgr_syms = lst_syms(f"{OUT}/tgovl_gen.lst")
+    tg_ovl_call = tg_mgr_syms["__ovl_call"]
+    tg_func_addr = {}
+    tg_group_sizes = []
+    for gi, grp in enumerate(tg_groups, 1):
+        off = SEAT
+        for tu in grp:
+            for sym, o in tg_objs[tu][1].items():
+                tg_func_addr[sym] = off + o
+            off += tg_objs[tu][0]
+        tg_group_sizes.append(off - SEAT)
+        assert off - SEAT <= SEAT_CAP, \
+            "TGO overlay %d over seat" % gi
+    tg_stub_names = sorted(tg_cross)
+    tg_stub_addr = {sym: tg_stub_org + 8 * i
+                    for i, sym in
+                    enumerate(tg_stub_names)}
+    with open(f"{OUT}/tgstubs.z80", "w") as f:
+        f.write("        org     0%04xh\n" %
+                tg_stub_org)
+        for sym in tg_stub_names:
+            f.write("stub_%s:\n" % sym)
+            f.write("        ld      a, %d\n" %
+                    tg_cross[sym])
+            f.write("        ld      hl, 0%04xh\n" %
+                    tg_func_addr[sym])
+            f.write("        jp      0%04xh\n" %
+                    tg_ovl_call)
+    run([PASMO, f"{OUT}/tgstubs.z80",
+         f"{OUT}/tgstubs.bin", f"{OUT}/tgstubs.lst"])
+    tl_data = open(f"{OUT}/tgstubs.bin", "rb").read()
+    tl_lines = ["TOSOBJ 1", "MODULE tgstubs",
+                "BASE 0x%04x" % tg_stub_org,
+                "SIZE %d" % len(tl_data)]
+    for i in range(0, len(tl_data), 32):
+        tl_lines.append(
+            "DATA " + tl_data[i:i+32].hex().upper())
+    for sym in tg_stub_names:
+        tl_lines.append(
+            "SYM %s %d PUB" %
+            (sym, tg_stub_addr[sym] - tg_stub_org))
+    tl_lines.append("END")
+    open(f"{OBJ}/tgstubs.obj", "w").write(
+        "\n".join(tl_lines) + "\n")
+    run([sys.executable, TLINK, "--out",
+         f"{OUT}/TGO", "--map",
+         f"{OUT}/tgo-resident.map", "--sym",
+         f"{OUT}/tgo-resident.sym", "--base",
+         "0x4000", f"{OBJ}/ccrt_tl.obj",
+         f"{OBJ}/ccosrt.obj", "--base",
+         hex(tg_layout["tgo"]),
+         f"{OBJ}/tgo.obj",
+         f"{OBJ}/tgo11.obj",
+         f"{OBJ}/tgoovl.obj",
+         "--at", hex(tg_manager_org),
+         f"{OBJ}/tgovl_mgr.obj", "--at",
+         hex(tg_stub_org), f"{OBJ}/tgstubs.obj"])
+    tg_res_syms = {}
+    for mod in tg_resident:
+        for sym, o in tg_objs[mod][1].items():
+            tg_res_syms[sym] = tg_layout[mod] + o
+    for sym in mgr_syms_list:
+        tg_res_syms[sym] = tg_mgr_syms[sym]
+    for gi, grp in enumerate(tg_groups, 1):
+        abs_syms = dict(tg_res_syms)
+        for sym in tg_stub_names:
+            if tg_cross[sym] != gi:
+                abs_syms[sym] = tg_stub_addr[sym]
+        for tu in grp:
+            for sym in tg_objs[tu][1]:
+                abs_syms.pop(sym, None)
+        lines = ["TOSOBJ 1", "MODULE tgabs%d" % gi,
+                 "BASE REL", "SIZE 0"]
+        for sym in sorted(abs_syms):
+            lines.append("SYM %s %d ABS" %
+                         (sym, abs_syms[sym]))
+        lines.append("END")
+        open(f"{OBJ}/tgabs{gi}.obj", "w").write(
+            "\n".join(lines) + "\n")
+        name = ".TG%s.OVL" % (
+            str(gi) if gi < 10 else chr(55 + gi))
+        run([sys.executable, TLINK, "--out",
+             f"{OUT}/{name}", "--map",
+             f"{OUT}/tg-ovl{gi}.map", "--at",
+             hex(SEAT), f"{OBJ}/tgabs{gi}.obj",
+             "--base", hex(SEAT)] +
+            [f"{OBJ}/{tu}.obj" for tu in grp])
+    tool_sizes["TGO"] = os.path.getsize(
+        f"{OUT}/TGO")
+    print("tgo: resident %d (end 0x%04x), "
+          "overlays %d files, max %d/%d" %
+          (tg_resident_end - 0x4000,
+           tg_resident_end,
+           len(tg_groups), max(tg_group_sizes),
+           SEAT_CAP))
+    # TGO overlay self-build kit staging
+    # (stage 5 shape, like TPROLOG):
+    # (kit LST files are a later empty cell).
+    shutil.copy(f"{OBJ}/ccrt_tl.obj",
+                os.path.join(OUT, "CCRTTG.OBJ"))
+    shutil.copy(f"{OBJ}/tgovl_mgr.obj",
+                os.path.join(OUT, "TGMGR.OBJ"))
+    shutil.copy(f"{OBJ}/tgstubs.obj",
+                os.path.join(OUT, "TGSTUB.OBJ"))
+    for gi in range(1, len(tg_groups) + 1):
+        shutil.copy(f"{OBJ}/tgabs{gi}.obj",
+                    os.path.join(OUT, f"TGABS{gi}.OBJ"))
 
     # size table + size checks (resident cap, seat cap)
     with open(f"{OUT}/cc-sizes.txt", "w") as f:
