@@ -2070,6 +2070,11 @@ build/fs2utl.bin /.FS2UTL 0xd000
 build/gwdrv.bin /GWDRV 0x9000
 src/filer.scm /FILER.SCM 0
 src/obase.scm /OBASE.SCM 0
+src/obmemo.scm /OBMEMO.SCM 0
+src/obblob.scm /OBBLOB.SCM 0
+src/obimp.scm /OBIMP.SCM 0
+src/obbrow.scm /OBBROW.SCM 0
+src/obsql.scm /OBSQL.SCM 0
 build/pathrun.bin /PATHRUN 0x4000
 build/tscm.bin /BIN/TSCM 0x4000
 build/tscmsh.bin /BIN/TSCMSH 0x4000
@@ -2431,7 +2436,22 @@ python3 tools/putfiles build/calc.d88 --fs0 \
     build/exsfx.bin .EXCSFX 0 \
     build/exclay.bin .EXCLAY 0 \
     src/SAMPLE SAMPLE 0 \
-    src/SAMPLE.CSV SAMPLE.CSV 0
+    src/SAMPLE.CSV SAMPLE.CSV 0 \
+    build/cc/COBASE COBASE 0x4000 \
+    build/cfio.bin .CFIO 0x9000 \
+    build/pathrun.bin PATHRUN 0x4000 \
+    build/tscm.bin TSCM 0x4000 \
+    build/tscmovl.bin .TSCMOVL 0 \
+    src/obase.scm OBASE.SCM 0 \
+    src/obmemo.scm OBMEMO.SCM 0 \
+    src/obblob.scm OBBLOB.SCM 0 \
+    src/obimp.scm OBIMP.SCM 0 \
+    src/obbrow.scm OBBROW.SCM 0 \
+    src/obsql.scm OBSQL.SCM 0
+# COBASE/OBASE joined calc.d88 on 2026-12-26
+# (B31 .browse: CALC must be findable on the
+# same disk; the UNI# set has no room to
+# co-locate them, calc.d88 does).
 python3 tools/mkd88 build/bootstub.bin build/prt.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles build/prt.d88 --fs0 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \
@@ -3802,7 +3822,6 @@ build/wicsc.bin /BIN/WICSC 0x4000
 build/hooksv.bin /BIN/HOOKSV 0x4000
 build/hddrv.bin /BIN/HDDRV 0x4000
 build/mmldrv.bin /BIN/MMLDRV 0x4000
-build/match3.bin /BIN/MATCH3 0x4000
 build/jcon.bin /BIN/JCON 0x4000
 build/ime.bin /BIN/IME 0x4000
 build/width.bin /BIN/WIDTH 0x4000
@@ -3822,6 +3841,9 @@ build/scmcore.bin /SHARE/.SCMCORE 0x9000
 build/scmcore2.bin /SHARE/.SCMCORE2 0xc800
 build/edis.bin /SHARE/.EDIS 0x9000
 EOF
+# MATCH3 came off uni3.d88 on 2026-12-26 (B31:
+# COBASE grew 13427 -> 20295 bytes; the game
+# source remains in src/match3.z80).
 # SOSCRN came off uni3.d88 on 2026-12-25 (B13: JCON
 # font/dict file loader +4 records; SOSCRN remains
 # on the tools disk).

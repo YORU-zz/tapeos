@@ -161,8 +161,13 @@ K_FWSEC         equ     0e90bh          ; FRONT_CELL + 11
 K_FWLOAD        equ     0e920h          ; FRONT_CELL + 32
 
 ; ---- fixed work areas ----
-DIRBUF          equ     07000h          ; (110) service-table
-                                        ; scratch (60B used)
+; (B31) the (110) service-table scratch used to sit
+; at 07000h, but the image tail (set_dirty, lay_core
+; and friends) grew past it: the first svc_ensure
+; overwrote live code, and the .CSV-argument import
+; then returned into the service table.  The scratch
+; is SECBUF now: svc_ensure runs only from the stream
+; opens, before SECBUF holds stream data.
 SECBUF          equ     07100h
 LINEBUF         equ     07200h          ; 160 bytes
 FORMBUF         equ     07300h          ; 128 bytes
@@ -6003,6 +6008,55 @@ as_cp:
         ld      (ed_len), a
         call    name_from_line          ; LINEBUF -> NAMEBUF
         ret     c                       ; empty name: fresh sheet
+        ; B31: a .CSV argument imports at A1 (the
+        ; OBASE/COBASE .browse consumer side; same
+        ; setup as '/' I).  NAMEBUF is the 10-char
+        ; space-padded folded name, so look for
+        ; ".CSV" followed by a space or the end.
+        ld      hl, NAMEBUF
+        ld      b, 7
+as_csv_lp:
+        ld      a, (hl)
+        cp      '.'
+        jr      nz, as_csv_nx
+        inc     hl
+        ld      a, (hl)
+        cp      'C'
+        jr      nz, as_csv_nx2
+        inc     hl
+        ld      a, (hl)
+        cp      'S'
+        jr      nz, as_csv_nx2
+        inc     hl
+        ld      a, (hl)
+        cp      'V'
+        jr      nz, as_csv_nx2
+        inc     hl
+        ld      a, (hl)
+        cp      ' '
+        jr      z, as_csv
+        ld      a, b            ; dot at 6: .CSV
+        cp      1               ; fills NAMEBUF
+        jr      z, as_csv
+        jr      as_sheet
+as_csv_nx2:
+        dec     hl
+as_csv_nx:
+        inc     hl
+        djnz    as_csv_lp
+        jr      as_sheet
+as_csv:
+        xor     a
+        ld      (csv_f_row), a
+        ld      (csv_f_col), a
+        ld      (csv_filter), a
+        call    csv_import
+        jr      c, as_fail
+        call    set_dirty
+        ld      hl, msg_imported
+        ld      a, A_OK
+        jp      set_msg
+as_sheet:
         call    sheet_read_core
         jr      c, as_fail
         call    name_to_cur
@@ -7044,8 +7098,8 @@ str_p_goto:
 ; sheet / CSV / module files go through the kernel shell
 ; services, so FS1 media (127 entries on FD, 31 on
 ; RAMDISK) and legacy media both work. CALC registers its
-; own service table once (A = 4, B = 19) in the DIRBUF
-; scratch and keeps the four entry points it needs
+; own service table once (A = 4, B = 19) in the SECBUF
+; scratch (see the work-area note: 07000h is code now) and keeps the four entry points it needs
 ; (2 BEGIN, 7 FIND, 17 FS_ALLOC, 18 FS_COMMIT), the
 ; TSCM sched_ensure pattern. The module stream ABI
 ; (services 8-12 in calc_ex.inc: NAMEBUF = file, carry =
@@ -7094,18 +7148,18 @@ svc_ensure:
         ld      a, h
         or      l
         ret     nz
-        ld      hl, DIRBUF              ; 60B table scratch
+        ld      hl, SECBUF              ; 60B table scratch
         ld      a, 4                    ; table version 4
         ld      b, 19                   ; entry capacity
         call    C_SHLSVC
         ret     c
-        ld      hl, (DIRBUF + 3 + 3 * 2 + 1)
+        ld      hl, (SECBUF + 3 + 3 * 2 + 1)
         ld      (svc_begin), hl         ; 2 FS_BEGIN
-        ld      hl, (DIRBUF + 3 + 3 * 7 + 1)
+        ld      hl, (SECBUF + 3 + 3 * 7 + 1)
         ld      (svc_find), hl          ; 7 FS_FIND
-        ld      hl, (DIRBUF + 3 + 3 * 17 + 1)
+        ld      hl, (SECBUF + 3 + 3 * 17 + 1)
         ld      (svc_alloc), hl         ; 17 FS_ALLOC
-        ld      hl, (DIRBUF + 3 + 3 * 18 + 1)
+        ld      hl, (SECBUF + 3 + 3 * 18 + 1)
         ld      (svc_commit), hl        ; 18 FS_COMMIT
         or      a
         ret
@@ -8057,7 +8111,7 @@ msg_noexclay:
 ; ---------------------------------------------------------------
 ; Variables: fixed work RAM at 0x7440 (zeroed at start-up).
 ; Kept out of the file image - the 0x7000-0x7FFF work
-; area is this program's scratch, as with DIRBUF & co.
+; area is this program's scratch, as with SECBUF & co.
 ; ---------------------------------------------------------------
 save_sp          equ     07440h
 cattr            equ     07442h

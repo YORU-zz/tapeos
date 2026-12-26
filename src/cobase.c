@@ -2,10 +2,10 @@
  * version for CC (see docs/programs/cobase.md).
  * The Scheme version OBASE (src/obase.scm) stays
  * beside it; the .OB table format is identical
- * both ways.  S-expressions are OBASE's job;
- * COBASE speaks dot commands only, and .tables
- * fails with ERR dir? (C stdio has no directory
- * interface).
+ * both ways.  B31: .tables (root directory
+ * scan), S-expression input, SQL/dBASE syntax
+ * switching, MEMO/BLOB side files, .import and
+ * .browse (CALC) live in cobase3.c.
  *
  * One table = one file NAME.OB; NAME is a
  * file-specification path (descriptor and
@@ -79,6 +79,13 @@ int do_open(char *name);
 void print_line(int s, int e);
 int cmd_update(char **tok);
 int cmd_export(char *name);
+int cmd_tables(void);
+int cmd_memo(char **tok, int ntok);
+int cmd_blob(char **tok, int ntok);
+int cmd_import(char *name);
+int cmd_browse(char **tok, int ntok);
+int set_syntax(char *name);
+int cobase_line(char *line);
 
 #define TBL_MAX 2048
 #define TOK_MAX 24
@@ -90,7 +97,23 @@ int cmd_export(char *name);
 #define E_Q 10
 #define E_USAGE 11
 
-static char *cmdpool = ".create\0.open\0.close\0.insert\0.select\0.update\0.delete\0.tables\0.export\0.help\0.quit";
+/* Input line buffers are static, not stack:
+ * with them in main's frame (the topmost frame
+ * under the shell stack), the GETLIN history
+ * commit through the pool-seat .HISTMOD module
+ * corrupted the line state on xmil (measured
+ * 2026-12-26: ".create apple a b" as the first
+ * command failed ERR cols?, the header came
+ * back garbled, and evicting .HISTMOD first --
+ * any CFIO open -- made the same session work;
+ * an image padded past the 0x9000 seat, which
+ * overwrites the .HISTMOD magic at load, also
+ * worked).  Static buffers sit in the image,
+ * below every service stack. */
+static char linebuf[128];
+static char copybuf[128];
+
+static char *cmdpool = ".create\0.open\0.close\0.insert\0.select\0.update\0.delete\0.tables\0.export\0.help\0.quit\0.syntax\0.memo\0.blob\0.browse\0.import";
 
 static int cmd_insert(char **tok, int ntok)
 {
@@ -115,11 +138,11 @@ static int cmd_insert(char **tok, int ntok)
 }
 
 
-static char *arity = "\0\2\1\0\0\5\3\1\2\1\1";
+static char *arity = "\0\2\1\0\0\5\3\1\2\1\1\2\0\0\0\2";
 
 /* run one input line; return 1 to quit.
  * Command index is the cmdpool order. */
-static int command(char *line)
+int dot_command(char *line)
 {
     char *tok[TOK_MAX];
     char *p;
@@ -146,7 +169,7 @@ static int command(char *line)
         return 0;
     cmd = -1;
     p = cmdpool;
-    for (i = 0; i < 11; i++) {
+    for (i = 0; i < 16; i++) {
         if (seq(tok[0], p))
             cmd = i;
         p += slen(p) + 1;
@@ -217,11 +240,26 @@ static int command(char *line)
         outnum(cnt);
         return nl();
     case 7:                     /* .tables */
-        return errc(E_DIR);
+        return cmd_tables();
     case 8:                     /* .export */
         return cmd_export(tok[1]);
     case 9:                     /* .help */
-        return out(".create N c.. .open N .insert v..\r\n.select [c v] .update c v w x\r\n.delete c v .tables .export N\r\n.close .quit .help\r\n");
+        return out(".create N c.. .open N .insert v..
+.select [c v] .update/.delete
+.tables .export/.import/.browse N
+.memo/.blob put get del list info
+.syntax dot/sexp/sql/dbase .close .quit
+");
+    case 11:                    /* .syntax */
+        return set_syntax(tok[1]);
+    case 12:                    /* .memo */
+        return cmd_memo(tok, ntok);
+    case 13:                    /* .blob */
+        return cmd_blob(tok, ntok);
+    case 14:                    /* .browse */
+        return cmd_browse(tok, ntok);
+    case 15:                    /* .import */
+        return cmd_import(tok[1]);
     default:                    /* .quit */
         return 1;
     }
@@ -229,8 +267,11 @@ static int command(char *line)
 
 int main(int argc, char **argv)
 {
-    char line[160];
+    char *line;
+    char *copy;
     int n;
+    int i;
+    int r;
     if (argc >= 1 && argv[0][0] == '-' &&
         ((argv[0][1] == 'V' && argv[0][2] == 0) ||
          (argv[0][1] == '-' && argv[0][2] == 'v')))
@@ -242,6 +283,8 @@ int main(int argc, char **argv)
     }
     /* single-open CFIO (cap 1, no workspace);
      * an older CFIO is single-open anyway */
+    line = linebuf;
+    copy = copybuf;
     out("COBASE OUROBase .help\r\n");
     if (argc == 1 && do_open(argv[0]))
         okmsg();
@@ -253,7 +296,12 @@ int main(int argc, char **argv)
             return out("BYE\r\n");
         }
         line[n] = 0;
-        if (command(line)) {
+        for (i = 0; i <= n; i++)
+            copy[i] = line[i];
+        r = cobase_line(copy);
+        if (r < 0)
+            r = dot_command(line);
+        if (r) {
             flush();
             return out("BYE\r\n");
         }

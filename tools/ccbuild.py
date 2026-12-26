@@ -346,7 +346,7 @@ def main():
     # the Z80 and WICS versions (docs/programs/
     # c-tools.md); linked below once CLIB.A exists.
     for tu in ["ccat", "cwc", "cgrep", "sxfer", "sxferx", "sxferz", "sxferk", "scmsamp",
-               "cobase", "cobase2", "m4", "m4b",
+               "cobase", "cobase2", "cobase3", "cobase4", "m4", "m4b",
                "m4c", "m4d", "m4e", "m4f", "m4g", "m4h",
                "rgedit", "rgedit2", "rgedit3",
                "rgedit4", "tupl", "tupl2", "tiad", "tiad2", "tiad3", "tiad4", "tiad5", "tiad6", "tiad7",
@@ -668,6 +668,73 @@ crt_main_call:
     mkobj(f"{OUT}/ccrt_m4.bin", f"{OUT}/ccrt_m4.lst",
           f"{OBJ}/ccrt_m4.obj", "ccrt_m4",
           srcpath=f"{OUT}/ccrt_m4.z80")
+    # ccrt_cobase: cut long/bitfield/GRAM/signal
+    # the SCMCORE/setjmp/RTC tail (COBASE B31
+    # needs CFIO + exec stub but none of those,
+    # and its image must end below the 0x9000
+    # CFIO pool seat).
+    sig = next(i for i, l in enumerate(lines)
+               if "signal: HOOKSV" in l)
+    exe = next(i for i, l in enumerate(lines)
+               if "exec launch stub" in l)
+    cut = next(i for i, l in enumerate(lines)
+               if "SCMCORE gate" in l)
+    lng = next(i for i, l in enumerate(lines)
+               if "long (32-bit) operations" in l)
+    plt = next(i for i, l in enumerate(lines)
+               if "CC platform / library" in l)
+    grm = next(i for i, l in enumerate(lines)
+               if l.startswith("; ---- GRAM"))
+    svc = next(i for i, l in enumerate(lines)
+               if "shell services (SHLSVC" in l)
+    # COBASE calls no __cc_fs_* / __cc_svc_check
+    # entry (only blk_read, CFIO, conout, getlin,
+    # peek and the exec stub, which needs
+    # cc_svc_ensure): cut those entries too.
+    # -Os is NOT used for the COBASE TUs: measured
+    # 2026-12-26, -Os miscompiles cobase/cobase2/
+    # cobase4 (STOP B / crash / hang on xmil).
+    # COBASE also calls no __cc_poke / poke16 /
+    # keyin entry: cut those too (peek/peek16
+    # stay: the .tables scan reads DIRBUF).
+    pok = next(i for i, l in enumerate(lines)
+               if l.startswith("__cc_poke:"))
+    pk16 = next(i for i, l in enumerate(lines)
+                if l.startswith("__cc_peek16:"))
+    pk16b = next(i for i, l in enumerate(lines)
+                 if l.startswith("__cc_poke16:"))
+    con = next(i for i, l in enumerate(lines)
+               if l.startswith("__cc_conout:"))
+    key = next(i for i, l in enumerate(lines)
+               if l.startswith("__cc_keyin:"))
+    get = next(i for i, l in enumerate(lines)
+               if l.startswith("__cc_getlin:"))
+    fsc = next(i for i, l in enumerate(lines)
+               if l.startswith("__cc_svc_check:"))
+    blk = next(i for i, l in enumerate(lines)
+               if "block read/write by drive" in l)
+    open(f"{OUT}/ccrt_cobase.z80", "w").write(
+        "".join(lines[:lng - 1] +
+                lines[plt - 2:pok] +
+                lines[pk16:pk16b] +
+                lines[con:key] +
+                lines[get:grm - 1] +
+                lines[svc - 2:fsc] +
+                # cc_fail lives in the cut FS
+                # entries but the CFIO entries
+                # still jump to it
+                ["cc_fail:\n"
+                 "        ld      hl, 0ffffh\n"
+                 "        ret\n"] +
+                lines[blk - 1:sig - 1] +
+                lines[exe - 1:cut - 1]))
+    run([PASMO, f"{OUT}/ccrt_cobase.z80",
+         f"{OUT}/ccrt_cobase.bin",
+         f"{OUT}/ccrt_cobase.lst"])
+    mkobj(f"{OUT}/ccrt_cobase.bin",
+          f"{OUT}/ccrt_cobase.lst",
+          f"{OBJ}/ccrt_cobase.obj", "ccrt_cobase",
+          srcpath=f"{OUT}/ccrt_cobase.z80")
     # Strip ccrt_m4 PUB symbols the M4 modules do
     # not reference: the on-machine TLINK global
     # table is 20 bytes per PUB, and the full
@@ -1125,14 +1192,16 @@ crt_main_call:
                      ("tcobol", "TCOBOL"),
                      ("tfort", "TFORT"),
                      ("tpascal", "TPASCAL")]:
-        # COBASE is two TUs, RGEDIT four, and
+        # COBASE is four TUs, RGEDIT four, and
         # M4 is eight (m4 + m4b..m4h): one TU hits
         # CC's relocation cap.  None of them links
         # the C stdio library (direct CFIO entries
         # instead; see src/m4.h), so the
         # archives below pull nothing for them
         # (M4 carries its own allocator).
-        extra = [f"{OBJ}/cobase2.obj"] \
+        extra = [f"{OBJ}/cobase2.obj",
+                 f"{OBJ}/cobase3.obj",
+                 f"{OBJ}/cobase4.obj"] \
             if tu == "cobase" else \
             [f"{OBJ}/rgedit{c}.obj" for c in "234"] \
             if tu == "rgedit" else \
@@ -1192,6 +1261,7 @@ crt_main_call:
             if tu in ("lint", "prof", "sdbg") \
             else []
         crt = "ccrt_m4" if tu == "m4" else \
+            "ccrt_cobase" if tu == "cobase" else \
             "ccrt_cc" if tu in ("tpython", "tforth", "tcasl", "terl", "thsp", "tlucid", "trust", "tpjs",
                                 "tiad", "tupl",
                                 "tcobol", "tfort",

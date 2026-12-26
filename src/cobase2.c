@@ -27,6 +27,7 @@ int __cc_cfio_putc(int c);
 #define E_DIR 9
 #define E_Q 10
 #define E_USAGE 11
+#define E_MEMO 12
 
 int tlen;
 int ncols;
@@ -39,7 +40,7 @@ int hend;        /* header line length + LF */
  * and tlen stores were lost on the emulator */
 char tbl[TBL_MAX + 1];
 
-char *errpool = "ERR name?\r\n\0ERR cols?\r\n\0ERR vals?\r\n\0ERR col?\r\n\0ERR args?\r\n\0ERR no tbl\r\n\0ERR big\r\n\0ERR exists\r\n\0ERR file?\r\n\0ERR dir?\r\n\0ERR ?\r\n\0ERR usage\r\n";
+char *errpool = "ERR name?\r\n\0ERR cols?\r\n\0ERR vals?\r\n\0ERR col?\r\n\0ERR args?\r\n\0ERR no tbl\r\n\0ERR big\r\n\0ERR exists\r\n\0ERR file?\r\n\0ERR dir?\r\n\0ERR ?\r\n\0ERR usage\r\n\0ERR memo?\r\n";
 
 int slen(char *s)
 {
@@ -161,17 +162,23 @@ int ok_name(char *n)
     return 1;
 }
 
-/* build "NAME.OB" (csv=0) / "NAME.CSV" in buf[64] */
-void fname(char *buf, char *name, int csv)
+/* build "NAME.OB" (ext 0) / ".CSV" (1) /
+ * ".MEM" (2) / ".BLB" (3) in buf[64] */
+void fname(char *buf, char *name, int ext)
 {
-    char *ext;
+    char *e;
     int i;
     i = 0;
     while (*name)
         buf[i++] = *name++;
-    ext = csv ? ".CSV" : ".OB";
-    while (*ext)
-        buf[i++] = *ext++;
+    e = ".OB\0.CSV\0.MEM\0.BLB";
+    while (ext-- > 0) {
+        while (*e)
+            e++;
+        e++;
+    }
+    while (*e)
+        buf[i++] = *e++;
     buf[i] = 0;
 }
 
@@ -246,6 +253,16 @@ int load_file(char *name)
         b[n++] = '\n';
     }
     b[n] = 0;
+    return validate_tbl(n) ? 2 : 0;
+}
+
+/* validate tbl[0..n) as a table (LF-ended);
+ * 0 ok (tlen/ncols/hend set), 2 bad format */
+int validate_tbl(int n)
+{
+    char *b;
+    int pos, e, i, fields, nc, c;
+    b = tbl;
     nc = pos = 0;
     while (pos < n) {
         e = next_line(b, pos, n);
@@ -455,13 +472,18 @@ int cmd_update(char **tok)
     return nl();
 }
 
-int cmd_export(char *name)
+/* export table name to outname.CSV (the two
+ * differ for .browse: CALC folds its argument
+ * to upper case, so the CSV it opens must be
+ * the upper-case name even for a lower-case
+ * table, measured 2026-12-26) */
+int export_as(char *name, char *outname)
 {
     char fn[64];
     int ok, r;
     if (!ok_name(name))
         return errc(E_NAME);
-    fname(fn, name, 1);
+    fname(fn, outname, 1);
     if (isopen && seq(name, tname)) {
         /* from memory, as OBASE does; the .OB
          * file itself is not flushed here */
@@ -485,6 +507,11 @@ int cmd_export(char *name)
         return errc(E_FILE);
     out(fn);
     return out("\r\nok\r\n");
+}
+
+int cmd_export(char *name)
+{
+    return export_as(name, name);
 }
 
 /* fixed token counts per command (cmdpool

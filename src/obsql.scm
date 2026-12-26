@@ -1,0 +1,5 @@
+(define (uc s a b) (list->string (mp (scl s 0)  (lambda (c) (if (and (>= c a) (<= c b))  ((if (= a 97) - +) c 32) c)))))
+(define (sq9 ts) (if (null? ts) (list)  (if (c2 '(2834 8164) (hs (car ts) 0 0) 0)  (if (op8 (nt ts 1)) (sq9 (cdr (cdr ts))) #f)  (cons (car ts) (sq9 (cdr ts))))))
+(define (sq7 h t) ((lambda (i) (if i  (nt '(open select select insert update quit) i)  (string->symbol (uc t 65 90))))  (c2 '(5272 4019 4349 4895 6526 6004) h 0)))
+(define (sq6 h ts a) (if a (ev (sq7 h (car ts)) (fl a (lambda (t) (not (c2 '(42 4596 2647 2459 624 4293 5200 6179) (hs t 0 0) 0))))) #f))
+(define (sq8 ts) ((lambda (h) (if (c2 '(439 2824) h 0) (tb8) (sq6 h ts (sq9 (if (and (= h 4090) (not (= (hs (nt ts 1) 0 0) 2647))) (if (op8 (nt ts 1)) (cdr (cdr ts)) #f) (cdr ts)))))) (hs (car ts) 0 0)))

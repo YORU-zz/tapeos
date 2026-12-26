@@ -723,7 +723,7 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 ### OBASE：OUROBase 小さいデータベース
 
 - 単体版 Tiny Scheme 上のスクリプト `OBASE.SCM` です（ロードマップ84）。起動は `r tscm` → `g 4000 OBASE.SCM`、プロンプトは `obase>` です。
-- 1テーブル＝1ファイル `NAME.OB`（行指向テキスト、先頭行が列名、空白区切り、384バイト上限の小テーブル専用）。ドットコマンド（`.create`／`.open`／`.insert`／`.select`／`.update`／`.delete`／`.tables`／`.export`／`.close`／`.quit`／`.help`）と S 式（`(insert ...)`／`(select ...)` 等）の両対応です。変更は `.close`／`.quit` 等でフラッシュします。`.export` は CALC 向け CSV 書き出しの受け口で、表計算との実結合は別項目です。
+- 1テーブル＝1ファイル `NAME.OB`（行指向テキスト、先頭行が列名、空白区切り、384バイト上限の小テーブル専用。C版 COBASE は2048バイト上限で形式互換）。ドットコマンド（`.create`／`.open`／`.insert`／`.select`／`.update`／`.delete`／`.tables`／`.export`／`.import`／`.memo`／`.blob`／`.browse`／`.syntax`／`.close`／`.quit`／`.help`）と S 式の両対応で、`.syntax` で SQL／dBASE 構文へも明示切替できます（2026-12-26 B31、両版共通）。MEMO／BLOB は別ファイル `NAME.MEM`／`NAME.BLB` です。`.browse` は CSV を書き出して CALC を起動します（CALC は `.CSV` 引数を起動時取込。OBASE は戻り、COBASE は片道チェーン）。変更は `.close`／`.quit` 等でフラッシュします。
 - 詳細：[programs/obase.md](programs/obase.md)
 
 フィルター系（AWK／SED／GREP／WC／HEAD／TAIL／SORT／CAT）はバナーを表示しません。第1引数に `-V` または `--version` を付けたときだけバナーを表示します（GREP／WC／HEAD／TAIL／SORT はオプション列の中の `V` でも可）。**標準出力はデータだけ**です（2026-12-16 ユーザー原則）：見出し・表示用変換・末尾改行の追加はせず、複数ファイルの途中にある存在しないファイルは無言で飛ばして終了コードで知らせます（TapeOS には標準エラーの独立チャネルが無く、診断を混ぜるとリダイレクト／パイプのデータを壊すため）。致命的エラー（`NO CFIO`・使い方・出力失敗）はデータが無いので表示し、終了コードも付けます。MORE／LESS は対話表示が本分なのでフィルター系には含めません。
