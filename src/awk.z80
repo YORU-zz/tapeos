@@ -33,10 +33,12 @@
 ; program loads the TOSD file CFIO to 0x9000 itself
 ; (the tblib SCMCORE-loader pattern) when no live
 ; copy is resident, then uses its byte-stream gate.
-; Script and input are read whole into RAM (script
-; 2 KB at 0x7600, input 4 KB at 0x7E00) because CFIO
-; is single-open; output then streams through CFIO
-; (TOSD/FS1 writes stage up to 2048 bytes in CFIO).
+; The script is read whole into RAM (2 KB at
+; 0x7600); the input streams record by record
+; through CFIO (parallel open, cap 2: input and
+; output handles, context workspace at 0x7E00), so
+; the input size has no RAM cap (2026-12-26).
+; TOSD/FS1 writes stage up to 2048 bytes in CFIO.
 ; Without a CFIO file on the disk AWK refuses with
 ; NO CFIO and returns to the shell.
 ;
@@ -61,8 +63,7 @@ DIRBUF          equ     08e00h
 ; (0xD000), so returning to TISH no longer degrades.
 SCRBUF          equ     07600h
 SCRMAX          equ     007ffh
-INBUF           equ     07e00h
-INMAX           equ     00fffh
+WSBUF           equ     07e00h          ; CFIO context slot (2756)
 MAXVAR          equ     32
 VARSZ           equ     62              ; name8+value54
 VALSZ           equ     54              ; type+fp5+str48
@@ -87,6 +88,8 @@ awk_main:
         call    ver_check               ; -V / --version only
         ret     c
         call    cfio_ensure
+        jp      c, awk_nocfio
+        call    cfio_cap2
         jp      c, awk_nocfio
         call    vars_init
         xor     a
@@ -128,9 +131,7 @@ awk_inline:
         call    strcpy
 awk_have_script:
         ld      hl, (arg_input)
-        ld      de, INBUF
-        ld      bc, INMAX
-        call    read_whole
+        call    open_input
         jp      c, awk_noinput
         jr      awk_run
 awk_inter:
@@ -178,17 +179,11 @@ awk_i2:
         ld      a, (hl)
         or      a
         jr      nz, awk_i_file
-        ld      a, (out_file)
-        or      a
-        jp      nz, awk_usage           ; kbd in + file out:
-                                        ; CFIO is single-open
         ld      a, 1
         ld      (in_kbd), a
         jr      awk_run
 awk_i_file:
-        ld      de, INBUF
-        ld      bc, INMAX
-        call    read_whole
+        call    open_input
         jp      c, awk_noinput
 awk_run:
         call    rules_scan
@@ -201,11 +196,11 @@ awk_run:
         ld      a, 'w'
         call    CFIO_BASE + 4
         jp      c, awk_nooutput
+        ld      a, l
+        ld      (out_handle), a
 awk_begin:
         ld      a, 1                    ; kind BEGIN
         call    run_rules_kind
-        ld      hl, INBUF
-        ld      (in_ptr), hl
 awk_rec_loop:
         ld      a, (flag_exit)
         or      a
@@ -234,9 +229,12 @@ awk_end:
         ld      (flag_exit), a
         ld      a, 2                    ; kind END
         call    run_rules_kind
-        ld      a, (out_file)
+        call    close_input
+        ld      a, (out_handle)
         or      a
         jr      z, awk_ok
+        ld      a, (out_handle)
+        call    cf_select
         call    CFIO_BASE + 7           ; close
         jr      nc, awk_ok
         ld      hl, msg_outerr
@@ -282,9 +280,12 @@ awk_error:
         pop     hl
         call    C_PRTMSG
         call    C_CRLF
-        ld      a, (out_file)
+        call    close_input
+        ld      a, (out_handle)
         or      a
         jr      z, awk_err_exit
+        ld      a, (out_handle)
+        call    cf_select
         call    CFIO_BASE + 7           ; close
 awk_err_exit:
         ld      a, 1
@@ -442,6 +443,10 @@ out_char:
         or      a
         ld      a, b
         jr      z, oc_scr
+        push    af
+        ld      a, (out_handle)
+        call    cf_select
+        pop     af
         call    CFIO_BASE + 13          ; putc
         jr      oc_done
 oc_scr:
@@ -470,50 +475,148 @@ out_crlf:
         ld      a, 10
         jp      out_char
 
+; cfio_cap2: parallel open cap 2, workspace WSBUF.
+; carry = CFIO too old / refused.
+cfio_cap2:
+        ld      a, (CFIO_BASE + 2)
+        cp      3
+        jr      c, cc2_bad
+        ld      hl, WSBUF
+        ld      de, 2
+        ld      a, 1                    ; cf_ctl set cap/ws
+        call    CFIO_BASE + 22
+        ret
+cc2_bad:
+        scf
+        ret
+
+; cf_select: A = handle -> make it current.
+; Preserves BC, DE, HL.
+cf_select:
+        push    bc
+        push    de
+        push    hl
+        ld      e, a
+        ld      d, 0
+        xor     a                       ; cf_ctl select
+        call    CFIO_BASE + 22
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+
+; open_input: HL = name -> open for reading, stream.
+; carry = failure.
+open_input:
+        ld      a, 'r'
+        call    CFIO_BASE + 4
+        ret     c
+        ld      a, l
+        ld      (in_handle), a
+        xor     a
+        ld      (in_eof), a
+        ld      (skip_lf), a
+        ret
+
+; close_input: close the input handle if file input.
+close_input:
+        ld      a, (in_kbd)
+        or      a
+        ret     nz
+        ld      a, (in_handle)
+        or      a
+        ret     z
+        call    cf_select
+        call    CFIO_BASE + 7
+        xor     a
+        ld      (in_handle), a
+        ret
+
+; in_getc: -> A = byte, carry = EOF. Honours the
+; CR/LF pair: a LF right after a CR terminator is
+; swallowed once (skip_lf).
+in_getc:
+        ld      a, (in_eof)
+        or      a
+        jr      nz, ig_eof
+        ld      a, (in_handle)
+        call    cf_select
+        call    CFIO_BASE + 10          ; getc
+        ld      a, h
+        cp      0ffh
+        jr      z, ig_hit_eof
+        ld      a, l
+        ld      b, a
+        ld      a, (skip_lf)
+        or      a
+        jr      z, ig_ret
+        xor     a
+        ld      (skip_lf), a
+        ld      a, b
+        cp      10
+        jr      z, in_getc              ; swallow paired LF
+ig_ret:
+        ld      a, b
+        or      a
+        ret
+ig_hit_eof:
+        ld      a, 1
+        ld      (in_eof), a
+ig_eof:
+        scf
+        ret
+
 ; next_record: fill origbuf with the next input line
-; (CR/LF stripped). carry = EOF.
+; (CR/LF stripped), streaming byte by byte from the
+; input handle. carry = EOF. A line over 255 bytes
+; is truncated and the rest skipped (documented).
 next_record:
         ld      a, (in_kbd)
         or      a
         jr      nz, nr_kbd
-        ld      hl, (in_ptr)
-        ld      a, (hl)
-        or      a
-        jr      z, nr_eof
         ld      de, origbuf
         ld      b, 255
+        xor     a
+        ld      (nr_got), a
 nr_lp:
-        ld      a, (hl)
-        or      a
-        jr      z, nr_fin
+        push    bc
+        push    de
+        call    in_getc
+        pop     de
+        pop     bc
+        jr      c, nr_at_eof
         cp      10
-        jr      z, nr_lf
+        jr      z, nr_fin
         cp      13
         jr      z, nr_cr
         ld      (de), a
         inc     de
-        inc     hl
+        ld      a, 1
+        ld      (nr_got), a
         djnz    nr_lp
         ; line too long: skip to the newline
 nr_skip:
-        ld      a, (hl)
-        or      a
+        push    bc
+        push    de
+        call    in_getc
+        pop     de
+        pop     bc
+        jr      c, nr_fin
+        cp      10
         jr      z, nr_fin
-        inc     hl
-        cp      10
+        cp      13
         jr      nz, nr_skip
-        jr      nr_fin
 nr_cr:
-        inc     hl
-        ld      a, (hl)
-        cp      10
-        jr      nz, nr_fin
-nr_lf:
-        inc     hl
+        ld      a, 1
+        ld      (skip_lf), a
+        jr      nr_fin
+nr_at_eof:
+        ld      a, (nr_got)
+        or      a
+        jr      z, nr_eof
 nr_fin:
         xor     a
         ld      (de), a
-        ld      (in_ptr), hl
         or      a
         ret
 nr_eof:
@@ -3188,12 +3291,16 @@ kw_substr:      db      "substr", 0
 
 err_sp:         dw      0
 pptr:           dw      0
-in_ptr:         dw      0
 arg_script:     dw      0
 arg_input:      dw      0
 arg_output:     dw      0
 out_file:       db      0
 in_kbd:         db      0
+in_handle:      db      0
+out_handle:     db      0
+in_eof:         db      0
+skip_lf:        db      0
+nr_got:         db      0
 flag_next:      db      0
 flag_exit:      db      0
 nvar:           db      0

@@ -37,11 +37,11 @@
 ;
 ; File I/O goes through CFIO (roadmap 118), loaded by
 ; this program itself to 0x9000 when not resident
-; (the TinyAWK pattern). Each input file (5 KB at
-; 0x6000) is read whole into RAM because CFIO is
-; single-open; -o output accumulates in a 4 KB RAM
-; buffer at 0x5000 and is written out at the end
-; (overflow aborts with an error and writes nothing).
+; (the TinyAWK pattern). Input streams line by line
+; and -o output streams through CFIO parallel open
+; (cap 2, context workspace at 0x5000), so neither
+; side has a RAM size cap (2026-12-26). TOSD/FS1
+; writes stage up to 2048 bytes inside CFIO.
 ; No banner is printed; -V or --version as the first
 ; argument shows the banner instead.
 ; Without a CFIO file on the disk GREP refuses with
@@ -61,10 +61,7 @@ DIRBUF          equ     08e00h
 ; B17: buffers live below DIRBUF/CFIO, clear of the
 ; TISH seat (0xC600-DF7F), CFIO buffers and EPOOL
 ; (0xD000), so returning to TISH no longer degrades.
-OUTBUF          equ     05000h
-OUTMAX          equ     0fffh
-INBUF           equ     06000h
-INMAX           equ     13ffh
+WSBUF           equ     05000h          ; CFIO context slot (2756)
 
         org     04000h
         jp      grep_main
@@ -82,6 +79,8 @@ grep_main:
         ret     c
         call    cfio_ensure
         jp      c, grep_nocfio
+        call    cfio_cap2
+        jp      c, grep_nocfio
         xor     a
         ld      (out_file), a
         ld      (in_kbd), a
@@ -92,8 +91,6 @@ grep_main:
         ld      (cflag), a
         ld      (iflag), a
         ld      (inter_file), a
-        ld      hl, OUTBUF
-        ld      (out_ptr), hl
         call    get_argc
         or      a
         jp      z, grep_inter
@@ -293,6 +290,16 @@ grep_run:
         ld      hl, patcopy
         ld      (arg_pattern), hl
 grep_go:
+        ld      a, (out_file)
+        or      a
+        jr      z, grep_go2
+        ld      hl, (arg_output)
+        ld      a, 'w'
+        call    CFIO_BASE + 4
+        jp      c, grep_nooutput
+        ld      a, l
+        ld      (out_handle), a
+grep_go2:
         ld      a, (nfiles)
         or      a
         jp      nz, grep_file_loop
@@ -344,44 +351,23 @@ gfl_have:
         jr      gfl_next
 gfl_file:
         ld      hl, (cur_name)
-        ld      de, INBUF
-        ld      bc, INMAX
-        call    read_whole
+        call    open_input
         jr      nc, gfl_ok
         ld      a, 1
         ld      (missing_flag), a       ; silent: exit code 2
         jr      gfl_next
 gfl_ok:
-        ld      hl, INBUF
-        ld      (in_ptr), hl
         call    process_input
+        call    close_input
 gfl_next:
         ld      hl, file_i
         inc     (hl)
         jr      gfl_loop
 grep_flush:
-        ld      a, (out_file)
+        ld      a, (out_handle)
         or      a
         jr      z, grep_exit
-        ld      hl, (arg_output)
-        ld      a, 'w'
-        call    CFIO_BASE + 4
-        jp      c, grep_nooutput
-        ld      hl, OUTBUF
-        ld      (rw_ptr), hl
-gf_lp:
-        ld      hl, (rw_ptr)
-        ld      de, (out_ptr)
-        or      a
-        sbc     hl, de
-        jr      nc, gf_done
-        ld      hl, (rw_ptr)
-        ld      a, (hl)
-        inc     hl
-        ld      (rw_ptr), hl
-        call    CFIO_BASE + 13          ; putc
-        jr      gf_lp
-gf_done:
+        call    cf_select
         call    CFIO_BASE + 7           ; close
         jr      nc, grep_exit
         ld      hl, msg_outerr
@@ -425,8 +411,9 @@ set_exit:
         ld      (hl), a
         ret
 
-; grep_error: HL = message. Aborts the run; buffered
-; -o output is discarded (nothing is written).
+; grep_error: HL = message. Aborts the run, closing
+; any open handles (streamed -o output already
+; written stays written).
 grep_error:
         ld      sp, (err_sp)
         push    hl
@@ -435,11 +422,18 @@ grep_error:
         pop     hl
         call    C_PRTMSG
         call    C_CRLF
+        call    close_input
+        ld      a, (out_handle)
+        or      a
+        jr      z, ge_done
+        call    cf_select
+        call    CFIO_BASE + 7
+ge_done:
         ld      a, 2
         jp      set_exit
 
-; process_input: scan the current input (INBUF via
-; in_ptr, or the keyboard) line by line.
+; process_input: scan the current input (streamed
+; file handle, or the keyboard) line by line.
 process_input:
         ld      hl, 0
         ld      (lineno), hl
@@ -743,45 +737,92 @@ cfe_cur:
 
         include "src/poolhdr.inc"
 
-; read_whole: HL = file name, DE = buffer, BC = max
-; bytes. Reads through CFIO, NUL-terminates. carry =
-; open/read failure or file too large.
-read_whole:
-        ld      (rw_buf), de
-        ld      (rw_max), bc
+; cfio_cap2: parallel open cap 2, workspace WSBUF.
+cfio_cap2:
+        ld      a, (CFIO_BASE + 2)
+        cp      3
+        jr      c, cc2_bad
+        ld      hl, WSBUF
+        ld      de, 2
+        ld      a, 1
+        call    CFIO_BASE + 22
+        ret
+cc2_bad:
+        scf
+        ret
+
+; cf_select: A = handle. Preserves BC, DE, HL.
+cf_select:
+        push    bc
+        push    de
+        push    hl
+        ld      e, a
+        ld      d, 0
+        xor     a
+        call    CFIO_BASE + 22
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+
+; open_input: HL = name. carry = failure.
+open_input:
         ld      a, 'r'
         call    CFIO_BASE + 4
         ret     c
-        ld      hl, (rw_buf)
-        ld      (rw_ptr), hl
-rw_lp:
-        call    CFIO_BASE + 10          ; getc
+        ld      a, l
+        ld      (in_handle), a
+        xor     a
+        ld      (in_eof), a
+        ld      (skip_lf), a
+        ret
+
+close_input:
+        ld      a, (in_kbd)
+        or      a
+        ret     nz
+        ld      a, (in_handle)
+        or      a
+        ret     z
+        call    cf_select
+        call    CFIO_BASE + 7
+        xor     a
+        ld      (in_handle), a
+        ret
+
+; in_getc: -> A = byte, carry = EOF (CR/LF paired).
+in_getc:
+        ld      a, (in_eof)
+        or      a
+        jr      nz, ig_eof
+        ld      a, (in_handle)
+        call    cf_select
+        call    CFIO_BASE + 10
         ld      a, h
         cp      0ffh
-        jr      z, rw_eof               ; -1: EOF or error
+        jr      z, ig_hit_eof
         ld      a, l
-        ld      hl, (rw_ptr)
-        ld      (hl), a
-        inc     hl
-        ld      (rw_ptr), hl
-        ld      de, (rw_buf)
+        ld      b, a
+        ld      a, (skip_lf)
         or      a
-        sbc     hl, de                  ; hl = length so far
-        ld      de, (rw_max)
+        jr      z, ig_ret
+        xor     a
+        ld      (skip_lf), a
+        ld      a, b
+        cp      10
+        jr      z, in_getc
+ig_ret:
+        ld      a, b
         or      a
-        sbc     hl, de
-        jr      c, rw_lp
-        ; too large
-        call    CFIO_BASE + 7
+        ret
+ig_hit_eof:
+        ld      a, 1
+        ld      (in_eof), a
+ig_eof:
         scf
         ret
-rw_eof:
-        ld      hl, (rw_ptr)
-        ld      (hl), 0
-        jp      CFIO_BASE + 7
 
-; out_char: A = character to the output (screen, or
-; the -o RAM buffer)
+; out_char: A = character (screen or -o file stream)
 out_char:
         push    bc
         push    de
@@ -791,16 +832,12 @@ out_char:
         or      a
         ld      a, b
         jr      z, oc_scr
-        ld      hl, (out_ptr)
-        ld      (hl), a
-        inc     hl
-        ld      (out_ptr), hl
-        ld      de, OUTBUF + OUTMAX
-        or      a
-        sbc     hl, de
-        jr      c, oc_done
-        ld      hl, msg_outbig
-        jp      grep_error
+        push    af
+        ld      a, (out_handle)
+        call    cf_select
+        pop     af
+        call    CFIO_BASE + 13          ; putc
+        jr      oc_done
 oc_scr:
         call    C_CONOUT
 oc_done:
@@ -828,49 +865,53 @@ out_crlf:
         jp      out_char
 
 ; next_record: fill patbuf with the next input line
-; (CR/LF stripped). carry = EOF.
+; (CR/LF stripped), streaming. carry = EOF.
 next_record:
         ld      a, (in_kbd)
         or      a
         jr      nz, nr_kbd
-        ld      hl, (in_ptr)
-        ld      a, (hl)
-        or      a
-        jr      z, nr_eof
         ld      de, patbuf
         ld      b, 255
+        xor     a
+        ld      (nr_got), a
 nr_lp:
-        ld      a, (hl)
-        or      a
-        jr      z, nr_fin
+        push    bc
+        push    de
+        call    in_getc
+        pop     de
+        pop     bc
+        jr      c, nr_at_eof
         cp      10
-        jr      z, nr_lf
+        jr      z, nr_fin
         cp      13
         jr      z, nr_cr
         ld      (de), a
         inc     de
-        inc     hl
+        ld      a, 1
+        ld      (nr_got), a
         djnz    nr_lp
-        ; line too long: skip to the newline
 nr_skip:
-        ld      a, (hl)
-        or      a
+        push    bc
+        push    de
+        call    in_getc
+        pop     de
+        pop     bc
+        jr      c, nr_fin
+        cp      10
         jr      z, nr_fin
-        inc     hl
-        cp      10
+        cp      13
         jr      nz, nr_skip
-        jr      nr_fin
 nr_cr:
-        inc     hl
-        ld      a, (hl)
-        cp      10
-        jr      nz, nr_fin
-nr_lf:
-        inc     hl
+        ld      a, 1
+        ld      (skip_lf), a
+        jr      nr_fin
+nr_at_eof:
+        ld      a, (nr_got)
+        or      a
+        jr      z, nr_eof
 nr_fin:
         xor     a
         ld      (de), a
-        ld      (in_ptr), hl
         or      a
         ret
 nr_eof:
@@ -881,7 +922,7 @@ nr_kbd:
         ld      b, 255
         call    C_GETLIN
         or      a
-        jr      z, nr_eof                ; empty line: EOF
+        jr      z, nr_eof
         or      a
         ret
 
@@ -906,12 +947,13 @@ msg_outputq:
         db      "OUTPUT? ", 0
 msg_errpfx:
         db      "GREP ERR: ", 0
-msg_outbig:
-        db      "OUTPUT TOO LARGE", 0
 
 err_sp:         dw      0
-in_ptr:         dw      0
-out_ptr:        dw      0
+in_handle:      db      0
+out_handle:     db      0
+in_eof:         db      0
+skip_lf:        db      0
+nr_got:         db      0
 arg_pattern:    dw      0
 arg_output:     dw      0
 cur_name:       dw      0
@@ -931,9 +973,6 @@ cflag:          db      0
 iflag:          db      0
 lineno:         dw      0
 count:          dw      0
-rw_buf:         dw      0
-rw_max:         dw      0
-rw_ptr:         dw      0
 
 namebuf1:       ds      64
 namebuf2:       ds      32

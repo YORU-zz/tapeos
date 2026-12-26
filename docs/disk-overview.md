@@ -29,8 +29,8 @@
 | [pagebin.d88](#pagebin-d88) | ページングバイナリ盤 | FS2 | 可 | 23 | 584 レコード |
 | [prt.d88](#prt-d88) | PRT 専用盤 | FS0 | 可 | 7 | 1134 レコード |
 | [rdbg.d88](#rdbg-d88) | RDBG 専用盤 | FS0 | 可 | 5 | 1106 レコード |
-| [root.d88](#root-d88) | ルート盤 | FS2 | 可 | 57 | 41 レコード |
-| [shell.d88](#shell-d88) | 標準シェル盤 | FS2 | 可 | 69 | 1 レコード |
+| [root.d88](#root-d88) | ルート盤 | FS2 | 可 | 57 | 40 レコード |
+| [shell.d88](#shell-d88) | 標準シェル盤 | FS2 | 可 | 69 | 0 レコード |
 | [smallc.d88](#smallc-d88) | SmallC 盤 | FS0 | 可 | 51 | 273 レコード |
 | [tash.d88](#tash-d88) | TASH 専用盤 | FS2 | 可 | 19 | 669 レコード |
 | [tclas.d88](#tclas-d88) | Tiny 古典言語盤 | FS0 | 可 | 21 | 631 レコード |
@@ -43,7 +43,7 @@
 | [tjulia.d88](#tjulia-d88) | Tiny Julia 専用盤 | FS2 | 可 | 18 | 486 レコード |
 | [tlua.d88](#tlua-d88) | Tiny Lua 専用盤 | FS2 | 可 | 18 | 704 レコード |
 | [tlucid.d88](#tlucid-d88) | Tiny Lucid 専用盤 | FS0 | 可 | 17 | 832 レコード |
-| [tools.d88](#tools-d88) | ツール盤（データ盤） | FS2 | 不可（データ盤） | 53 | 4 レコード |
+| [tools.d88](#tools-d88) | ツール盤（データ盤） | FS2 | 不可（データ盤） | 53 | 3 レコード |
 | [tos.d88](#tos-d88) | TOS 標準セット盤 | FS1 | 可 | 38 | 456 レコード |
 | [toz.d88](#toz-d88) | Tiny Oz 専用盤 | FS0 | 可 | 26 | 727 レコード |
 | [tperl.d88](#tperl-d88) | Tiny Perl 専用盤 | FS2 | 可 | 15 | 582 レコード |
@@ -51,7 +51,7 @@
 | [tprolog.d88](#tprolog-d88) | Tiny Prolog 専用盤 | FS2 | 可 | 18 | 693 レコード |
 | [tpython.d88](#tpython-d88) | Tiny Python 専用盤 | FS0 | 可 | 17 | 848 レコード |
 | [trust.d88](#trust-d88) | Tiny Rust 専用盤 | FS0 | 可 | 28 | 651 レコード |
-| [uni.d88](#uni-d88) | Tiny UNI# DISK 1/3 | FS2 | 可 | 37 | 41 レコード |
+| [uni.d88](#uni-d88) | Tiny UNI# DISK 1/3 | FS2 | 可 | 37 | 40 レコード |
 | [uni2.d88](#uni2-d88) | Tiny UNI# DISK 2/3 | FS2 | 可 | 47 | 7 レコード |
 | [uni3.d88](#uni3-d88) | Tiny UNI# DISK 3/3 | FS2 | 可 | 71 | 2 レコード |
 | [yahbi.d88](#yahbi-d88) | YAHBI 単体パッケージ盤 | FS0 | 可（YAHBI 直行） | 11 | 1000 レコード |
@@ -745,7 +745,7 @@ MAN 本体、全トピック索引 MANINDEX と、個別文書から生成した
 | `MAN/RGEDIT.1` | 5191 | 0x0000 | man ページ |
 | `MAN/RREL.1` | 4214 | 0x0000 | man ページ |
 | `MAN/SDBG.1` | 2998 | 0x0000 | man ページ |
-| `MAN/SED.1` | 3109 | 0x0000 | man ページ |
+| `MAN/SED.1` | 3118 | 0x0000 | man ページ |
 | `MAN/SEDRV.1` | 4954 | 0x0000 | man ページ |
 | `MAN/SHELL-C.1` | 1105 | 0x0000 | man ページ |
 | `MAN/SHELL-D.1` | 1281 | 0x0000 | man ページ |
@@ -960,7 +960,7 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `MAN/AWK.1` | 3156 | 0x0000 | man ページ |
+| `MAN/AWK.1` | 3192 | 0x0000 | man ページ |
 | `MAN/CAL.1` | 1985 | 0x0000 | man ページ |
 | `MAN/CAPSUM.1` | 2198 | 0x0000 | man ページ |
 | `MAN/CCAT.1` | 4920 | 0x0000 | man ページ |
@@ -975,7 +975,7 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 | `MAN/FCOPY.1` | 6685 | 0x0000 | man ページ |
 | `MAN/GGTST.1` | 5719 | 0x0000 | man ページ |
 | `MAN/GRAMSV.1` | 2879 | 0x0000 | man ページ |
-| `MAN/GREP.1` | 3821 | 0x0000 | man ページ |
+| `MAN/GREP.1` | 3722 | 0x0000 | man ページ |
 | `MAN/HDDRV.1` | 6576 | 0x0000 | man ページ |
 | `MAN/HELP.1` | 2656 | 0x0000 | man ページ |
 | `MAN/IME.1` | 4041 | 0x0000 | man ページ |
@@ -1175,7 +1175,7 @@ PAGEBIN と 80KB 超のデモ容器 PGDEMO を収めた FS2 起動盤です。64
 
 Minix root disk 的な1枚完結起動盤です。dd-mmap 環境、TISH 初期シェル、TSCM／SCED／TVI／RESCTL、ファイル操作とフィルター系を収めています。詳細は root-disk.md を参照してください。
 
-- 形式：FS2／ファイル数：57／空き：41 レコード（10496 バイト）
+- 形式：FS2／ファイル数：57／空き：40 レコード（10240 バイト）
 
 ### 起動・システム要素
 
@@ -1217,7 +1217,7 @@ Minix root disk 的な1枚完結起動盤です。dd-mmap 環境、TISH 初期�
 | `BIN/FCOPY` | 12107 | 0x4000 | 外来形式⇔TOSD のファイル複写（[個別文書](programs/fcopy.md)） |
 | `BIN/FDIR` | 10274 | 0x4000 | 外来形式ディスクの一覧（[個別文書](programs/fdir.md)） |
 | `BIN/FSUTIL` | 6676 | 0x4000 | FS2 ディレクトリ／リンク操作（[個別文書](programs/fsutil.md)） |
-| `BIN/GREP` | 2945 | 0x4000 | テキスト検索（[個別文書](programs/grep.md)） |
+| `BIN/GREP` | 2972 | 0x4000 | テキスト検索（[個別文書](programs/grep.md)） |
 | `BIN/HEAD` | 2716 | 0x4000 | 先頭行・先頭バイトの表示（[個別文書](programs/head.md)） |
 | `BIN/LESS` | 2257 | 0x4000 | テキストファイル表示（[個別文書](programs/pager.md)） |
 | `BIN/MORE` | 1770 | 0x4000 | テキストファイル表示（[個別文書](programs/pager.md)） |
@@ -1226,7 +1226,7 @@ Minix root disk 的な1枚完結起動盤です。dd-mmap 環境、TISH 初期�
 | `BIN/RESCTL` | 4405 | 0x4000 | リソース管理（標準シェル i／n／z の外部コマンド版）（[個別文書](programs/resctl.md)） |
 | `BIN/RMM` | 3016 | 0x4000 | 常駐モジュール基盤と BLINK／KEYMON（[個別文書](programs/rmm.md)） |
 | `BIN/SCED` | 9957 | 0x4000 | モーダル tiny-vim 風エディタ（[個別文書](programs/sced.md)） |
-| `BIN/SED` | 4933 | 0x4000 | ストリームエディタ（[個別文書](programs/sed.md)） |
+| `BIN/SED` | 5370 | 0x4000 | ストリームエディタ（[個別文書](programs/sed.md)） |
 | `BIN/SORT` | 3751 | 0x4000 | 行の並べ替え（[個別文書](programs/sort.md)） |
 | `BIN/TAIL` | 2856 | 0x4000 | 末尾行・末尾バイトの表示（[個別文書](programs/tail.md)） |
 | `BIN/TIME` | 680 | 0x4000 | 日時・カレンダー（[個別文書](programs/datetime.md)） |
@@ -1253,7 +1253,7 @@ Minix root disk 的な1枚完結起動盤です。dd-mmap 環境、TISH 初期�
 
 TMSH 標準シェルを中心に、TSCM／TSCMSH、フィルター系、外来形式モジュール等を収めた FS2 起動盤です。まず試す1枚として使えます。
 
-- 形式：FS2／ファイル数：69／空き：1 レコード（256 バイト）
+- 形式：FS2／ファイル数：69／空き：0 レコード（0 バイト）
 
 ### 起動・システム要素
 
@@ -1297,12 +1297,12 @@ TMSH 標準シェルを中心に、TSCM／TSCMSH、フィルター系、外来�
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `BIN/AWK` | 12820 | 0x4000 | TinyAWK（小さい AWK）（[個別文書](programs/awk.md)） |
+| `BIN/AWK` | 12970 | 0x4000 | TinyAWK（小さい AWK）（[個別文書](programs/awk.md)） |
 | `BIN/CAT` | 1075 | 0x4000 | テキストファイル表示（[個別文書](programs/pager.md)） |
 | `BIN/CPMGST` | 1044 | 0x0100 | CPMWRAP 検証用 CP/M ゲスト |
 | `BIN/CPMWRAP` | 10397 | 0x4000 | TapeOS用CP/Mラッパー（互換レイヤ＋ローダー）（[個別文書](programs/cpmwrap.md)） |
 | `BIN/FSUTIL` | 6676 | 0x4000 | FS2 ディレクトリ／リンク操作（[個別文書](programs/fsutil.md)） |
-| `BIN/GREP` | 2945 | 0x4000 | テキスト検索（[個別文書](programs/grep.md)） |
+| `BIN/GREP` | 2972 | 0x4000 | テキスト検索（[個別文書](programs/grep.md)） |
 | `BIN/IME` | 4157 | 0x4000 | ローマ字→半角カタカナ入力（[個別文書](programs/ime.md)） |
 | `BIN/LESS` | 2257 | 0x4000 | テキストファイル表示（[個別文書](programs/pager.md)） |
 | `BIN/MKTAPE` | 3360 | 0x4000 | 起動可能テープの作成（[個別文書](programs/mktape.md)） |
@@ -1310,7 +1310,7 @@ TMSH 標準シェルを中心に、TSCM／TSCMSH、フィルター系、外来�
 | `BIN/MORE` | 1770 | 0x4000 | テキストファイル表示（[個別文書](programs/pager.md)） |
 | `BIN/RESCTL` | 4405 | 0x4000 | リソース管理（標準シェル i／n／z の外部コマンド版）（[個別文書](programs/resctl.md)） |
 | `BIN/RMM` | 3016 | 0x4000 | 常駐モジュール基盤と BLINK／KEYMON（[個別文書](programs/rmm.md)） |
-| `BIN/SED` | 4933 | 0x4000 | ストリームエディタ（[個別文書](programs/sed.md)） |
+| `BIN/SED` | 5370 | 0x4000 | ストリームエディタ（[個別文書](programs/sed.md)） |
 | `BIN/SORT` | 3751 | 0x4000 | 行の並べ替え（[個別文書](programs/sort.md)） |
 | `BIN/SOSCRN` | 2042 | 0x4000 | S-OS画面・キーコールのTOS実装（[個別文書](programs/soscrn.md)） |
 | `BIN/SOSFIL` | 3428 | 0x4000 | S-OSファイルコールのTOS実装（[個別文書](programs/sosfil.md)） |
@@ -1880,7 +1880,7 @@ TLUCID（Tiny Lucid、時系列ストリーム／fby・asa・upon・wvr 中心�
 
 FS2 標準ディレクトリ配置のデータ盤です。単体では起動しません。起動盤で立ち上げてから FD0: へ交換し、PATH 経由で使います。詳細は tools-disk.md を参照してください。
 
-- 形式：FS2／ファイル数：53／空き：4 レコード（1024 バイト）
+- 形式：FS2／ファイル数：53／空き：3 レコード（768 バイト）
 
 ### 起動・システム要素
 
@@ -1898,14 +1898,14 @@ FS2 標準ディレクトリ配置のデータ盤です。単体では起動し�
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `BIN/AWK` | 12820 | 0x4000 | TinyAWK（小さい AWK）（[個別文書](programs/awk.md)） |
+| `BIN/AWK` | 12970 | 0x4000 | TinyAWK（小さい AWK）（[個別文書](programs/awk.md)） |
 | `BIN/CAT` | 1075 | 0x4000 | テキストファイル表示（[個別文書](programs/pager.md)） |
 | `BIN/COPY` | 9795 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
 | `BIN/DEL` | 3898 | 0x4000 | ファイルの削除（[個別文書](programs/del.md)） |
 | `BIN/DIFF` | 8033 | 0x4000 | 差分作成と適用（unified diff）（[個別文書](programs/diffpatch.md)） |
 | `BIN/DIR` | 7836 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `BIN/FSUTIL` | 6676 | 0x4000 | FS2 ディレクトリ／リンク操作（[個別文書](programs/fsutil.md)） |
-| `BIN/GREP` | 2945 | 0x4000 | テキスト検索（[個別文書](programs/grep.md)） |
+| `BIN/GREP` | 2972 | 0x4000 | テキスト検索（[個別文書](programs/grep.md)） |
 | `BIN/HEAD` | 2716 | 0x4000 | 先頭行・先頭バイトの表示（[個別文書](programs/head.md)） |
 | `BIN/LESS` | 2257 | 0x4000 | テキストファイル表示（[個別文書](programs/pager.md)） |
 | `BIN/MT` | 2454 | 0x4000 | テープ操作（mt 相当）（[個別文書](programs/mt.md)） |
@@ -1913,7 +1913,7 @@ FS2 標準ディレクトリ配置のデータ盤です。単体では起動し�
 | `BIN/RCS` | 7347 | 0x4000 | 単一ファイルの版管理（ci/co/log）（[個別文書](programs/rcs.md)） |
 | `BIN/REN` | 11502 | 0x4000 | ファイル名変更（[個別文書](programs/ren.md)） |
 | `BIN/SAR` | 7528 | 0x4000 | オブジェクトアーカイブ（Small AR、TOSAR 1）（[個別文書](programs/sar.md)） |
-| `BIN/SED` | 4933 | 0x4000 | ストリームエディタ（[個別文書](programs/sed.md)） |
+| `BIN/SED` | 5370 | 0x4000 | ストリームエディタ（[個別文書](programs/sed.md)） |
 | `BIN/SORT` | 3751 | 0x4000 | 行の並べ替え（[個別文書](programs/sort.md)） |
 | `BIN/SOSGST` | 207 | 0x8000 | SOSWRAP 検証用 S-OS ゲスト |
 | `BIN/SOSTST` | 36 | 0x8000 | SOSFIL 検証対象サンプル |
@@ -2265,7 +2265,7 @@ TRUST（Tiny Rust、所有権・借用／let mut／match／Option・Result 中�
 
 全部入り3枚組の1枚目です。TSCMSH／TSCM／SCED、フィルター系、ファイル・メディア系、MDV、EDAS／NEWASM 等を収めています。詳細は uni-disk.md を参照してください。
 
-- 形式：FS2／ファイル数：37／空き：41 レコード（10496 バイト）
+- 形式：FS2／ファイル数：37／空き：40 レコード（10240 バイト）
 
 ### 起動・システム要素
 
@@ -2293,17 +2293,17 @@ TRUST（Tiny Rust、所有権・借用／let mut／match／Option・Result 中�
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `BIN/AWK` | 12820 | 0x4000 | TinyAWK（小さい AWK）（[個別文書](programs/awk.md)） |
+| `BIN/AWK` | 12970 | 0x4000 | TinyAWK（小さい AWK）（[個別文書](programs/awk.md)） |
 | `BIN/FCOPY` | 12107 | 0x4000 | 外来形式⇔TOSD のファイル複写（[個別文書](programs/fcopy.md)） |
 | `BIN/FDIR` | 10274 | 0x4000 | 外来形式ディスクの一覧（[個別文書](programs/fdir.md)） |
-| `BIN/GREP` | 2945 | 0x4000 | テキスト検索（[個別文書](programs/grep.md)） |
+| `BIN/GREP` | 2972 | 0x4000 | テキスト検索（[個別文書](programs/grep.md)） |
 | `BIN/HEAD` | 2716 | 0x4000 | 先頭行・先頭バイトの表示（[個別文書](programs/head.md)） |
 | `BIN/MDV` | 10230 | 0x4000 | Markdown ビューワー（[個別文書](programs/mdv.md)） |
 | `BIN/MKTOSD` | 3542 | 0x4000 | 起動可能FDの作成（[個別文書](programs/mktosd.md)） |
 | `BIN/NEWASM` | 11225 | 0x4000 | アセンブラ単体（[個別文書](programs/newasm.md)） |
 | `BIN/REN` | 11502 | 0x4000 | ファイル名変更（[個別文書](programs/ren.md)） |
 | `BIN/SCED` | 9957 | 0x4000 | モーダル tiny-vim 風エディタ（[個別文書](programs/sced.md)） |
-| `BIN/SED` | 4933 | 0x4000 | ストリームエディタ（[個別文書](programs/sed.md)） |
+| `BIN/SED` | 5370 | 0x4000 | ストリームエディタ（[個別文書](programs/sed.md)） |
 | `BIN/SORT` | 3751 | 0x4000 | 行の並べ替え（[個別文書](programs/sort.md)） |
 | `BIN/TAIL` | 2856 | 0x4000 | 末尾行・末尾バイトの表示（[個別文書](programs/tail.md)） |
 | `BIN/TSCM` | 15755 | 0x4000 | 単体版 Tiny Scheme（[個別文書](programs/tscm.md)） |

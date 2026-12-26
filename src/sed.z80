@@ -31,10 +31,13 @@
 ;
 ; File I/O goes through CFIO (roadmap 118), loaded by
 ; this program itself to 0x9000 when not resident
-; (the TinyAWK pattern). Script (4 KB at 0x5800) and
-; input (5 KB at 0x6800) are read whole into RAM
-; because CFIO is single-open; output then streams
-; through CFIO. Without a CFIO file on the disk SED
+; (the TinyAWK pattern). The script (4 KB at 0x5800)
+; is read whole; the input streams line by line
+; with one record of lookahead (for the $ address)
+; and output streams, through CFIO parallel open
+; (cap 2, context workspace at 0x6800), so the
+; input has no RAM size cap (2026-12-26).
+; Without a CFIO file on the disk SED
 ; refuses with NO CFIO and returns to the shell.
 ;
 ; No banner is printed; -V or --version as the first
@@ -60,8 +63,7 @@ DIRBUF          equ     08e00h
 ; (0xD000), so returning to TISH no longer degrades.
 SCRBUF          equ     05800h
 SCRMAX          equ     0fffh
-INBUF           equ     06800h
-INMAX           equ     13ffh
+WSBUF           equ     06800h          ; CFIO context slot (2756)
 MAXCMD          equ     32
 CMDSZ           equ     16
 
@@ -80,6 +82,8 @@ sed_main:
         call    ver_check               ; -V / --version only
         ret     c
         call    cfio_ensure
+        jp      c, sed_nocfio
+        call    cfio_cap2
         jp      c, sed_nocfio
         xor     a
         ld      (out_file), a
@@ -129,9 +133,7 @@ sed_args_done:
         call    load_script
         jp      c, sed_noscript
         ld      hl, (arg_input)
-        ld      de, INBUF
-        ld      bc, INMAX
-        call    read_whole
+        call    open_input
         jp      c, sed_noinput
         jp      sed_run
 sed_inter:
@@ -188,17 +190,11 @@ sed_i3:
         ld      a, (hl)
         or      a
         jr      nz, sed_i_file
-        ld      a, (out_file)
-        or      a
-        jp      nz, sed_usage            ; kbd in + file out:
-                                        ; CFIO is single-open
         ld      a, 1
         ld      (in_kbd), a
         jr      sed_run
 sed_i_file:
-        ld      de, INBUF
-        ld      bc, INMAX
-        call    read_whole
+        call    open_input
         jp      c, sed_noinput
 sed_run:
         call    parse_script            ; errors abort inside
@@ -209,9 +205,9 @@ sed_run:
         ld      a, 'w'
         call    CFIO_BASE + 4
         jp      c, sed_nooutput
+        ld      a, l
+        ld      (out_handle), a
 sed_go:
-        ld      hl, INBUF
-        ld      (in_ptr), hl
         ld      hl, 0
         ld      (lineno), hl
 sed_cycle:
@@ -220,18 +216,7 @@ sed_cycle:
         ld      hl, (lineno)
         inc     hl
         ld      (lineno), hl
-        xor     a
-        ld      (is_last), a
-        ld      a, (in_kbd)
-        or      a
-        jr      nz, sed_c1
-        ld      hl, (in_ptr)
-        ld      a, (hl)
-        or      a
-        jr      nz, sed_c1
-        ld      a, 1
-        ld      (is_last), a
-sed_c1:
+sed_c1:                    ; is_last set by next_record
         xor     a
         ld      (deleted), a
         ld      (quit), a
@@ -267,9 +252,11 @@ sed_cycle_end:
         call    print_pat
         jr      sed_cycle
 sed_done:
-        ld      a, (out_file)
+        call    close_input
+        ld      a, (out_handle)
         or      a
         jr      z, sed_ok
+        call    cf_select
         call    CFIO_BASE + 7           ; close
         jr      nc, sed_ok
         ld      hl, msg_outerr
@@ -315,9 +302,11 @@ sed_error:
         pop     hl
         call    C_PRTMSG
         call    C_CRLF
-        ld      a, (out_file)
+        call    close_input
+        ld      a, (out_handle)
         or      a
         jr      z, sed_err_exit
+        call    cf_select
         call    CFIO_BASE + 7           ; close
 sed_err_exit:
         ld      a, 1
@@ -1658,6 +1647,10 @@ out_char:
         or      a
         ld      a, b
         jr      z, oc_scr
+        push    af
+        ld      a, (out_handle)
+        call    cf_select
+        pop     af
         call    CFIO_BASE + 13          ; putc
         jr      oc_done
 oc_scr:
@@ -1686,62 +1679,189 @@ out_crlf:
         ld      a, 10
         jp      out_char
 
-; next_record: fill patbuf with the next input line
-; (CR/LF stripped). carry = EOF.
+; cfio_cap2: parallel open cap 2, workspace WSBUF.
+cfio_cap2:
+        ld      a, (CFIO_BASE + 2)
+        cp      3
+        jr      c, cc2_bad
+        ld      hl, WSBUF
+        ld      de, 2
+        ld      a, 1
+        call    CFIO_BASE + 22
+        ret
+cc2_bad:
+        scf
+        ret
+
+; cf_select: A = handle. Preserves BC, DE, HL.
+cf_select:
+        push    bc
+        push    de
+        push    hl
+        ld      e, a
+        ld      d, 0
+        xor     a
+        call    CFIO_BASE + 22
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+
+; open_input: HL = name. carry = failure.
+open_input:
+        ld      a, 'r'
+        call    CFIO_BASE + 4
+        ret     c
+        ld      a, l
+        ld      (in_handle), a
+        xor     a
+        ld      (in_eof), a
+        ld      (skip_lf), a
+        ld      (have_hold), a
+        ret
+
+close_input:
+        ld      a, (in_kbd)
+        or      a
+        ret     nz
+        ld      a, (in_handle)
+        or      a
+        ret     z
+        call    cf_select
+        call    CFIO_BASE + 7
+        xor     a
+        ld      (in_handle), a
+        ret
+
+; in_getc: -> A = byte, carry = EOF (CR/LF paired).
+in_getc:
+        ld      a, (in_eof)
+        or      a
+        jr      nz, ig_eof
+        ld      a, (in_handle)
+        call    cf_select
+        call    CFIO_BASE + 10
+        ld      a, h
+        cp      0ffh
+        jr      z, ig_hit_eof
+        ld      a, l
+        ld      b, a
+        ld      a, (skip_lf)
+        or      a
+        jr      z, ig_ret
+        xor     a
+        ld      (skip_lf), a
+        ld      a, b
+        cp      10
+        jr      z, in_getc
+ig_ret:
+        ld      a, b
+        or      a
+        ret
+ig_hit_eof:
+        ld      a, 1
+        ld      (in_eof), a
+ig_eof:
+        scf
+        ret
+
+; raw_record: DE = dest (256). Stream one line.
+; carry = EOF.
+raw_record:
+        ld      b, 255
+        xor     a
+        ld      (nr_got), a
+rr_lp:
+        push    bc
+        push    de
+        call    in_getc
+        pop     de
+        pop     bc
+        jr      c, rr_at_eof
+        cp      10
+        jr      z, rr_fin
+        cp      13
+        jr      z, rr_cr
+        ld      (de), a
+        inc     de
+        ld      a, 1
+        ld      (nr_got), a
+        djnz    rr_lp
+rr_skip:
+        push    bc
+        push    de
+        call    in_getc
+        pop     de
+        pop     bc
+        jr      c, rr_fin
+        cp      10
+        jr      z, rr_fin
+        cp      13
+        jr      nz, rr_skip
+rr_cr:
+        ld      a, 1
+        ld      (skip_lf), a
+        jr      rr_fin
+rr_at_eof:
+        ld      a, (nr_got)
+        or      a
+        jr      z, rr_eof
+rr_fin:
+        xor     a
+        ld      (de), a
+        or      a
+        ret
+rr_eof:
+        scf
+        ret
+
+; next_record: fill patbuf, set is_last. File input
+; keeps one record of lookahead in holdbuf so the
+; $ address works while streaming; keyboard input
+; is direct (is_last stays 0, as before).
+; carry = EOF.
 next_record:
         ld      a, (in_kbd)
         or      a
         jr      nz, nr_kbd
-        ld      hl, (in_ptr)
-        ld      a, (hl)
+        ld      a, (have_hold)
         or      a
-        jr      z, nr_eof
+        jr      nz, nr_have
+        ld      de, holdbuf
+        call    raw_record
+        ret     c
+        ld      a, 1
+        ld      (have_hold), a
+nr_have:
+        ld      hl, holdbuf
         ld      de, patbuf
-        ld      b, 255
-nr_lp:
-        ld      a, (hl)
-        or      a
-        jr      z, nr_fin
-        cp      10
-        jr      z, nr_lf
-        cp      13
-        jr      z, nr_cr
-        ld      (de), a
-        inc     de
-        inc     hl
-        djnz    nr_lp
-        ; line too long: skip to the newline
-nr_skip:
-        ld      a, (hl)
-        or      a
-        jr      z, nr_fin
-        inc     hl
-        cp      10
-        jr      nz, nr_skip
-        jr      nr_fin
-nr_cr:
-        inc     hl
-        ld      a, (hl)
-        cp      10
-        jr      nz, nr_fin
-nr_lf:
-        inc     hl
-nr_fin:
+        call    strcpy
+        ld      de, holdbuf
+        call    raw_record
+        jr      c, nr_last
         xor     a
-        ld      (de), a
-        ld      (in_ptr), hl
+        ld      (is_last), a
         or      a
         ret
-nr_eof:
-        scf
+nr_last:
+        xor     a
+        ld      (have_hold), a
+        ld      a, 1
+        ld      (is_last), a
+        or      a
         ret
 nr_kbd:
+        xor     a
+        ld      (is_last), a
         ld      hl, patbuf
         ld      b, 255
         call    C_GETLIN
         or      a
-        jr      z, nr_eof                ; empty line: EOF
+        jr      z, nr_eof
         or      a
+        ret
+nr_eof:
+        scf
         ret
 
 ; ---------------------------------------------------------------
@@ -1778,7 +1898,12 @@ msg_toolong:
 
 err_sp:         dw      0
 pptr:           dw      0
-in_ptr:         dw      0
+in_handle:      db      0
+out_handle:     db      0
+in_eof:         db      0
+skip_lf:        db      0
+nr_got:         db      0
+have_hold:      db      0
 arg_script:     dw      0
 arg_input:      dw      0
 arg_output:     dw      0
@@ -1829,5 +1954,6 @@ namebuf1:       ds      64
 namebuf2:       ds      32
 namebuf3:       ds      32
 patbuf:         ds      256
+holdbuf:        ds      256
 tmpbuf:         ds      256
 cmds:           ds      CMDSZ * MAXCMD
