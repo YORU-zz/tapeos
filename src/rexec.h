@@ -95,5 +95,7 @@ void rx_locate(int x, int y);
 void rx_clrscr(void);
 /* text columns, 40 or 80 (40 when unknown) */
 int rx_cols(void);
+/* text rows, 25/16/12 (25 when unknown) */
+int rx_rows(void);
 
 #endif

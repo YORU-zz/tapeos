@@ -890,6 +890,14 @@ msg4:
 msg6:
         ld      a, 006h
         jp      set_msg
+msg4_scf:                               ; msg4 + carry + ret
+        call    msg4                    ; (B23 size funding:
+        scf                             ; call sites jp here)
+        ret
+pend_clear_ret:                         ; pend_len = 0, ret
+        xor     a
+        ld      (pend_len), a
+        ret
 
 ; set_msg: hl = message (0-terminated), a = attribute.
 ; The message replaces the status line for one redraw.
@@ -917,13 +925,19 @@ putcell:
         out     (c), a                  ; attribute plane
         ret
 
-; scr_w: current text width in cells (40 or 80).
-; Initialised to 40 so a status draw before the first
-; redraw (MCED echo area) is still the legacy layout;
-; redraw refreshes it from DISP_INFO (RST 08H, DB 61H,
-; B = columns; an old kernel answers carry and the
-; width stays 40).
+; scr_w / scr_h: current text width / rows in cells
+; (40 or 80 columns; 25/16/12 rows by font cell height,
+; spec 13.6). Initialised to 40x25 so a status draw
+; before the first redraw (MCED echo area) is still the
+; legacy layout; redraw refreshes both from DISP_INFO
+; (RST 08H, DB 61H, B = columns, C = rows; an old kernel
+; answers carry and the geometry stays 40x25). The text
+; area is rows 0..scr_h-2 and the status row is
+; scr_h-1 (B23 font-height consumer follow-up: at
+; 16/12 rows the old row-24 status sat off-screen).
 scr_w:  db      40
+scr_h:  db      24              ; status row / text rows
+
 
 ; row_off: a = row -> hl = row * (scr_w), the row's
 ; first cell. Destroys af, de.
@@ -989,8 +1003,8 @@ desc_next:
         ret
 
 ; adjust_view: scroll (b_top)/(b_left) so the cursor is
-; visible: rows 0..23 show lines top..top+23, cols show
-; left..left+(scr_w)-1.
+; visible: rows 0..scr_h-2 show lines
+; top..top+scr_h-2, cols show left..left+(scr_w)-1.
 adjust_view:
         ld      hl, (b_line)
         ld      de, (b_top)
@@ -1004,12 +1018,17 @@ av_below:                               ; hl = line - top
         ld      a, h
         or      a
         jp      nz, av_far
+        ld      a, (scr_h)              ; text rows
+        ld      b, a
         ld      a, l
-        cp      24
+        cp      b
         jp      c, av_h
 av_far:
         ld      hl, (b_line)
-        ld      de, 23
+        ld      a, (scr_h)
+        dec     a                       ; text rows - 1
+        ld      e, a
+        ld      d, 0
         or      a
         sbc     hl, de
         ld      (b_top), hl
@@ -1489,7 +1508,7 @@ str_mrk:
         endif
 
 ; draw_status: write STATBUF ((scr_w) chars) to
-; row 24 with
+; the status row (scr_h-1) with
         if ED_MCED
 ; (stat_attr).
         else
@@ -1501,14 +1520,14 @@ draw_status:
         if ED_MCED
         ld      a, (stat_attr)
         ld      (cattr), a
-        ld      a, 24
+        ld      a, (scr_h)
         ld      hl, STATBUF
         call    put_row
         ld      hl, 0                   ; one-shot message
         ld      (msgptr), hl            ; consumed
         ret
         else
-        ld      a, 24
+        ld      a, (scr_h)
         call    row_off
         ld      (ds_off), hl
         ld      a, (stat_attr)
@@ -1540,7 +1559,7 @@ ds_lp:
         ld      l, a
         ld      h, 0
         push    hl
-        ld      a, 24
+        ld      a, (scr_h)
         call    row_off
         ex      de, hl
         pop     hl
@@ -1549,14 +1568,17 @@ ds_lp:
         jp      cell_cursor
         endif
 
-; redraw: full redraw of the text area (rows 0..23),
-; the status row, and the cursor cell.
+; redraw: full redraw of the text area
+; (rows 0..scr_h-2), the status row, and the cursor.
 redraw:
         rst     008h
-        db      061h                    ; DISP_INFO: B = cols
-        jr      c, rd_wkeep             ; old kernel: keep 40
+        db      061h                    ; DISP_INFO: B/C = cols/rows
+        jr      c, rd_wkeep             ; old kernel: keep 40x25
         ld      a, b
         ld      (scr_w), a
+        ld      a, c
+        dec     a                       ; status row
+        ld      (scr_h), a
 rd_wkeep:
         call    adjust_view
         call    sig_update
@@ -1565,8 +1587,10 @@ rd_wkeep:
         xor     a
         ld      (rd_row), a
 rd_lp:
+        ld      a, (scr_h)              ; text rows
+        ld      b, a
         ld      a, (rd_row)
-        cp      24
+        cp      b
         jp      z, rd_status
         ; offset = row * (scr_w)
         call    row_off

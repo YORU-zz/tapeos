@@ -95,8 +95,11 @@ static void set_ms(char *s)
 
 static void width(void)
 {
+    /* page rows follow the font cell height (B23):
+     * header + rows + footer(3) fit the screen, so
+     * 18/9/5 rows at 25/16/12 screen rows */
     nc = rx_cols() == 80 ? 4 : 3;
-    pp = nc * 18;
+    pp = nc * (rx_rows() - 7);
     pg = pp > 0 ? cu / pp : 0;
 }
 

@@ -66,9 +66,13 @@
 ;
 ; Repainting is by relative cursor steps (BS via CONOUT, a
 ; LOCATE to the previous row's end at a row wrap), so it is
-; immune to screen scrolling while a line is edited. A line is
-; at most 255 characters = 7 rows, so its start can never
-; scroll off the 25-row screen during an edit.
+; immune to screen scrolling while a line is edited. The
+; wrap column follows the scr_w cell (B23: 39 at 40
+; columns, 79 at 80; read directly because DISP_INFO
+; would clobber bc, which GETLIN's max/count live in,
+; and the seat has no room to save it). A line
+; is at most 255 characters = 7 rows at 40 columns, so its
+; start can never scroll off the screen during an edit.
 ;
 ; Internal convention: ge_shl / ge_rep take the line index in d.
 
@@ -308,6 +312,16 @@ ge_rep:
         inc     c
         inc     c                       ; steps = count + 1
 grep_st:
+        ; fall into ge_steps_l (seat-size: no jr)
+
+; ---- step the cursor left c cells ----
+; (ge_step_l and the IOCS calls it makes preserve bc.)
+ge_steps_l:
+        ld      a, c
+        or      a
+        ret     z
+        call    ge_step_l
+        dec     c
         jr      ge_steps_l
 
 ; ---- print c chars from hl; hl = 0 prints spaces ----
@@ -326,16 +340,6 @@ gput_out:
         dec     c
         jr      ge_puts
 
-; ---- step the cursor left c cells ----
-; (ge_step_l and the IOCS calls it makes preserve bc.)
-ge_steps_l:
-        ld      a, c
-        or      a
-        ret     z
-        call    ge_step_l
-        dec     c
-        jr      ge_steps_l
-
 ; ---- step the cursor left one cell (wrap-aware) ----
 ; Cursor position via IOCS 36 CURGET (2026-12-25),
 ; not the shared cur_x cell directly; the +8
@@ -348,8 +352,10 @@ ge_step_l:
         ld      a, l
         dec     a
         ld      l, a                    ; l = y - 1
-        ld      h, 39                   ; h = x (LOCATE: h = x, l = y)
-        jp      C_LOCATE
+        ld      a, (IOCS_BASE + 07fh)   ; scr_w cell (spec
+        dec     a                       ; 13.5 tail hole):
+        ld      h, a                    ; wrap col = cols-1
+        jp      C_LOCATE                ; (B23; bc kept)
 gsl_bs:
         ld      a, 008h
         jp      C_CONOUT

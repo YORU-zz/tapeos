@@ -17,26 +17,37 @@ seq_take:
         or      a
         ret     z                       ; carry clear (or a)
         ld      de, LINEBUF
+        ld      b, 47
         call    seq_copy
         xor     a
         ld      (SEQBUF), a
         scf
         ret
 
-; seq_copy: copy the NUL-terminated string hl -> de.
+; seq_copy: copy the NUL-terminated string hl -> de,
+; at most b chars + NUL (B23 bound: every destination
+; is SEQBUF-sized, 48 bytes, so callers set b = 47;
+; de ends at the NUL either way).
 seq_copy:
         ld      a, (hl)
         ld      (de), a
+        or      a
+        ret     z
         inc     hl
         inc     de
-        or      a
-        jr      nz, seq_copy
+        djnz    seq_copy
+        xor     a
+        ld      (de), a                 ; truncated: NUL last
         ret
 
 ; seq_split: split LINEBUF at the first ';' outside quotes
 ; ('"' or 27h). The segment before it stays in LINEBUF
 ; (NUL-terminated); the rest is copied to SEQBUF for the
-; next pass. No ';' = SEQBUF stays empty.
+; next pass, truncated to SEQBUF's 47 chars + NUL (B23:
+; an 80-column shell line can be 63 chars, so the rest no
+; longer always fits the 48-byte SEQBUF; truncation is
+; the defined form, never an overflow into ENVST).
+; No ';' = SEQBUF stays empty.
 ; Clobbers AF/BC/DE/HL.
 seq_split:
         ld      hl, LINEBUF
@@ -53,6 +64,7 @@ ss_lp:
         ld      (hl), a                 ; truncate segment
         inc     hl
         ld      de, SEQBUF
+        ld      b, 47                   ; SEQBUF cap (B23)
         jr      seq_copy
 ss_quote:
         cp      '"'

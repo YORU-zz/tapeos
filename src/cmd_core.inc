@@ -192,6 +192,7 @@ cg_reload:
         ; build the queue in SEQBUF
         ld      hl, SEQBUF
         ld      de, SUBBUF
+        ld      b, 47
         call    seq_copy
         ld      hl, SEQBUF
         ld      (hl), 'r'
@@ -238,6 +239,7 @@ cg_go:                                  ; ';', harmless)
 cg_toolong:
         ld      hl, SUBBUF              ; restore pending rest
         ld      de, SEQBUF
+        ld      b, 47
         call    seq_copy
 cg_norec:
         ld      hl, msg_go4000
@@ -556,7 +558,12 @@ scm_repl:
         ld      hl, msg_scmprm
         call    C_PRTMSG
         ld      hl, LINEBUF
-        ld      b, SCRW
+        ld      b, 63                   ; B23: cap follows
+        ld      a, (scr_w)              ; columns, capped
+        cp      b                       ; at 63 (LINEBUF)
+        jr      nc, scm_cap
+        ld      b, a
+scm_cap:
         call    C_GETLIN                ; a = length
         or      a
         jp      z, shell_loop           ; empty line: done

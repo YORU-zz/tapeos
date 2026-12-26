@@ -1162,9 +1162,10 @@ ov_nibtab:
 ; (j << 11) + c, j = 8..31 (the KANJI demo's scheme).
 ; ---------------------------------------------------------------
 
-; ov_width: refresh (scr_w) from DISP_INFO (RST 08H,
-; DB 61H, B = columns 40/80). An old kernel answers
-; carry and the width stays as it was (40 at load).
+; ov_width: refresh (scr_w)/(scr_h) from DISP_INFO
+; (RST 08H, DB 61H, B = columns 40/80, C = rows
+; 25/16/12). An old kernel answers carry and the
+; geometry stays as it was (40x25 at load).
 ; Destroys af, bc, de.
 ov_width:
         rst     008h
@@ -1172,6 +1173,12 @@ ov_width:
         ret     c
         ld      a, b
         ld      (scr_w), a
+        ld      a, c
+        cp      12
+        ret     c                       ; implausible rows:
+        cp      26                      ; keep the old count
+        ret     nc
+        ld      (scr_h), a
         ret
 
 ovl_clrrow:
@@ -1331,7 +1338,10 @@ oca_lp:
         ld      a, (ov_rc)
         inc     a
         ld      (ov_rc), a
-        cp      24
+        ld      b, a
+        ld      a, (scr_h)
+        dec     a                       ; text rows (B23)
+        cp      b
         jr      nz, oca_lp
         ; GRAM display convention (roadmap 86): clearing
         ; all glyph residue also hides the graphics
@@ -2037,3 +2047,4 @@ ov_pn:          db      0
 ov_pi:          db      0
 ov_pc:          db      0
 scr_w:          db      40               ; current text width
+scr_h:          db      25               ; current text rows

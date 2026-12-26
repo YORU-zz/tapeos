@@ -1231,9 +1231,9 @@ def sym(name):
     m = re.search(rf"^{name}\s+EQU\s+([0-9A-F]+)H", lst, re.M)
     return int(m.group(1), 16)
 body = sym("inst_body_end") - sym("inst_body")
-if body > 19 * 256:
-    sys.exit(f"jcon resident body {body} bytes exceeds 19 pool blocks (4864)")
-print(f"jcon resident body: {body} bytes (19 pool blocks)")
+if body > 20 * 256:
+    sys.exit(f"jcon resident body {body} bytes exceeds 20 pool blocks (5120)")
+print(f"jcon resident body: {body} bytes (20 pool blocks)")
 PY
 # RDGTST (roadmap 194, GRAM composite RAMDISK proof):
 # run after I G 100; packed on uni3.d88 with GRAMSV/GWDRV.
@@ -2291,7 +2291,6 @@ build/keymon.bin /BIN/KEYMON 0x4000
 build/touch.bin /BIN/TOUCH 0x4000
 build/jcontst.bin /BIN/JCONTST 0x4000
 build/ggtst.bin /BIN/GGTST 0x4000
-build/gwtst.bin /BIN/GWTST 0x4000
 build/sedrv.bin /BIN/SEDRV 0x4000
 build/mmldrv.bin /BIN/MMLDRV 0x4000
 build/setst.bin /BIN/SETST 0x4000
@@ -2308,6 +2307,9 @@ build/cfpiovl.bin /SHARE/.CFPIOVL 0xc800
 build/cfseovl.bin /SHARE/.CFSEOVL 0xc800
 src/INITRC /ETC/INITRC 0
 EOF
+# GWTST came off fd.d88 on 2026-12-26 (B22+B23
+# growth overflowed the full disk by one block;
+# the proof remains buildable from src/).
 # .CFPTOVL is not on fd.d88: the disk is full
 # (PTY opens there fail with the defined error 1;
 # ddmap.d88 carries it beside CFIOTST).

@@ -276,11 +276,16 @@ st_emm_ok:
         ld      (msgptr + 1), a
         ld      a, 40
         ld      (scr_w), a
+        ld      a, 24
+        ld      (scr_h), a
         rst     008h
-        db      061h                    ; DISP_INFO: B = cols
-        jr      c, st_wkeep             ; old kernel: keep 40
+        db      061h                    ; DISP_INFO: B/C cols/rows
+        jr      c, st_wkeep             ; old kernel: keep 40x25
         ld      a, b
         ld      (scr_w), a
+        ld      a, c
+        dec     a                       ; status row
+        ld      (scr_h), a
 st_wkeep:
         call    fmt_show                ; do not wait blank
         ; resume from an edit round trip, if a state file
@@ -459,10 +464,7 @@ desc_ptr:
 ; Destroys hl.
 desc_get:
         call    desc_ptr
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
-        inc     hl
+        call    load_de_hl
         ld      a, (hl)
         ret
 
@@ -556,10 +558,7 @@ al_go:
         ld      hl, (d_nlines)
         call    desc_ptr
         ld      de, (d_nextoff)
-        ld      (hl), e                 ; desc.off
-        inc     hl
-        ld      (hl), d
-        inc     hl
+        call    store_de_hl
         ld      a, (al_len)
         ld      (hl), a                 ; desc.len
         ; checksum over the line's bytes
@@ -961,10 +960,7 @@ ixc_cnt_ok:
 ixc_lp:
         push    bc
         push    hl                      ; extent pointer
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                 ; de = extent start
-        inc     hl
+        call    load_de_hl
         ld      c, (hl)
         inc     hl
         ld      b, (hl)                 ; bc = extent length
@@ -1027,17 +1023,11 @@ ixc_elp:
         ld      d, (hl)                 ; de = entry start
         ld      (fs_tmp1), de
         inc     hl
-        ld      a, (hl)
-        inc     hl
-        ld      h, (hl)
-        ld      l, a                    ; hl = entry size
+        call    deref_hl
         ld      a, h
         or      l
         jr      z, ixc_enx2             ; zero size: no extent
-        dec     hl
-        ld      l, h
-        ld      h, 0
-        inc     hl                      ; hl = entry units
+        call    units_hl
         add     hl, de                  ; hl = entry end
         ld      (fs_tmp2), hl
         ld      a, (MIDXBUF + 4)
@@ -1048,10 +1038,7 @@ ixc_elp:
 ixc_xlp:
         push    bc
         push    hl                      ; extent pointer
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                 ; de = extent start
-        inc     hl
+        call    load_de_hl
         ld      c, (hl)
         inc     hl
         ld      b, (hl)                 ; bc = extent length
@@ -1352,10 +1339,7 @@ ffe_ins:
         pop     hl
 ffe_put:
         ld      de, (fs_tmp1)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        inc     hl
+        call    store_de_hl
         push    hl
         ld      hl, (fs_tmp2)
         ld      de, (fs_tmp1)
@@ -1479,20 +1463,14 @@ rf_find:
         ld      (rf_ent), hl
         ld      de, 12
         add     hl, de
-        ld      a, (hl)
-        inc     hl
-        ld      h, (hl)
-        ld      l, a                    ; size
+        call    deref_hl
         ld      (fs_size), hl
         call    rf_capchk
         jp      c, rf_toobig
         ld      hl, (rf_ent)
         ld      de, 10
         add     hl, de
-        ld      a, (hl)
-        inc     hl
-        ld      h, (hl)
-        ld      l, a
+        call    deref_hl
         ld      (rf_blk), hl            ; start unit
         jr      rf_readlp
 rf_ver1:
@@ -1526,10 +1504,7 @@ rf_readlp:
         ld      a, h
         or      l
         jr      z, rf_done              ; empty file
-        dec     hl
-        ld      l, h
-        ld      h, 0
-        inc     hl                      ; units = ceil(size/256)
+        call    units_hl
         ld      (rf_cnt), hl
 rf_lp:
         ld      de, (rf_blk)
@@ -1577,10 +1552,7 @@ write_raw:
         ld      a, h
         or      l
         jr      z, wr_sec0
-        dec     hl
-        ld      l, h
-        ld      h, 0
-        inc     hl
+        call    units_hl
         jr      wr_sec_ok
 wr_sec0:
         ld      hl, 0
@@ -1638,17 +1610,11 @@ wr_have:
         ld      (wf_eblk), a
         ld      de, 12
         add     hl, de
-        ld      a, (hl)
-        inc     hl
-        ld      h, (hl)
-        ld      l, a                    ; old size
+        call    deref_hl
         ld      a, h
         or      l
         jr      z, wr_oldsec0
-        dec     hl
-        ld      l, h
-        ld      h, 0
-        inc     hl                      ; old units
+        call    units_hl
         jr      wr_cmpsec
 wr_oldsec0:
         ld      hl, 0
@@ -1665,17 +1631,11 @@ wr_cmpsec:
         ld      hl, (wf_ent)
         ld      de, 12
         add     hl, de
-        ld      a, (hl)
-        inc     hl
-        ld      h, (hl)
-        ld      l, a                    ; old size
+        call    deref_hl
         ld      a, h
         or      l
         jr      z, wr_free1
-        dec     hl
-        ld      l, h
-        ld      h, 0
-        inc     hl                      ; hl = old units
+        call    units_hl
         ex      de, hl                  ; de = old units
         ld      hl, (wf_ent)
         push    de
@@ -1697,10 +1657,7 @@ wr_reuse:
         ld      hl, (wf_ent)
         ld      de, 10
         add     hl, de
-        ld      a, (hl)
-        inc     hl
-        ld      h, (hl)
-        ld      l, a
+        call    deref_hl
         ld      (wf_start), hl
         jp      wr_write
 wr_alloc:
@@ -1743,10 +1700,7 @@ wr_falloc:
 wr_ff:
         push    bc
         push    hl                      ; extent pointer
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                 ; de = extent start
-        inc     hl
+        call    load_de_hl
         ld      c, (hl)
         inc     hl
         ld      b, (hl)                 ; bc = extent length
@@ -1770,10 +1724,7 @@ wr_fit:
         add     hl, de                  ; new extent start
         pop     de                      ; extent pointer
         ex      de, hl                  ; hl = ptr, de = new start
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        inc     hl
+        call    store_de_hl
         push    hl
         ld      e, (hl)
         inc     hl
@@ -1874,15 +1825,9 @@ wr_upd:
         ld      de, 10
         add     hl, de
         ld      de, (wf_start)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        inc     hl
+        call    store_de_hl
         ld      de, (sv_total)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        inc     hl
+        call    store_de_hl
         xor     a
         ld      (hl), a                 ; load address = 0
         inc     hl
@@ -1977,21 +1922,12 @@ delete_file:
         ld      hl, (dl_ent)
         ld      de, 10
         add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                 ; de = start
-        inc     hl
-        ld      a, (hl)
-        inc     hl
-        ld      h, (hl)
-        ld      l, a                    ; hl = size
+        call    load_de_hl
+        call    deref_hl
         ld      a, h
         or      l
         jr      z, dl_free
-        dec     hl
-        ld      l, h
-        ld      h, 0
-        inc     hl                      ; hl = units
+        call    units_hl
         ex      de, hl                  ; hl = start, de = units
         call    fs_free_extent          ; may fail: leak
         jp      dl_free                 ; FS0: entry too
@@ -2907,10 +2843,7 @@ ni_put:
 ; anchor_add: SLUGBUF/(slug_len), line in (ca_i).
 anchor_add:
         ld      a, (nanch)
-        ld      l, a
-        ld      h, 0
-        add     hl, hl                  ; *2
-        add     hl, hl                  ; *4
+        call    hl_a4
         add     hl, hl                  ; *8
         ld      e, l
         ld      d, h                    ; *8 in de
@@ -2919,10 +2852,7 @@ anchor_add:
         add     hl, de                  ; *28 (approx: *24 + *4 below)
         ; recompute cleanly: idx*28 = idx*32 - idx*4
         ld      a, (nanch)
-        ld      l, a
-        ld      h, 0
-        add     hl, hl
-        add     hl, hl
+        call    hl_a4
         add     hl, hl
         add     hl, hl
         add     hl, hl                  ; *32
@@ -2997,10 +2927,7 @@ af_hit:
         ld      hl, (af_ptr)
         ld      de, 25
         add     hl, de
-        ld      a, (hl)
-        inc     hl
-        ld      h, (hl)
-        ld      l, a
+        call    deref_hl
         or      a
         ret
 af_nx:
@@ -3049,10 +2976,7 @@ rfl_hit:
         ld      hl, (af_ptr)
         ld      de, 16
         add     hl, de
-        ld      a, (hl)
-        inc     hl
-        ld      h, (hl)
-        ld      l, a
+        call    deref_hl
         ex      de, hl                  ; de = pool offset
         or      a
         ret
@@ -3073,10 +2997,7 @@ rf_no2:
 ref_add:
         ld      (ra_off), de
         ld      a, (nrefs)
-        ld      l, a
-        ld      h, 0
-        add     hl, hl                  ; *2
-        add     hl, hl                  ; *4
+        call    hl_a4
         ld      e, l
         ld      d, h
         add     hl, hl                  ; *8
@@ -3100,10 +3021,7 @@ ra_lp:
 ra_off_st:
         ; pool offset goes at entry + 16 regardless of id len
         ld      a, (nrefs)
-        ld      l, a
-        ld      h, 0
-        add     hl, hl
-        add     hl, hl
+        call    hl_a4
         ld      e, l
         ld      d, h
         add     hl, hl
@@ -3440,18 +3358,12 @@ register_link:
         ld      a, (nlinks)
         cp      MAXLINK
         ret     nc
-        ld      l, a
-        ld      h, 0
-        add     hl, hl
-        add     hl, hl
+        call    hl_a4
         add     hl, hl                  ; idx * 8
         ld      de, LINKTAB
         add     hl, de
         ld      de, (sc_line)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        inc     hl
+        call    store_de_hl
         ld      a, (sc_ord)
         ld      (hl), a
         inc     hl
@@ -4022,6 +3934,43 @@ set_msg:
         ld      (msgattr), a
         ret
 
+; deref_hl: hl = (hl) (B23 size funding).
+deref_hl:
+        ld      a, (hl)
+        inc     hl
+        ld      h, (hl)
+        ld      l, a
+        ret
+; store_de_hl: (hl) = de, hl += 2. load_de_hl:
+; de = (hl), hl += 2. units_hl: hl = ceil(hl/256),
+; hl != 0. (B23 size funding, as deref_hl.)
+store_de_hl:
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ret
+load_de_hl:
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ret
+units_hl:
+        dec     hl
+        ld      l, h
+        ld      h, 0
+        inc     hl
+        ret
+; hl_a4: hl = a * 4.
+hl_a4:
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        ret
+
+
 ; putcell: hl = cell offset, a = char, attr in (cattr).
 ; Destroys bc, de, af; hl is preserved. (The attribute
 ; port is the char port minus 01000h.)
@@ -4040,14 +3989,19 @@ putcell:
         out     (c), a                  ; attribute plane
         ret
 
-; row24: hl = 24 * (scr_w), the status row's first
-; cell. Destroys af.
+; row24: hl = (scr_h-1) * (scr_w), the status row's
+; first cell (B23: row 24/15/11 by font cell height).
+; Destroys af; preserves bc, de.
 row24:
-        ld      hl, 24 * 40
         ld      a, (scr_w)
-        cp      41
-        ret     c                       ; 40 columns
-        add     hl, hl                  ; 24 * 80
+        ld      e, a
+        ld      d, 0
+        ld      a, (scr_h)              ; status row
+        ld      b, a
+        ld      hl, 0
+r24_lp:
+        add     hl, de
+        djnz    r24_lp
         ret
 
 ; cell_cursor: hl = cell offset, a = attribute. Rewrites
@@ -4163,7 +4117,9 @@ ss_none:
         ld      (sel_ord), a
         ret
 
-; redraw: the 24 text rows, the status row, the sig.
+; redraw: the text rows (scr_h), the status row,
+; the sig. Geometry is probed at startup (B23, as
+; the width was before it).
 redraw:
         call    sig_update
         ; (2026-12-15) fence state at (top_line), cached:
@@ -4221,13 +4177,12 @@ rd_fc_done:
         xor     a
         ld      (rd_row), a
 rd_lp:
+        ld      a, (scr_h)              ; text rows
+        ld      b, a
         ld      a, (rd_row)
-        cp      24
+        cp      b
         jp      z, rd_status
-        ld      l, a
-        ld      h, 0
-        add     hl, hl
-        add     hl, hl
+        call    hl_a4
         add     hl, hl
         ld      (rd_off), hl
         add     hl, hl
@@ -4658,7 +4613,8 @@ draw_status:
         ld      (msgptr), hl
         ret
 
-; blit_status: copy STATBUF to row 24 with (stat_attr).
+; blit_status: copy STATBUF to the status row
+; (scr_h-1) with (stat_attr).
 ; STATBUF holds the 40-cell status build (sb_pad); in
 ; 80-column mode the row's second half is blank-filled
 ; with the same attribute, so no stale cells survive
@@ -5099,10 +5055,7 @@ push_hist:
         ld      (histcnt), a
 ph_go:
         ld      a, (histcnt)
-        ld      l, a
-        ld      h, 0
-        add     hl, hl
-        add     hl, hl
+        call    hl_a4
         add     hl, hl
         add     hl, hl                  ; *16
         ld      e, a
@@ -5118,10 +5071,7 @@ ph_go:
         ldir                            ; name; de = entry+10
         ex      de, hl
         ld      de, (top_line)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        inc     hl
+        call    store_de_hl
         ld      a, (leftcol)
         ld      (hl), a
         inc     hl
@@ -5136,10 +5086,7 @@ ph_go:
 
 ; hist_ptr: a = index -> hl = entry pointer.
 hist_ptr:
-        ld      l, a
-        ld      h, 0
-        add     hl, hl
-        add     hl, hl
+        call    hl_a4
         add     hl, hl
         add     hl, hl
         ld      e, a
@@ -5288,10 +5235,7 @@ do_follow:
         add     hl, hl
         ld      de, LINKTAB + L_POOL
         add     hl, de
-        ld      a, (hl)
-        inc     hl
-        ld      h, (hl)
-        ld      l, a
+        call    deref_hl
         ex      de, hl                  ; de = pool offset
         call    pool_read               ; TGTBUF/(tgt_len)
         ; split the target at '#'
@@ -5518,12 +5462,17 @@ dl_set:
         ld      a, h
         or      a
         jr      nz, dl_far
+        ld      a, (scr_h)              ; text rows
+        ld      b, a
         ld      a, l
-        cp      24
+        cp      b
         jr      c, dl_horiz
 dl_far:
         ld      hl, (sel_line)
-        ld      de, 23
+        ld      a, (scr_h)
+        dec     a                       ; text rows - 1
+        ld      e, a
+        ld      d, 0
         or      a
         sbc     hl, de
         ld      (top_line), hl
@@ -5886,25 +5835,16 @@ cs_have:
         ld      (cs_ent), hl
         ld      de, 10
         add     hl, de
-        ld      a, (hl)
-        inc     hl
-        ld      h, (hl)
-        ld      l, a
+        call    deref_hl
         ld      (STUBPAR + 2), hl       ; start unit
         ld      hl, (cs_ent)
         ld      de, 12
         add     hl, de
-        ld      a, (hl)
-        inc     hl
-        ld      h, (hl)
-        ld      l, a                    ; size
+        call    deref_hl
         ld      a, h
         or      l
         jr      z, cs_units0
-        dec     hl
-        ld      l, h
-        ld      h, 0
-        inc     hl                      ; units = ceil(size/256)
+        call    units_hl
         jr      cs_units
 cs_units0:
         ld      hl, 0
@@ -5913,10 +5853,7 @@ cs_units:
         ld      hl, (cs_ent)
         ld      de, 14
         add     hl, de
-        ld      a, (hl)
-        inc     hl
-        ld      h, (hl)
-        ld      l, a                    ; load address
+        call    deref_hl
         ld      (STUBPAR + 8), hl
         ld      (STUBPAR + 4), hl       ; dst = load address
         ld      a, (cur_drv)
@@ -6092,7 +6029,9 @@ key_up:
 key_pgdn:
         ld      hl, (top_line)
         push    hl
-        ld      de, 24
+        ld      a, (scr_h)              ; page = text rows
+        ld      e, a
+        ld      d, 0
         add     hl, de
         call    clamp_top
 kd_set:
@@ -6107,7 +6046,9 @@ key_pgup:
         ld      a, h
         or      l
         jp      z, ml_wait
-        ld      de, 24
+        ld      a, (scr_h)
+        ld      e, a
+        ld      d, 0
         or      a
         sbc     hl, de
         jr      nc, kp_set
@@ -6127,7 +6068,9 @@ key_bottom:
         ld      hl, (top_line)
         push    hl
         ld      hl, (d_nlines)
-        ld      de, 24
+        ld      a, (scr_h)
+        ld      e, a
+        ld      d, 0
         or      a
         sbc     hl, de
         jr      nc, kb_set
@@ -6411,8 +6354,12 @@ fs_light        equ     07bcfh          ; read-only fs_begin
 fc_line         equ     07bd0h          ; fence cache line
 fc_state        equ     07bd2h          ; fence cache state
 scr_w           equ     07bd3h          ; current text width
-                                        ; 40/80 (DISP_INFO at
-                                        ; startup)
+                                        ; 40/80 (DISP_INFO,
+                                        ; redraw-refreshed)
+scr_h           equ     07bc0h          ; current text rows
+                                        ; 25/16/12 (B23; the
+                                        ; free 07bc0h..07bcbh
+                                        ; scratch gap)
 
 ; hl += a (zero-extended); de = a; flags as the
 ; add hl,de it replaces. Commoned tail of the

@@ -17,10 +17,11 @@
 ; media alike, files interchange with SCED / EDAS), direct text
 ; VRAM rendering (char plane page 030h, attribute plane
 ; page 020h, cell = y*SCRW + x - the TapeOS text screen
-; is 40 x 25, or 80 x 25 in the 80-column mode of
-; roadmap 232; SCRW is probed through DISP_INFO and
-; every stride / visible-column computation follows
-; it), and a verification block at 0e680h.
+; is 40/80 columns by 25/16/12 rows (B23; roadmap
+; 232 columns, spec 13.6 rows; SCRW/SCRH are probed
+; through DISP_INFO and every stride / visible-window
+; computation follows them), and a verification
+; block at 0e680h.
 ;
 ; Unlike SCED/MDV, CALC needs no EMM: the cell store lives
 ; in main RAM, so it also runs on a stock core. When an
@@ -205,6 +206,12 @@ SCRW            equ     0c65dh          ; (232) text columns,
                                         ; layout-state tail,
                                         ; modules read it as
                                         ; EX_SCRW (calc_ex.inc)
+SCRH            equ     0c65eh          ; (B23) text rows,
+                                        ; 25/16/12 (DISP_INFO
+                                        ; C); grid shows
+                                        ; SCRH-3 rows (status,
+                                        ; header, message row
+                                        ; take the other three)
 NAMECNT         equ     0c680h
 NAMETAB         equ     0c681h
 NAME_MAX        equ     32
@@ -322,7 +329,9 @@ MAXROW          equ     99
 MAXCOL          equ     26
 COLW            equ     9               ; incl. 1 gap
 VISCOL          equ     4
-VISROW          equ     22
+; VISROW was equ 22 (25-row screen); B23 makes the
+; visible grid height SCRH-3 (22/13/9), read through
+; visrow_a below wherever the constant was used.
 MAXTEXT         equ     120
 
         org     04000h
@@ -830,16 +839,20 @@ mv_rowhead:
 
 ; ROLL UP (006h, the same code as Ctrl+F) and
 ; ROLL DOWN (002h, Ctrl+B) (205): move one screen
-; (VISROW rows), clamped at the sheet edges.
+; (visible grid rows, SCRH-3), clamped at the edges.
 mv_pgup:
+        call    visrow_a
+        ld      b, a
         ld      a, (cur_row)
-        sub     VISROW
+        sub     b
         jr      nc, mv_pg_st
         xor     a
         jr      mv_pg_st
 mv_pgdn:
+        call    visrow_a
+        ld      b, a
         ld      a, (cur_row)
-        add     a, VISROW
+        add     a, b
         cp      MAXROW
         jr      c, mv_pg_st
         ld      a, MAXROW - 1
@@ -938,12 +951,15 @@ adjust_view:
         ld      a, b
         ld      (top_row), a
 av_r1:
+        call    visrow_a                ; a = SCRH-3
+        dec     a                       ; visible span - 1
+        ld      c, a
         ld      a, (top_row)
-        add     a, VISROW - 1
+        add     a, c
         cp      b
         jr      nc, av_c
         ld      a, b
-        sub     VISROW - 1
+        sub     c
         ld      (top_row), a
 av_c:
         ld      a, (cur_col)
@@ -4383,23 +4399,52 @@ A_BTN           equ     3               ; magenta
 A_ERR           equ     2               ; red
 A_OK            equ     6               ; yellow
 
-; probe_scrw (232): refresh (SCRW) from DISP_INFO
-; (RST 08H + DB 61H, B = current text columns).
-; Anything but a clean 80 answer (carry set on a
-; kernel without the service, B = 40) means 40, so
-; the 40-column behaviour is exactly the old one.
-; Clobbers a/bc/de; hl preserved (DISP_INFO contract).
+; probe_scrw (232/B23): refresh (SCRW)/(SCRH) from
+; DISP_INFO (RST 08H + DB 61H, B = current text
+; columns, C = current text rows). Anything but a
+; clean 80 answer (carry set on a kernel without the
+; service, B = 40) means 40, and rows outside
+; 12..25 mean 25, so the 40x25 behaviour is exactly
+; the old one. Clobbers a/bc/de; hl preserved
+; (DISP_INFO contract).
 probe_scrw:
         rst     008h
         db      061h                    ; DISP_INFO
         jr      c, psw_40
+        ld      a, c
+        cp      12
+        jr      c, psw_h25
+        cp      26
+        jr      c, psw_hst
+psw_h25:
+        ld      a, 25
+psw_hst:
+        ld      (SCRH), a
         ld      a, b
         cp      80
         jr      z, psw_st
 psw_40:
         ld      a, 40
+        ld      (SCRW), a
+        ld      a, 25
+        ld      (SCRH), a
+        ret
 psw_st:
         ld      (SCRW), a
+        ret
+
+; visrow_a: a = visible grid rows (SCRH - 3).
+; msgrow_a: a = message row index (SCRH - 1).
+; Both destroy af only. SCRH is probed at startup
+; and at every draw_all / emit_row, so these read a
+; current value wherever the old constants sat.
+visrow_a:
+        ld      a, (SCRH)
+        sub     3
+        ret
+msgrow_a:
+        ld      a, (SCRH)
+        dec     a
         ret
 
 ; putcell: hl = cell offset, a = char, attr in (cattr).
@@ -4812,7 +4857,7 @@ dh_h2:
         add     a, 'A'
         jp      putcell
 
-; draw_grid: rows 2..23.
+; draw_grid: rows 2..SCRH-2 (the visible grid).
 draw_grid:
         xor     a
         ld      (dg_v), a
@@ -4822,8 +4867,10 @@ draw_grid:
         ld      h, 0
         ld      (dg_off), hl
 dg_lp:
+        call    visrow_a
+        ld      b, a
         ld      a, (dg_v)
-        cp      VISROW
+        cp      b
         ret     z
         call    draw_grow
         ld      hl, (dg_off)
@@ -5304,10 +5351,10 @@ dgt_2:
         ld      (dg_ti), a
         jr      dgt_lp
 
-; draw_msgrow: row 24 - the pending message, or the
-; default help line.
+; draw_msgrow: the message row (SCRH-1) - the
+; pending message, or the default help line.
 draw_msgrow:
-        ld      a, 24
+        call    msgrow_a
         ld      (er_row), a
         ld      hl, (msgptr)
         ld      a, h
@@ -5328,7 +5375,8 @@ str_help:
 ; editing in the body, GTLEDIT-equivalent keys - left/
 ; right, HOME, ^E end, ^D/DEL delete-at, ^U kill to
 ; end, insert at the cursor, BS before it). The
-; editor is shown on row 24 with '_' at the cursor.
+; editor is shown on the message row (SCRH-1) with
+; '_' at the cursor.
 ; ---------------------------------------------------------------
 
 ; draw_editline: (ed_prompt) string + LINEBUF with
@@ -5372,7 +5420,7 @@ de_fin:
         xor     a
         ld      hl, (ds_p)
         ld      (hl), a
-        ld      a, 24
+        call    msgrow_a
         ld      (er_row), a
         ld      hl, CELLBUF
         ld      a, A_BASE
@@ -6247,9 +6295,10 @@ msg_pasted:
         db      "PASTED", 0
 
 ; row24_msg: show the string at hl on the message
-; row (24) in the menu attribute (cfg_menu, 204).
+; row (SCRH-1; the service name keeps its row-24
+; origin) in the menu attribute (cfg_menu, 204).
 row24_msg:
-        ld      a, 24
+        call    msgrow_a
         ld      (er_row), a
         ld      a, (cfg_menu)
         jp      emit_row

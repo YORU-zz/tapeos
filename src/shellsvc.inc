@@ -355,11 +355,13 @@ msg_svcbad:
 ; Format: +0 argc, +1.. argv pointer table (ARG_MAX x 2),
 ; then NUL-terminated token strings. Tokens are split on
 ; spaces (runs collapsed) and copied verbatim. At most
-; ARG_MAX tokens; further tokens are dropped. The 64-byte
-; buffer cannot overflow from a shell line: the line is at
-; most 40 characters, so the argument text is at most 33
-; characters (8 tokens need at most 33 + 8 NUL bytes, plus
-; the 17-byte header = 58 bytes). Destroys af/bc/de/hl.
+; ARG_MAX tokens; further tokens are dropped. The string
+; area is bounded at ARGBUF+62 (+63 is the exit-code cell):
+; B23 widened the 80-column shell line to 63 chars, whose
+; argument text no longer always fits, so an over-long
+; token is truncated there and later tokens are dropped
+; (the defined form; the 40-column line still always fits
+; whole). Destroys af/bc/de/hl.
 ; (Moved here from cmd_core.inc in roadmap 163-S1: the
 ; argument buffer is the launch service's business, and the
 ; front never calls arg_build directly.)
@@ -379,13 +381,18 @@ ab_skip:
         jr      z, ab_done              ;  by 2 per token; the low
                                         ;  byte alone decides: the
                                         ;  table never wraps)
-        ld      a, e                    ; record argv pointer
-        ld      (bc), a
+        ld      a, e                    ; string area full?
+        cp      (ARGBUF + 62) & 0FFh    ; (B23 bound, above)
+        jr      nc, ab_done
+        ld      (bc), a                 ; record argv pointer
         inc     bc
         ld      a, d
         ld      (bc), a
         inc     bc
 ab_copy:
+        ld      a, e
+        cp      (ARGBUF + 62) & 0FFh
+        jr      nc, ab_tok_end             ; truncate at +62
         ld      a, (hl)
         or      a
         jr      z, ab_tok_end

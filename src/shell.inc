@@ -78,6 +78,7 @@ front_ok:
         jr      c, shell_loop
         ld      hl, ar_yahbi_cmd
         ld      de, SEQBUF
+        ld      b, 47
         call    seq_copy
         jr      shell_loop
 ar_yahbi_name:
@@ -106,7 +107,12 @@ shell_prompt:
         ld      hl, msg_prompt
         call    C_PRTMSG
         ld      hl, LINEBUF
-        ld      b, SCRW
+        ld      b, 63                   ; B23: cap follows
+        ld      a, (scr_w)              ; columns, capped
+        cp      b                       ; at 63 (LINEBUF)
+        jr      nc, sp_cap
+        ld      b, a
+sp_cap:
         call    C_GETLIN                ; a = length
 
         ; copy the raw line to LASTCMD (harness evidence)

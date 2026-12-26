@@ -71,15 +71,16 @@
 ; writes LF. The load address of an existing
 ; file is preserved; a new file gets 0.
 ;
-; The screen width follows the console mode
-; (roadmap 232): redraw probes DISP_INFO (RST 08H
-; + DB 61H) into (scrw), 40 or 80, and the line
-; window, horizontal scroll, status line and
-; command/search line all use it. 40-column mode
-; draws exactly the old screen (see redraw for
-; the one deliberate exception: the old padding
-; wrote the last cell of row 24, which wraps and
-; scrolls the whole screen in the console layer).
+; The screen geometry follows the console mode
+; (roadmap 232/B23): redraw probes DISP_INFO (RST
+; 08H + DB 61H) into (scrw)/(scrh), 40/80 columns
+; by 25/16/12 rows, and the line window, horizontal
+; scroll, text-row count, status line and command/
+; search line all use it. 40x25 draws exactly the
+; old screen (see redraw for the one deliberate
+; exception: the old padding wrote the last cell
+; of the status row, which wraps and scrolls the
+; whole screen in the console layer).
 ;
 ; Assemble from the tapeos/ directory.
 
@@ -89,7 +90,10 @@ IDXBUF          equ     06900h
 TEXT            equ     08000h
 UNDO            equ     0b000h
 TMAX            equ     03000h          ; 12288 bytes
-ROWS            equ     23              ; text rows
+; Text rows were equ ROWS 23 (25-row screen, status
+; on row 24, one blank row between); B23 follows
+; DISP_INFO rows: text rows = scrh-2 (23/14/10),
+; status row = scrh-1, read through rows_a.
 
         org     04000h
         jp      tvi_main
@@ -1312,24 +1316,43 @@ clamp_cur:
         ret
 
 ; ---------------------------------------------------------------
-; redraw: 23 text rows + status row 24
+; redraw: scrh-2 text rows + status row scrh-1
 ; ---------------------------------------------------------------
 
-; probe_scrw (232): (scrw) = current text columns
-; from DISP_INFO (RST 08H + DB 61H, B = columns).
-; Anything but a clean 80 answer means 40.
-; Clobbers a/bc/de.
+; probe_scrw (232/B23): (scrw)/(scrh) = current
+; text columns/rows from DISP_INFO (RST 08H +
+; DB 61H, B = columns, C = rows). Anything but a
+; clean 80 answer means 40; rows outside 12..25
+; mean 25. Clobbers a/bc/de.
 probe_scrw:
         rst     008h
         db      061h                    ; DISP_INFO
         jp      c, psw_40
+        ld      a, c
+        cp      12
+        jp      c, psw_h25
+        cp      26
+        jp      c, psw_hst
+psw_h25:
+        ld      a, 25
+psw_hst:
+        ld      (scrh), a
         ld      a, b
         cp      80
         jp      z, psw_st
 psw_40:
         ld      a, 40
+        ld      (scrw), a
+        ld      a, 25
+        ld      (scrh), a
+        ret
 psw_st:
         ld      (scrw), a
+        ret
+; rows_a: a = text rows (scrh - 2). Destroys af.
+rows_a:
+        ld      a, (scrh)
+        sub     2
         ret
 redraw:
         call    probe_scrw              ; (232) 40 / 80
@@ -1359,8 +1382,10 @@ rd_hoff_done:
         xor     a
         ld      (rd_row), a
 rd_row_lp:
+        call    rows_a
+        ld      b, a
         ld      a, (rd_row)
-        cp      ROWS
+        cp      b
         jp      nc, rd_status
         ld      h, 0
         ld      l, a
@@ -1414,7 +1439,9 @@ rd_row_inc:
         jp      rd_row_lp
 rd_status:
         ld      h, 0
-        ld      l, 24
+        ld      a, (scrh)
+        dec     a
+        ld      l, a                    ; status row
         call    C_LOCATE
         xor     a
         ld      (scol), a
@@ -1492,7 +1519,9 @@ rd_cur_cmd:
         ld      a, (cmdlen)
         inc     a
         ld      h, a
-        ld      l, 24
+        ld      a, (scrh)
+        dec     a
+        ld      l, a                    ; status row
         jp      C_LOCATE
 
 ; draw_line: print the line at rd_ptr, hoff-skipped,
@@ -1555,7 +1584,7 @@ dl_col_inc:
 
 ; st_char / st_str: status printing with column
 ; count, capped at scrw-1: writing the last cell
-; of row 24 wraps in the console layer and scrolls
+; of the status row wraps and scrolls
 ; the whole screen, which the old pad-to-40 status
 ; line did on every redraw.
 st_char:
@@ -1585,7 +1614,7 @@ st_str:
         jp      st_str
 
 ; ensure_visible: adjust top so the cursor line is
-; within ROWS of top
+; within the text rows (scrh-2) of top
 ensure_visible:
         ld      hl, (cur)
         call    line_start
@@ -1619,11 +1648,14 @@ ev_lp:
         ld      (rd_row), a
         jp      ev_lp
 ev_done:
+        call    rows_a                  ; a = text rows
+        ld      b, a
         ld      a, (rd_row)
-        cp      ROWS
+        cp      b
         ret     c
-        ; advance top by (row - ROWS + 1) lines
-        sub     ROWS - 1
+        ; advance top by (row - textrows + 1) lines
+        sub     b
+        inc     a
         ld      (mv_cnt), a
 ev_adv:
         ld      a, (mv_cnt)
@@ -1761,11 +1793,15 @@ nk_eol:
         ld      (cur), hl
         jp      set_goal
 nk_halfdown:
-        ld      a, 12
+        ld      a, (scrh)               ; half page:
+        dec     a                       ; (rows-1)/2 =
+        srl     a                       ; 12/7/5 (B23)
         scf
         jp      move_lines
 nk_halfup:
-        ld      a, 12
+        ld      a, (scrh)
+        dec     a
+        srl     a
         or      a
         jp      move_lines
 nk_bottom:
@@ -2578,6 +2614,7 @@ msgptr:         dw      0
 fname:          ds      10
 fpath:          ds      48              ; file spec + NUL
 scrw:           db      40              ; (232) text columns
+scrh:           db      25              ; (B23) text rows
 linebuf:        ds      48
 cmdbuf:         ds      80              ; (232) 80-col cmd line
 patbuf:         ds      80

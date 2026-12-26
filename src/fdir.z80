@@ -702,16 +702,36 @@ fd_idx:         db      0
 fd_cnt:         db      0
 fd_page_on:     db      0
 fd_rows:        db      0
+fd_cap:         db      23              ; page cap (B23)
 
 ; fd_page: before printing an entry (hl/bc kept).
 ; Carry set = quit at the prompt. Without -p a no-op.
-; 23 entries per page, the DIR -p / MORE keys.
+; Rows-2 entries per page (23 at 25 rows, B23; the
+; DIR -p / MORE keys).
 fd_page:
         ld      a, (fd_page_on)
         or      a
         ret     z
+        push    bc                      ; probe rows (B23)
+        rst     008h
+        db      061h                    ; DISP_INFO: C = rows
+        jr      c, fdp_h25
+        ld      a, c
+        cp      12
+        jr      c, fdp_h25
+        cp      26
+        jr      c, fdp_hst
+fdp_h25:
+        ld      a, 25
+fdp_hst:
+        sub     2
+        ld      (fd_cap), a
+        pop     bc
         ld      a, (fd_rows)
-        cp      23
+        push    hl
+        ld      hl, fd_cap
+        cp      (hl)
+        pop     hl
         jr      nc, fdp_prompt
         inc     a
         ld      (fd_rows), a

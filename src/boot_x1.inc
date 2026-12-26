@@ -15,28 +15,41 @@ start:
         ; --- clear evidence areas ---
         ld      hl, LASTCMD
         ld      b, 32
+        IF      DEFINED FRONT_SEPARATE
+        call    clrz                    ; a = 0 on return
+        ELSE
         xor     a
 clr1:
         ld      (hl), a
         inc     hl
         djnz    clr1
         ld      (KEYLOGN), a
+        ENDIF
         ld      (GTLED_PTR), a          ; no GTLEDIT engine yet
         ld      (GTLED_PTR + 1), a      ; (2026-12-23 pointer cell)
         ld      (GTLED_INHIBIT), a
         ld      hl, KBHEAD              ; KBHEAD..GTLIN_ACT are
         ld      b, 6                    ; contiguous: key ring
-clrkb:                                  ; empty, POLLVEC inactive
-        ld      (hl), a                 ; (roadmap 104), no GETLIN
-        inc     hl                      ; wait in progress
-        djnz    clrkb
-        ld      hl, scr_h               ; text size 40x25 at
-        ld      (hl), SCRH              ; boot (roadmap 232;
-        inc     hl                      ; rows follow the font
-        ld      (hl), SCRW              ; cell height, spec 13.6)
         IF      DEFINED FRONT_SEPARATE
-        ld      a, 07h
-        ld      (cur_attr), a           ; white (194: shared cell)
+        call    clrz                    ; empty, POLLVEC inactive
+                                        ; (roadmap 104), no GETLIN
+                                        ; wait in progress
+        ELSE
+clrkb:
+        ld      (hl), a
+        inc     hl
+        djnz    clrkb
+        ENDIF
+        ld      hl, SCRH + SCRW * 256   ; text size 40x25 at
+        ld      (scr_h), hl             ; boot (roadmap 232;
+                                        ; rows follow the font
+                                        ; cell height, spec 13.6;
+                                        ; scr_h/scr_w are adjacent)
+        IF      DEFINED FRONT_SEPARATE
+        ld      hl, 07h                 ; cur_attr = 7 (white,
+                                        ; 194: shared cell) and
+                                        ; KEYLOGN = 0 (adjacent)
+        ld      (cur_attr), hl
         xor     a
         ld      (fd_media), a           ; 2D selection (194: cell
                                         ; is a work-page hole in
@@ -132,14 +145,10 @@ boot_jp:
         ld      (0ea00h), a             ; MB_FLAG = idle
         ld      (0ea01h), a             ; MB_STATE = shell
         ld      (0ea02h), a             ; MB_OLEN = 0
-        ld      hl, 0ea04h
-        ld      (hl), 'D'
-        inc     hl
-        ld      (hl), 'B'
-        inc     hl
-        ld      (hl), 'S'
-        inc     hl
-        ld      (hl), 'T' 
+        ld      hl, 'D' + 'B' * 256
+        ld      (0ea04h), hl
+        ld      hl, 'S' + 'T' * 256
+        ld      (0ea06h), hl
         ENDIF
 
         IF      DEFINED KPROF

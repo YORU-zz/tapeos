@@ -742,9 +742,7 @@ split_line_at:
         or      a
         jr      nz, sla_go
         ld      hl, msg_lines
-        call    msg4
-        scf
-        ret
+        jp      msg4_scf
 sla_go:
         ld      hl, (sla_i)
         ld      de, WLINE
@@ -1600,9 +1598,7 @@ start_insert:
 start_insert_ns:                        ; no undo snapshot
         ld      a, M_INSERT
         ld      (mode), a
-        xor     a
-        ld      (pend_len), a
-        ret
+        jp      pend_clear_ret
 nk_i:
         jr      start_insert
 nk_a:
@@ -1677,9 +1673,7 @@ nk_o:
         ld      (goalcol), a
         ld      a, M_INSERT
         ld      (mode), a
-        xor     a
-        ld      (pend_len), a
-        ret
+        jp      pend_clear_ret
 nk_O:
         ld      hl, (b_line)
         call    ins_desc
@@ -1695,9 +1689,7 @@ nk_O:
         ld      (goalcol), a
         ld      a, M_INSERT
         ld      (mode), a
-        xor     a
-        ld      (pend_len), a
-        ret
+        jp      pend_clear_ret
 nk_lines_msg:
         ld      hl, msg_lines
         jp      msg4
@@ -2515,9 +2507,7 @@ skk_flush:
         jr      nz, sf_lit
         ld      a, 0ddh
         call    insert_char_raw
-        xor     a
-        ld      (pend_len), a
-        ret
+        jp      pend_clear_ret
 sf_lit:
         ld      a, (pend_len)
         ld      (sf_cnt), a
@@ -2535,9 +2525,7 @@ sf_lit_lp:
         dec     a
         ld      (sf_cnt), a
         jr      nz, sf_lit_lp
-        xor     a
-        ld      (pend_len), a
-        ret
+        jp      pend_clear_ret
 
 ; skk_drop1: drop the first pending char (pend_len >= 1).
 skk_drop1:
@@ -2652,9 +2640,7 @@ st_spec_out:
         pop     hl
         djnz    st_spec_out
 st_spec_done:
-        xor     a
-        ld      (pend_len), a
-        ret
+        jp      pend_clear_ret
 st_spec_pop:
         pop     hl
 st_spec_nx:
@@ -2763,9 +2749,7 @@ st_sm2:
         add     a, 0a7h
 st_sm_out:
         call    insert_char_raw
-        xor     a
-        ld      (pend_len), a
-        ret
+        jp      pend_clear_ret
 st_grid:
         ; --- onset grid (2-char syllables) ---
         ld      a, (pend_len)
@@ -2812,9 +2796,7 @@ st_grid_hit:
         jr      z, st_gdone
         call    insert_char_raw
 st_gdone:
-        xor     a
-        ld      (pend_len), a
-        ret
+        jp      pend_clear_ret
 st_vowel:
         ; --- lone vowel ---
         ld      a, (pend_len)
@@ -2830,9 +2812,7 @@ st_vowel:
         add     hl, de
         ld      a, (hl)
         call    insert_char_raw
-        xor     a
-        ld      (pend_len), a
-        ret
+        jp      pend_clear_ret
 
 ; vowel_idx: a = char -> a = 0..4 (a i u e o) or 0ffh.
 vowel_idx:
@@ -2922,9 +2902,16 @@ command_key:
         call    is_print
         ret     c
         ld      a, (cmdlen)
-        cp      40
-        ret     nc
-        ld      e, a
+        ld      b, a
+        ld      a, (scr_w)              ; B23: ':' line cap
+        cp      48                      ; follows columns,
+        jr      c, ck_cap               ; capped by CMDBUF
+        ld      a, 47                   ; (48 bytes)
+ck_cap:
+        cp      b                       ; cap > cmdlen?
+        ret     z                       ; full
+        ret     c
+        ld      e, b                    ; cmdlen
         ld      d, 0
         ld      hl, CMDBUF
         add     hl, de
@@ -3517,9 +3504,7 @@ dw_go:
         jp      write_file
 dw_badname:
         ld      hl, msg_noname
-        call    msg4
-        scf
-        ret
+        jp      msg4_scf
 
 ; ---------------------------------------------------------------
 ; Command-line argument (roadmap 170, consuming the
@@ -4598,14 +4583,10 @@ rf_ver1:
         jp      rf_capchk
 rf_notfound:
         ld      hl, msg_notfound
-        call    msg4
-        scf
-        ret
+        jp      msg4_scf
 rf_toobig:
         ld      hl, msg_toobig
-        call    msg4
-        scf
-        ret
+        jp      msg4_scf
 
 ; write_file: serialize the current buffer (CRLF line
 ; endings) and store it under the spec at
@@ -4673,9 +4654,7 @@ wf_ser_crlf:
         jr      wf_ser_lp
 wf_toobig:
         ld      hl, msg_full
-        call    msg4
-        scf
-        ret
+        jp      msg4_scf
 wf_ser_done:
         if      KJ_ED_F
         else
@@ -4701,9 +4680,7 @@ wf_sec_ok:
         or      l
         jr      nz, wf_capok
         ld      hl, msg_notready        ; drive not ready
-        call    msg4
-        scf
-        ret
+        jp      msg4_scf
 wf_capok:
         call    dir_load
         jp      c, wf_ioerr
@@ -4824,9 +4801,7 @@ wf_alloc:
         call    find_free
         jr      nc, wf_alloc2
         ld      hl, msg_dirfull
-        call    msg4
-        scf
-        ret
+        jp      msg4_scf
 wf_alloc2:
         ld      (wf_ent), hl
         ld      a, (dirblk)
@@ -4946,9 +4921,7 @@ wf_fx1:
         jr      wf_write
 wf_diskfull:
         ld      hl, msg_full
-        call    msg4
-        scf
-        ret
+        jp      msg4_scf
 wf_write:
         ; the entry block back in DIRBUF (data writes do
         ; not touch it, but the allocation paths may have
@@ -5092,14 +5065,10 @@ wfv_abort:
         jr      wf_ioerr
 wf_fsro:
         ld      hl, msg_fsro
-        call    msg4
-        scf
-        ret
+        jp      msg4_scf
 wf_ioerr:
         ld      hl, msg_ioerr
-        call    msg4
-        scf
-        ret
+        jp      msg4_scf
 
 
 ; ---------------------------------------------------------------

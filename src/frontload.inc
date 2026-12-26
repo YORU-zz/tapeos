@@ -331,7 +331,12 @@ mon_loop:
         ld      hl, msg_monprompt
         call    C_PRTMSG
         ld      hl, LINEBUF
-        ld      b, SCRW
+        ld      b, 63                   ; B23: cap follows
+        ld      a, (scr_w)              ; columns, capped
+        cp      b                       ; at 63 (LINEBUF)
+        jr      nc, mon_cap
+        ld      b, a
+mon_cap:
         call    C_GETLIN
 mon_seq:
         call    seq_split               ; ';' -> SEQBUF rest
@@ -386,7 +391,7 @@ mon_q:
         ld      hl, msg_monq
 mon_print:
         call    C_PRTMSG
-        jr      mon_loop
+        jp      mon_loop
 
 ; mon_name: parse a file name (up to 10 chars, case preserved,
 ; space-padded) into NAMEBUF. HL = rest of line (or a
@@ -627,6 +632,6 @@ msg_mon:
 msg_monprompt:
         db      13, 10, "> ", 0
 msg_monhelp:
-        db      "R name, G/J addr, F front, H help", 0
+        db      "R name, G/J addr, F, H", 0
 msg_monq:
         db      "?", 0

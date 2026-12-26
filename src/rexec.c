@@ -29,6 +29,7 @@ int __rx_minfo(int drv, char *buf);
 int __rx_locate(int x, int y);
 int __rx_clrscr(void);
 int __rx_cols(void);
+int __rx_rows(void);
 int __rx_pm(int pb);
 int __rx_gfx(int num, int fn, char *pb, int base);
 int __rx_load(char *name);
@@ -109,6 +110,11 @@ void rx_clrscr(void)
 int rx_cols(void)
 {
     return __rx_cols();
+}
+
+int rx_rows(void)
+{
+    return __rx_rows();
 }
 
 /* PM exec (SYS_PM_EXEC): swap the caller seat

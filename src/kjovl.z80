@@ -1139,9 +1139,10 @@ ov_nibtab:
 ; (j << 11) + c, j = 8..31 (the KANJI demo's scheme).
 ; ---------------------------------------------------------------
 
-; ov_width: refresh (scr_w) from DISP_INFO (RST 08H,
-; DB 61H, B = columns 40/80). An old kernel answers
-; carry and the width stays as it was (40 at load).
+; ov_width: refresh (scr_w)/(scr_h) from DISP_INFO
+; (RST 08H, DB 61H, B = columns 40/80, C = rows
+; 25/16/12). An old kernel answers carry and the
+; geometry stays as it was (40x25 at load).
 ; Destroys af, bc, de.
 ov_width:
         rst     008h
@@ -1149,16 +1150,32 @@ ov_width:
         ret     c
         ld      a, b
         ld      (scr_w), a
+        ld      a, c
+        cp      12
+        ret     c                       ; implausible rows:
+        cp      26                      ; keep the old count
+        ret     nc
+        ld      (scr_h), a
         ret
 
-; ov_row24: hl = 24 * (scr_w), the status row's first
-; cell. Destroys af; preserves bc, de.
+; ov_row24: hl = (scr_h-1) * (scr_w), the status
+; row's first cell (B23: row 24/15/11 by font cell
+; height). Destroys af; preserves bc, de.
 ov_row24:
-        ld      hl, 24 * 40
+        push    bc
+        push    de
         ld      a, (scr_w)
-        cp      41
-        ret     c
-        add     hl, hl
+        ld      e, a
+        ld      d, 0
+        ld      a, (scr_h)
+        dec     a
+        ld      b, a
+        ld      hl, 0
+ovr_lp:
+        add     hl, de
+        djnz    ovr_lp
+        pop     de
+        pop     bc
         ret
 
 ovl_clrrow_de:
@@ -1308,8 +1325,9 @@ oca_lp:
         ld      a, (ov_rc)
         inc     a
         ld      (ov_rc), a
-        cp      25                      ; + status row (229)
-        jr      nz, oca_lp
+        ld      hl, scr_h
+        cp      (hl)                    ; all rows incl.
+        jr      nz, oca_lp              ; status (229/B23)
         ; GRAM display convention (roadmap 86): clearing
         ; all glyph residue also hides the graphics
         ; plane (graphics palette zeroed), restoring
@@ -1773,6 +1791,7 @@ kf_ten:         db      0
 ov_gbuf:        ds      8
 ov_ebuf:        ds      16              ; expanded glyph rows
 scr_w:          db      40              ; current text width
+scr_h:          db      25              ; current text rows
 ov_cell:        dw      0
 ov_atr:         db      0
 ov_pj:          db      0

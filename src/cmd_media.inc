@@ -701,14 +701,17 @@ frd_ovr_parse:
 frd_have_ovr:
         ; build SEQBUF = "g 4000 -v " token [" " ovrhex]
         ;                [";" old-SEQBUF]
-        ; stage old SEQBUF in LINEBUF tail (LINEBUF+48)
+        ; stage old SEQBUF in SUBBUF (B23: the old
+        ; LINEBUF+48 tail is inside a 63-char line now;
+        ; SUBBUF is the cg_reload staging precedent)
         ld      hl, SEQBUF
-        ld      de, LINEBUF + 48
+        ld      de, SUBBUF
+        ld      b, 47
         call    seq_copy
         ld      hl, msg_frd_g
         ld      de, SEQBUF
-        call    seq_copy                ; de past NUL
-        dec     de
+        ld      b, 47
+        call    seq_copy                ; de at the NUL
         ld      hl, (frd_tok)
 frd_tok_cp:
         ld      a, (hl)
@@ -718,6 +721,10 @@ frd_tok_cp:
         jr      z, frd_tok_done
         cp      09h
         jr      z, frd_tok_done
+        ld      a, e                     ; SEQBUF bound (B23):
+        cp      0afh                    ; SEQBUF+47 low byte
+        jr      nc, frd_tok_done        ; truncate the token
+        ld      a, (hl)
         ld      (de), a
         inc     hl
         inc     de
@@ -727,20 +734,35 @@ frd_tok_done:
         ld      a, h
         or      l
         jr      z, frd_seq_old
+        ld      a, e                     ; room for " XXXX"?
+        cp      0aah                    ; (SEQBUF+47 - 5)
+        jr      nc, frd_seq_old         ; no: drop override
         ld      a, ' '
         ld      (de), a
         inc     de
         call    frd_hex16               ; hl -> de text
 frd_seq_old:
-        ld      hl, LINEBUF + 48
+        ld      hl, SUBBUF
         ld      a, (hl)
         or      a
         jr      z, frd_seq_nul
+        ld      a, e                     ; room for ';' + rest?
+        cp      0afh
+        jr      nc, frd_seq_nul          ; none: drop the rest
         ld      a, ';'
         ld      (de), a
         inc     de
-        call    seq_copy                ; de past NUL
-        jr      frd_load_helper
+frd_old_cp:                             ; bounded append
+        ld      a, e
+        cp      0afh
+        jr      nc, frd_seq_nul
+        ld      a, (hl)
+        ld      (de), a
+        or      a
+        jr      z, frd_load_helper
+        inc     hl
+        inc     de
+        jr      frd_old_cp
 frd_seq_nul:
         xor     a
         ld      (de), a

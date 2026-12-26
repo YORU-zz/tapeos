@@ -40,7 +40,11 @@
 ; cleared (DISP_MODE already cleared the text
 ; plane and homed the cursor).
 ;
-; Display model: 40x25 or 80x25 cells. ASCII and halfwidth
+; Display model: 40/80 columns by 25/16/12 rows
+; (B23: DISP_INFO geometry, refreshed per entry; a
+; rows switch resyncs like a width switch, and the
+; candidate line borrows the bottom row scr_h-1).
+; ASCII and halfwidth
 ; katakana are one cell; an SJIS pair is TWO cells,
 ; drawn as a Misaki 8x8 glyph doubled horizontally
 ; (16x8) into GVRAM under two blank text cells.
@@ -86,7 +90,7 @@
 ; Assemble from the tapeos/ directory.
 
 IOCS_BASE       equ     0e400h
-INST_BLOCKS     equ     19              ; resident body blocks
+INST_BLOCKS     equ     20              ; resident body blocks (B23 geometry)
 JCON_ID         equ     'J'
 CUR_X           equ     0e900h
 CUR_Y           equ     0e901h
@@ -145,6 +149,8 @@ JC_W1           equ     39
 JC_W2           equ     98
 JC_W3           equ     100
 JC_WID          equ     105             ; current width 40/80
+JC_HGT          equ     109             ; current rows 25/16/12
+                                        ; (B23; free +109)
 JC_OFF          equ     106             ; saved cell offset (2)
 JC_OLD1         equ     108             ; old shadow byte1
 JC_CX           equ     111             ; cell_offset cache x/y/wid
@@ -1482,16 +1488,30 @@ jc_s1:
         add     hl, de
         push    hl
         pop     ix
-        ; width follows DISP_INFO at either setting;
-        ; a switch since the last entry resyncs the
-        ; shadow / plane (see header). The character
-        ; is still on the stack (af, ix, hl, de, bc).
+        ; geometry follows DISP_INFO at either
+        ; setting; a width or rows switch since the
+        ; last entry resyncs the shadow / plane (see
+        ; header). The character is still on the
+        ; stack (af, ix, hl, de, bc).
         rst     008h
-        db      061h                    ; DISP_INFO: b = cols
+        db      061h                    ; DISP_INFO: b/c cols/rows
+        ld      a, c
+        cp      12
+        jr      c, jco_hkeep            ; implausible rows
+        cp      26
+        jr      nc, jco_hkeep
+        cp      (ix + JC_HGT)
+        jr      z, jco_hkeep
+        ld      (ix + JC_HGT), a
+        ld      a, b
+        ld      (ix + JC_WID), a
+        jr      jco_resync
+jco_hkeep:
         ld      a, b
         cp      (ix + JC_WID)
         jr      z, jco_wid
         ld      (ix + JC_WID), a
+jco_resync:
 p206:        call    jc_resync
 jco_wid:
         pop     af
@@ -1628,15 +1648,19 @@ ja2_set:
 p015:        jp      jc_cursor
 
 jc_linefeed:
+        ld      a, (ix + JC_HGT)
+        dec     a                       ; bottom row
+        ld      b, a
         ld      a, (ix + JC_Y)
-        cp      24
+        cp      b
         jr      nc, jlf_scroll
         inc     a
         ld      (ix + JC_Y), a
 p016:        jp      jc_cursor
 jlf_scroll:
 p017:        call    jc_scroll
-        ld      a, 24
+        ld      a, (ix + JC_HGT)
+        dec     a
         ld      (ix + JC_Y), a
 p018:        jp      jc_cursor
 
@@ -2331,19 +2355,18 @@ jsc_shadow:
         add     hl, bc                  ; hl = row 1
         pop     de
         push    hl                      ; save src
-        ld      h, b
-        ld      l, c
-        add     hl, hl
-        add     hl, hl
-        add     hl, hl                  ; rowbytes*8
-        ld      b, h
-        ld      c, l
-        add     hl, hl                   ; rowbytes*16
-        add     hl, bc                  ; rowbytes*24
+        ld      a, (ix + JC_HGT)
+        dec     a                       ; rows - 1 (B23)
+        ld      h, 0
+        ld      l, 0                    ; hl = copy count
+jsc_cnt:
+        add     hl, bc                  ; += rowbytes
+        dec     a
+        jr      nz, jsc_cnt
         ld      b, h
         ld      c, l                    ; bc = copy count
         pop     hl                      ; src
-        ldir                            ; de = row 24
+        ldir                            ; de = bottom row
         pop     bc                      ; row bytes
 jsc_zmm:
         xor     a
@@ -2380,10 +2403,13 @@ p048:        call    sh_write
         cp      (ix + JC_WID)
         jr      nz, jsc_ex
         inc     (ix + 85)
+        ld      a, (ix + JC_HGT)
+        dec     a                       ; bottom row
+        ld      b, a
         ld      a, (ix + 85)
-        cp      24
+        cp      b
         jr      nz, jsc_er
-        ld      a, 24
+        ld      a, b
         ld      (ix + JC_Y), a
         xor     a
         ld      (ix + 86), a
@@ -2414,7 +2440,7 @@ jra_row:
 p197:        call    jc_redraw_row
         inc     (ix + 85)
         ld      a, (ix + 85)
-        cp      25
+        cp      (ix + JC_HGT)
         jr      nz, jra_row
         ld      a, (ix + 89)
         ld      (ix + JC_X), a
@@ -2499,12 +2525,19 @@ jc_s2:
 p061:        call    jc_ki_call
         pop     ix
         ld      (ix + JC_CH), a
-        ; record the current width (either setting
-        ; runs the full marker / trigger logic)
+        ; record the current geometry (either
+        ; setting runs the full marker logic)
         rst     008h
-        db      061h                    ; DISP_INFO: b = cols
+        db      061h                    ; DISP_INFO: b/c cols/rows
         ld      a, b
         ld      (ix + JC_WID), a
+        ld      a, c
+        cp      12
+        jr      c, jki_hkeep
+        cp      26
+        jr      nc, jki_hkeep
+        ld      (ix + JC_HGT), a
+jki_hkeep:
         ; IME present and kana mode on?
         ld      l, (ix + 41)
         ld      h, (ix + 42)
@@ -2629,12 +2662,20 @@ jc_s3:
         xor     a
         ld      (ix + JC_GLLEN), a
         ld      (ix + JC_CONV), a
-        ; record the current width; conversion and
-        ; the candidate line run at either setting
+        ; record the current geometry; conversion
+        ; and the candidate line (bottom row) run
+        ; at either setting
         rst     008h
-        db      061h                    ; DISP_INFO: b = cols
+        db      061h                    ; DISP_INFO: b/c cols/rows
         ld      a, b
         ld      (ix + JC_WID), a
+        ld      a, c
+        cp      12
+        jr      c, jgl_hkeep
+        cp      26
+        jr      nc, jgl_hkeep
+        ld      (ix + JC_HGT), a
+jgl_hkeep:
         xor     a
         ld      (ix + 40), a
         ld      (ix + 47), a
@@ -3530,9 +3571,9 @@ skc_done:
 p132:        jp      cand_restore
 
 ; ---------------------------------------------------------------
-; Candidate display on the borrowed bottom line.
-; Direct cell writes (shadow untouched); restore
-; redraws row 24 from the shadow.
+; Candidate display on the borrowed bottom line
+; (row JC_HGT-1). Direct cell writes (shadow
+; untouched); restore redraws that row from it.
 ; ---------------------------------------------------------------
 cand_display:
         ld      a, (CUR_X)
@@ -3542,7 +3583,8 @@ cand_display:
 p133:        call    cand_clear_row
         xor     a
         ld      (ix + JC_X), a
-        ld      a, 24
+        ld      a, (ix + JC_HGT)
+        dec     a                       ; bottom row
         ld      (ix + JC_Y), a
         ld      a, (CUR_ATTR)
         ld      (ix + JC_ATTR), a
@@ -3600,7 +3642,8 @@ cand_msg_notfound:
 p142:        call    cand_clear_row
         xor     a
         ld      (ix + JC_X), a
-        ld      a, 24
+        ld      a, (ix + JC_HGT)
+        dec     a                       ; bottom row
         ld      (ix + JC_Y), a
         ld      a, (CUR_ATTR)
         ld      (ix + JC_ATTR), a
@@ -3619,7 +3662,8 @@ cand_restore:
         ld      (ix + 96), a
         ld      a, (CUR_Y)
         ld      (ix + 97), a
-        ld      a, 24
+        ld      a, (ix + JC_HGT)
+        dec     a                       ; bottom row
         ld      (ix + JC_Y), a
 p145:        call    jc_redraw_row
         ld      a, (ix + 96)
@@ -3631,7 +3675,8 @@ p145:        call    jc_redraw_row
         ret
 
 cand_clear_row:
-        ld      a, 24
+        ld      a, (ix + JC_HGT)
+        dec     a                       ; bottom row
         ld      (ix + JC_Y), a
         ld      a, (CUR_ATTR)
         ld      (ix + JC_ATTR), a

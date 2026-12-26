@@ -452,10 +452,11 @@ EX_FMT_SRC      equ     07503h  ; fmt_num input: pointer
 ; 40-column mode, 77 in 80-column mode, roadmap
 ; 232), at least one. EX_SCRW is the body's
 ; DISP_INFO probe result (40 or 80), refreshed at
-; every draw_all / emit_row; modules that draw
-; through the body services (draw_all, row24_msg)
-; need no width logic of their own, and no
-; module writes text VRAM directly.
+; every draw_all / emit_row; EX_SCRH (B23) is the
+; same probe's row count (25/16/12). Modules that
+; draw through the body services (draw_all,
+; row24_msg) need no geometry logic of their own,
+; and no module writes text VRAM directly.
 ;
 ; Cell format: record offset EX_R_FMT, zero at
 ; allocation and preserved across re-entry of
@@ -478,6 +479,9 @@ EX_ED_PROMPT    equ     07637h  ; line_input prompt ptr
 EX_LI_PRE       equ     07642h  ; line_input prefill ptr
 EX_CFG_PITCH    equ     07692h  ; config pitch (default)
 EX_SCRW         equ     0c65dh  ; (232) text columns 40/80
+EX_SCRH         equ     0c65eh  ; (B23) text rows 25/16/12;
+                                ; grid rows = EX_SCRH-3,
+                                ; message row = EX_SCRH-1
 
 ; --- LOADCSV / LOADIF (211) --------------------------------------
 ; The LOADCSV / LOADIF button forms moved from

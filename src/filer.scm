@@ -1,4 +1,8 @@
 ; FILER.SCM: hjkl n/p Ent v e c r d u BS q
+; B23: page rows follow DISP_INFO rows via the
+; scr_h cell (peek -7042 = 0xe47e; 18/9/5 rows at
+; 25/16/12 screen rows, footer at rows-5), as the
+; width already followed scr_w (peek -7041).
 ; B16: es holds one 12-entry chunk of the directory
 ; (dir-list window form), nn the whole count, ws the
 ; chunk start index, wp the page size at load time.
@@ -40,7 +44,8 @@
 (define g2 -1)
 (define sps "            ")
 (define pp 54)
-(define(wd)(set! nc(if(=(peek -7041)80)4 3))(set! pp(* nc 18))(set! pg(quotient cu pp)))
+(define fy 20)
+(define(wd)(set! nc(if(=(peek -7041)80)4 3))(set! t2(peek -7042))(if(or(< t2 12)(> t2 25))(set! t2 25))(set! fy(- t2 5))(set! pp(* nc(- t2 7)))(set! pg(quotient cu pp)))
 (define (rv xs ac) (if (null? xs) ac (rv (cdr xs) (cons (car xs) ac))))
 (define(ld2 st)(set! ws st)(set! wp pp)(gc-mode #t)(set! es(list))((lambda(r)(if(eq? r #f)(begin(set! nn 0)(set! ms "read NG"))(set! es(rv(cdr r)(list)))))(dir-list cp ws ck 10)))
 (define(ld3)(set! fc -1)(ld2(* (quotient cu ck) ck))(uc))
@@ -70,7 +75,7 @@
 (define(d8c st)(if(and(< st nn)(< st(+(* pg pp)pp)))(begin(ld2 st)(wk es ws 0)(d8c(+ st ck)))))
 (define(d8)(clear)(d7)(d8c(* pg pp))(nl)(ld2(* (quotient cu ck) ck))(uc)(ft)(set! g2 pg))
 (define(d9 i e)(call -7147(+(*(*(remainder(- i(* pg pp))nc)12)256)(+ 1(quotient(- i(* pg pp))nc))))(cl i e))
-(define(dr)(wd)(if(not(= wp pp))(begin(set! g2 -1)(ld3)))(if(or(eq? ms #t)(not(= pg g2))(= nn 0))(begin(if(eq? ms #t)(set! ms ""))(d8))(begin(if(not(= u1 cu))(begin(d9 u1 ue)(d9 cu ce1)))(call -7147 20)(ft)))(set! u1 cu)(set! ue ce1))
+(define(dr)(wd)(if(not(= wp pp))(begin(set! g2 -1)(ld3)))(if(or(eq? ms #t)(not(= pg g2))(= nn 0))(begin(if(eq? ms #t)(set! ms ""))(d8))(begin(if(not(= u1 cu))(begin(d9 u1 ue)(d9 cu ce1)))(call -7147 fy)(ft)))(set! u1 cu)(set! ue ce1))
 (define(cm)(if(>= cu nn)(set! cu(if(> nn 0)(- nn 1)0)))(set! pg(quotient cu pp))(set! ms "")(if(or(< cu ws)(>= cu(+ ws ck)))(ld3)(uc)))
 (define (mv d) (set! cu (+ cu d)) (if (< cu 0) (set! cu 0)) (cm))
 (define(np d)(set! pg(+ pg d))(if(< pg 0)(set! pg 0))(if(>(* pg pp)(- nn 1))(set! pg(quotient(if(> nn 0)(- nn 1)0)pp)))(set! cu(* pg pp))(cm))

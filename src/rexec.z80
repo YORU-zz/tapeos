@@ -617,7 +617,9 @@ __rx_clrscr:
 
 ; __rx_cols() -> text columns (40 / 80) from the
 ; DISP_INFO service (RST 08H 61h, B = cols);
-; 40 when the service is absent.
+; 40 when the service is absent. __rx_rows() is
+; the symmetric form: text rows (25/16/12, C);
+; 25 when absent or implausible (B23).
 __rx_cols:
         push    ix
         push    iy
@@ -631,6 +633,25 @@ __rx_cols:
         ret
 rx_cols_40:
         ld      hl, 40
+        ret
+__rx_rows:
+        push    ix
+        push    iy
+        rst     008h
+        db      061h
+        pop     iy
+        pop     ix
+        jr      c, rx_rows_25
+        ld      a, c
+        cp      12
+        jr      c, rx_rows_25
+        cp      26
+        jr      nc, rx_rows_25
+        ld      l, a
+        ld      h, 0
+        ret
+rx_rows_25:
+        ld      hl, 25
         ret
 
 ; __rexec_snapshot2(base_lo, base_hi, pr_size,

@@ -505,7 +505,8 @@ gram_port:
 
 ; arg_build: hl = argument text -> ARGBUF (the
 ; kernel arg_build shape, shellsvc.inc; the overlay
-; cannot call the nucleus copy).
+; cannot call the nucleus copy). String area bounded
+; at ARGBUF+62 as there (B23).
 arg_build:
         xor     a
         ld      (ARGBUF + 63), a
@@ -525,12 +526,18 @@ ab_tok:
         cp      (ARGBUF + 1 + 2 * ARG_MAX) & 0ffh
         jr      z, ab_done
         ld      a, e
+        cp      (ARGBUF + 62) & 0ffh
+        jr      nc, ab_done
+        ld      a, e
         ld      (bc), a
         inc     bc
         ld      a, d
         ld      (bc), a
         inc     bc
 ab_copy:
+        ld      a, e
+        cp      (ARGBUF + 62) & 0ffh
+        jr      nc, ab_end
         ld      a, (hl)
         or      a
         jr      z, ab_end

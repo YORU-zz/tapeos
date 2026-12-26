@@ -700,9 +700,7 @@ split_line_at:
         or      a
         jr      nz, sla_go
         ld      hl, msg_lines
-        call    msg4
-        scf
-        ret
+        jp      msg4_scf
 sla_go:
         ld      hl, (sla_i)
         ld      de, WLINE
@@ -1183,7 +1181,8 @@ cx_switch:
 ; ---------------------------------------------------------------
 mot_a:
         xor     a
-        ld      (b_col), a
+col_goal_ret:                           ; b_col = b_goal = a
+        ld      (b_col), a              ; (B23 size funding)
         ld      (b_goal), a
         ret
 mot_e:
@@ -1199,9 +1198,7 @@ mot_f:
         cp      b
         jr      nc, mf_wrap             ; col >= len: wrap
         inc     a
-        ld      (b_col), a
-        ld      (b_goal), a
-        ret
+        jp      col_goal_ret
 mf_wrap:                                ; to next line start
         ld      hl, (b_line)
         ld      de, (b_nlines)
@@ -1214,17 +1211,13 @@ mf_wrap:                                ; to next line start
         ld      (b_line), hl
         call    load_cur_line
         xor     a
-        ld      (b_col), a
-        ld      (b_goal), a
-        ret
+        jp      col_goal_ret
 mot_b:
         ld      a, (b_col)
         or      a
         jr      z, mb_wrap
         dec     a
-        ld      (b_col), a
-        ld      (b_goal), a
-        ret
+        jp      col_goal_ret
 mb_wrap:                                ; to previous line end
         ld      hl, (b_line)
         ld      a, h
@@ -1234,9 +1227,7 @@ mb_wrap:                                ; to previous line end
         ld      (b_line), hl
         call    load_cur_line
         ld      a, (wlen)
-        ld      (b_col), a
-        ld      (b_goal), a
-        ret
+        jp      col_goal_ret
 vmove_down:
         ld      hl, (b_line)
         ld      de, (b_nlines)
@@ -1266,14 +1257,15 @@ vm_go:
 vm_set:
         ld      (b_col), a
         ret
-page_down:                              ; 22 lines (24 - 2
-        ld      a, 1                    ; lines of context)
-        jr      page_go
+page_down:                              ; text rows - 2 lines
+        ld      a, 1                    ; of context (B23:
+        jr      page_go                 ; 22/13/9 by rows)
 page_up:
         xor     a
 page_go:
         ld      (tf_key), a             ; direction scratch
-        ld      a, 22
+        ld      a, (scr_h)
+        sub     2
         ld      (pg_cnt), a
 pg_lp:
         ld      a, (tf_key)
@@ -1348,9 +1340,7 @@ eb_text:
         ld      (del_pos), a
         call    del_commit
         ld      a, (del_pos)
-        ld      (b_col), a
-        ld      (b_goal), a
-        ret
+        jp      col_goal_ret
 eb_join:
         ld      hl, (b_line)
         ld      a, h
@@ -1372,9 +1362,7 @@ eb_join:
         ld      (b_line), hl
         call    load_cur_line
         ld      a, (bs_plen)
-        ld      (b_col), a
-        ld      (b_goal), a
-        ret
+        jp      col_goal_ret
 
 ; C-d: delete the char at the cursor; at end of line,
 ; join the next line (no space). Undo U_RESTORE/U_SPLIT.
@@ -1557,9 +1545,7 @@ ka_wr:
         ret
 ka_full:
         ld      hl, msg_killfull
-        call    msg4
-        scf
-        ret
+        jp      msg4_scf
 
 ; --- kill read stream: bytes are staged through RLINE
 ; in chunks, so yanks of any size work. krd_reset
@@ -1787,9 +1773,7 @@ rfm_pfirst:
         ret
 rfm_nomark:
         ld      hl, msg_nomark
-        call    msg4
-        scf
-        ret
+        jp      msg4_scf
 
 ; build_merged: TMPBUF := line(rg_l1)[0..rg_c1) +
 ; line(rg_l2)[rg_c2..end); a = total length. Clobbers
@@ -2077,19 +2061,13 @@ ya_lines:
         jr      ya_multi
 ya_empty:
         ld      hl, msg_killempty
-        call    msg4
-        scf
-        ret
+        jp      msg4_scf
 ya_big:
         ld      hl, msg_long
-        call    msg4
-        scf
-        ret
+        jp      msg4_scf
 ya_many:
         ld      hl, msg_lines
-        call    msg4
-        scf
-        ret
+        jp      msg4_scf
 ym_rec:
         ld      a, (y_sn)
         ld      (urg_ll), a
@@ -2323,15 +2301,15 @@ sct_lp:
         ld      (ed_plen), a
         jr      sct_lp
 
-; show_stat: display the string at hl on row 24 with
-; attribute 2 (the echo-area style).
+; show_stat: display the string at hl on the status
+; row (scr_h-1) with attribute 2 (the echo-area style).
 show_stat:
         ld      de, STATBUF
         call    stat_copy
         call    pad_stat
         ld      a, 002h
         ld      (cattr), a
-        ld      a, 24
+        ld      a, (scr_h)
         ld      hl, STATBUF
         jr      put_row
 
@@ -2405,7 +2383,7 @@ ed_pad:
         call    pad_stat
         ld      a, 002h
         ld      (cattr), a
-        ld      a, 24
+        ld      a, (scr_h)
         ld      hl, STATBUF
         call    put_row
         ld      a, (ed_plen)            ; cursor cell at
@@ -2415,7 +2393,7 @@ ed_pad:
         ld      l, a
         ld      h, 0
         push    hl
-        ld      a, 24
+        ld      a, (scr_h)
         call    row_off
         ex      de, hl
         pop     hl
@@ -2424,7 +2402,7 @@ ed_pad:
         jp      cell_cursor
 
 ; echo_yesno: show the discard-changes question on
-; row 24 and read one key; z flag set for yes.
+; the status row and read one key; z flag set for yes.
 echo_yesno:
         ld      hl, msg_unsavedq
         call    show_stat
@@ -2439,7 +2417,11 @@ echo_yesno:
 ; do_write. Carry set = cancelled.
 prompt_name:
         ld      (er_prompt), hl
-        ld      a, 40
+        ld      a, (scr_w)              ; B23: name cap
+        cp      48                      ; follows columns,
+        jr      c, pn_cap               ; capped by CMDBUF
+        ld      a, 47                   ; (48 bytes)
+pn_cap:
         ld      (er_max), a
         call    echo_read
         ret     c
@@ -2542,14 +2524,10 @@ ds_found:
         ld      b, a                    ; match
         ld      a, (srch_len)
         add     a, b
-        ld      (b_col), a
-        ld      (b_goal), a
-        ret
+        jp      col_goal_ret
 ds_rpos:
         ld      a, (sc_s)               ; reverse: at start
-        ld      (b_col), a
-        ld      (b_goal), a
-        ret
+        jp      col_goal_ret
 
 ; scan_range: search SRCHBUF in lines hl..de of the
 ; current buffer. a = the start column on the first
@@ -2753,8 +2731,9 @@ cq_ask:
         jr      nz, ckb_no
         jp      quit_editor
 
-; C-x C-b: list the two buffers on rows 23-24 until a
-; key is pressed (the main loop redraws afterwards).
+; C-x C-b: list the two buffers on the last two rows
+; (scr_h-2, scr_h-1) until a key is pressed (the main
+; loop redraws afterwards).
 ; Buffer 1's state is bstate when curbuf = 1, ostate
 ; otherwise.
 cx_list:
@@ -2767,7 +2746,12 @@ cx_list:
         ld      hl, ostate
 cl_1:
         ld      a, '1'
-        ld      b, 23
+        ld      b, a
+        ld      a, (scr_h)
+        dec     a
+        ld      c, a
+        ld      a, b
+        ld      b, c
         call    lb_line
         ld      hl, ostate
         ld      a, (curbuf)
@@ -2776,7 +2760,11 @@ cl_1:
         ld      hl, bstate
 cl_2:
         ld      a, '2'
-        ld      b, 24
+        ld      b, a
+        ld      a, (scr_h)
+        ld      c, a
+        ld      a, b
+        ld      b, c
         call    lb_line
         jp      C_KEYIN
 ; lb_line: hl = state block, a = number char, b = row.
@@ -3161,9 +3149,7 @@ skk_flush:
         jr      nz, sf_lit
         ld      a, 0ddh
         call    insert_char_raw
-        xor     a
-        ld      (pend_len), a
-        ret
+        jp      pend_clear_ret
 sf_lit:
         ld      a, (pend_len)
         ld      (sf_cnt), a
@@ -3181,9 +3167,7 @@ sf_lit_lp:
         dec     a
         ld      (sf_cnt), a
         jr      nz, sf_lit_lp
-        xor     a
-        ld      (pend_len), a
-        ret
+        jp      pend_clear_ret
 
 ; skk_drop1: drop the first pending char (pend_len >= 1).
 skk_drop1:
@@ -3298,9 +3282,7 @@ st_spec_out:
         pop     hl
         djnz    st_spec_out
 st_spec_done:
-        xor     a
-        ld      (pend_len), a
-        ret
+        jp      pend_clear_ret
 st_spec_pop:
         pop     hl
 st_spec_nx:
@@ -3357,9 +3339,7 @@ st_gsfx2:
         jr      z, st_gdone
         call    insert_char_raw
 st_gdone:
-        xor     a
-        ld      (pend_len), a
-        ret
+        jp      pend_clear_ret
 st_vowel:
         ; --- lone vowel ---
         ld      a, (pend_len)
@@ -3375,9 +3355,7 @@ st_vowel:
         add     hl, de
         ld      a, (hl)
         call    insert_char_raw
-        xor     a
-        ld      (pend_len), a
-        ret
+        jp      pend_clear_ret
 
 ; vowel_idx: a = char -> a = 0..4 (a i u e o) or 0ffh.
 vowel_idx:
@@ -3801,9 +3779,7 @@ dw_go:
         jp      write_file
 dw_badname:
         ld      hl, msg_noname
-        call    msg4
-        scf
-        ret
+        jp      msg4_scf
 
 ; ---------------------------------------------------------------
 ; Command-line argument (roadmap 170, consuming the
@@ -4325,14 +4301,10 @@ rf_capchk:
         ret
 rf_notfound:
         ld      hl, msg_notfound
-        call    msg4
-        scf
-        ret
+        jp      msg4_scf
 rf_toobig:
         ld      hl, msg_toobig
-        call    msg4
-        scf
-        ret
+        jp      msg4_scf
 
 ; write_file: serialize the current buffer (CRLF line
 ; endings) into STAGE and store it under (b_name) on
@@ -4406,9 +4378,7 @@ wf_ser_crlf:
         jr      wf_ser_lp
 wf_toobig:
         ld      hl, msg_full
-        call    msg4
-        scf
-        ret
+        jp      msg4_scf
 wf_ser_done:
         ld      a, (wf_v1)
         or      a
@@ -4535,9 +4505,7 @@ wfv_abort:
         jr      wf_ioerr
 wf_ioerr:
         ld      hl, msg_ioerr
-        call    msg4
-        scf
-        ret
+        jp      msg4_scf
 
 ; service registration state (extracted entry addresses)
 svc_ready:
