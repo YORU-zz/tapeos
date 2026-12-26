@@ -20,10 +20,13 @@
 ;
 ; Config file GFX.CFG (current drive, then FD;
 ; recorded load address 0x6000, at most 512 bytes):
-;   FONT=1          0 ANK8, 1 MISAKI8, 2 MISAKI16,
-;                   3 GAIJI8
+;   FONT=1          font id 0-11 (family + height
+;                   class * 4; 6 = MISAKI16X12)
 ;   COLS=80         text columns 40 or 80
-;   ROWS=25         text rows (25 only today)
+;   ROWS=16         text rows 25/16/12 (cell height
+;                   8/12/16; either key may stand
+;                   alone, the other dimension
+;                   is kept)
 ; Lines are KEY=decimal, '#' comments, unknown keys
 ; ignored.  A missing config is not an error: the
 ; defaults (ANK8, current columns) stand.  Put
@@ -228,9 +231,7 @@ gs_do_cols:
 gs_do_rows:
         call    gs_num
         ld      (gs_rows), a
-        ld      a, (gs_cols)
-        or      a
-        jp      z, gs_next               ; no COLS yet: keep
+        ld      a, (gs_cols)            ; 0 = keep cols
         ld      (gs_pb), a
         ld      a, (gs_rows)
         ld      (gs_pb + 1), a
@@ -308,8 +309,7 @@ gs_info:
         ld      hl, msg_font
         call    C_PRTMSG
         ld      a, (gs_pb)
-        add     a, '0'
-        call    C_CONOUT
+        call    gs_num2                 ; id 0-11, two digits
         ld      a, ' '
         call    C_CONOUT
         ld      a, (gs_pb + 1)

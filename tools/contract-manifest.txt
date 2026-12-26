@@ -16,8 +16,8 @@
 # --- IOCS jump-table templates (37 entries, dw table = 74 bytes) in the
 # canonical X1 monitor builds. Offset = iocs_template address -
 # LOADADDR, taken from each build's pasmo listing.
-IOCS build/tapeos-shell.bin 6279 e2c206386909f0397ace2d0769d31499f94c7363ae5fef59b58fac720371d844 74
-IOCS build/tapeos-4800.bin 8268 c9592d3b397dd7e145eba98ae2bd71c00b9d7a3853214042071bcd3f7281bc91 74
+IOCS build/tapeos-shell.bin 6275 8860e9e08e9165fb64e80d12f08da32e8b053f74b7330e66e5d3a5c55aca3e51 74
+IOCS build/tapeos-4800.bin 8296 a5369606fb56230b2af4614586592e459a56cfea47a6a5f2b3ea28477d5af39d 74
 
 # --- Interface constants (equates). Values in decimal.
 EQU src/common.inc I_INKEY 0
@@ -165,9 +165,9 @@ HASH 5f9d7bc62e51238bdb9464d87d6ba0e65a58d3e6420eb93c9050d0c18f6c7400 build/ren.
 HASH 10f4cfb602e2a7b5f4587e7d71c2253d3f2d1d72439b9de780746276c355891e build/newfile.bin
 HASH a1b75aed9064dda1e5e5c6fa0e6f516a8ef373be8ef37a112dfcfd2d5943bac3 build/tlink.bin
 HASH 73c986e22c269b8e49c8a5a14ab506f0f95d4455690d1c9d94063e1a8707dd37 build/sar.bin
-HASH 23847ff77c1a186323ad542d64bccc17cb6c561704139f87484b1baade9c8a7b build/cat.bin
-HASH 79cb768972e7afda0e3823ac727d6806c6dd2ffc241af25ee9d554ce191ee49b build/more.bin
-HASH 60e36d5fe60e72e8b526b597377ac5da2d1122fe65178904de50c5c6adb64015 build/less.bin
+HASH 13db9cb17b9d3893d993d880dabb5ed33c404a259673a93787784b68a2b5a622 build/cat.bin
+HASH f7b2a8d402b618bcee2b9679778151a2319d769205fd9e6aac8fc1ce0128f597 build/more.bin
+HASH fd7ad45a8a594480a8751616b4462830e9be430b3b4ecc4469aff4c3575cae10 build/less.bin
 HASH 01171154e49f4b0420b8bd8d999ca5030c1a3ee6da91cafa333b27aa2a4b8491 build/tvi.bin
 HASH 5468402e6a01dd872a2a78de1378571e66870b828103c9c0a417e0606bead7ea build/dir.bin
 HASH 049479b3e0518a73a306fa137a6567c92a7abff2dc4f3ffc1c49ca6b5be3d5af build/tshell.bin
@@ -181,8 +181,8 @@ HASH 1eadb97bde3f61bc24a63911cbd28f3d106d8bc321028fa2617594a4d27b0f08 build/stdi
 HASH 06a345d75730d6c7f734271987623e3ecf2f0460315c2fa2bc5d9690356f17a3 build/dbgovl.bin
 HASH 838da081ab6e07246977a186466d4d058e69d746fa8159e9573fbcae8b8473cd build/ime.bin
 HASH ae68d33a4fa964951d328da4893a9508dba888345d7c3f39b33a121f81e381b5 build/imetest.bin
-HASH 3a41e5694f60bc3575549ec5bdc5e02c81e9b6c623ea909a996ad398dcf5f66f build/systst.bin
-HASH 1f3256ddf6b369a85ad2f539b0cbfa7a96953d536866a78884452d054f08db63 build/width.bin
+HASH 1dc906cc1e58964941e29c01dbbc78043fe8836ff1b3be45c0a7bf6cb388d010 build/systst.bin
+HASH 44a8a7022f32187eaf655aefccea548c1ec56c6ebc97d9df5a5bcc02309529bf build/width.bin
 SIZE build/init.bin 1517 1517
 HASH 99a2a08de30157a8ca6ff840c03ebc865e9f062c012db6b291d320ae2fa7cf70 build/init.bin
 HASH c07216f23bb5b3e81c1288d39e4aecc69e7d186c6aaa3f0c0c2b6b387dc59876 build/resctl.bin
@@ -230,6 +230,6 @@ SIZE build/scmcore2.bin 2048
 HASH 55aebfa704b5611d4b5ad2240cafe81e247d1ec18f38d92f07370bb36244022b build/scmcore2.bin
 HASH 0773f31dc59660e48cac41b4cc2c43dc4e786df44c196452d3bf82429fc375e7 build/histmod.bin
 SIZE build/gfxdrv.bin 16384
-HASH fa10e0fa259dca433434f4f23f587412f6ad737661f203dbedbc925b55002782 build/gfxdrv.bin
-HASH 0b1aa665663da45db3e08e2d464eaae5fed076c1699390a55a5b03c07fb2477d build/gfxset.bin
-HASH 670789748ffdb0b79c4c79fddea878727cb8c9b567e6b4ac247c9de6b22e1b2f build/gfxtst.bin
+HASH ae60c480749f18e7dd4ce58bdb2f4f7f787cebd51c1a67a73324c64905b2d64b build/gfxdrv.bin
+HASH 3f293db9136baf49f9679871b62ec8b06d3285ba021a59b3614e56f044ca5cb2 build/gfxset.bin
+HASH f3d24f064d69947fbc37b9a3a702489385a8a42a7c2220553b741e0aa51abf6d build/gfxtst.bin

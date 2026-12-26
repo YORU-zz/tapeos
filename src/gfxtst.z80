@@ -6,9 +6,10 @@
 ; .GFXDRV itself (current drive, then FD), then
 ; exercises SYS_FONT / SYS_TDISP / SYS_GRF_DRAW
 ; through the RST 08H numbers only: font set/get,
-; user gaiji set/get/glyph, text size get/set
-; refusal, line/rect/fill/ellipse/move/rotate/text
-; with point readback.  Prints GFXTST PASS and
+; user gaiji set/get/glyph, text size get/set with
+; font-height rows (25/16/12) and refusals,
+; line/rect/fill/ellipse/move/rotate/text and the
+; 12-dot glyph stretch with point readback.  Prints GFXTST PASS and
 ; leaves evidence "GFX1" + counts at 0xE680.
 ; The graphics plane is cleared and hidden at the
 ; end; the font is reset to ANK8.  MISAKI8 glyph
@@ -30,6 +31,7 @@ SYS_GRF_DRAW    equ     072h
 SYS_FONT        equ     092h
 SYS_GRF_CLEAR   equ     070h
 SYS_DISP_GRAM   equ     060h
+SYS_DISP_INFO   equ     061h
 
         org     04000h
         jp      gt_main
@@ -80,8 +82,8 @@ gt_main:
         ld      a, (gt_pb + 1)
         cp      16
         call    gt_eq
-        ; bad font id refused
-        ld      a, 9
+        ; bad font id refused (12 = past the matrix)
+        ld      a, 12
         ld      (gt_pb), a
         xor     a
         call    gt_font
@@ -142,6 +144,75 @@ gt_misaki_done:
         ld      a, 1
         call    gt_tdisp
         call    gt_carry
+        ; font height rows: MISAKI16X12 (id 6) is
+        ; 16x12 and moves the console to 16 rows
+        ld      a, 6
+        ld      (gt_pb), a
+        xor     a
+        call    gt_font
+        call    gt_ok
+        ld      a, 1
+        call    gt_font
+        ld      a, (gt_pb + 1)
+        cp      16
+        call    gt_eq
+        ld      a, (gt_pb + 2)
+        cp      12
+        call    gt_eq
+        xor     a
+        call    gt_tdisp
+        call    gt_ok
+        ld      a, (gt_pb + 1)
+        cp      16
+        call    gt_eq
+        ld      a, (gt_pb + 4)
+        and     4                       ; rows switchable
+        call    gt_ne0
+        rst     008h
+        db      SYS_DISP_INFO           ; C = rows
+        ld      a, c
+        cp      16
+        call    gt_eq
+        ; TDISP rows 12: font class follows (id 10)
+        xor     a
+        ld      (gt_pb), a              ; cols keep
+        ld      a, 12
+        ld      (gt_pb + 1), a
+        ld      a, 1
+        call    gt_tdisp
+        call    gt_ok
+        ld      a, 1
+        call    gt_font
+        ld      a, (gt_pb)
+        cp      10
+        call    gt_eq
+        xor     a
+        call    gt_tdisp
+        call    gt_ok
+        ld      a, (gt_pb + 1)
+        cp      12
+        call    gt_eq
+        ; rows 20 refused, geometry untouched
+        xor     a
+        ld      (gt_pb), a
+        ld      a, 20
+        ld      (gt_pb + 1), a
+        ld      a, 1
+        call    gt_tdisp
+        call    gt_carry
+        ; back to 25 rows: id 2 MISAKI16 again
+        xor     a
+        ld      (gt_pb), a
+        ld      a, 25
+        ld      (gt_pb + 1), a
+        ld      a, 1
+        call    gt_tdisp
+        call    gt_ok
+        ld      a, 1
+        call    gt_font
+        ld      a, (gt_pb)
+        cp      2
+        call    gt_eq
         ; graphics: clear, show, draw, read back
         rst     008h
         db      SYS_GRF_CLEAR
@@ -307,6 +378,52 @@ gt_misaki_done:
         call    gt_eq
         ld      a, '8'
         ld      (EVID), a
+        ; glyph stretch: GAIJI12 (id 7, cell 8x12)
+        ; draws the 8-row user pattern over 12 rows:
+        ; out row 1 repeats source row 0 (0FFh), out
+        ; row 11 is source row 7 (0FFh), out row 2 is
+        ; source row 1 (081h: col 1 clear, opaque)
+        ld      a, 7
+        ld      (gt_pb), a
+        xor     a
+        call    gt_font
+        call    gt_ok
+        call    gt_pb_zero
+        ld      hl, 200
+        ld      (gt_pb), hl
+        ld      hl, 100
+        ld      (gt_pb + 2), hl
+        ld      a, 7
+        ld      (gt_pb + 8), a
+        ld      a, 1
+        ld      (gt_pb + 9), a           ; opaque
+        xor     a
+        ld      (gt_pb + 10), a         ; ku 0 = user
+        ld      a, 0f0h
+        ld      (gt_pb + 11), a
+        ld      a, 8
+        call    gt_grf
+        call    gt_ok
+        ld      hl, 200
+        ld      (gt_px), hl
+        ld      hl, 101
+        ld      (gt_py), hl
+        call    gt_pget2
+        cp      7
+        call    gt_eq
+        ld      hl, 111
+        ld      (gt_py), hl
+        call    gt_pget2
+        cp      7
+        call    gt_eq
+        ld      hl, 201
+        ld      (gt_px), hl
+        ld      hl, 102
+        ld      (gt_py), hl
+        call    gt_pget2
+        call    gt_eq0
+        ld      a, '9'
+        ld      (EVID), a
         ; point get out of range refused
         ld      hl, 0
         ld      (gt_px), hl
@@ -470,7 +587,7 @@ gt_bad:
         ld      (gt_fail), a
         ret
 ; gt_log: append a to the result sequence at
-; 0xE690 (evidence detail; 30 checks).
+; 0xE690 (evidence detail sequence).
 gt_log:
         ld      (gt_tmp), a
         push    hl

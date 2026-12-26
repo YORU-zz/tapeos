@@ -147,16 +147,40 @@ static void out_hex2(int v)
     }
 }
 
+/* Font ids: family + height class * 4 (families
+ * ANK/MISAKI8/MISAKI16/GAIJI, heights 8/12/16 giving
+ * 25/16/12 rows).  Names and bare numbers 0-11. */
 static int font_id_of(char *s, int *out)
 {
-    if (eq_ci(s, "ank") || eq_ci(s, "0"))
+    int v;
+    if (eq_ci(s, "ank") || eq_ci(s, "ank8"))
         *out = 0;
-    else if (eq_ci(s, "misaki") || eq_ci(s, "1"))
+    else if (eq_ci(s, "misaki") || eq_ci(s, "misaki8"))
         *out = 1;
-    else if (eq_ci(s, "misaki16") || eq_ci(s, "2"))
+    else if (eq_ci(s, "misaki16"))
         *out = 2;
-    else if (eq_ci(s, "gaiji") || eq_ci(s, "3"))
+    else if (eq_ci(s, "gaiji") || eq_ci(s, "gaiji8"))
         *out = 3;
+    else if (eq_ci(s, "ank12"))
+        *out = 4;
+    else if (eq_ci(s, "misaki8x12"))
+        *out = 5;
+    else if (eq_ci(s, "misaki12") ||
+             eq_ci(s, "misaki16x12"))
+        *out = 6;
+    else if (eq_ci(s, "gaiji12"))
+        *out = 7;
+    else if (eq_ci(s, "ank16"))
+        *out = 8;
+    else if (eq_ci(s, "misaki8x16"))
+        *out = 9;
+    else if (eq_ci(s, "misaki1616") ||
+             eq_ci(s, "misaki16x16"))
+        *out = 10;
+    else if (eq_ci(s, "gaiji16"))
+        *out = 11;
+    else if (parse_num(s, &v) == 0 && v <= 11)
+        *out = v;
     else
         return 1;
     return 0;
@@ -170,6 +194,22 @@ static char *font_name_of(int id)
         return "MISAKI16";
     if (id == 3)
         return "GAIJI8";
+    if (id == 4)
+        return "ANK12";
+    if (id == 5)
+        return "MISAKI8X12";
+    if (id == 6)
+        return "MISAKI16X12";
+    if (id == 7)
+        return "GAIJI12";
+    if (id == 8)
+        return "ANK16";
+    if (id == 9)
+        return "MISAKI8X16";
+    if (id == 10)
+        return "MISAKI16X16";
+    if (id == 11)
+        return "GAIJI16";
     return "ANK8";
 }
 
@@ -190,14 +230,14 @@ int do_font(int argc, char **argv, int sub)
         out_s("x");
         out_num(gfx_pb[2] & 255);
         out_nl();
-        out_line("  set ank|misaki|misaki16|gaiji, glyph KU TEN,");
+        out_line("  set ank|misaki|misaki16|gaiji[12|16], glyph KU TEN,");
         out_line("  gaiji get|set CODE [HEX16], reset");
         return 0;
     }
     if (eq_ci(argv[sub], "set")) {
         if (sub + 1 >= argc ||
             font_id_of(argv[sub + 1], &id) != 0)
-            return err_sub("set ank|misaki|misaki16|gaiji");
+            return err_sub("set ank|misaki|misaki16|gaiji[12|16]");
         gfx_pb[0] = id;
         if (rx_gfx(0x92, 0, gfx_pb) >= 256)
             return gfx_absent();
@@ -294,7 +334,7 @@ int do_tdisp(int argc, char **argv, int sub)
         out_s("x");
         out_num(gfx_pb[3] & 255);
         out_nl();
-        out_line("  set COLS [ROWS]  (40|80, ROWS 25)");
+        out_line("  set COLS [ROWS]  (40|80, ROWS 25|16|12)");
         return 0;
     }
     if (eq_ci(argv[sub], "set")) {
@@ -309,7 +349,7 @@ int do_tdisp(int argc, char **argv, int sub)
         gfx_pb[1] = rows;
         if (rx_gfx(0x64, 1, gfx_pb) >= 256) {
             out_line("GFXCTL: TDISP set REFUSED");
-            out_line("  (COLS 40|80, ROWS 25; DRIVER INSTALLED?)");
+            out_line("  (COLS 40|80, ROWS 25|16|12; DRIVER INSTALLED?)");
             return 1;
         }
         return 0;
@@ -420,8 +460,8 @@ static void gfx_config_apply(void)
         else if (cfg_key(at, "ROWS="))
             rows = cfg_num(at + 5);
     }
-    if (cols != 0) {
-        gfx_pb[0] = cols;
+    if (cols != 0 || rows != 0) {
+        gfx_pb[0] = cols;   /* 0 = keep */
         gfx_pb[1] = rows;
         rx_gfx(0x64, 1, gfx_pb);
     }

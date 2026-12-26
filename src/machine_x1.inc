@@ -240,12 +240,23 @@ MAXREC2HD       equ     2464            ; 2HD: 77 cyl x 32 records reachable
                                         ; (roadmap 180; spec 3.7.1)
 SCRW            equ     40
 SCRH            equ     25
+scr_h           equ     0e47eh          ; current text rows
 scr_w           equ     0e47fh          ; current text columns
                                         ; (40 or 80, roadmap 232,
                                         ; spec 13.5): console-layer
                                         ; state in the IOCS-table
-                                        ; tail hole (pt_ch at
-                                        ; 0E47Eh, SEQBUF at
-                                        ; 0E480h); boot sets 40,
+                                        ; tail hole (SEQBUF at
+                                        ; 0E480h); boot sets 40x25,
                                         ; SYS_DISP_MODE switches
+                                        ; the columns and the
+                                        ; font/TDISP driver the
+                                        ; rows (25/16/12 by cell
+                                        ; height 8/12/16, spec
+                                        ; 13.6; 2026-12-26).  The
+                                        ; pair is adjacent so
+                                        ; DISP_INFO reads both
+                                        ; with one pointer walk;
+                                        ; pt_ch moved to the
+                                        ; GRF_POINT scratch cell
+                                        ; 0E478h (shellsvc.inc)
 

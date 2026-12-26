@@ -64,7 +64,7 @@ shl_fill:
         ld      a, (de)
         ld      (hl), a
         inc     hl
-        inc      de
+        inc     de
         ld      a, (de)
         ld      (hl), a
         inc     hl
@@ -440,7 +440,7 @@ i_argadr:
 ;     defined in this version, carry clear (0 = defined
 ;     but its backing absent occurs only on the MZ-80K
 ;     ROM form). BC/DE/HL preserved; Z reflects A == 0.
-;   0xF1 SYSVER: -> A = 13, carry clear. BC/DE/HL kept.
+;   0xF1 SYSVER: -> A = 14, carry clear. BC/DE/HL kept.
 ;   (13: B20 font/graphic/text-display drivers 64/72/92)
 ;   (10: RD1 second RAMDISK unit + EMM cap lift, spec 2.4;
 ;    11: SYS_GRAM_EVICT 0x63, inventory B3)
@@ -528,7 +528,8 @@ sys_cap_yes:
         or      a
         ret
 sys_ver_entry:
-        ld      a, 13                   ; SYSVER: version 13
+        ld      a, 14                   ; SYSVER: version 14
+                                        ; (font-height rows)
         or      a                       ; carry clear
         ret
 sys_iocs:
@@ -768,14 +769,22 @@ dg_bad:
 ; rows, D = gram width / 8, E = gram height / 8,
 ; A = flags (bit0: graphics plane present, bit1:
 ; palette ports), carry clear. HL preserved. Dimensions
-; are the logical TapeOS screen (40x25 text, or 80x25
-; after SYS_DISP_MODE on machines that carry it, roadmap
-; 232; the PC-8801 CRTC's physical 80 columns are still
-; mapped to the logical 40, display_pc88.inc).
+; are the logical TapeOS screen (40x25 text at boot;
+; columns switch by SYS_DISP_MODE, roadmap 232, rows by
+; the font cell height through the TDISP driver, 25/16/
+; 12, spec 13.6; the PC-8801 CRTC's physical 80 columns
+; are still mapped to the logical 40, display_pc88.inc).
 disp_info:
+        IF      DEFINED TARGET_X1
+        ld      a, (scr_h)              ; current rows (25/16/
+        ld      c, a                    ; 12 by font cell height)
+        ld      a, (scr_w)              ; current columns
+        ld      b, a                    ; (40/80, roadmap 232)
+        ELSE
         ld      a, (scr_w)              ; current columns
         ld      b, a                    ; (40/80, roadmap 232)
         ld      c, SCRH
+        ENDIF
         IF      DEFINED TARGET_PC88
         ld      de, 80 * 256 + 25       ; 640x200
         ld      a, 001h
@@ -1347,7 +1356,11 @@ pt_bit_l:
         add     a, a
         jr      pt_bit_l
         IF      DEFINED NUCLEUS
-pt_ch equ     0e47eh
+pt_ch equ     0e478h          ; GRF_POINT scratch cell
+                                        ; (gp_color): the tone
+                                        ; path and the point
+                                        ; path never interleave;
+                                        ; 0E47Eh is scr_h now
         ELSE
 pt_ch:          db      0
         ENDIF
@@ -1409,8 +1422,7 @@ pcg_def:
         push    bc                      ; caller BC (contract)
         push    hl                      ; caller HL (contract)
         ld      c, 0                    ; .SYSOVL entry 0
-        ld      hl, sysovl_name
-        jr      ovl_tramp
+        jp      ge_jp
         ELSE
         scf
         ret

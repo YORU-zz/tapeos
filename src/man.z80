@@ -53,7 +53,7 @@ C_DREAD         equ     IOCS_BASE + 3 * 15
 C_MINFO         equ     IOCS_BASE + 3 * 31
 CFIO_BASE       equ     09000h
 DIRBUF          equ     08e00h
-PAGE_ROWS       equ     23
+; page_rows (below) = DISP_INFO rows - 2 (spec 13.6)
 STATUS          equ     0e680h          ; test signature
 
         org     04000h
@@ -64,7 +64,10 @@ STATUS          equ     0e680h          ; test signature
 
 man_main:
         rst     008h
-        db      061h                    ; DISP_INFO: B = columns
+        db      061h                    ; DISP_INFO: B = cols,
+        ld      a, c                    ; C = rows
+        sub     2
+        ld      (page_rows), a
         ld      a, b
         ld      (scr_w), a
         xor     a
@@ -867,7 +870,8 @@ wc_go:
 ; page_check: prompt when the page is full (MORE keys)
 page_check:
         ld      a, (rows_page)
-        cp      PAGE_ROWS
+        ld      hl, page_rows
+        cp      (hl)
         ret     c
         ld      hl, prompts
         inc     (hl)
@@ -895,7 +899,8 @@ pc_page:
         ld      (rows_page), a
         jp      C_CRLF
 pc_line:
-        ld      a, PAGE_ROWS - 1
+        ld      a, (page_rows)
+        dec     a
         ld      (rows_page), a
         jp      C_CRLF
 pc_quit:
@@ -1168,6 +1173,8 @@ unit_c:
         db      0
 scr_w:
         db      40
+page_rows:
+        db      23
 line_len:
         db      0
 cur_arg:

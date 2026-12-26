@@ -677,7 +677,7 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 | RMM／BLINK／KEYMON | 常駐モジュール基盤、行入力カーソル点滅、サンプル | fd.d88 / uni3.d88（BLINK は shell.d88 から移転） | [programs/rmm.md](programs/rmm.md) |
 | IME | ローマ字→半角カタカナ入力（ESCトグル） | shell.d88、uni.d88、uni3.d88 | [programs/ime.md](programs/ime.md) |
 | GRAMON／GRAMOFF | グラフィック面の表示切替（GVRAM表示規約） | font.d88、uni3.d88 | [programs/gramon.md](programs/gramon.md) |
-| WIDTH | テキスト桁数／画面幅の切替（40／80、320／640）・現在桁数の表示 | shell.d88、uni3.d88 | [programs/width.md](programs/width.md) |
+| WIDTH | テキスト桁数／画面幅・行数の切替（40／80、320／640、x25／x16／x12）・現在サイズの表示 | shell.d88、uni3.d88 | [programs/width.md](programs/width.md) |
 | RESCTL | リソース管理（標準シェル i／n／z 相当：RAMDISK裏付け・常駐イメージ・EMM名前層） | shell.d88、uni3.d88、root.d88 | [programs/resctl.md](programs/resctl.md) |
 | MON | 単独機械語モニタ（D／E／M／U／G／Q、標準シェル E／M の分離先） | cc2.d88 | [programs/mon.md](programs/mon.md) |
 | RGCS | PCG／外字エディタ（GAIJI8 作成・編集、生ダンプ入出力） | uni3.d88、mdv.d88 | [programs/rgcs.md](programs/rgcs.md) |
@@ -818,9 +818,9 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 - `r gramon` → `g 4000` で表示、`r gramoff` → `g 4000` で非表示に戻します。引数は取りません。標準シェルへ戻った後も状態が残るのがこの2コマンドの目的です。
 - 詳細：[programs/gramon.md](programs/gramon.md)
 
-### WIDTH：テキスト桁数／画面幅の切替
+### WIDTH：テキスト桁数／画面幅・行数の切替
 
-- `r width` → `g 4000 80` で 80 桁（640×200）、`g 4000 40` で 40 桁（320×200）へ戻ります。`640`／`320` 引数も同じ切替です。引数なしは現在の桁数を表示し、引数形式は無言、`-V` はバナーです（ロードマップ232）。状態はコンソール層が保持し、標準シェル TMSH／TISH／TSCMSH で共通です。切替時は画面が消去されます。
+- `r width` → `g 4000 80` で 80 桁（640×200）、`g 4000 40` で 40 桁（320×200）へ戻ります。`640`／`320` 引数も同じ切替です。`80x16` のように行数（25／16／12＝セル高8／12／16）も同時に切り替えられます（.GFXDRV 組み込みが必要）。引数なしは現在のサイズを `80x16` 形で表示し、引数形式は無言、`-V` はバナーです（ロードマップ232）。状態はコンソール層が保持し、標準シェル TMSH／TISH／TSCMSH で共通です。切替時は画面が消去されます。
 - 実体は X1 のみで、他機種は定義済み失敗です。標準シェルの行入力長やエディタ等の消費者追随は別項目です。
 - 詳細：[programs/width.md](programs/width.md)
 

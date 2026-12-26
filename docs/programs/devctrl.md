@@ -72,9 +72,9 @@ g 4000 [-v] /dev/<name> <sub> [args...]
   `USELOOP LO0:`（状態表示）。
 - **FONT／TDISP／GFX**（フォント／テキストディスプレイ／
   グラフィックドライバ、B20）：`/dev/font` は
-  `info`／`set ank|misaki|misaki16|gaiji`／`glyph KU TEN`／
+  `info`／`set ank|misaki|misaki16|gaiji[12|16]`（高さクラス付き。`misaki12`＝16×12）／`glyph KU TEN`／
   `gaiji get|set CODE [HEX16]`／`reset`、`/dev/tdisp` は
-  `info`／`set COLS [ROWS]`（文字単位画面サイズ）、
+  `info`／`set COLS [ROWS]`（文字単位画面サイズ。ROWS は 25／16／12＝セル高8／12／16）、
   `/dev/gfx` は `info`／`install`／`stop`／`clear`／
   `show`／`hide` です。実体は `.GFXDRV` プール席
   モジュールで、`install` は GFXSET へ委譲し設定
@@ -133,7 +133,7 @@ g 4000 [-v] /dev/<name> <sub> [args...]
 | PTY（`/DEV/PTY`） | ○ 自前（繋ぎ先・状態） | ○ bind con/jcon/se | × | × | ○ block/nonblock | 停止はコンソールを殺すため作らない。繋ぎ先の開始は各デバイス側 |
 | MTB／MTC／MT | 委 MT status | 委 play/rec | 委 stop/eject | ― | 委 MT 全般 | MT0 と同じストリーム。面の違いは種別（MTB/MT=BLOCK、MTC=CHAR） |
 | FONT | 委 GFXCTL 現在フォント・セル寸法 | 委 GFXCTL set／reset | × | × | 委 GFXCTL glyph／gaiji get・set | 停止はコンソール文字を殺すため作らない（切り離しは /dev/gfx stop） |
-| TDISP | 委 GFXCTL 桁×行・セル寸法 | 委 GFXCTL set COLS [ROWS] | × | × | × | 同上。行数可変はフォント高切替待ち |
+| TDISP | 委 GFXCTL 桁×行・セル寸法 | 委 GFXCTL set COLS [ROWS]（行25／16／12） | × | × | × | 同上 |
 | GFX | 委 GFXCTL 面寸法 | 委 GFXCTL install | 委 GFXCTL stop | 委 同左 | 委 GFXCTL clear／show／hide | 描画プリミティブは SYS_GRF_DRAW の領分。DEVCTRL 本体が 0x9000 席を覆うため全て委譲 |
 
 セルフビルドキットについては、平坦 C ツール群に

@@ -108,18 +108,31 @@ g_range:
 ; ---------------------------------------------------------------
 ; Text-display driver (SYS_TDISP 0x64).  Character-unit
 ; screen size get/set: the V-TEXT half of TOS-V.  The
-; X1 hardware offers 40x25 and 80x25 (text and graphic
-; planes share one width, spec 13.5); rows other than
-; 25 are refused until a font-height switch exists
-; (documented empty cell).  Cell size follows the
-; current font (FONTST), so display + font together
-; decide the character geometry.
+; X1 hardware offers 40/80 columns (text and graphic
+; planes share one width, spec 13.5); the row count
+; follows the font cell height over the 200-dot plane
+; (2026-12-26, user direction: the 12-dot font was not
+; considered and rows were fixed at 25): cell height
+; 8 -> 25 rows, 12 -> 16 rows (the novel's 16-row
+; 16x12 console), 16 -> 12 rows (ep.60 16x16).  The
+; console layer owns the live row count in the scr_h
+; cell (0E47Eh, beside scr_w); CONOUT scroll, LOCATE
+; clamp and DISP_INFO all read it, so a row switch is
+; a real console geometry change, not a driver-local
+; fiction.  The physical text plane stays 8-dot cells:
+; at 16/12 rows the unused bottom text rows are simply
+; outside the logical screen (cleared on switch), and
+; graphic-plane text (GRF_DRAW fn7/8) stretches the
+; 8-row glyph source to the cell height.
 ;   fn0 get: pb+0 cols, +1 rows, +2 cell w, +3 cell h,
 ;            +4 flags (bit0 cols switchable, bit1
-;            font switchable)
-;   fn1 set: pb+0 cols (40/80), +1 rows (25 or 0=keep)
-;            switching clears the screen, cursor home
-;            (the DISP_MODE contract)
+;            font switchable, bit2 rows switchable)
+;   fn1 set: pb+0 cols (40/80, 0=keep), +1 rows
+;            (25/16/12, 0=keep); a rows set also moves
+;            the font id to the matching height class
+;            (family kept).  Switching either clears
+;            the screen, cursor home (the DISP_MODE
+;            contract)
 ; ---------------------------------------------------------------
 tdisp:
         ld      a, (g_fn)
@@ -131,7 +144,8 @@ tdisp:
 td_get:
         ld      a, (scr_w)
         ld      (iy + 0), a
-        ld      (iy + 1), 25
+        ld      a, (scr_h)
+        ld      (iy + 1), a
         call    font_state              ; hl = FONTST
         ld      a, (hl)                 ; cell w at +4
         inc     hl
@@ -143,30 +157,44 @@ td_get:
         inc     hl
         ld      a, (hl)
         ld      (iy + 3), a
-        ld      (iy + 4), 003h
+        ld      (iy + 4), 007h
         jp      g_ok
 td_set:
         ld      a, (iy + 1)             ; rows
         or      a
-        jp      z, td_rows_ok
-        cp      25
-        jp      nz, g_bad
-td_rows_ok:
+        jr      z, td_rkeep
+        call    h_of_rows               ; a = cell height
+        jp      c, g_bad                ; not 25/16/12
+        ld      (g_newh), a
+        jr      td_cols
+td_rkeep:
+        xor     a
+        ld      (g_newh), a             ; 0 = keep rows
+td_cols:
         ld      a, (iy + 0)             ; cols
+        or      a
+        jr      z, td_ckeep
         cp      40
-        jp      z, td_cols_ok
+        jr      z, td_cok
         cp      80
         jp      nz, g_bad
-td_cols_ok:
+        jr      td_cok
+td_ckeep:
+        ld      a, (scr_w)              ; 0 = keep cols
+td_cok:
+        ld      (g_newc), a
+        xor     a
+        ld      (g_changed), a
+        ld      a, (g_newc)
         ld      b, a
         ld      a, (scr_w)
         cp      b
-        jp      z, g_ok                 ; already there
+        jr      z, td_noc               ; cols already there
         ld      a, b
         ld      (scr_w), a
         ld      hl, td_tab40
         cp      80
-        jp      nz, td_go
+        jr      nz, td_go
         ld      hl, td_tab80
 td_go:
         ld      e, 0                    ; CRTC register no.
@@ -181,12 +209,99 @@ td_lp:
         inc     e
         ld      a, e
         cp      4
-        jp      nz, td_lp
+        jr      nz, td_lp
         ld      bc, 01a03h              ; 8255 BSR: PC6
         ld      a, (hl)
         out     (c), a
-        call    C_CLRSCR
+        ld      a, 1
+        ld      (g_changed), a
+td_noc:
+        ld      a, (g_newh)
+        or      a
+        jr      z, td_clrchk            ; rows kept
+        call    rows_of_h               ; a = new row count
+        ld      b, a
+        ld      a, (scr_h)
+        cp      b
+        jr      nz, td_rowchg
+        call    td_sync_id              ; rows same: still
+        jr      td_clrchk               ; sync the font class
+td_rowchg:
+        call    td_sync_id              ; clears + homes
+        jp      g_ok                    ; (rows changed)
+td_clrchk:
+        ld      a, (g_changed)
+        or      a
+        call    nz, C_CLRSCR            ; cols changed only
         jp      g_ok
+; td_sync_id: move the font id to the height class of
+; g_newh, family kept (set_font_id applies the rows).
+td_sync_id:
+        call    font_state
+        inc     hl
+        inc     hl
+        ld      a, (hl)                 ; current id
+        and     003h                    ; family
+        ld      b, a
+        ld      a, (g_newh)
+        call    class_of_h              ; a = 0/1/2
+        add     a, a
+        add     a, a                    ; class * 4
+        add     a, b                    ; id
+        jp      set_font_id
+; h_of_rows: a = rows 25/16/12 -> a = cell height
+; 8/12/16; carry set for anything else.
+h_of_rows:
+        cp      25
+        jr      z, hr_8
+        cp      16
+        jr      z, hr_12
+        cp      12
+        jr      nz, hr_bad
+        ld      a, 16
+        or      a
+        ret
+hr_12:
+        ld      a, 12
+        or      a
+        ret
+hr_8:
+        ld      a, 8
+        or      a
+        ret
+hr_bad:
+        scf
+        ret
+; rows_of_h: a = cell height 8/12/16 -> a = rows
+; 25/16/12 (200-dot plane, remainder unused).
+rows_of_h:
+        cp      12
+        jr      z, rh_16
+        cp      16
+        jr      z, rh_12
+        ld      a, 25
+        ret
+rh_16:
+        ld      a, 16
+        ret
+rh_12:
+        ld      a, 12
+        ret
+; class_of_h: a = cell height -> a = height class
+; 0 (8), 1 (12), 2 (16).
+class_of_h:
+        cp      12
+        jr      z, ch_1
+        cp      16
+        jr      z, ch_2
+        xor     a
+        ret
+ch_1:
+        ld      a, 1
+        ret
+ch_2:
+        ld      a, 2
+        ret
 td_tab40:
         db      037h, 028h, 02dh, 034h, 00dh
 td_tab80:
@@ -196,9 +311,17 @@ td_tab80:
 ; Font driver (SYS_FONT 0x92).
 ;   pb+0 font id, +1 cell w, +2 cell h, +3 flags,
 ;   +4 ku, +5 ten / user code, +6 glyph buffer ptr
-;   fn0 set font: id 0 ANK8, 1 MISAKI8, 2 MISAKI16
-;       (16x8 double-width), 3 GAIJI8.  Cell size is
-;       derived from the id and written back.
+;   fn0 set font: id = family + height class * 4.
+;       Families: 0 ANK, 1 MISAKI8 (8 wide), 2 MISAKI16
+;       (16 wide), 3 GAIJI.  Height classes: 0 = 8
+;       (25 rows), 1 = 12 (16 rows), 2 = 16 (12 rows).
+;       So 0 ANK8, 1 MISAKI8, 2 MISAKI16, 3 GAIJI8,
+;       4 ANK12, 5 MISAKI8X12, 6 MISAKI16X12 (the
+;       novel's 16x12), 7 GAIJI12, 8 ANK16,
+;       9 MISAKI8X16, 10 MISAKI16X16, 11 GAIJI16.
+;       Cell size is derived from the id and written
+;       back; a height-class change moves the console
+;       row count (scr_h) and clears + homes.
 ;   fn1 get current font (pb+0..3 filled)
 ;   fn2 glyph read: ku/ten -> 8 bytes at ptr.
 ;       ANK: defined failure (no CGROM read port).
@@ -227,20 +350,9 @@ font:
         jp      z, f_reset
         jp      g_bad
 f_reset:
-        call    font_state
-        ld      (hl), 'F'
-        inc     hl
-        ld      (hl), 'T'
-        inc     hl
-        xor     a
-        ld      (hl), a                 ; id 0
-        inc     hl
-        ld      (hl), a                 ; flags
-        inc     hl
-        ld      (hl), 8
-        inc     hl
-        ld      (hl), 8
-        jp      g_ok
+        xor     a                       ; id 0 ANK8; the row
+        call    set_font_id             ; count follows (25,
+        jp      g_ok                    ; clear if it moved)
 ; font_state: -> hl = FONTST, defaults planted when
 ; the magic is absent.  Destroys a, hl.
 font_state:
@@ -268,29 +380,59 @@ fs_init:
         ld      (hl), 8
         inc     hl
         ld      (hl), 8
+        ld      a, 25                    ; defaults are the
+        ld      (scr_h), a              ; 8-dot geometry
         ld      hl, FONTST
         ret
 f_set:
         ld      a, (iy + 0)
-        cp      4
-        jp      nc, g_bad
-        ld      (g_tmp), a
+        cp      12                      ; family x height
+        jp      nc, g_bad               ; class matrix
+        call    set_font_id
+        jp      f_get                   ; report the setting
+; set_font_id: a = font id 0-11.  Writes FONTST
+; id/flags/cell size and applies the row count of the
+; height class to scr_h, clearing + homing when the
+; row count actually moves.  Destroys a/bc/de/hl.
+set_font_id:
+        ld      (g_fid), a
         call    font_state
         inc     hl
         inc     hl
-        ld      a, (g_tmp)
-        ld      (hl), a                  ; id
+        ld      a, (g_fid)
+        ld      (hl), a                 ; id
         inc     hl
         ld      (hl), 0                 ; flags
         inc     hl
-        ld      (hl), 8                 ; cell w
-        cp      2
-        jp      nz, f_set_h
-        ld      (hl), 16
-f_set_h:
+        and     003h                    ; family
+        cp      2                       ; MISAKI16: 16 wide
+        ld      a, 8
+        jr      nz, sf_w
+        ld      a, 16
+sf_w:
+        ld      (hl), a                 ; cell w
         inc     hl
-        ld      (hl), 8                 ; cell h
-        ; fall through: report the new setting
+        push    hl
+        ld      a, (g_fid)
+        srl     a
+        srl     a                       ; height class
+        ld      e, a
+        ld      d, 0
+        ld      hl, sf_htab
+        add     hl, de
+        ld      a, (hl)                 ; cell h
+        pop     hl
+        ld      (hl), a
+        call    rows_of_h               ; a = row count
+        ld      b, a
+        ld      a, (scr_h)
+        cp      b
+        ret     z                       ; rows unchanged
+        ld      a, b
+        ld      (scr_h), a
+        jp      C_CLRSCR                ; clear + home
+sf_htab:
+        db      8, 12, 16
 f_get:
         call    font_state
         inc     hl
@@ -346,9 +488,10 @@ f_glyph:
         inc     hl
         inc     hl
         ld      a, (hl)                 ; font id
-        or      a
+        and     003h                    ; family (height
+        or      a                       ; class does not move
         jp      z, g_noback             ; ANK: no read port
-        ld      (g_tmp), a
+        ld      (g_tmp), a              ; the glyph source)
         ld      a, (iy + 4)             ; ku
         or      a
         jp      z, fg_user
@@ -1328,8 +1471,11 @@ gr_glyph:
 ; glyph_draw: ku/ten in pb+4/+5, origin g_x/g_y,
 ; colour g_color (saved across the fetch), aux bit0
 ; opaque.  Fetch into g_gbuf via the font path with
-; pb ptr redirected, then plot 8 rows; cell w 16
-; doubles each pixel horizontally.
+; pb ptr redirected, then plot cell-h rows: the
+; 8-row glyph source is stretched vertically to the
+; cell height (8/12/16) by nearest-row repetition
+; (accumulator: source row advances when acc >= h),
+; and cell w 16 doubles each pixel horizontally.
 glyph_draw:
         ld      a, (g_color)
         ld      (g_svcol), a
@@ -1349,10 +1495,15 @@ glyph_draw:
         inc     hl
         ld      a, (hl)
         ld      (g_cellw), a
+        inc     hl
+        ld      a, (hl)
+        ld      (g_cellh), a
         xor     a
         ld      (g_grow), a
+        ld      (g_srcrow), a
+        ld      (g_acc), a
 gd_row:
-        ld      a, (g_grow)
+        ld      a, (g_srcrow)
         ld      e, a
         ld      d, 0
         ld      hl, g_gbuf
@@ -1410,8 +1561,22 @@ gd_next:
         ld      a, (g_grow)
         inc     a
         ld      (g_grow), a
-        cp      8
-        jp      nz, gd_row
+        ld      hl, g_cellh
+        cp      (hl)
+        jr      z, gd_done              ; all cell rows out
+        ld      a, (g_acc)              ; stretch: source
+        add     a, 8                    ; row advances when
+        cp      (hl)                    ; acc + 8 >= cell h
+        jr      c, gd_accok
+        sub     (hl)
+        ld      (g_acc), a
+        ld      hl, g_srcrow
+        inc     (hl)
+        jp      gd_row
+gd_accok:
+        ld      (g_acc), a
+        jp      gd_row
+gd_done:
         ld      hl, (g_svx)
         ld      (g_x), hl
         ld      hl, (g_svy)
@@ -1633,6 +1798,13 @@ g_svcol:        db      0
 g_svx:          dw      0
 g_svy:          dw      0
 g_cellw:        db      0
+g_cellh:        db      0
+g_srcrow:       db      0
+g_acc:          db      0
+g_fid:          db      0
+g_newc:         db      0
+g_newh:         db      0
+g_changed:      db      0
 g_grow:         db      0
 g_gcol:         db      0
 g_bits:         db      0

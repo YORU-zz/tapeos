@@ -98,7 +98,8 @@ LBUF            equ     05000h
 LMAX            equ     03e00h          ; 15872 bytes
 RIDX            equ     04800h
 RMAX            equ     1024            ; row index entries
-PAGE_ROWS       equ     23
+; page_rows (below) = DISP_INFO rows - 2 (23 at 25
+; rows; follows the font cell height, spec 13.6)
 STATUS          equ     0e680h          ; test signature
 
         org     04000h
@@ -109,7 +110,10 @@ STATUS          equ     0e680h          ; test signature
 
 pager_main:
         rst     008h
-        db      061h                    ; DISP_INFO: B = columns
+        db      061h                    ; DISP_INFO: B = cols,
+        ld      a, c                    ; C = rows
+        sub     2
+        ld      (page_rows), a
         ld      a, b
         inc     a
         ld      (scr_lim), a            ; wrap limit = width + 1
@@ -374,7 +378,7 @@ df_close:
         ld      (col), a
         ld      (rows_page), a
         ld      (prev_cr), a
-        ld      a, PAGE_ROWS
+        ld      a, (page_rows)
         ld      (page_limit), a
 df_lp:
         call    next_unit
@@ -485,12 +489,16 @@ less_quit:
         ret
 less_page_dn:
         ld      hl, (less_top)
-        ld      de, PAGE_ROWS
+        ld      a, (page_rows)
+        ld      e, a
+        ld      d, 0
         add     hl, de
         jr      less_clamp
 less_page_up:
         ld      hl, (less_top)
-        ld      de, PAGE_ROWS
+        ld      a, (page_rows)
+        ld      e, a
+        ld      d, 0
         or      a
         sbc     hl, de
         jr      c, less_top_go
@@ -511,7 +519,9 @@ less_top_go:
         jr      less_set
 less_bot_go:
         ld      hl, (less_nrows)
-        ld      de, PAGE_ROWS
+        ld      a, (page_rows)
+        ld      e, a
+        ld      d, 0
         or      a
         sbc     hl, de
         jr      c, less_top_go
@@ -520,7 +530,9 @@ less_clamp:
         ; hl = wanted top; clamp to last page start
         push    hl
         ld      hl, (less_nrows)
-        ld      de, PAGE_ROWS
+        ld      a, (page_rows)
+        ld      e, a
+        ld      d, 0
         or      a
         sbc     hl, de
         jr      c, lc_zero
@@ -684,7 +696,7 @@ idx_add_pre:
         sbc     hl, de
         jp      idx_add
 
-; less_render: clear, draw PAGE_ROWS rows from
+; less_render: clear, draw page_rows rows from
 ; less_top, then the status line.
 less_render:
         call    C_CLRSCR
@@ -713,7 +725,8 @@ less_render:
         ld      (page_limit), a         ; no prompt here
 lr_lp:
         ld      a, (rows_page)
-        cp      PAGE_ROWS
+        ld      hl, page_rows
+        cp      (hl)
         jr      nc, lr_status
         call    next_unit
         jr      c, lr_eof
@@ -1093,7 +1106,8 @@ pc_page:
         ld      (rows_page), a
         jp      C_CRLF
 pc_line:
-        ld      a, PAGE_ROWS - 1
+        ld      a, (page_rows)
+        dec     a
         ld      (rows_page), a
         jp      C_CRLF
 pc_quit:
@@ -1422,6 +1436,8 @@ col:
         db      0
 rows_page:
         db      0
+page_rows:
+        db      23
 page_limit:
         db      0
 prev_cr:

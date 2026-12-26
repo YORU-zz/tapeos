@@ -28,9 +28,10 @@ co_w40:
         ret
 
 ; scroll_up: shift the whole screen one line up, clear the
-; last line. Follows the current width (roadmap 232): the
-; copy runs [width, width*25) -> [0, width*24), then the
-; last line [width*24, width*25) is blanked.  Register-
+; last line. Follows the current width (roadmap 232) and
+; row count (scr_h, spec 13.6): the copy runs
+; [width, width*rows) -> [0, width*(rows-1)), then the
+; last line is blanked.  Register-
 ; resident loop (2026-12-24, KPROF measurement: the old
 ; memory-cell loop cost ~450 cycles/cell): HL = source,
 ; DE = destination, the copy end (width*24) in sc_dst.
@@ -44,11 +45,15 @@ scroll_up:
         push    hl                      ; src = width
         ld      e, l
         ld      d, h
-        add     hl, hl                  ; 2 * width
-        add     hl, de                  ; 3 * width
-        add     hl, hl
-        add     hl, hl
-        add     hl, hl                  ; 24 * width
+        ld      a, (scr_h)              ; hl = width*(rows-1)
+        dec     a
+        ld      b, a
+su_mul:
+        dec     b
+        jr      z, su_muld
+        add     hl, de
+        jr      su_mul
+su_muld:
         ld      (sc_dst), hl            ; copy end
         pop     hl                      ; src
         ld      de, 0                   ; dst
@@ -67,10 +72,10 @@ su_loop:
         cp      e
         jr      nz, su_loop
         ld      a, (sc_dst + 1)
-        cp      d                       ; dst == width*24: done
+        cp      d                       ; dst == copy end: done
         jr      nz, su_loop
-        ex      de, hl                  ; hl = width*24,
-                                        ; de = width*25
+        ex      de, hl                  ; hl = width*(rows-1),
+                                        ; de = width*rows
         ; fall into clr_range
 
 ; clr_range: blank cells [hl, de) with SPACE_CODE / attr 7.

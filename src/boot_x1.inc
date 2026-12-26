@@ -30,8 +30,10 @@ clrkb:                                  ; empty, POLLVEC inactive
         ld      (hl), a                 ; (roadmap 104), no GETLIN
         inc     hl                      ; wait in progress
         djnz    clrkb
-        ld      a, SCRW                 ; text columns: 40 at
-        ld      (scr_w), a              ; boot (roadmap 232)
+        ld      hl, scr_h               ; text size 40x25 at
+        ld      (hl), SCRH              ; boot (roadmap 232;
+        inc     hl                      ; rows follow the font
+        ld      (hl), SCRW              ; cell height, spec 13.6)
         IF      DEFINED FRONT_SEPARATE
         ld      a, 07h
         ld      (cur_attr), a           ; white (194: shared cell)
@@ -117,8 +119,7 @@ boot_jp:
         ; interrupt, 0066h: NMI (defensive). The mailbox
         ; addresses are literals here; they must match the
         ; DBG_MB_* equates in dbgstub.inc.
-        ld      a, 0c3h                 ; JP
-        ld      (00030h), a
+        ld      (00030h), a             ; a = 0C3h still (JP)
         ld      hl, dbg_bp
         ld      (00031h), hl
         ld      (00038h), a
@@ -144,7 +145,7 @@ boot_jp:
         IF      DEFINED KPROF
         call    kp_init                 ; profiler table +
                                         ; CTC ch3 (docs/kprof.md)
-        ds      50                      ; NOP sled: keep the
+        ds      48                      ; NOP sled: keep the
                                         ; cursor-hook contract
                                         ; seat (address ledger)
                                         ; where the debug-stub

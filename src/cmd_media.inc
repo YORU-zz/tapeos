@@ -28,7 +28,8 @@
 ; system-call form (spec 12); the other commands still
 ; call through the service table (coexistence).
 ; Page display (user request 2026-12-14): after
-; SCRH - 2 rows (the drive tag line counts as one) the
+; rows - 2 rows (DISP_INFO rows, spec 13.6; the drive
+; tag line counts as one) the
 ; listing pauses with a MORE-style prompt before the
 ; next entry is printed, so a listing that ends exactly
 ; at a page boundary never prompts. SPACE = next page,
@@ -523,8 +524,20 @@ fl_unk:   db    0
 ; ENTER one line) and returns carry set on q / Q / ESC
 ; to stop the listing.
 fl_page:
+        push    hl
+        push    bc
+        rst     008h
+        db      061h                    ; DISP_INFO: C = rows
+        ld      a, c
+        sub     2
+        ld      (fl_limit), a
+        pop     bc
+        pop     hl
         ld      a, (fl_rows)
-        cp      SCRH - 2
+        push    hl
+        ld      hl, fl_limit
+        cp      (hl)
+        pop     hl
         jr      nc, fl_prompt           ; page full: prompt
         or      a                       ; carry clear: print
         ret
@@ -550,7 +563,8 @@ fl_pg:
         ld      a, 1                    ; prompt line = row 1
         jr      fl_done
 fl_ln:
-        ld      a, SCRH - 3             ; one entry, then prompt
+        ld      a, (fl_limit)
+        dec     a                       ; one entry, then prompt
 fl_done:
         ld      (fl_rows), a
         call    C_CRLF
@@ -568,6 +582,8 @@ msg_flmore:
         db      "--MORE-- SPACE/ENTER/q ", 0
 fl_rows:
         db      0
+fl_limit:
+        db      23
 
 ; W name addr len - save a memory block as a disk file.
 ; The block's start address is recorded as the load address.

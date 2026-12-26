@@ -211,20 +211,24 @@ co_cr:
         xor     a
         jr      co_setx
 co_bs:
-        ld      a, (cur_x)
+        ld      hl, cur_x
+        ld      a, (hl)
         or      a
         jr      z, co_out
-        dec     a
+        dec     (hl)
+        jr      co_out
 co_setx:
         ld      (cur_x), a
         jr      co_out
 co_lf:
         ld      a, (cur_y)
         inc     a
-        cp      SCRH
+        ld      hl, scr_h               ; rows follow the font
+        cp      (hl)                    ; cell height (13.6)
         jr      c, co_sety
         call    scroll_up
-        ld      a, SCRH - 1
+        ld      a, (scr_h)
+        dec     a
 co_sety:
         ld      (cur_y), a
 co_out:
@@ -326,14 +330,14 @@ gl_haveptr:
                                         ; prompt clears it
 gl_loop:
         IF      DEFINED HAS_POLLHOOK
-        ld      hl, GTLIN_ACT           ; roadmap 104: tell the
-        ld      (hl), 1                 ; polling modules that
-        inc     hl                      ; GETLIN is waiting, and
-        ld      a, (cur_x)              ; where the cursor cell
-        ld      (hl), a                 ; is (the BLINK module
-        inc     hl                      ; draws there; ACT/X/Y
-        ld      a, (cur_y)              ; are consecutive cells,
-        ld      (hl), a                 ; spec 2.9)
+        ld      de, (cur_x)             ; e = x, d = y (the
+        ld      hl, GTLIN_ACT           ; pair is consecutive)
+        ld      (hl), 1                 ; roadmap 104: tell the
+        inc     hl                      ; polling modules that
+        ld      (hl), e                 ; GETLIN is waiting and
+        inc     hl                      ; where the cursor cell
+        ld      (hl), d                 ; is (ACT/X/Y consecutive,
+                                        ; spec 2.9)
         ENDIF
         call    C_KEYIN
         IF      DEFINED HAS_POLLHOOK
@@ -397,13 +401,9 @@ gl_edit:
         ld      a, (ix)                 ; magic gate
         cp      'G'
         jr      nz, gl_loop             ; no engine: ignore
-        ld      hl, (GTLED_PTR)
-        ld      de, 10
-        add     hl, de                  ; engine entry (+10)
         ld      a, c                    ; a = code, b = max
-        ld      de, gl_loop
-        push    de                      ; return into the loop
-        jp      (hl)
+        ld      de, gl_loop             ; return into the loop
+        jr      gl_dispatch
 gl_bsseq:
         db      008h, ' ', 008h, 0
 ; gtled_dummy: kernel-owned header for the no-engine form.
@@ -423,15 +423,19 @@ gl_enter:
         ld      a, (ix)                 ; engine resident?
         cp      'G'
         jr      nz, gl_ent2
-        ld      hl, (GTLED_PTR)
-        ld      de, 10
-        add     hl, de                  ; engine entry (+10)
         ld      a, 00dh                 ; history commit code:
                                         ; the engine forwards it
                                         ; to .HISTMOD when that
                                         ; is resident (gtledit.z80)
         ld      de, gl_ent2
+; gl_dispatch: a = code, de = return address; tail-jump
+; to the engine entry (header +10).  Shared by the edit
+; dispatch and the Enter history commit.
+gl_dispatch:
         push    de
+        ld      hl, (GTLED_PTR)
+        ld      de, 10
+        add     hl, de                  ; engine entry (+10)
         jp      (hl)
 gl_ent2:
         call    C_CRLF
@@ -461,7 +465,8 @@ i_clrscr:
 
 ; LOCATE (7): set the cursor. h = x (0..width-1; values
 ; past the current width clamp to the last column,
-; roadmap 232), l = y (0..24)
+; roadmap 232), l = y (0..rows-1; past the current row
+; count clamps to the last row, spec 13.6)
 i_locate:
         ld      a, (scr_w)
         dec     a
@@ -470,7 +475,12 @@ i_locate:
         ld      a, h
 il_x:
         ld      (cur_x), a
+        ld      a, (scr_h)
+        dec     a
+        cp      l
+        jr      c, il_y                 ; clamp: A = rows-1
         ld      a, l
+il_y:
         ld      (cur_y), a
         ret
 
@@ -480,10 +490,10 @@ il_x:
 ; use this service, not read the shared cur_x cell
 ; directly; the cell is kernel-internal state.
 i_curget:
-        ld      a, (cur_x)
+        ld      hl, (cur_x)             ; l = x, h = y (the
+        ld      a, l                    ; pair is consecutive);
+        ld      l, h                    ; swap into LOCATE form
         ld      h, a
-        ld      a, (cur_y)
-        ld      l, a
         or      a
         ret
 
@@ -510,11 +520,8 @@ hd_out:
 
 ; HEX16 (9): print hl as four hex digits (hl preserved)
 i_hex16:
-        push    af
-        ld      a, h
-        call    C_HEXOUT
-        ld      a, l
-        call    C_HEXOUT
-        pop     af
-        ret
+        ld      a, h                    ; HL kept (HEXOUT keeps
+        call    C_HEXOUT                ; it); A is not part of
+        ld      a, l                    ; the HEX16 contract
+        jp      C_HEXOUT
 

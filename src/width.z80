@@ -2,14 +2,18 @@
 ; switch (roadmap 232, interface-spec 13.5). TOSD
 ; program, load 0x4000.
 ;
-; Run: R WIDTH, then G 4000 [40|80|320|640]. With no
-; argument it prints the current column count (the
-; DISP_INFO query). 40 columns is the 320x200 screen
+; Run: R WIDTH, then G 4000 [40|80|320|640][xROWS].
+; With no argument it prints the current size as
+; COLSxROWS (the DISP_INFO query). 40 columns is the
+; 320x200 screen
 ; and 80 columns the 640x200 screen (the text and
 ; graphics planes share one hardware width on the X1),
 ; so 320 and 640 are accepted as pixel-width spellings
-; of the same switch. With any of them it switches
-; through SYS_DISP_MODE
+; of the same switch. An xROWS suffix (25/16/12, the
+; font cell heights 8/12/16) switches columns and rows
+; together through SYS_TDISP (64h, spec 13.6), which
+; needs the .GFXDRV driver installed (GFXSET); without
+; the suffix it switches through SYS_DISP_MODE
 ; (RST 08H + DB 62H): the console layer owns the mode
 ; state, the screen is cleared and the cursor homed by
 ; the kernel, and this program prints nothing on success
@@ -36,6 +40,7 @@ C_PRTMSG        equ     IOCS_BASE + 3 * 3
 C_CRLF          equ     IOCS_BASE + 3 * 4
 SYS_DISP_INFO   equ     061h
 SYS_DISP_MODE   equ     062h
+SYS_TDISP       equ     064h
 
         org     04000h
         jp      width_main
@@ -48,9 +53,9 @@ width_main:
         ret     c                       ; banner only
         call    get_argc
         or      a
-        jr      z, width_query          ; no arg: report
+        jp      z, width_query          ; no arg: report
         cp      1
-        jr      nz, width_usage         ; exactly one arg
+        jp      nz, width_usage         ; exactly one arg
         xor     a
         call    arg_nth                 ; hl = argv[0]
         ld      a, (hl)
@@ -61,38 +66,32 @@ width_main:
         cp      '4'
         jr      z, width_40
         cp      '8'
-        jr      nz, width_usage
+        jp      nz, width_usage
         inc     hl
         ld      a, (hl)
         cp      '0'
-        jr      nz, width_usage
+        jp      nz, width_usage
         inc     hl
-        ld      a, (hl)
-        or      a
-        jr      nz, width_usage
         ld      a, 80
-        jr      width_set
+        jr      width_tail
 width_320:
         inc     hl
         ld      a, (hl)
         cp      '2'
-        jr      nz, width_usage
+        jp      nz, width_usage
         jr      width_40_tail
 width_640:
         inc     hl
         ld      a, (hl)
         cp      '4'
-        jr      nz, width_usage
+        jp      nz, width_usage
         inc     hl
         ld      a, (hl)
         cp      '0'
-        jr      nz, width_usage
+        jp      nz, width_usage
         inc     hl
-        ld      a, (hl)
-        or      a
-        jr      nz, width_usage
         ld      a, 80
-        jr      width_set
+        jr      width_tail
 width_40:
         inc     hl
         jr      width_40_tail2
@@ -101,23 +100,93 @@ width_40_tail:
 width_40_tail2:
         ld      a, (hl)
         cp      '0'
-        jr      nz, width_usage
+        jp      nz, width_usage
         inc     hl
+        ld      a, 40
+; width_tail: a = columns, hl = optional xROWS suffix.
+width_tail:
+        ld      (w_cols), a
+        xor     a
+        ld      (w_rows), a
         ld      a, (hl)
         or      a
-        jr      nz, width_usage
-        ld      a, 40
+        jr      z, width_set            ; no suffix
+        cp      'x'
+        jr      z, width_rows
+        cp      'X'
+        jp      nz, width_usage
+width_rows:
+        inc     hl
+        ld      b, 0                    ; rows value
+width_rlp:
+        ld      a, (hl)
+        cp      '0'
+        jr      c, width_rdone
+        cp      '9' + 1
+        jr      nc, width_rdone
+        sub     '0'
+        ld      c, a
+        ld      a, b
+        add     a, a
+        add     a, a
+        add     a, b
+        add     a, a                    ; b * 10
+        add     a, c
+        ld      b, a
+        inc     hl
+        jr      width_rlp
+width_rdone:
+        ld      a, (hl)
+        or      a
+        jp      nz, width_usage         ; trailing junk
+        ld      a, b
+        cp      25
+        jr      z, width_rok
+        cp      16
+        jr      z, width_rok
+        cp      12
+        jp      nz, width_usage
+width_rok:
+        ld      (w_rows), a
 width_set:
+        ld      a, (w_rows)
+        or      a
+        jr      nz, width_tdisp
+        ld      a, (w_cols)
         rst     008h
         db      SYS_DISP_MODE
         ret     nc                      ; switched, silent
         ld      hl, msg_nomode
         call    C_PRTMSG
         ret
+width_tdisp:
+        ld      a, (w_cols)
+        ld      (w_pb), a
+        ld      a, (w_rows)
+        ld      (w_pb + 1), a
+        ld      a, 1                    ; TDISP fn1 set
+        ld      hl, w_pb
+        rst     008h
+        db      SYS_TDISP
+        ret     nc                      ; switched, silent
+        ld      hl, msg_norows
+        call    C_PRTMSG
+        ret
 width_query:
         rst     008h
-        db      SYS_DISP_INFO           ; B = current columns
+        db      SYS_DISP_INFO           ; B = cols, C = rows
+        push    bc
         ld      a, b
+        call    width_num2
+        ld      a, 'x'
+        call    C_CONOUT
+        pop     bc
+        ld      a, c
+        call    width_num2
+        call    C_CRLF
+        ret
+; width_num2: a = 0-99 -> two decimal digits.
+width_num2:
         ld      b, '0' - 1              ; tens digit
 width_tens:
         inc     b
@@ -128,14 +197,16 @@ width_tens:
         ld      a, b
         call    C_CONOUT
         pop     af
-        call    C_CONOUT
-        call    C_CRLF
-        ret
+        jp      C_CONOUT
 width_usage:
         ld      hl, msg_usage
         call    C_PRTMSG
         ret
 
-msg_banner:     db      "WIDTH - COLUMNS 40/80 (320/640)", 13, 10, 0
-msg_usage:      db      "USAGE: WIDTH [40|80|320|640]", 13, 10, 0
-msg_nomode:     db      "WIDTH: NO WIDTH MODE ON THIS MACHINE", 13, 10, 0
+msg_banner:     db      "WIDTH - 40/80 (320/640) [x25|x16|x12]", 13, 10, 0
+msg_usage:      db      "USAGE: WIDTH [40|80][x25|x16|x12]", 13, 10, 0
+msg_nomode:     db      "WIDTH: NO WIDTH MODE", 13, 10, 0
+msg_norows:     db      "WIDTH: ROWS NEED GFXDRV (GFXSET)", 13, 10, 0
+w_cols:         db      0
+w_rows:         db      0
+w_pb:           ds      8

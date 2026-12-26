@@ -164,7 +164,7 @@ t_query:
         rst     008h
         db      SYS_SYSVER
         jp      c, fail
-        cp      13                       ; B20 drivers
+        cp      14                       ; font-height rows
         jp      nz, fail
         call    chk_regs
         jp      c, fail

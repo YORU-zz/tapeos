@@ -43,8 +43,7 @@ i_sin:
         push    bc
         push    hl
         ld      c, 0c0h                 ; entry 0 + A0/HL flags
-        ld      hl, serovl_name
-        jp      ovl_tramp
+        jr      ser_jp
 
 ; IOCS 29 SOUT stub: .SEROVL entry 1. A = byte in/out;
 ; overlay absent A preserved + carry. BC/DE/HL preserved.
@@ -52,8 +51,7 @@ i_sout:
         push    bc
         push    hl
         ld      c, 1
-        ld      hl, serovl_name
-        jp      ovl_tramp
+        jr      ser_jp
 
 ; IOCS 30 SPOLL stub: .SEROVL entry 2. A = 1/0, carry
 ; clear; overlay absent A = 0 + carry. BC/DE/HL preserved.
@@ -61,6 +59,7 @@ i_spoll:
         push    bc
         push    hl
         ld      c, 082h                 ; entry 2 + A0 flag
+ser_jp:
         ld      hl, serovl_name
         jp      ovl_tramp
 serovl_name:
@@ -288,8 +287,7 @@ i_beep:
         push    bc
         push    hl
         ld      c, 3
-        ld      hl, serovl_name
-        jp      ovl_tramp
+        jp      ser_jp
 cursor_ret:                             ; shared bare RET: the
         ret                             ; cursor_hook JP bottom
         ELSE
