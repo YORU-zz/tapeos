@@ -35,8 +35,11 @@ jobs:
             *) echo "unexpected pasmo version: $banner" >&2; exit 1 ;;
           esac
 
+      - name: Makefile individual-target freshness
+        run: python3 tools/gen-makefile-targets.py --check
+
       - name: Build
-        run: ./build.sh
+        run: sh ./build.sh
 
       - name: Contract check (published X1 subset)
         run: sh tools/contract-check.sh

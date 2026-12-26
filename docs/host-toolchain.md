@@ -7,9 +7,9 @@ SmallC は `tools/hostscc`、Z80 アセンブリは pasmo、リンクは
 
 ## ホストビルド（make）
 
-全体ビルドは `make` が入口です（POSIX 互換 Makefile。GNU make／
-BSD make／Termux の make いずれも可）。実体は従来どおり
-`./build.sh` で、Makefile は `src/`・`tools/`・`config/`・
+全体ビルドは `make` が入口です（GNU make／BSD make／TMAKE の
+共通部分で書いた Makefile。Termux の make でも可）。実体は
+従来どおり `build.sh` で、Makefile は `src/`・`tools/`・`config/`・
 `dict/`・`docs/programs/`・`build.sh`・`Makefile` の更新時刻を
 `build/.make-stamp` と比べ、変更が無ければ `build.sh` を
 再実行しません（G64 のような遅い環境で毎回全ビルドにならない
@@ -20,12 +20,54 @@ make          # build/ へ生成（差分。変更なしなら即終了）
 make images   # images/ へ配布イメージ（.d88/.img/.cmt/.wav/tos-ipl.bin）も生成
 make check    # CI と同じ検査一式（契約・ROM台帳・盤文書/fscompat鮮度・smoke・コメント）
 make clean    # build/ と images/ 生成物を削除（font.d88・persona-*.d88 は保持）
+make build/awk.bin   # 単体バイナリだけ pasmo で再生成
+make build/uni.d88   # 単体ディスクが最新か保証（必要時のみ全体ビルド）
 ```
+
+実行ビットは不要です。`build.sh` は `sh ./build.sh`、道具は
+`python3`／`sh` 前置きで起動するので、`chmod +x` が効かない
+G64 の共有ストレージ上でも同じにビルドできます。
+
+### 個別ターゲット
+
+単体バイナリは名前で指定できます（`make build/awk.bin`）。
+同名の素の pasmo（`src/X.z80` → `build/X.bin`）はパターン
+ルール、出力名が違うもの・`-I` 付き・固定 `--equ` 付き・
+m4 ソースリンカ（`asm_m4`）経由のものは明示ルールで、
+いずれも `build.sh` と同じフラグで組みます。依存はソース
+本体＋`src/*.inc` 全部です（どれか触れば指定バイナリだけ
+組み直します）。`-I build` のものは生成 include が要るため
+先に一度全体 `make` を回してください（無ければ pasmo が
+失敗します）。
+
+単体で正確に組めないものは、嘘のルールを作らず拒否して
+全体ビルドを案内します：KernelConfig 依存の核・前面
+（`tapeos-shell.bin`・`shell-front.bin`・`resctl.bin`・
+`tapeos-4800.bin`）、生成ソース経由（`soswrap.bin`・
+`scmcold.bin`・`yahbi.bin` 等）、スタブ＋本体の合成
+（`tshell.bin`・`pathrun.bin`・`use.bin`・`init.bin`・
+`scmcore.bin` 等）。C コンパイルやリンクで作るもの
+（`dterm.bin` 等）も個別ルールは無く、全体ビルドで作ります。
+
+個別バイナリ生成では stamp を更新しません。次に全体 `make`
+を回すと、編集の影響範囲は従来どおり全体で組み直します
+（個別生成は単体の確認用で、配布物の世代を進めません）。
+
+ディスク等の成果物（`build/*.d88`・`.img`・`.cmt`・
+`.tosr`・`.ovl`・`.ovla`）も名前で指定できます。盤詰めは
+全体ビルドの仕事なので、入力が変わっていれば全体ビルド、
+ファイルが無ければ全体ビルドで作り直し、最新なら何も
+しません。`build.sh` が作らない名前はエラーになります。
+
+明示・拒否ルールは `tools/gen-makefile-targets.py` が
+`build.sh` の pasmo 行から生成します。`build.sh` の pasmo
+行や `src/*.inc` を増減したら同ツールを再実行してください
+（`make check` と CI が `--check` で鮮度を検査します）。
 
 環境変数は `build.sh` へ素通しします（`PASMO=`／`GCC=`／
 `KCFG=`）。`KCFG=` 指定時は常に再ビルドして stamp を残しません
 （stamp は既定構成のもの）。`PASMO=`／`GCC=` を変えたら
-`make clean` してから回してください。`./build.sh` 直接実行も
+`make clean` してから回してください。`sh ./build.sh` 直接実行も
 従来どおり可能ですが stamp は更新されません。
 
 ## 一巡（SmallC）
@@ -59,7 +101,7 @@ GETLIN／DREAD／RREAD／MINFO／SHLSVC／SVC_FS_WRITE）だけを
 640 バイト、どちらも xmil 実走の機上生成物と `cmp` 一致。
 実機未検証）。
 
-前提として一度 `make`（実体は `./build.sh`。変更が無ければ再実行されません）を回し、`build/scc.bin` と
+前提として一度 `make`（実体は `sh ./build.sh`。変更が無ければ再実行されません）を回し、`build/scc.bin` と
 `build/sccovl.bin` があることが必要です（本体と
 オーバーレイは同一ビルドの組でなければなりません。
 オーバーレイのマジック `SCCW` を検査し、SCI 用 `SCIW`
