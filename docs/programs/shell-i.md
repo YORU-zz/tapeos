@@ -30,18 +30,33 @@ i 2 [名前]         (同上)
 ```
 >i 40
 >i
-RAMDISK 0040 BLOCKS (X256 BYTES)
+RAMDISK RD0 0040 BLOCKS (X256 BYTES)
 ```
 
 `i 40` は 64ブロック＝16KB で初期化します。`i` だけだと現在の設定を表示します。
 
 ## 注意・制限
 
+- **三層の区別（2026-12-26 公式人柱で明記）**：
+  (1) 予約・台帳エントリ（`dir SG0:` の `RAMDISK RDSK ... RES` 等）は
+  EMM プールの予約表示で、初期化済みボリュームの存在を意味しません。
+  (2) `z`／`resctl z 名前 ブロック数` の名前付きエクステント確保は
+  領域の確保だけで、ディスク化ではありません（`i 名前` で採用して
+  初めて RAMDISK になります。確保しても `EM0:` 空き表示の減り方は
+  プール台帳側の話で、ボリュームの空きは `dir RD0:` で見ます）。
+  (3) 実際の初期化・整形は `i [ブロック数]`／`i 2 [ブロック数]`
+  （TMSH）または `resctl i [ブロック数]`／`resctl i 2 [ブロック数]`
+  で、裏付けとブロック数を設定して FS0 目録を書きます（内容は消えます）。
+  RD0 と RD1 は別ユニットです。裸の `i`／`resctl i` 表示は RD0、
+  `i 2`／`resctl i 2` 表示は RD1 です。表示は
+  `RAMDISK RD0 ...`／`RAMDISK RD1 ...` とユニット名付きで、
+  未初期化は `RAMDISK RD0 NOT INITIALIZED`／
+  `RAMDISK RD1 NOT INITIALIZED` です。
 - 全機種・全ビルドで使えます。
 - **`i 0` はエラー**（`?`）になります。`RINIT` 自体は 0 を「照会」と解釈しますが、TMSHの `I` は 0 を呼び出し前に拒否します。
 - 引数を省略すると現在の設定を表示します。
-  - 未初期化（`rd_blocks`＝0）の場合：`RAMDISK NOT INITIALIZED` に続けて `MAX XXXX BLOCKS (X256 BYTES)`（取得可能な最大ブロック数。ロードマップ 251）
-  - 初期化済みの場合：`RAMDISK XXXX BLOCKS (X256 BYTES)`（XXXX は16進4桁）
+  - 未初期化（`rd_blocks`＝0）の場合：`RAMDISK RD0 NOT INITIALIZED`（RD1 では `RAMDISK RD1 NOT INITIALIZED`）に続けて `MAX XXXX BLOCKS (X256 BYTES)`（取得可能な最大ブロック数。ロードマップ 251）
+  - 初期化済みの場合：`RAMDISK RD0 XXXX BLOCKS (X256 BYTES)`（RD1 では `RAMDISK RD1 XXXX ...`。XXXX は16進4桁）
 - 要求されたブロック数は、裏付け・機種の上限でクランプされます（`RINIT` の仕様）。上限は次のとおりです。
   - **X1 classic EMM 裏付け：64KB 制限なし**（2026-12-17 撤廃）。`i 400` のように 256 ブロック超を指定すると、要求サイズちょうどの名前付きエクステント `RDBIG0`（RD1 では `RDBIG1`）を自動確保してその上に載せます。`RDBIGn` は `z` 一覧に見え、classic／`i m`／`i g` 形式へ戻ると解放されます。名前形式 `i <名前>` で 256 超のエクステントを指定した場合もそのまま大容量になります。ただし展示 A 用 novel64 ビルド（`config/exhibit-a.kcfg`）では 256 ブロックへクランプします。
   - **X1 classic GRAM 合成：256ブロック**（64KB。GRAM 48KB＋プール領域 16KB。既定128、明示256は dd-mmap と併存不可）、**メインメモリプール：プールの空きまで**（64 ブロックプールでは 62 ブロック）。

@@ -1176,7 +1176,7 @@ fsm_cw_commit:
         call    fsm_pb_load
         call    fsm_dispatch_i
         db      FSM_E_COMMIT
-        jr      fsm_rebegin_out
+        jp      fsm_rebegin_out
 ; fsm_cw_write: de = record, hl = buffer -> the PB
 ; drive's record writer (FD DWRITE / RAMDISK RWRITE).
 ; Drive 3 (HD0:) is refused: the record stream would
@@ -1222,7 +1222,20 @@ fsm_fw_go:
         db      FSM_T_PEND
         call    fsm_dispatch_i
         db      FSM_E_ALLOC
-        jr      c, fsm_pend_clear
+        jr      nc, fsm_fw_ok
+        ; ALLOC failed: clear the pending row and
+        ; re-establish, but fsm_setw inside
+        ; fsm_pend_clear clobbers carry (fsm_cell's
+        ; add), so the failure carry is re-raised
+        ; here (2026-12-26 guinea-pig: a 128-sector
+        ; spool ALLOC on a 43-free root reported
+        ; success with HL=DIRBUF/DE=8, the rebegin
+        ; registers, and TISH spooled into record
+        ; 0xe500)
+        call    fsm_pend_clear
+        scf
+        ret
+fsm_fw_ok:
         push    hl
         push    de
         ex      de, hl
@@ -1254,11 +1267,17 @@ fsm_compat_commit:
         call    fsm_dispatch_i
         db      FSM_E_COMMIT
         jr      c, fsm_rebegin_out
+        call    fsm_pend_clear
+        ret                     ; carry clear: fsm_setw
+                                ; add cannot carry here
+; fsm_pend_clear: pending row = 0, then re-establish.
+; Carry is NOT preserved (fsm_setw/fsm_cell add);
+; callers that need a failure carry re-raise it.
 fsm_pend_clear:
         ld      de, 0
         call    fsm_setw
         db      FSM_T_PEND
-        ; fall through: re-establish, preserving carry
+        ; fall through: re-establish
 fsm_rebegin_out:
         push    af
         call    fsm_rebegin

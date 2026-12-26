@@ -216,3 +216,4 @@
 | 2026-12-26 13:58 JST | C | asa2yoru | 1 | B17: grep/sed/awk buffer relocation (awk caps 2K/4K), tar exit codes, TSCMSH GETLIN supply |
 | 2026-12-26 14:19 JST | B | muse | 1 | B19 machine info formal numbering, CAPSUM v2 EMM/CTC active probe |
 | 2026-12-26 15:05 JST | B | asa2yoru | 1 | B20 font/graphic/text-display drivers q-20261219-051217-414: SYS_TDISP 64h/SYS_GRF_DRAW 72h/SYS_FONT 92h materialized as .GFXDRV pool module, SYSVER 12->13, SYSCAP present answers change, SYSTST hash refresh; xmil GFXTST 30/30, real-device unverified |
+| 2026-12-26 15:13 JST | C | asa2yoru | 9 | 2026-12-26 guinea-pig: TISH pipe hook block, MORE/LESS stdin (FILE? removed), DIR FS2 marks, RAMDISK RD0/RD1 display, TISH caps 128/127, LESS size cap 2304 |

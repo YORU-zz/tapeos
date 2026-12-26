@@ -1388,7 +1388,14 @@ ri_show:
         ; maximum block count obtainable on this
         ; machine (RDCAP where the backing store is
         ; plain RAM, RDMAX on the X1/EMM form).
+        IF      DEFINED EXTIOCS
+        ld      a, (ri_unit)
+        cp      2
+        ld      hl, msg_rdnone2
+        jr      z, ri_none_pre
+        ENDIF
         ld      hl, msg_rdnone
+ri_none_pre:
         call    C_PRTMSG
         ld      hl, msg_rdmax
         call    C_PRTMSG

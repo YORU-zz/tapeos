@@ -63,7 +63,7 @@ TVI／RESCTL を追加した際、容量再配分で MDV 用サンプル
 INDEX.MD／GUIDE.MD（本盤に MDV は無い）、デモ DDHELLO、
 標準シェル全文 HELP を外しました（サンプル・デモは
 src/ と ddmap／shell 盤、HELP は ep56／uni3 盤に残ります）。
-2026-12-23 に DIR の `-v SG0:` プール節（+2レコード）のため ECHO（shell／uni／fd 盤に残ります）と HELLO.TSH を外しました。空きは0レコードで、シリアル／
+2026-12-23 に DIR の `-v SG0:` プール節（+2レコード）のため ECHO（shell／uni／fd 盤に残ります）と HELLO.TSH を外しました。MORE は 2026-12-22 に容量都合で外れていましたが、2026-12-26 公式人柱対応（`dir -v sg0: | more` の消費者）で `/BIN/MORE` へ戻しました（戻し前53・戻し後45ブロック空きを DIR で実測）。シリアル／
 BEEP 本体の .SEROVL は収録できていません。本盤から
 起動した場合は SIN／SOUT／SPOLL／BEEP が定義済み
 失敗（carry、無音）になります。.SEROVL のある盤

@@ -119,7 +119,8 @@
 ; trailer, origin page only), RREL (position-
 ; independent header, any address), ---- (determined
 ; not relocatable: flat, directory, reservation) or
-; ???? (cannot determine: FS2 file, unreadable data).
+; ???? (cannot determine: over-64KB file, unreadable
+; data).
 ; The trailer criteria mirror the TMSH F command
 ; (magic + version + body/bitmap size equation + no
 ; external references); DIR additionally splits WRAP
@@ -128,13 +129,15 @@
 ; ---- would both mislead. Judgement reads the first
 ; and last records only, read-only, into a scratch
 ; buffer that is not the directory/index/ENUM buffer
-; of the path in use. FS0 (ver.0) and FS1 volumes have
-; contiguous extents, so the trailer record is
-; reachable from the entry start (FS1: the ENUM
-; entry's start field, spec 3.7.9); FS2 files are
-; chained and the FSMOD boundary has no chain-walk or
-; content-read service, so they show ???? exactly as
-; F does, never a false ----. Segment entries are
+; of the path in use. FS0 (ver.0), FS1 and FS2 files
+; all have contiguous extents, so the trailer record
+; is reachable from the entry start (ENUM entry's
+; start field, spec 3.7.9) and FS2 files are judged
+; from their real data like FS1 (2026-12-26
+; guinea-pig fix: the old FS2 ???? gate dated from a
+; chained-extent assumption; only a file whose start
+; or size exceeds 16 bits, or whose data cannot be
+; read, stays ????).  Segment entries are
 ; judged from the segment data itself (MM0: direct,
 ; EM0:/EM1: via the EPOOL read, GR0: via the cell
 ; ports); reservations show ----. Tape is not a DIR
@@ -213,20 +216,10 @@ dir_seg_go:
 dir_beg_go:
         ld      a, (fs_drv)
         call    f2_is_ver1
-        jr      c, dir_beg_v0
-        ; descriptor flags left in DIRBUF by MINFO:
-        ; bit2 set = FS1 (contiguous extents, the
-        ; trailer is reachable), clear = FS2 (chained,
-        ; ????); see the header MARK note.  HD0: claims
-        ; by FS2_PATH probe (no MINFO), flags are FS2's.
-        ld      a, (fs_drv)
-        cp      3
-        ld      a, 3
-        jr      nc, dir_beg_flags       ; HD0:/LO0: FS2
-        ld      a, (DIRBUF + 14)
-dir_beg_flags:
-        ld      (dv_flags), a
-        jp      dir_ver1
+        jp      nc, dir_ver1    ; FS1/FS2 alike: the
+                                ; MARK judgement reads
+                                ; the contiguous extent
+                                ; (no FS2 ???? gate)
 dir_beg_v0:
         ; ver.0 has no directories: a path pattern
         ; there is an error, not an empty listing
@@ -330,7 +323,21 @@ dir_badpat:
 dir_notosd:
         ld      hl, msg_notosd
         call    C_PRTMSG
-        ret
+        ; RAMDISK unit with no volume: the usual cause
+        ; is that this unit was never initialised (the
+        ; i display and SG0: reservations are RD0 /
+        ; ledger state, not this unit's format), so
+        ; name the exact initialisation command
+        ld      a, (fs_drv)
+        cp      1
+        jr      z, dn_rd0
+        cp      2
+        ret     nz
+        ld      hl, msg_notosd_rd1
+        jp      C_PRTMSG
+dn_rd0:
+        ld      hl, msg_notosd_rd0
+        jp      C_PRTMSG
 dir_ioerr:
         ld      hl, msg_ioerr
         call    C_PRTMSG
@@ -452,7 +459,7 @@ pe_pl:
 ; " TOSR" / " WRAP" / " RREL" / " ----" / " ????";
 ; tj_print_code prints by code in A (0..4 in that
 ; order) for the determined-without-reading cases
-; (directory, reservation, FS2 file).
+; (directory, reservation, over-64KB file).
 ; ---------------------------------------------------------------
 ; dr_tosr_v0: FS0/legacy entry at (dr_entry).
 dr_tosr_v0:
@@ -470,12 +477,10 @@ dv_tosr:
         and     1
         ld      a, 3                    ; ---- 
         jp      nz, tj_print_code
-        ld      a, (dv_flags)
-        and     4                       ; FS1?
-        ld      a, 4                    ; FS2: ????
-        jp      z, tj_print_code
-        ; FS1: size/start high halves must be zero
-        ; (65535-byte cap, contiguous extent)
+        ; FS1/FS2 alike: size/start high halves must
+        ; be zero (65535-byte cap, contiguous extent);
+        ; a larger file's trailer is out of tj_read's
+        ; 16-bit reach and stays ????
         ld      hl, (dr_entry)
         ld      de, 22
         add     hl, de
@@ -789,7 +794,6 @@ tj_toff:        db      0
 tj_trec:        db      0
 tj_tleft:       db      0
 tj_trl:         ds      16
-dv_flags:       db      0
 
 ; prt_dec16: print HL in decimal (no leading spaces).
 prt_dec16:
@@ -1810,6 +1814,10 @@ msg_legfree:
         db      13, 10, 0
 msg_notosd:
         db      "NO TOSD DISK", 13, 10, 0
+msg_notosd_rd0:
+        db      "RD0 NOT INITIALISED? RESCTL I 100", 13, 10, 0
+msg_notosd_rd1:
+        db      "RD1 NOT INITIALISED? RESCTL I 2 100", 13, 10, 0
 msg_ioerr:
         db      "DISK ERROR", 13, 10, 0
 

@@ -781,7 +781,12 @@ ri_show:
         ld      a, h
         or      l
         jr      nz, ri_have
+        ld      a, (ri_unit)
+        cp      2
+        ld      hl, msg_rdnone2
+        jr      z, ri_none_pre
         ld      hl, msg_rdnone
+ri_none_pre:
         call    C_PRTMSG
         ld      hl, msg_rdmax
         call    C_PRTMSG
@@ -1652,9 +1657,10 @@ msg_badarg:     db      "BAD ARGUMENT", 13, 10, 0
 msg_rdfail:     db      "RAMDISK INIT FAILED", 13, 10, 0
 msg_rdgfail:    db      "GRAM SETUP FAILED (DRIVE 0 GRAMSV/GWDRV?)", 13, 10, 0
 msg_rdgmm:      db      "MM LIVE - GO VIA EMM FIRST", 13, 10, 0
-msg_rdnone:     db      "RAMDISK NOT INITIALIZED", 13, 10, 0
+msg_rdnone:     db      "RAMDISK RD0 NOT INITIALIZED", 13, 10, 0
+msg_rdnone2:    db      "RAMDISK RD1 NOT INITIALIZED", 13, 10, 0
 msg_rdmax:     db      "MAX ", 0
-msg_rdpre:      db      "RAMDISK ", 0
+msg_rdpre:      db      "RAMDISK RD0 ", 0
 msg_rdpre2:     db      "RAMDISK RD1 ", 0
 msg_rdsuf:      db      " BLOCKS (X256 BYTES)", 13, 10, 0
 msg_rdbem:      db      "BACKING: EMM", 13, 10, 0

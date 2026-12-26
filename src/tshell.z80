@@ -14,9 +14,13 @@
 ; 13.4) and restored by a trampoline on the child's
 ; RET, so children that overwrite the seat at runtime
 ; (TSCM arenas, the 0xd000 module seat) still return
-; here.  No stash under redirection hooks, or when
-; GRAM is held by another owner (JCON, RAMDISK
-; synthesis) and there is no EMM.  The seat grew
+; here.  Redirection hooks live in the low-memory
+; hook block (src/tishhook.inc), not in this seat, so
+; the stash also runs under pipe/redirection hooks and
+; PATHRUN stages work under them; with no backing
+; (GRAM held by another owner and no EMM) a hooked
+; external launch or protected FS call is refused
+; definedly instead of crashing.  The seat grew
 ; 0xDE00 -> 0xDF80 for the PATH/LIBPATH consumer code
 ; (spec 3.7.4); the stack top stays 0xE000.
 ;
@@ -69,12 +73,36 @@ TR_SLOT equ     0ebf6h          ; per-depth stash slot, 4B:
                                 ; checksum lo/hi (GRAM only)
 GRAMST  equ     0e6f0h          ; GRAM ownership cells (13.4)
 CAPSIZE equ     256             ; capture/feed sector buffer
-SCRSIZE equ     224             ; script file cap
+SCRSIZE equ     128             ; script file cap
 C_DWRITE equ    IOCS + 3 * 16
 C_RWRITE equ    IOCS + 3 * 25
 FW_ADDR equ     0e907h
 FW_LEN  equ     0e909h
 FW_SEC  equ     0e90bh
+        include "src/tishhook.inc"
+; Hook state/buffers live in the low-memory hook
+; block (tishhook.inc); the seat code keeps the old
+; names as aliases into the block.
+hook_active equ HK_ACTIVE
+spool_on equ    HK_SPOOLON
+spool_err equ   HK_SPOOLERR
+cap_len equ     HK_CAPLEN
+cap_pos equ     HK_CAPPOS
+spool_drv equ   HK_SPOOLDRV
+spool_base equ  HK_SPOOLBASE
+spool_rec equ   HK_SPOOLREC
+spool_cap equ   HK_SPOOLCAP
+in_ptr  equ     HK_INPTR
+in_end  equ     HK_INEND
+in_left equ     HK_INLEFT
+in_rec  equ     HK_INREC
+in_drv  equ     HK_INDRV
+ir_len  equ     HK_IRLEN
+sv_conout equ   HK_SVCONOUT
+sv_keyin equ    HK_SVKEYIN
+sv_getlin equ   HK_SVGETLIN
+capbuf  equ     HK_CAPBUF
+inbuf   equ     HK_INBUF
 
 ; ---------------------------------------------------------------
 main:
@@ -139,6 +167,7 @@ script_mode:
         jp      finish
 ; load_script_run: hl = name -> load + run, carry = absent
 load_script_run:
+        call    ensure_hook     ; drv_read lives there
         call    set_namebuf
         ret     c
         ld      hl, scriptbuf
@@ -162,7 +191,7 @@ script_loop:
         ret     z
         ; copy one line to linebuf
         ld      de, linebuf
-        ld      b, 143
+        ld      b, 127
 sl_copy:
         ld      a, (hl)
         or      a
@@ -259,7 +288,7 @@ iloop:
         call    C_PRTMSG
         ld      hl, linebuf
         ld      (il_dst), hl
-        ld      a, 143
+        ld      a, 127
         ld      (il_max), a
 il_read:
         ld      hl, (il_dst)
@@ -713,7 +742,7 @@ ex_copy:
 ; expbuf+79 (a $PATH expansion can exceed the line).
 ex_put:
         push    hl
-        ld      hl, expbuf + 147
+        ld      hl, expbuf + 131
         or      a
         sbc     hl, de
         pop     hl
@@ -921,11 +950,11 @@ do_echo:
 do_true:
 ok_ret:                         ; shared success tail
         xor     a
-        ld      (last_code), a
-        ret
+        jr      set_code
 do_false:
 bad_ret:                        ; shared failure tail
         ld      a, 1
+set_code:
         ld      (last_code), a
         ret
 do_help:
@@ -979,14 +1008,13 @@ sys_env_fn:
         pop     hl
         jr      nz, sef_lib
         ld      a, 1
-        or      a
-        ret
+        jr      sef_ok
 sef_lib:
         ld      de, name_libpath
         call    str_eq
         jr      nz, sef_no
         ld      a, 3
-        or      a
+sef_ok: or      a
         ret
 sef_no:
         scf
@@ -1022,7 +1050,8 @@ do_pwd:
 cd_pwd_go:
         ld      hl, expbuf
         ld      (cmd_ptr), hl
-        jp      ext_pathrun
+        jp      do_external     ; rmm/seat stash, then
+                                ; PATHRUN fallback
 
 do_exit:
         ld      hl, (arg_ptr)
@@ -1062,9 +1091,7 @@ do_assign:
         call    sys_env_fn              ; a = set fn / carry
         pop     hl
         jr      c, da_local
-        rst     008h
-        db      05fh                    ; ENV set PATH/LIBPATH
-        jp      ok_ret
+        jr      env_set_sys
 da_local:
         jr      ds_local
 do_set:
@@ -1087,6 +1114,7 @@ set_noval:
         call    sys_env_fn
         pop     hl
         jr      c, ds_local
+env_set_sys:
         rst     008h
         db      05fh                    ; ENV set PATH/LIBPATH
         jp      ok_ret
@@ -1135,8 +1163,32 @@ do_external:
         ld      (rmm_flag), a
         inc     a
         ld      (last_code), a
+        ld      (redir_broken), a
         ret
-ext_go: call    seat_stash
+ext_go: call    tramp_save_img   ; outer trampoline:
+                                ; cont_cleanup restores
+                                ; it (nested return)
+ext_go_stash:
+        ld      a, (TR_DEPTH)
+        ld      (depth_before), a
+        call    seat_stash
+        ld      a, (hook_active)
+        or      a
+        jr      z, ext_go_load
+        ld      a, (TR_DEPTH)
+        ld      hl, depth_before
+        cp      (hl)
+        jr      nz, ext_go_load
+        ; hooked launch with no seat backing: refuse
+        ; definedly (the child/module seat would
+        ; destroy this shell) instead of STOP B
+        call    tramp_restore_img
+        call    rmm_restore
+        ld      a, 1
+        ld      (redir_broken), a
+        ld      (last_code), a
+        ret
+ext_go_load:
         ld      hl, (cmd_ptr)
         call    set_namebuf
         jp      c, ext_no
@@ -1158,12 +1210,11 @@ ext_direct:
         call    build_argbuf
         jr      ext_launch
 ext_pathrun:
-        ld      a, (hook_active)
-        or      a
-        jr      z, ext_pr_entry
-        call    restore_hooks
-        ld      a, 1
-        ld      (redir_broken), a
+        ; PATHRUN runs under the hooks: the hook block
+        ; is outside the seat PATHRUN/FSMOD overwrite,
+        ; and the seat stash above restores this shell
+        ; on return (2026-12-26 guinea-pig fix; the old
+        ; hook drop left the seat unstashed and crashed)
 ext_pr_entry:
         ; PATH/LIBPATH search through the PATHRUN helper
         ; (spec 3.7.4): load PATHRUN from the current
@@ -1215,32 +1266,10 @@ ext_launch_plain:
         ld      hl, (child_addr)
         call    call_hl
 ext_cont:
-        ; Restore the caller stack fragment snapshot
-        ; (seat_stash): a child running on a fixed
-        ; shell-top stack overwrites the frames
-        ; below 0xe000 even when it returns through
-        ; its saved entry SP (PM nested-2 STOP B,
-        ; 2026-12-25).  The snapshot rides in the
-        ; seat (capbuf tail, past the 176-byte outer
-        ; trampoline image), so the seat restore
-        ; has already brought it back.
-        ld      a, (stash_flag)
-        or      a
-        jr      z, ext_cont1
-        ld      hl, capbuf + 192
-        ld      de, 0dfe0h
-        ld      bc, 32
-        ldir
-ext_cont1:
-        ld      a, (pm_outer)
-        or      a
-        jr      z, ext_cont2
-        ld      hl, capbuf
-        ld      de, TRAMP
-        ld      bc, TR_DEPTH - TRAMP
-        ldir
-ext_cont2:
-        call    rmm_restore
+        ld      hl, ext_cont_ret
+        ld      (cont_ret), hl
+        jp      cont_cleanup
+ext_cont_ret:
         call    C_ARGADR
         ld      de, 63
         add     hl, de
@@ -1262,6 +1291,103 @@ ext_no:
 call_hl:
         jp      (hl)
 
+; cont_cleanup: shared continuation tail for ext_cont
+; and prot_cont.  Entered by JP with (cont_ret) set
+; (a CALL would push its return address into the
+; stack fragment being restored).  Restores the caller
+; stack fragment snapshot (seat_stash): a child
+; running on a fixed shell-top stack overwrites the
+; frames below 0xe000 even when it returns through
+; its saved entry SP (PM nested-2 STOP B,
+; 2026-12-25).  The snapshot rides in the seat
+; (trampbuf tail, past the 176-byte outer trampoline
+; image), so the seat restore has already brought it
+; back.  Then the outer trampoline image (saved in
+; the hook block scratch by ext_go / prot_call) and
+; the RMM stash.
+cont_cleanup:
+        ld      a, (stash_flag)
+        or      a
+        jr      z, cc_1
+        ld      hl, trampbuf + 176
+        ld      de, 0dfc0h
+        ld      bc, 64
+        ldir
+cc_1:   call    tramp_restore_img
+        call    rmm_restore
+        ld      hl, (cont_ret)
+        jp      (hl)
+
+; prot_call: run the hook block's protected FS
+; service wrapper (HK_FSCALL, cells preset by the
+; caller) under the seat stash, because a kernel FS
+; service may demand-load a module into the 0xd000
+; seat over this shell (spool_open/write_out from the
+; seat crashed root.d88 redirection the same way as
+; the pipe).  Returns to the caller in every path;
+; the result rides in HK_FSCARRY/HK_FSHL/HK_FSDE.
+; With no seat backing the call is refused definedly
+; (HK_FSCARRY = 1, service not run).
+prot_call:
+        pop     hl              ; return address rides
+        ld      (HK_PROTRET), hl ; in the hook block:
+        push    hl              ; the module stack may
+                                ; overwrite the slot
+        call    rmm_stash
+        ld      a, (rmm_flag)
+        cp      3
+        jr      nz, pc_go
+        xor     a
+        ld      (rmm_flag), a
+        jr      pc_fail
+pc_go:  call    tramp_save_img
+        ld      hl, prot_cont   ; patch continuations
+        ld      (pm_pb + 11), hl
+        ld      (tramp_cont + 1), hl
+        ld      a, (TR_DEPTH)
+        ld      (depth_before), a
+        call    seat_stash
+        ld      a, (TR_DEPTH)
+        ld      hl, depth_before
+        cp      (hl)
+        jr      nz, pc_launch
+        call    tramp_restore_img
+        call    cont_unpatch
+        call    rmm_restore
+pc_fail:
+        ld      a, 1
+        ld      (HK_FSCARRY), a
+        ret
+pc_launch:
+        ld      hl, TRAMP
+        push    hl
+        jp      HK_FSCALL
+prot_cont:
+        call    cont_unpatch
+        ld      hl, prot_cont_ret
+        ld      (cont_ret), hl
+        jp      cont_cleanup
+prot_cont_ret:
+        pop     hl              ; discard the slot
+        ld      hl, (HK_PROTRET)
+        jp      (hl)
+cont_unpatch:
+        ld      hl, ext_cont
+        ld      (pm_pb + 11), hl
+        ld      (tramp_cont + 1), hl
+        ret
+tramp_save_img:
+        ld      hl, TRAMP
+        ld      de, HK_SCRATCH
+        jr      tramp_copy
+tramp_restore_img:
+        ld      hl, HK_SCRATCH
+        ld      de, TRAMP
+tramp_copy:
+        ld      bc, TR_DEPTH - TRAMP
+        ldir
+        ret
+
 
 ; ---------------------------------------------------------------
 ; Seat stash (FILER exit STOP B fix): a child may overwrite
@@ -1276,31 +1402,32 @@ call_hl:
 ; slot 59-60; spec 2.4), GRAM as the fallback when the EMM
 ; readback fails, so a stock X1 without EMM still returns
 ; from seat-stomping children (gram_stash below). Under
-; redirection hooks (capture buffers live in the seat) no
-; stash is taken and the old behaviour is kept.
+; redirection hooks: hook code, state and buffers live
+; in the low-memory hook block (tishhook.inc), outside
+; the seat, so restoring the seat does not lose
+; captured/fed data.
 seat_stash:
         xor     a
         ld      hl, stash_flag  ; pm_outer follows
         ld      (hl), a
         inc     hl
         ld      (hl), a
-        ld      a, (hook_active)
-        or      a
-        ret     nz
         ; Snapshot the caller stack fragment
-        ; 0xdfe0-0xdfff into the seat (capbuf tail;
-        ; ext_cont restores it).  Capture is inactive
-        ; here (hook_active returned above), and the
-        ; outer trampoline image PM may copy into
-        ; capbuf is only 176 bytes, so the tail is
-        ; free in both the nested and plain forms.
-        ld      hl, 0dfe0h
-        ld      de, capbuf + 192
-        ld      bc, 32
+        ; 0xdfc0-0xdfff into the seat (trampbuf tail;
+        ; cont_cleanup restores it).  The outer
+        ; trampoline image PM may copy into trampbuf
+        ; is only 176 bytes, so the tail is free in
+        ; both the nested and plain forms.  64 bytes:
+        ; a prot_call stack sits deeper than a plain
+        ; launch stack and the module stack overwrites
+        ; return slots below 0xdfe0 (2026-12-26).
+        ld      hl, 0dfc0h
+        ld      de, trampbuf + 176
+        ld      bc, 64
         ldir
         ; PM first (shell -> PM -> kernel): stash-only
         ; form, continuation ext_cont, outer trampoline
-        ; saved into capbuf when nested.
+        ; saved into trampbuf when nested.
         ld      a, (TR_DEPTH)
         or      a
         jr      z, ss_pm
@@ -1736,7 +1863,7 @@ stash_flag:     db 0
 pm_outer:       db 0
 pm_pb:          dw SEATSTART, SEATEND, 0, 0
                 db 3            ; allow no-swap + stash only
-                dw capbuf, ext_cont
+                dw trampbuf, ext_cont
 ; Trampoline template, copied to TRAMP (must fit below
 ; TR_DEPTH: 0xeb40..0xebef). Internal jumps are relative;
 ; entry is the child's RET. Decrements depth, restores
@@ -1874,11 +2001,22 @@ tr_sp:
         jr      tr_sp1
 tr_sp0: ld      hl, (TR_SP)
 tr_sp1: ld      sp, hl
-        jp      ext_cont
+tramp_cont:
+        jp      ext_cont        ; operand patched by
+                                ; prot_call (prot_cont)
 tramp_end:
         IF      tramp_end - tramp_tmpl > TR_DEPTH - TRAMP
         .error  "trampoline exceeds stub stack area"
         ENDIF
+
+; Hook block template (code+state head, 496 bytes;
+; buffers/scratch in the block are not copied, so a
+; memory pipe's captured sector survives the next
+; stage's setup).  Assembled at HOOKBASE by
+; src/tishhook.z80; build.sh truncates the image.
+hook_tmpl:
+        incbin  "build/tishhook-head.bin"
+hook_tmpl_end:
 
 ; set_namebuf: hl = name text -> NAMEBUF (10, space pad,
 ; uppercased). Carry = bad (empty / too long).
@@ -2050,12 +2188,10 @@ rs_loop:
         call    drv_read
         ret     c
         ld      hl, (rs_dst)
-        ld      de, 256
-        add     hl, de
+        inc     h
         ld      (rs_dst), hl
-        ld      hl, (rs_rec)
-        inc     hl
-        ld      (rs_rec), hl
+        ld      hl, rs_rec
+        call    inc16
         jr      rs_loop
 rs_ok:
         or      a
@@ -2337,9 +2473,10 @@ set_flag1:
 ; sectors), not by memory; feeding streams sector
 ; by sector likewise.  Without a writable TMPDIR
 ; volume the capture falls back to CAPSIZE memory.
-; A PATHRUN fallback cannot run under the hooks (the
-; module seat overwrites this shell), so ext_pathrun
-; drops them and marks redir_broken.
+; PATHRUN runs under the hooks (hook block outside
+; the seat, seat stashed; tishhook.inc).  Trailing
+; spaces left by blanking are trimmed so a builtin
+; (echo) does not emit them as data.
 parse_redir:
         xor     a
         ld      hl, redir_out   ; redir_in/app follow
@@ -2352,7 +2489,7 @@ pr_clr:
 pr_scan:
         ld      a, (hl)
         or      a
-        ret     z
+        jr      z, pr_trim
         cp      '>'
         jr      z, pr_out
         cp      '<'
@@ -2383,14 +2520,17 @@ pr_in:
         ld      a, 1
         ld      (redir_in), a
         jr      pr_scan
+pr_trim:
+        dec     hl
+        ld      a, (hl)
+        cp      ' '
+        ret     nz
+        ld      (hl), 0
+        jr      pr_trim
 ; pr_name: hl = after operator, de = dst (17B).
 ; Skips spaces, copies the name, blanks it in place.
 pr_name:
-        ld      a, (hl)
-        cp      ' '
-        jr      nz, prn_copy
-        inc     hl
-        jr      pr_name
+        call    skip_sp
 prn_copy:
         ld      b, 10
 prn_loop:
@@ -2416,12 +2556,67 @@ prn_done:
 
 setup_redir:                            ; carry = fail
         xor     a
-        ld      hl, redir_broken ; +hook/in_spool/spool_*
-        ld      b, 5
-sr_clr:
-        ld      (hl), a
-        inc     hl
-        djnz    sr_clr
+        ld      (redir_mine), a
+        ld      (hook_mine), a
+        ld      (redir_broken), a
+        ld      (in_spool), a
+        ; the sector helpers (drv_read) live in the
+        ; hook block even for a plain segment: ensure
+        ; it is installed (magic intact = leave the
+        ; state, e.g. a memory pipe's cap_len, alone)
+        call    ensure_hook
+        ; hook block needed? (capture, feed, pipe-in)
+        ld      a, (pipe_out)
+        ld      b, a
+        ld      a, (redir_out)
+        or      b
+        ld      b, a
+        ld      a, (redir_in)
+        or      b
+        jr      nz, sr_hookblk
+        ld      a, (seg_cond)
+        cp      3
+        jr      nz, sr_body
+sr_hookblk:
+        ; nested redirection while an outer hook is
+        ; active would clobber the outer state in the
+        ; shared hook block: refuse definedly
+        ld      a, (HK_ACTIVE)
+        or      a
+        jr      z, sr_copyhook
+        ld      hl, msg_redir_nested
+        call    prt_crlf
+        scf
+        ret
+sr_copyhook:
+        call    copy_hook
+        ld      a, 1
+        ld      (redir_mine), a
+        jr      sr_body
+ensure_hook:                    ; preserves hl/de/bc
+        push    hl
+        push    de
+        push    bc
+        ld      hl, (HK_MAGIC)
+        ld      de, 'T' + 'S' * 256
+        or      a
+        sbc     hl, de
+        call    nz, copy_hook
+        pop     bc
+        pop     de
+        pop     hl
+        ret
+copy_hook:
+        ld      hl, (cap_len)   ; memory-pipe length
+        push    hl              ; rides in the state
+        ld      hl, hook_tmpl   ; head: preserve it
+        ld      de, HOOKBASE
+        ld      bc, 496         ; code+state head only;
+        ldir                    ; buffers survive (pipe)
+        pop     hl
+        ld      (cap_len), hl
+        ret
+sr_body:
         ; pipe-in: previous stage output is the input.
         ; A spooled stage streams from its temp file;
         ; a memory stage (spool unavailable) is already
@@ -2540,6 +2735,7 @@ sr_hooks:
         ret     z                       ; nothing to hook
         ld      a, 1
         ld      (hook_active), a
+        ld      (hook_mine), a
         ld      hl, (C_CONOUT + 1)
         ld      (sv_conout), hl
         ld      hl, (C_KEYIN + 1)
@@ -2549,7 +2745,7 @@ sr_hooks:
         ld      a, c
         or      a
         jr      z, sr_in_hook
-        ld      hl, cap_conout
+        ld      hl, HK_CAPCONOUT
         ld      (C_CONOUT + 1), hl
 sr_in_hook:
         ld      a, (redir_in)
@@ -2561,21 +2757,22 @@ sr_in_hook:
         ld      a, c
         or      a
         ret     z
-        ld      hl, echo_getlin
+        ld      hl, HK_ECHOGETLIN
         ld      (C_GETLIN + 1), hl
         ret
 sr_feed:
-        ld      hl, feed_keyin
+        ld      hl, HK_FEEDKEYIN
         ld      (C_KEYIN + 1), hl
-        ld      hl, feed_getlin
+        ld      hl, HK_FEEDGETLIN
         ld      (C_GETLIN + 1), hl
         ret
 
 restore_hooks:
-        ld      a, (hook_active)
-        or      a
-        ret     z
+        ld      a, (hook_mine)  ; not HK_ACTIVE: an inner
+        or      a               ; plain command must not
+        ret     z               ; lift an outer hook
         xor     a
+        ld      (hook_mine), a
         ld      (hook_active), a
         ld      hl, (sv_conout)
         ld      (C_CONOUT + 1), hl
@@ -2586,10 +2783,15 @@ restore_hooks:
         ret
 
 finish_redir:
+        ld      a, (redir_mine)
+        or      a
+        ret     z               ; plain segment (or an
+                                ; inner command under an
+                                ; outer hook): not ours
         call    restore_hooks
         ld      a, (spool_on)
         or      a
-        call    nz, spool_flush         ; partial sector
+        call    nz, HK_SPOOLFLUSH       ; partial sector
         ld      a, (redir_broken)
         or      a
         jr      nz, fr_broken
@@ -2682,23 +2884,25 @@ trunc_idx:
         ld      (tr_idx), a
         jr      trunc_temp
 ; fs_alloc: A = flags, FW_SEC set, NAMEBUF set,
-; CUR_DRV set -> HL start, DE reserved, carry fail.
+; CUR_DRV set.  Protected call (prot_call): the
+; result rides in HK_FSCARRY (0 ok) / HK_FSHL start /
+; HK_FSDE reserved, because the FS service may
+; demand-load a module over this seat.
 fs_alloc:
-        push    af
+        ld      (HK_FSA), a
         ld      hl, 0
         ld      (0e920h), hl            ; fw_load
-        pop     af
-        rst     008h
-        db      051h                    ; FS_ALLOC
-        ret
-; fs_commit: HL = length -> carry fail.
+        ld      a, 051h                 ; FS_ALLOC
+        ld      (HK_FSSVC), a
+        jp      prot_call
+; fs_commit: HL = length.  Result in HK_FSCARRY.
 fs_commit:
         ld      (FW_LEN), hl
         ld      hl, 0
         ld      (0e920h), hl
-        rst     008h
-        db      052h                    ; FS_COMMIT
-        ret
+        ld      a, 052h                 ; FS_COMMIT
+        ld      (HK_FSSVC), a
+        jp      prot_call
 
 ; trunc_temp: (tr_drv)/(tr_idx) temp file -> empty.
 ; The entry stays for reuse; the extent is freed by
@@ -2716,7 +2920,9 @@ trunc_temp:
         ld      (FW_SEC), hl
         ld      a, 1                    ; no-reuse
         call    fs_alloc
-        jr      c, tt_done
+        ld      a, (HK_FSCARRY)
+        or      a
+        jr      nz, tt_done
 tt_commit:
         ld      hl, 0
         call    fs_commit
@@ -2765,7 +2971,9 @@ so_try:
         ld      (FW_SEC), hl
         ld      a, 1                    ; no-reuse
         call    fs_alloc
-        jr      nc, so_got
+        ld      a, (HK_FSCARRY)
+        or      a
+        jr      z, so_got
         ld      a, (sp_sec)
         srl     a
         ld      (sp_sec), a
@@ -2773,16 +2981,18 @@ so_try:
         jr      nz, so_try
         jr      so_fail
 so_got:
+        ld      hl, (HK_FSHL)
         ld      (spool_base), hl
         ld      (spool_rec), hl
-        ld      a, e                    ; reserved sectors
+        ld      a, (HK_FSDE)            ; reserved sectors
         ld      (spool_cap + 1), a      ; cap = sec * 256
         xor     a
         ld      (spool_cap), a
         ld      hl, (spool_cap)
         call    fs_commit
-        jr      c, so_fail
+        ld      a, (HK_FSCARRY)
         or      a
+        jr      nz, so_fail
         jr      so_done
 so_fail:
         scf
@@ -2836,14 +3046,12 @@ tr_bad:
 desc_parse:
         ld      a, (hl)
         call    upper
+        ld      b, 0
         cp      'F'
-        jr      z, dp_fd
+        jr      z, dp_d23
         cp      'R'
         jr      nz, dp_bad
-        ld      b, 1
-        jr      dp_d23
-dp_fd:
-        ld      b, 0
+        inc     b
 dp_d23:
         ld      de, msg_d0c             ; "D0:"
 dp_loop:
@@ -2943,266 +3151,13 @@ sp_big:
         ret
 
 ; drv_read: hl = dst, de = record, CUR_DRV.
-; sec_read_a / drv_write_a: a = drive.
+; sec_read_a / drv_write_a: a = drive.  The bodies
+; live in the hook block (tishhook.z80).
 drv_read:
         ld      a, (CUR_DRV)
-sec_read_a:
-        or      a
-        jp      z, C_DREAD
-        jp      C_RREAD
-drv_write_a:
-        or      a
-        jp      z, C_DWRITE
-        jp      C_RWRITE
-
-; spool_flush: write a buffered partial sector
-; (zero padded).  Called at finish; the full
-; sector case is inline in cap_conout.
-spool_flush:
-        ld      a, (cap_pos)
-        or      a
-        ret     z
-        ld      hl, capbuf
-        ld      e, a
-        ld      d, 0
-        add     hl, de
-        ld      a, 256
-        sub     e
-        ld      b, a
-        xor     a
-sf_pad:
-        ld      (hl), a
-        inc     hl
-        djnz    sf_pad
-        jr      spool_write_sec
-
-; spool_write_sec: capbuf -> (spool_rec) on
-; spool_drv; advance, reset cap_pos, mark error.
-spool_write_sec:
-        ld      hl, capbuf
-        ld      de, (spool_rec)
-        ld      a, (spool_drv)
-        call    drv_write_a
-        jr      nc, sws_ok
-        ld      a, 1
-        ld      (spool_err), a
-sws_ok:
-        ld      hl, spool_rec
-        call    inc16
-        xor     a
-        ld      (cap_pos), a
-        ret
-
-cap_conout:                             ; A = char, keep regs
-        push    hl
-        push    de
-        push    bc
-        push    af
-        ld      hl, (cap_len)
-        ld      a, (spool_on)
-        or      a
-        jr      z, cc_memlim
-        ld      de, (spool_cap)
-        jr      cc_lim
-cc_memlim:
-        ld      de, CAPSIZE
-cc_lim:
-        or      a
-        sbc     hl, de
-        jr      nc, cc_full             ; full: drop
-        ld      hl, capbuf
-        ld      a, (cap_pos)
-        ld      e, a
-        ld      d, 0
-        add     hl, de
-        pop     af
-        push    af
-        ld      (hl), a
-        ld      hl, cap_len
-        call    inc16
-        ld      a, (cap_pos)
-        inc     a
-        ld      (cap_pos), a
-        jr      nz, cc_done             ; 255 -> 0 = full
-        ld      a, (spool_on)
-        or      a
-        call    nz, spool_write_sec
-        jr      cc_done
-cc_full:
-        ld      a, 1
-        ld      (spool_err), a
-cc_done:
-        pop     af
-        pop     bc
-        pop     de
-        pop     hl
-        ret
-
-feed_keyin:                             ; -> A = byte / 26 EOF
-        push    hl
-        push    de
-        push    bc
-        ld      hl, (in_ptr)
-        ld      de, (in_end)
-        or      a
-        sbc     hl, de
-        jr      c, fk_have
-        call    in_refill
-        jr      c, fk_eof
-fk_have:
-        ld      hl, (in_ptr)
-        ld      a, (hl)
-        inc     hl
-        ld      (in_ptr), hl
-        pop     bc
-        pop     de
-        pop     hl
-        ret
-fk_eof:
-        ld      a, 26
-        pop     bc
-        pop     de
-        pop     hl
-        ret
-
-; in_refill: load the next input sector into
-; inbuf.  Carry = EOF / read error.  Destroys
-; af, bc, de, hl (callers save).
-in_refill:
-        ld      hl, (in_left)
-        ld      a, h
-        or      l
-        jr      z, ir_eof
-        ld      a, h
-        or      a
-        jr      nz, ir_full
-        ld      a, l                    ; chunk = left
-        jr      ir_chunk
-ir_full:
-        xor     a                       ; chunk = 256
-ir_chunk:
-        ld      (ir_len), a
-        ld      hl, inbuf
-        ld      de, (in_rec)
-        ld      a, (in_drv)
-        call    sec_read_a
-        jr      c, ir_eof
-        ld      hl, in_rec
-        call    inc16
-        ld      hl, (in_left)
-        ld      a, (ir_len)
-        or      a
-        jr      z, ir_sub256
-        ld      e, a
-        ld      d, 0
-        or      a
-        sbc     hl, de
-        jr      ir_setleft
-ir_sub256:
-        dec     h
-ir_setleft:
-        ld      (in_left), hl
-        ld      hl, inbuf
-        ld      (in_ptr), hl
-        ld      a, (ir_len)
-        ld      e, a
-        ld      d, 0
-        add     hl, de
-        ld      a, (ir_len)
-        or      a
-        jr      nz, ir_end
-        ld      hl, inbuf + 256
-ir_end:
-        ld      (in_end), hl
-        or      a
-        ret
-ir_eof:
-        scf
-        ret
-
-; echo_getlin: console GETLIN with the capture
-; lifted for the call, so line echo (and GTLEDIT
-; redraw) reaches the screen instead of the
-; redirected output.  Same contract as GETLIN.
-echo_getlin:
-        push    bc
-        push    de
-        push    hl
-        ld      hl, (sv_conout)
-        ld      (C_CONOUT + 1), hl
-        ld      hl, (sv_getlin)
-        ld      (eg_call + 1), hl
-        pop     hl
-        pop     de
-        pop     bc
-eg_call:
-        call    0                       ; original GETLIN
-        push    af
-        push    hl
-        ld      hl, cap_conout
-        ld      (C_CONOUT + 1), hl
-        pop     hl
-        pop     af
-        ret
-
-; feed_getlin: HL = buf, B = max -> A = length,
-; HL = buf (the GETLIN contract, spec IOCS 5).
-; One line from the input buffer, LF/CR stripped,
-; NUL terminated; an empty line at EOF (cat -
-; ends there).
-feed_getlin:
-        push    bc
-        push    de
-        push    hl
-fg_loop:
-        ld      a, b
-        or      a
-        jr      z, fg_done
-        push    hl
-        push    bc
-        call    feed_keyin
-        pop     bc
-        pop     hl
-        cp      26
-        jr      z, fg_done
-        cp      10
-        jr      z, fg_done
-        cp      13
-        jr      z, fg_cr
-        ld      (hl), a
-        inc     hl
-        dec     b
-        jr      fg_loop
-fg_cr:                                  ; swallow a following LF
-        push    hl
-        push    bc
-        ld      hl, (in_ptr)
-        ld      de, (in_end)
-        or      a
-        sbc     hl, de
-        jr      c, fg_peek
-        call    in_refill
-        jr      c, fg_cr_done
-fg_peek:
-        ld      hl, (in_ptr)
-        ld      a, (hl)
-        cp      10
-        jr      nz, fg_cr_done
-        inc     hl
-        ld      (in_ptr), hl
-fg_cr_done:
-        pop     bc
-        pop     hl
-fg_done:
-        ld      (hl), 0
-        pop     de                      ; de = buf
-        or      a
-        sbc     hl, de                  ; hl = length
-        ld      a, l
-        ex      de, hl                  ; hl = buf again
-        pop     de
-        pop     bc
-        ret
+        jp      HK_SECREAD
+sec_read_a equ  HK_SECREAD
+drv_write_a equ HK_SECWRITE
 
 ; write_out: captured bytes -> out_name on the
 ; current drive (FS_ALLOC no-reuse + sector copy
@@ -3226,7 +3181,11 @@ wo_sec:
         ld      (FW_SEC), hl
         ld      a, 1                    ; no-reuse
         call    fs_alloc
-        ret     c
+        ld      a, (HK_FSCARRY)
+        or      a
+        scf
+        ret     nz
+        ld      hl, (HK_FSHL)
         ld      (wo_rec), hl
         ld      hl, (spool_base)
         ld      (wo_src), hl
@@ -3254,10 +3213,17 @@ wo_write:
         jr      wo_loop
 wo_fail0:
         ld      hl, 0
-        jp      fs_commit
+        call    fs_commit
+        scf
+        ret
 wo_commit:
         ld      hl, (cap_len)
-        jp      fs_commit
+        call    fs_commit
+        ld      a, (HK_FSCARRY)
+        or      a
+        ret     z
+        scf
+        ret
 msg_banner:
         db      "TISH 1.0", 0
 ; find_label: goto_buf = name -> hl = line start in
@@ -3384,7 +3350,8 @@ msg_cont:       db "> ", 0
 name_tshrc:     db ".TSHRC", 0
 msg_prompt:
         db      "ts> ", 0
-msg_redir:      db "REDIR: NO PR", 0
+msg_redir:      db "REDIR: NO STASH", 0
+msg_redir_nested: db "REDIR: NESTED", 0
 msg_tmpdir:     db "TMPDIR: FD0:/ RD0:/", 0
 msg_spoolerr:   db "FULL", 0
 msg_notmp:      db "REDIR: NO TMPDIR", 0
@@ -3447,24 +3414,10 @@ redir_out:      db 0
 redir_in:       db 0
 redir_app:      db 0
 redir_broken:   db 0
-hook_active:    db 0
 in_spool:       db 0
-spool_on:       db 0
-spool_err:      db 0
-cap_len:        dw 0
-in_ptr:         dw 0
-in_end:         dw 0
-sv_conout:      dw 0
-sv_keyin:       dw 0
-sv_getlin:      dw 0
 wo_rec:         dw 0
 wo_nsec:        db 0
 wo_src:         dw 0
-cap_pos:        db 0
-spool_drv:      db 0
-spool_base:     dw 0
-spool_rec:      dw 0
-spool_cap:      dw 0
 sp_sec:         db 0
 out_tmp:        db 0
 tmp_idx:        db 0
@@ -3473,11 +3426,7 @@ pipe_drv:       db 0
 pipe_tmp:       db 0
 pipe_base:      dw 0
 pipe_len:       dw 0
-in_drv:         db 0
 in_tmp:         db 0
-in_rec:         dw 0
-in_left:        dw 0
-ir_len:         db 0
 tr_drv:         db 0
 tr_idx:         db 0
 sv_drv:         db 0
@@ -3498,12 +3447,16 @@ rs_sec:         db 0
 ext_drv:        db 0
 namebuf2:       ds 9
 valbuf:         ds 12
-linebuf:        ds 144
-expbuf:         ds 144
+linebuf:        ds 128
+expbuf:         ds 128
 envtab:         ds 4 * 20
 scriptbuf:      ds SCRSIZE + 1
-capbuf:         ds CAPSIZE
-inbuf:          ds CAPSIZE
+trampbuf:       ds 240          ; PM trampoline save +
+                                ; stack fragment snapshot
+redir_mine:     db 0            ; this TISH owns the hook
+hook_mine:      db 0            ; block / installed hooks
+depth_before:   db 0
+cont_ret:       dw 0
 body_end:
         IF      body_end > SEATEND
         .error  "tshell body exceeds seat"

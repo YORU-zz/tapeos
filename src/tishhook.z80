@@ -1,0 +1,360 @@
+; tishhook.z80 - TISH redirection hook block, assembled
+; at HOOKBASE (0x0700, low free zone) and embedded in
+; TISH as a template (incbin); setup_redir copies it
+; here before installing the IOCS hooks.  See
+; tishhook.inc for why the hooks cannot live in the
+; TISH seat and for the block ABI (state cells, jump
+; table, buffers).  The code below is the former seat
+; hook body, unchanged except that its state cells are
+; the HK_* offsets and it carries the protected FS
+; call wrapper: a kernel FS service may demand-load a
+; module into the 0xd000 seat over TISH, so TISH runs
+; FS_ALLOC/FS_COMMIT through hk_fscall under the seat
+; stash (prot_call in tshell.z80) and reads the result
+; from the HK_FS* cells.
+
+        include "src/tishhook.inc"
+
+IOCS    equ     0e400h
+C_CONOUT equ    IOCS + 3 * 2
+C_GETLIN equ    IOCS + 3 * 5
+C_DREAD equ     IOCS + 3 * 15
+C_DWRITE equ    IOCS + 3 * 16
+C_RREAD equ     IOCS + 3 * 24
+C_RWRITE equ     IOCS + 3 * 25
+CUR_DRV equ     0e904h
+CAPSIZE equ     256
+cap_len equ     HK_CAPLEN
+cap_pos equ     HK_CAPPOS
+spool_on equ    HK_SPOOLON
+spool_err equ   HK_SPOOLERR
+spool_drv equ   HK_SPOOLDRV
+spool_base equ  HK_SPOOLBASE
+spool_rec equ   HK_SPOOLREC
+spool_cap equ   HK_SPOOLCAP
+in_ptr  equ     HK_INPTR
+in_end  equ     HK_INEND
+in_left equ     HK_INLEFT
+in_rec  equ     HK_INREC
+in_drv  equ     HK_INDRV
+ir_len  equ     HK_IRLEN
+sv_conout equ   HK_SVCONOUT
+sv_keyin equ    HK_SVKEYIN
+sv_getlin equ   HK_SVGETLIN
+capbuf  equ     HK_CAPBUF
+inbuf   equ     HK_INBUF
+
+        org     HOOKBASE
+        db      "TSHK", 1, 0
+        ds      42, 0                   ; state cells
+        jp      cap_conout
+        jp      feed_keyin
+        jp      feed_getlin
+        jp      echo_getlin
+        jp      hk_fscall
+        jp      spool_flush
+        jp      sec_read_a
+        jp      drv_write_a
+
+; hk_fscall: protected kernel FS service call.  The
+; service number and A input ride in HK_FSSVC/HK_FSA
+; (the RST 08H service byte is patched in place);
+; HL/DE/A/carry results land in HK_FSHL/HK_FSDE/
+; HK_FSOUTA/HK_FSCARRY.  RETs to the seat-restore
+; trampoline planted by prot_call.
+hk_fscall:
+        ld      a, (HK_FSSVC)
+        ld      (hk_fs_svc), a
+        ld      a, (HK_FSA)
+        rst     008h
+hk_fs_svc:
+        db      0
+        ld      (HK_FSHL), hl
+        ld      (HK_FSDE), de
+        ld      (HK_FSOUTA), a
+        ld      a, 0
+        jr      nc, hk_fs_ok
+        inc     a
+hk_fs_ok:
+        ld      (HK_FSCARRY), a
+        ret
+
+; inc16: hl = cell -> cell++ (local copy; the seat
+; original is inside the range children overwrite)
+inc16:
+        inc     (hl)
+        ret     nz
+        inc     hl
+        inc     (hl)
+        ret
+
+; drv_read: hl = dst, de = record, CUR_DRV.
+; sec_read_a / drv_write_a: a = drive.
+drv_read:
+        ld      a, (CUR_DRV)
+sec_read_a:
+        or      a
+        jp      z, C_DREAD
+        jp      C_RREAD
+drv_write_a:
+        or      a
+        jp      z, C_DWRITE
+        jp      C_RWRITE
+
+; spool_flush: write a buffered partial sector
+; (zero padded).  Called at finish; the full
+; sector case is inline in cap_conout.
+spool_flush:
+        ld      a, (cap_pos)
+        or      a
+        ret     z
+        ld      hl, capbuf
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, 256
+        sub     e
+        ld      b, a
+        xor     a
+sf_pad:
+        ld      (hl), a
+        inc     hl
+        djnz    sf_pad
+        jr      spool_write_sec
+
+; spool_write_sec: capbuf -> (spool_rec) on
+; spool_drv; advance, reset cap_pos, mark error.
+spool_write_sec:
+        ld      hl, capbuf
+        ld      de, (spool_rec)
+        ld      a, (spool_drv)
+        call    drv_write_a
+        jr      nc, sws_ok
+        ld      a, 1
+        ld      (spool_err), a
+sws_ok:
+        ld      hl, spool_rec
+        call    inc16
+        xor     a
+        ld      (cap_pos), a
+        ret
+
+cap_conout:                             ; A = char, keep regs
+        push    hl
+        push    de
+        push    bc
+        push    af
+        ld      hl, (cap_len)
+        ld      a, (spool_on)
+        or      a
+        jr      z, cc_memlim
+        ld      de, (spool_cap)
+        jr      cc_lim
+cc_memlim:
+        ld      de, CAPSIZE
+cc_lim:
+        or      a
+        sbc     hl, de
+        jr      nc, cc_full             ; full: drop
+        ld      hl, capbuf
+        ld      a, (cap_pos)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        pop     af
+        push    af
+        ld      (hl), a
+        ld      hl, cap_len
+        call    inc16
+        ld      a, (cap_pos)
+        inc     a
+        ld      (cap_pos), a
+        jr      nz, cc_done             ; 255 -> 0 = full
+        ld      a, (spool_on)
+        or      a
+        call    nz, spool_write_sec
+        jr      cc_done
+cc_full:
+        ld      a, 1
+        ld      (spool_err), a
+cc_done:
+        pop     af
+        pop     bc
+        pop     de
+        pop     hl
+        ret
+
+feed_keyin:                             ; -> A = byte / 26 EOF
+        push    hl
+        push    de
+        push    bc
+        ld      hl, (in_ptr)
+        ld      de, (in_end)
+        or      a
+        sbc     hl, de
+        jr      c, fk_have
+        call    in_refill
+        jr      c, fk_eof
+fk_have:
+        ld      hl, (in_ptr)
+        ld      a, (hl)
+        inc     hl
+        ld      (in_ptr), hl
+        pop     bc
+        pop     de
+        pop     hl
+        ret
+fk_eof:
+        ld      a, 26
+        pop     bc
+        pop     de
+        pop     hl
+        ret
+
+; in_refill: load the next input sector into
+; inbuf.  Carry = EOF / read error.  Destroys
+; af, bc, de, hl (callers save).
+in_refill:
+        ld      hl, (in_left)
+        ld      a, h
+        or      l
+        jr      z, ir_eof
+        ld      a, h
+        or      a
+        jr      nz, ir_full
+        ld      a, l                    ; chunk = left
+        jr      ir_chunk
+ir_full:
+        xor     a                       ; chunk = 256
+ir_chunk:
+        ld      (ir_len), a
+        ld      hl, inbuf
+        ld      de, (in_rec)
+        ld      a, (in_drv)
+        call    sec_read_a
+        jr      c, ir_eof
+        ld      hl, in_rec
+        call    inc16
+        ld      hl, (in_left)
+        ld      a, (ir_len)
+        or      a
+        jr      z, ir_sub256
+        ld      e, a
+        ld      d, 0
+        or      a
+        sbc     hl, de
+        jr      ir_setleft
+ir_sub256:
+        dec     h
+ir_setleft:
+        ld      (in_left), hl
+        ld      hl, inbuf
+        ld      (in_ptr), hl
+        ld      a, (ir_len)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (ir_len)
+        or      a
+        jr      nz, ir_end
+        ld      hl, inbuf + 256
+ir_end:
+        ld      (in_end), hl
+        or      a
+        ret
+ir_eof:
+        scf
+        ret
+
+; echo_getlin: console GETLIN with the capture
+; lifted for the call, so line echo (and GTLEDIT
+; redraw) reaches the screen instead of the
+; redirected output.  Same contract as GETLIN.
+echo_getlin:
+        push    bc
+        push    de
+        push    hl
+        ld      hl, (sv_conout)
+        ld      (C_CONOUT + 1), hl
+        ld      hl, (sv_getlin)
+        ld      (eg_call + 1), hl
+        pop     hl
+        pop     de
+        pop     bc
+eg_call:
+        call    0                       ; original GETLIN
+        push    af
+        push    hl
+        ld      hl, cap_conout
+        ld      (C_CONOUT + 1), hl
+        pop     hl
+        pop     af
+        ret
+
+; feed_getlin: HL = buf, B = max -> A = length,
+; HL = buf (the GETLIN contract, spec IOCS 5).
+; One line from the input buffer, LF/CR stripped,
+; NUL terminated; an empty line at EOF (cat -
+; ends there).
+feed_getlin:
+        push    bc
+        push    de
+        push    hl
+fg_loop:
+        ld      a, b
+        or      a
+        jr      z, fg_done
+        push    hl
+        push    bc
+        call    feed_keyin
+        pop     bc
+        pop     hl
+        cp      26
+        jr      z, fg_done
+        cp      10
+        jr      z, fg_done
+        cp      13
+        jr      z, fg_cr
+        ld      (hl), a
+        inc     hl
+        dec     b
+        jr      fg_loop
+fg_cr:                                  ; swallow a following LF
+        push    hl
+        push    bc
+        ld      hl, (in_ptr)
+        ld      de, (in_end)
+        or      a
+        sbc     hl, de
+        jr      c, fg_peek
+        call    in_refill
+        jr      c, fg_cr_done
+fg_peek:
+        ld      hl, (in_ptr)
+        ld      a, (hl)
+        cp      10
+        jr      nz, fg_cr_done
+        inc     hl
+        ld      (in_ptr), hl
+fg_cr_done:
+        pop     bc
+        pop     hl
+fg_done:
+        ld      (hl), 0
+        pop     de                      ; de = buf
+        or      a
+        sbc     hl, de                  ; hl = length
+        ld      a, l
+        ex      de, hl                  ; hl = buf again
+        pop     de
+        pop     bc
+        ret
+
+
+hk_code_end:
+        IF      hk_code_end - HOOKBASE > 496
+        .error  "tishhook code exceeds template head"
+        ENDIF
+        ds      HOOKBASE + 496 - hk_code_end, 0
+        ds      512, 0                  ; capbuf + inbuf
+        ds      256, 0                  ; scratch

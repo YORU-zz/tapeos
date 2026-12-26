@@ -430,9 +430,11 @@ msg_rdtag:
 msg_rdmax:
         db      "MAX ", 0
 msg_rdnone:
-        db      "RAMDISK NOT INITIALIZED", 13, 10, 0
+        db      "RAMDISK RD0 NOT INITIALIZED", 13, 10, 0
+msg_rdnone2:
+        db      "RAMDISK RD1 NOT INITIALIZED", 13, 10, 0
 msg_rdpre:
-        db      "RAMDISK ", 0
+        db      "RAMDISK RD0 ", 0
 msg_rdpre2:
         db      "RAMDISK RD1 ", 0
 msg_rdsuf:

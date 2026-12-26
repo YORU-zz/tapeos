@@ -9,8 +9,11 @@
 ;
 ; Run: R CAT (etc.), then
 ;   G 4000 FILE...   argument form (roadmap 82)
-;   G 4000           CAT: standard input (below);
-;                    MORE/LESS: interactive FILE?
+;   G 4000 -         standard input (all three)
+;   G 4000           standard input (all three;
+;                    MORE/LESS FILE? prompt removed
+;                    2026-12-26, guinea-pig report:
+;                    dir | more must page the pipe)
 ;
 ; CAT is a filter (user rule 2026-12-16: a filter's
 ; standard output is data only): file bytes go to
@@ -36,6 +39,12 @@
 ; MORE/LESS are interactive display, not filters:
 ; they keep the display rules below, the header
 ; (MORE) / status line (LESS) and NO FILE display.
+; Their standard input is read line by line through
+; GETLIN like CAT (empty line = end, 127-char lines),
+; so a TISH pipe feeds them; the page keys then come
+; from the console through the TISH hook block's
+; saved KEYIN entry (con_keyin, the /dev/tty role),
+; never from the pipe feed itself.
 ;
 ; File I/O goes through CFIO (roadmap 118), loaded
 ; by this program itself to 0x9000 when not resident
@@ -117,19 +126,13 @@ pager_main:
         ret     c
         xor     a
         ld      (cfio_ready), a
-        IF      PAGER_MODE
-        call    cfio_ensure             ; MORE/LESS need CFIO
-        jp      c, pager_nocfio         ; for any operand
-        ld      a, 1
-        ld      (cfio_ready), a
-        ENDIF
+        ld      (stdin_flag), a
         call    get_argc
         or      a
         jr      z, pager_inter
         ld      (nfiles), a
         xor     a
         ld      (file_idx), a
-        IF      PAGER_MODE = 0
         ; "--" as the first operand ends option parsing
         call    arg_nth                 ; a = 0
         ld      a, (hl)
@@ -149,14 +152,12 @@ pager_main:
         dec     a                       ; keep nfiles honest
         ld      (nfiles), a
         or      a
-        jr      z, pager_stdin          ; "cat --": stdin
-        ENDIF
+        jr      z, pager_stdin          ; "--" alone: stdin
 pager_file_loop:
         ld      a, (file_idx)
         call    arg_nth
         jr      c, pager_done
         ld      (cur_name), hl
-        IF      PAGER_MODE = 0
         ld      a, (hl)                 ; "-" = standard input
         cp      '-'
         jr      nz, pfl_file
@@ -164,47 +165,33 @@ pager_file_loop:
         ld      a, (hl)
         or      a
         jr      nz, pfl_file
-        call    do_stdin
+        call    do_stdin_any
         jr      pfl_next
 pfl_file:
         ld      a, (cfio_ready)
         or      a
         jr      nz, pfl_go
-        call    cfio_ensure             ; lazy: cat - needs
+        call    cfio_ensure             ; lazy: stdin needs
         jp      c, pager_nocfio         ; no .CFIO at all
         ld      a, 1
         ld      (cfio_ready), a
 pfl_go:
-        ENDIF
         call    do_file
         ld      a, (quit_flag)
         or      a
         jr      nz, pager_done
-        IF      PAGER_MODE = 0
 pfl_next:
-        ENDIF
         ld      hl, file_idx
         inc     (hl)
         jr      pager_file_loop
 pager_inter:
-        IF      PAGER_MODE = 0
-pager_stdin:
-        call    do_stdin                ; no operand: stdin
-        jr      pager_done
-        ELSE
         ld      a, 1
         ld      (nfiles), a
-        ld      hl, msg_fileq
-        call    C_PRTMSG
-        ld      hl, namebuf
-        ld      b, 64
-        call    C_GETLIN
-        or      a
-        jr      z, pager_done
-        ld      hl, namebuf
+        ld      hl, msg_dash
         ld      (cur_name), hl
-        call    do_file
-        ENDIF
+pager_stdin:
+        call    do_stdin_any            ; no operand: stdin
+        jr      pager_done
 pager_done:
         call    write_status
         ld      a, (files_missing)
@@ -231,6 +218,18 @@ set_exit:
         ld      (hl), a
         ret
 
+; do_stdin_any: standard input per mode.
+do_stdin_any:
+        IF      PAGER_MODE = 0
+        jp      do_stdin
+        ENDIF
+        IF      PAGER_MODE = 1
+        jp      do_stdin_more
+        ENDIF
+        IF      PAGER_MODE = 2
+        jp      do_stdin_less
+        ENDIF
+
         IF      PAGER_MODE = 0
 ; do_stdin: standard input, one GETLIN line at a
 ; time (console: GTLEDIT editing applies; shell
@@ -254,8 +253,88 @@ ds_lp:
         jr      ds_lp
         ENDIF
 
+        IF      PAGER_MODE = 1
+; do_stdin_more: page standard input.  Lines come
+; through GETLIN (pipe feed or console; empty line
+; ends it, the CCAT convention) and stream through
+; the same unit layer as a file, CRLF per line.
+do_stdin_more:
+        ld      hl, files_ok
+        inc     (hl)
+        ld      a, 1
+        ld      (stdin_flag), a
+        ld      hl, namebuf
+        ld      (sin_ptr), hl
+        ld      (sin_end), hl
+        xor     a
+        ld      (sin_eol), a
+        ld      a, (nfiles)
+        cp      2
+        jr      c, df_stream
+        ld      hl, msg_hdr1
+        call    print_str
+        ld      hl, (cur_name)
+        call    print_str
+        ld      hl, msg_hdr2
+        call    print_str
+        call    C_CRLF
+        jr      df_stream
+        ENDIF
+        IF      PAGER_MODE = 2
+; do_stdin_less: load standard input lines (LF
+; appended) into the LESS buffer, then render as a
+; file.  Over-cap input shows the head with TRUNC.
+do_stdin_less:
+        ld      hl, files_ok
+        inc     (hl)
+        ld      hl, LBUF
+        ld      (src_ptr), hl
+        ld      bc, LMAX
+dsl_lp:
+        push    bc
+        ld      hl, namebuf
+        ld      b, 127
+        call    C_GETLIN
+        pop     bc
+        ld      a, (namebuf)
+        or      a
+        jp      z, ll_ready             ; empty line: end
+        ld      hl, namebuf
+dsl_cp:
+        ld      a, (hl)
+        or      a
+        jr      z, dsl_nl
+        push    hl
+        ld      hl, (src_ptr)
+        ld      (hl), a
+        inc     hl
+        ld      (src_ptr), hl
+        pop     hl
+        inc     hl
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, dsl_cp
+        jr      dsl_trunc
+dsl_nl:
+        ld      hl, (src_ptr)
+        ld      (hl), 00ah
+        inc     hl
+        ld      (src_ptr), hl
+        dec     bc
+        ld      a, b
+        or      c
+        jr      nz, dsl_lp
+dsl_trunc:
+        ld      a, 1
+        ld      (trunc_flag), a
+        jp      ll_ready
+        ENDIF
+
 ; do_file: display (cur_name) per PAGER_MODE.
 do_file:
+        xor     a
+        ld      (stdin_flag), a
         ld      hl, (cur_name)
         ld      a, 'r'
         call    CFIO_BASE + 4           ; open
@@ -310,6 +389,9 @@ df_eof:
         or      a
         call    nz, C_CRLF
 df_close:
+        ld      a, (stdin_flag)
+        or      a
+        ret     nz                      ; stdin: no close
         jp      CFIO_BASE + 7           ; close
         ENDIF
         ENDIF
@@ -359,6 +441,7 @@ ll_lp:
         ld      (trunc_flag), a
 ll_done:
         call    CFIO_BASE + 7           ; close
+ll_ready:
         ld      hl, (src_ptr)
         ld      de, LBUF
         or      a
@@ -369,7 +452,7 @@ ll_done:
         ld      (less_top), hl
 less_loop:
         call    less_render
-        call    C_KEYIN
+        call    con_keyin
         cp      'q'
         jr      z, less_quit
         cp      'Q'
@@ -782,6 +865,9 @@ sg_eof:
         scf
         ret
         ELSE
+        ld      a, (stdin_flag)
+        or      a
+        jr      nz, stdin_getc
         push    bc
         push    de
         call    CFIO_BASE + 10          ; getc
@@ -799,6 +885,94 @@ sg_eof2:
         scf
         ret
         ENDIF
+
+; stdin_getc: a = byte, carry = EOF.  GETLIN lines
+; from namebuf, one CR per line.  Preserves BC/DE
+; like the CFIO src_getc form.
+stdin_getc:
+        push    bc
+        push    de
+        ld      hl, (sin_ptr)
+        ld      de, (sin_end)
+        or      a
+        sbc     hl, de
+        jr      c, sg_have
+        ld      a, (sin_eol)
+        or      a
+        jr      z, sg_fetch
+        xor     a
+        ld      (sin_eol), a
+        ld      a, 00dh                 ; line end CR
+        pop     de
+        pop     bc
+        or      a
+        ret
+sg_fetch:
+        ld      hl, namebuf
+        ld      b, 127
+        call    C_GETLIN
+        ld      a, (namebuf)
+        or      a
+        jr      z, sg_eof3              ; empty line: EOF
+        ld      hl, namebuf
+        ld      (sin_ptr), hl
+sg_scan:
+        ld      a, (hl)
+        or      a
+        jr      z, sg_scanned
+        inc     hl
+        jr      sg_scan
+sg_scanned:
+        ld      (sin_end), hl
+        ld      a, 1
+        ld      (sin_eol), a
+sg_have:
+        ld      hl, (sin_ptr)
+        ld      a, (hl)
+        inc     hl
+        ld      (sin_ptr), hl
+        pop     de
+        pop     bc
+        or      a
+        ret
+sg_eof3:
+        pop     de
+        pop     bc
+        scf
+        ret
+
+; con_keyin: page key from the console.  When stdin
+; is the TISH pipe feed (KEYIN entry points at the
+; hook block's feed), call the saved console KEYIN
+; from the hook block instead (tishhook.inc ABI);
+; otherwise plain KEYIN.  Preserves BC/DE/HL.
+        include "src/tishhook.inc"
+con_keyin:
+        push    hl
+        push    de
+        push    bc
+        ld      hl, (HK_MAGIC)
+        ld      de, 'T' + 'S' * 256
+        or      a
+        sbc     hl, de
+        jr      nz, ck_norm
+        ld      hl, (C_KEYIN + 1)
+        ld      de, HK_FEEDKEYIN
+        or      a
+        sbc     hl, de
+        jr      nz, ck_norm
+        ld      hl, (HK_SVKEYIN)
+        ld      (ck_call + 1), hl
+        pop     bc
+        pop     de
+        pop     hl
+ck_call:
+        jp      0
+ck_norm:
+        pop     bc
+        pop     de
+        pop     hl
+        jp      C_KEYIN
 
 ; emit_unit: display one unit from next_unit,
 ; tracking col / rows_page; MORE prompts at the
@@ -902,7 +1076,7 @@ page_check:
         ld      hl, msg_more2
         call    print_str
 pc_key:
-        call    C_KEYIN
+        call    con_keyin
         cp      ' '
         jr      z, pc_page
         cp      00dh
@@ -1207,9 +1381,9 @@ msg_less2:
 msg_trunc:
         db      " TRUNC", 0
         ENDIF
+msg_dash:
+        db      "-", 0
         IF      PAGER_MODE
-msg_fileq:
-        db      "FILE? ", 0
 msg_nofile:
         db      "NO FILE: ", 0
         ENDIF
@@ -1277,6 +1451,14 @@ scan_col:
 scr_lim:
         db      41                      ; width + 1 (40-col default)
 cfio_ready:
+        db      0
+stdin_flag:
+        db      0
+sin_ptr:
+        dw      0
+sin_end:
+        dw      0
+sin_eol:
         db      0
 namebuf:
         ds      128                     ; CAT stdin line / FILE?

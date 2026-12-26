@@ -626,6 +626,13 @@ PYEOF2
 # (0xC600-0xDF7F), concatenated.  Included as TISH with
 # a TSHELL compatibility alias (same file).
 "$PASMO" src/tshellboot.z80 build/tshellboot.bin
+# Redirection hook block (src/tishhook.z80, assembled at
+# 0x0700): TISH embeds the 496-byte code+state head as a
+# template and copies it to the low free zone at
+# setup_redir; buffers/scratch in the block are not
+# copied.  See src/tishhook.inc.
+"$PASMO" src/tishhook.z80 build/tishhook.bin build/tishhook.lst
+head -c 496 build/tishhook.bin > build/tishhook-head.bin
 "$PASMO" src/tshell.z80 build/tshell-body.bin build/tshell.lst
 python3 - <<'PYEOF3'
 body = open("build/tshell-body.bin", "rb").read()
@@ -2054,8 +2061,16 @@ python3 tools/mkd88 build/bootstub.bin build/shell.d88 0x2000 0x2000 full tp=1c
 # .SYSOVL grew 541 -> 1620 bytes with the GRAM_EVICT
 # body and overflowed the disk; DIFF remains on
 # fd.d88, tools.d88 and the UNI# set).
+# The empty /SAMPLE directory came off shell.d88
+# (2026-12-26 guinea-pig pipe/MORE/LESS growth on top
+# of B16-B20 overflowed the 1280-record cap by one
+# block at .TSCMOVL; shell.d88 carries no samples,
+# samples remain on tools.d88 /SAMPLE and the UNI#
+# set).  GRAMON/GRAMOFF also came off shell.d88 in
+# the same overflow (the pair remains on font.d88
+# and uni3.d88).
 SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/shell.d88 --label=SHELL --force
-for d in BIN SHARE ETC SAMPLE; do
+for d in BIN SHARE ETC; do
     SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 mkdir build/shell.d88 /$d
 done
 while read -r host dest load; do
@@ -2111,8 +2126,6 @@ build/tail.bin /BIN/TAIL 0x4000
 build/sort.bin /BIN/SORT 0x4000
 build/rmm.bin /BIN/RMM 0x4000
 build/ime.bin /BIN/IME 0x4000
-build/gramon.bin /BIN/GRAMON 0x4000
-build/gramoff.bin /BIN/GRAMOFF 0x4000
 build/width.bin /BIN/WIDTH 0x4000
 build/resctl.bin /BIN/RESCTL 0x4000
 build/mktosd.bin /BIN/MKTOSD 0x4000
@@ -3915,8 +3928,9 @@ EOF
 # only the bootstrap exceptions.  MORE came off
 # root.d88 on 2026-12-22 (OVLA single-file support
 # grew PATHRUN +2 records and OVLMGR +2 on a disk
-# with 0 free; LESS remains on root, MORE remains
-# on shell/tools/uni).  AWK came off
+# with 0 free; returned 2026-12-26, 53 free blocks
+# measured, dir | more is the guinea-pig pipe form
+# and MORE is its consumer).  AWK came off
 # root.d88 on 2026-12-21 (TMSH TOS specification:
 # front +9 records, RMM/BLINK +3 each, RESCTL +5
 # overflowed the disk; AWK remains on shell.d88,
@@ -3989,6 +4003,7 @@ build/tail.bin /BIN/TAIL 0x4000
 build/sort.bin /BIN/SORT 0x4000
 build/sed.bin /BIN/SED 0x4000
 build/less.bin /BIN/LESS 0x4000
+build/more.bin /BIN/MORE 0x4000
 build/true.bin /BIN/TRUE 0x4000
 build/false.bin /BIN/FALSE 0x4000
 build/cfio.bin /SHARE/.CFIO 0x9000
