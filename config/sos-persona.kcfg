@@ -1,6 +1,9 @@
-# KernelConfig preset: S-OS persona (defined, body is a
-# follow-up item).  No packaged shell, jump-table band left
-# free from the start.  See persona-study-20261215.
+# KernelConfig preset: S-OS persona (inventory B18).
+# No packaged shell -- SOSWRAP itself is the .SHELL
+# front, default guest SOSGST, return is by reboot.
+# Builds images/persona-sos.d88 only
+# (tools/mkpersona.py).  MODULES below are packed;
+# unselected registry modules are absent (verified).
 NAME = sos-persona
 MACHINE = x1
 SHELL = none

@@ -1,7 +1,10 @@
-# KernelConfig preset: CP/M persona (defined, body is a
-# follow-up item).  Compressed build for foreign-OS execution:
-# no packaged shell, return is by reboot.  See
-# persona-study-20261215 (TPA about 34KB -> about 54KB target).
+# KernelConfig preset: CP/M persona (inventory B18).
+# Compressed build for foreign-OS execution: no packaged
+# shell -- CPMWRAP itself is the .SHELL front, default
+# guest CPMGST, return is by reboot (guest return lands
+# in the minimal monitor).  Builds images/persona-cpm.d88
+# only (tools/mkpersona.py).  MODULES below are packed;
+# unselected registry modules are absent (verified).
 NAME = cpm-persona
 MACHINE = x1
 SHELL = none

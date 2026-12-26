@@ -47,10 +47,35 @@ NUC_HOME        equ     01c00h
 SCRATCH         equ     05000h
 
         org     04000h
+        IF      DEFINED PERSONA_FRONT
+; KernelConfig CP/M persona (inventory B18): the wrapper
+; itself is the packaged front (.SHELL) of a shell-less
+; compressed build.  Front-image header: boot entry,
+; restore entry (both restart the wrapper), "SS" mark
+; (frontload.inc eviction recognition).  The persona
+; entry clears argc so the default guest runs; guest
+; return lands in the nucleus minimal monitor (return
+; is by reboot, config/cpm-persona.kcfg).
+        jp      cpm_persona
+        jp      cpm_persona
+        db      "SS"
+        ELSE
         jp      cpm_main
+        ENDIF
 
         include "src/arglib.inc"
 
+        IF      DEFINED PERSONA_FRONT
+cpm_persona:
+        call    C_ARGADR        ; hl = ARGBUF
+        ld      (hl), 0         ; argc = 0: default guest
+        jp      cpm_main
+; Guest return lands in the nucleus minimal monitor
+; (SVC MISMATCH / NO FRONT + prompt): F reloads .SHELL
+; and runs the persona again, or reboot.  A return
+; handler inside this image does not survive the session
+; (the front area is reused; measured on xmil B18).
+        ENDIF
 cpm_main:
         ; guest name
         ld      hl, default_guest
@@ -619,3 +644,4 @@ sec_scratch:    ds      256
 bdos_image:
         incbin  "build/cpmbdos.bin"
 bdos_image_end:
+

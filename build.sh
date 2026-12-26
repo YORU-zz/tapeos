@@ -350,9 +350,9 @@ asm_m4() {
 # 11.0): KCFG names a preset in config/; kcgen validates it
 # and generates build/kcfg.sh (+ kcfg.inc/kcfg.json).  The
 # default preset reproduces the classic build byte for byte.
-# Persona presets are defined and validated, but their bodies
-# are follow-up items, so a persona build refuses here rather
-# than silently producing the default image.
+# Persona presets build one compressed shell-less disk via
+# tools/mkpersona.py (inventory B18) and exit; they never
+# silently produce the default image set.
 KCFG="${KCFG:-config/default.kcfg}"
 python3 tools/kcgen.py --config "$KCFG" --outdir build
 . ./build/kcfg.sh
@@ -376,9 +376,16 @@ if [ "$KCFG_PROFILER" = "kprof" ]; then
     PROF_EQU="--equ KPROF=1"
 fi
 if [ "$KCFG_PERSONA" != "none" ]; then
-    echo "build.sh: persona preset '$KCFG_NAME' is defined but" >&2
-    echo "its body is a follow-up item; refusing to build" >&2
-    exit 1
+    # Persona body (inventory B18): one compressed,
+    # shell-less disk -- nucleus + the foreign-OS wrapper
+    # itself as the .SHELL front + default guest + exactly
+    # the MODULES the preset selects (tools/mkpersona.py,
+    # verified both directions on the finished disk).
+    # The standard disk set is not rebuilt; the default
+    # preset never takes this branch.
+    echo "== KernelConfig: $KCFG_NAME persona=$KCFG_PERSONA modules=[$KCFG_MODULES] =="
+    PASMO="$PASMO" python3 tools/mkpersona.py
+    exit 0
 fi
 echo "== KernelConfig: $KCFG_NAME (front=$KCFG_FRONT tape=${KCFG_TAPE_BAUD}bps ramdisk=$KCFG_RAMDISK) =="
 

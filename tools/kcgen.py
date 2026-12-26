@@ -38,13 +38,22 @@
 #              contract seats are identical in both builds
 #              (src/tape_x1.inc).  The IPL CMT boot stays
 #              classic-speed either way.
-# Defined and validated, bodies are follow-up items:
-#   PERSONA    none | cpm | sos   (build.sh refuses != none
-#              until the persona items land; the presets in
-#              config/ fix the intended composition)
-#   MODULES    resident-module selection, registry-checked and
-#              recorded in the manifest; image packing still
-#              follows build.sh until the persona items wire it.
+#   PERSONA    none | cpm | sos   (inventory B18: build.sh
+#              branches to tools/mkpersona.py, which builds
+#              one compressed shell-less disk -- nucleus +
+#              the CPMWRAP/SOSWRAP wrapper itself as the
+#              .SHELL front + default guest + the selected
+#              MODULES -- and exits; the standard disk set
+#              is not rebuilt)
+#   MODULES    resident-module selection, registry-checked,
+#              recorded in the manifest, and wired into the
+#              persona disk packing (selected present /
+#              unselected absent, verified on the finished
+#              disk by mkpersona.py).  Standard disks keep
+#              their curated packing so the default preset
+#              stays byte-identical.  "stdio" is a link-in
+#              library with no installer file; selecting it
+#              in a persona build is refused explicitly.
 
 import json
 import os

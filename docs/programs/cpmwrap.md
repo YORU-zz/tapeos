@@ -64,3 +64,12 @@ g 4000 CPMLD.SCM
   リネーム、ランダム書/読、削除、エスケープ、標準シェル復帰）で
   行っています。権利クリーンな実在 CP/M ソフトでの確認は
   未実施です。
+
+## CP/M ペルソナ（KernelConfig、棚卸し B18）
+
+`KCFG=config/cpm-persona.kcfg ./build.sh` で、シェル無し圧縮構成の
+`images/persona-cpm.d88` を生成します。CPMWRAP 自体が前面像 `.SHELL`
+として収録され、ブートで既定ゲスト `CPMGST` を直接実行します
+（`.INIT`／TMSH なし、FS0 平坦ボリューム、選択 `MODULES` のみ収録）。
+ゲスト終了後は核の最小モニタへ戻ります（`F` で再実行、または再起動）。
+別のゲストを使う場合はディスク上の `CPMGST` を差し替えてください。
