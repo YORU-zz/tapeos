@@ -427,7 +427,7 @@ def main():
                "kprof",
                "sdbg", "sdbg2", "rexec", "cfiler",
                "cfiler2", "cfiler3", "devctrl",
-               "devctrl2", "dterm"]:
+               "devctrl2", "dterm", "gfxctl"]:
         # THSP stays at -O1: its buffers are sized
         # to fit the seat plus stack margin at -O1
         # (assert below).  The -Os crash seen here
@@ -1184,6 +1184,7 @@ crt_main_call:
                      ("fmt", "FMT"),
                      ("cfiler", "CFILER"),
                      ("devctrl", "DEVCTRL"),
+                     ("gfxctl", "GFXCTL"),
                      ("sxfer", "SXFER"),
                      ("dterm", "DTERM"),
                      ("prof", "PROF"),

@@ -20,6 +20,7 @@ void usage(void)
     out_line("  NAME: MT0 FS1T AUX LO0 FD0 RD0 RD1 HD0");
     out_line("        MM0 EM0 EM1 GR0 SG0 SYS NULL ZERO");
     out_line("        CON MML SE PTY MT MTB MTC PIPE/<SIG><SEQ>");
+    out_line("        FONT TDISP GFX");
     out_line("        DRIVER(USE)");
     out_line("  NO SUBCOMMAND = status/info");
 }
@@ -237,4 +238,43 @@ int do_pty(int argc, char **argv, int sub)
         return 0;
     }
     return err_sub("bind/block/nonblock/cursor/info");
+}
+
+/* AUX moved here 2026-12-26: devctrl.c hit
+ * CC's relocation cap with the B20 dispatch. */
+/* ---- AUX: transport to MT, info here ---- */
+int do_aux(int argc, char **argv, int sub)
+{
+    if (sub >= argc || eq_ci(argv[sub], "info") ||
+        eq_ci(argv[sub], "status")) {
+        out_line("/DEV/AUX: TAPE AUDIO, 8000HZ 1-BIT PCM");
+        out_line("  (8-BIT UNSIGNED MONO, VALUES 0/255)");
+        out_line("  TRANSPORT IS MT: play/rec/stop HERE,");
+        out_line("  READ/WRITE /DEV/AUX FOR THE SAMPLES");
+        out_line("  (WAV CONVERSION: WAVTAPE)");
+        return 0;
+    }
+    if (eq_ci(argv[sub], "play") ||
+        eq_ci(argv[sub], "rec") ||
+        eq_ci(argv[sub], "stop"))
+        return delegate_args("MT", verb_prefix(""),
+                             argc, argv, sub);
+    return err_sub("play/rec/stop/info");
+}
+
+/* ---- FONT / TDISP / GFX: B20 drivers (2026-12-26)
+ * Delegated to GFXCTL: DEVCTRL's own body (about
+ * 24 KB at 0x4000) covers the 0x9000 pool seat, so
+ * it can neither load .GFXDRV nor call a resident
+ * one; GFXCTL ends below the seat and loads the
+ * driver itself (src/gfxctl.c).  -1 = not one of
+ * these names. */
+int do_gfxdev(int argc, char **argv, int sub)
+{
+    if (!eq_ci(devname, "FONT") &&
+        !eq_ci(devname, "TDISP") &&
+        !eq_ci(devname, "GFX"))
+        return -1;
+    return delegate_args("GFXCTL", verb_prefix(devname),
+                         argc, argv, sub);
 }

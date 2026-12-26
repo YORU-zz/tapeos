@@ -1136,6 +1136,25 @@ PY
 # untouched).  Packed on fd.d88 with the other
 # proofs: uni3.d88 has 1 free record, GGTST needs 8.
 "$PASMO" src/ggtst.z80 build/ggtst.bin build/ggtst.lst
+# GFXDRV/GFXSET/GFXTST (inventory B20): font /
+# graphic / text-display drivers.  The module is a
+# 9000h pool module (3159 bytes, GWDRV shape; the
+# bodies fit neither nucleus nor the EFA0 seat),
+# GFXSET installs it and applies GFX.CFG, GFXTST is
+# the proof, GFXCTL is the DEVCTRL delegate face
+# (DEVCTRL's body covers the 9000h seat, so it
+# cannot load or call the driver itself).
+# Packed on ddmap.d88 beside DEVCTRL.
+"$PASMO" -I src src/gfxdrv.z80 build/gfxdrv.bin build/gfxdrv.lst
+"$PASMO" src/gfxset.z80 build/gfxset.bin build/gfxset.lst
+"$PASMO" src/gfxtst.z80 build/gfxtst.bin build/gfxtst.lst
+python3 - <<'PYEOF'
+import os, sys
+n = os.path.getsize("build/gfxdrv.bin")
+if n > 0x4000:
+    sys.exit(f"gfxdrv.bin {n} bytes exceeds the 9000h pool seat")
+print(f"gfxdrv.bin: {n} bytes (pool seat)")
+PYEOF
 # SEDRV / SETST (sound-effect driver, spec 2.19):
 # module-side effect voice separate from MMLDRV,
 # stealing one PSG channel (default 2) with
@@ -2321,6 +2340,11 @@ python3 tools/putfiles build/ddmap.d88 --fs0 \
     build/cc/DTERM DTERM 0x4000 \
     build/cc/SXFER SXFER 0x4000 \
     build/cc/DEVCTRL DEVCTRL 0x4000 \
+    build/gfxset.bin GFXSET 0x4000 \
+    build/cc/GFXCTL GFXCTL 0x4000 \
+    build/gfxdrv.bin .GFXDRV 0x9000 \
+    src/GFX.CFG GFX.CFG 0x6000 \
+    build/gfxtst.bin GFXTST 0x4000 \
     build/dd.bin DD 0x4000 \
     build/lotst.bin LOTST 0x4000 \
     build/cfiotst.bin CFIOTST 0x4000 \
@@ -2666,6 +2690,10 @@ EOF
 # SAMPLEPAD came off cc2.d88 on 2026-12-25 (LO0
 # lock ledger kernel growth overflowed the disk
 # by one block; it remains on tiad.d88).
+# SCMSAMP.C came off cc2.d88 on 2026-12-26 (B20:
+# CLIB2.A grew by the rexec rx_gfx member and the
+# disk overflowed; the sample source remains in
+# src/).
 python3 tools/mkd88 build/bootstub.bin build/cc2.d88 0x2000 0x2000 full tp=1c
 SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/cc2.d88 --label=CC2 --force
 for d in BIN LIB SHARE SAMPLE; do
@@ -2702,7 +2730,6 @@ src/scmlib.h /LIB/SCMLIB.H 0
 src/rexec.h /LIB/REXEC.H 0
 build/scmcore.bin /SHARE/.SCMCORE 0x9000
 src/mathsample2.c /SAMPLE/MATHSMP2.C 0
-src/scmsamp.c /SAMPLE/SCMSAMP.C 0
 EOF
 # CC third disk (2026-12-18 clib full-set): the
 # second-half archives CLIB3.A and CLIB4.A plus

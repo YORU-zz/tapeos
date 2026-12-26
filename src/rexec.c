@@ -30,6 +30,8 @@ int __rx_locate(int x, int y);
 int __rx_clrscr(void);
 int __rx_cols(void);
 int __rx_pm(int pb);
+int __rx_gfx(int num, int fn, char *pb, int base);
+int __rx_load(char *name);
 
 #define K_CURDRV 0xE904
 static char frontcells[33];
@@ -77,6 +79,16 @@ int rexec_available(void)
 int rx_svc(int num)
 {
     return __rx_svc2(num, (int)__rexec_base);
+}
+
+int rx_gfx(int num, int fn, char *pb)
+{
+    return __rx_gfx(num, fn, pb, (int)__rexec_base);
+}
+
+int rx_load(char *name)
+{
+    return __rx_load(name);
 }
 
 int rx_minfo(int drv, char *buf)

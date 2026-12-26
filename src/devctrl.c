@@ -284,26 +284,6 @@ static int do_mt(int argc, char **argv, int sub)
                    "status/list/check/eot/fsf/wtest");
 }
 
-/* ---- AUX: transport to MT, info here ---- */
-static int do_aux(int argc, char **argv, int sub)
-{
-    if (sub >= argc || eq_ci(argv[sub], "info") ||
-        eq_ci(argv[sub], "status")) {
-        out_line("/DEV/AUX: TAPE AUDIO, 8000HZ 1-BIT PCM");
-        out_line("  (8-BIT UNSIGNED MONO, VALUES 0/255)");
-        out_line("  TRANSPORT IS MT: play/rec/stop HERE,");
-        out_line("  READ/WRITE /DEV/AUX FOR THE SAMPLES");
-        out_line("  (WAV CONVERSION: WAVTAPE)");
-        return 0;
-    }
-    if (eq_ci(argv[sub], "play") ||
-        eq_ci(argv[sub], "rec") ||
-        eq_ci(argv[sub], "stop"))
-        return delegate_args("MT", verb_prefix(""),
-                             argc, argv, sub);
-    return err_sub("play/rec/stop/info");
-}
-
 /* ---- LO0: to USELOOP ---- */
 static int do_lo0(int argc, char **argv, int sub)
 {
@@ -557,6 +537,13 @@ static int run_main(int argc, char **argv)
         return do_aux(argc, argv, i);
     if (eq_ci(devname, "LO0"))
         return do_lo0(argc, argv, i);
+    if (devname[0] == 'F' || devname[0] == 'T' ||
+        devname[0] == 'G') {
+        int r;
+        r = do_gfxdev(argc, argv, i);
+        if (r >= 0)
+            return r;
+    }
     if (eq_ci(devname, "MML"))
         return do_mml(argc, argv, i);
     if (eq_ci(devname, "SE"))

@@ -18,8 +18,8 @@
 | C FS2のみ | 4 | ver.0 に対応物なし。非v1 は明示拒否 |
 | D ver.0のみ・安全 | 9 | FS2 では拒否/空/意図的整形。無言破壊なし |
 | M 混在 | 4 | 副機能ごとに A/B/D が割れる |
-| E FS操作なし | 56 | 表示・ドライバ・診断・テープ・メモリのみ |
-| 合計 | 163 | docs/programs の文書単位（1文書に複数コマンドを含む場合がある） |
+| E FS操作なし | 57 | 表示・ドライバ・診断・テープ・メモリのみ |
+| 合計 | 164 | docs/programs の文書単位（1文書に複数コマンドを含む場合がある） |
 
 ## A 両対応・階層（72）
 
@@ -163,7 +163,7 @@ FS2 では拒否/空/意図的整形。無言破壊なし。
 | [diagnostics](programs/diagnostics.md) | FS2TST 等は v1、他は形式中立 |
 | [tmake](programs/tmake.md) | 対象は記述子対応、Makefile/レシピはルート |
 
-## E FS操作なし（56）
+## E FS操作なし（57）
 
 表示・ドライバ・診断・テープ・メモリのみ。
 
@@ -179,6 +179,7 @@ FS2 では拒否/空/意図的整形。無言破壊なし。
 | [escm-tscm-tsload](programs/escm-tscm-tsload.md) | テープ/常駐 |
 | [excalc](programs/excalc.md) | CALC 拡張モジュール |
 | [fddiag](programs/fddiag.md) |  |
+| [gfxdrv](programs/gfxdrv.md) | ドライバ |
 | [ggdrv](programs/ggdrv.md) | ドライバ |
 | [gramon](programs/gramon.md) |  |
 | [gramsv](programs/gramsv.md) | ドライバ |

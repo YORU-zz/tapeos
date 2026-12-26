@@ -176,6 +176,7 @@ CLASS = {
     "excalc": ("E", "CALC 拡張モジュール"),
     "fddiag": ("E", ""),
     "ggdrv": ("E", "ドライバ"),
+    "gfxdrv": ("E", "ドライバ"),
     "gramon": ("E", ""),
     "kprof": ("E", "計測表の表示のみ"),
     "gramsv": ("E", "ドライバ"),

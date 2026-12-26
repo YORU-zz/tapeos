@@ -1,0 +1,510 @@
+; gfxtst.z80 - GFXTST: proof for the font / graphic /
+; text-display drivers (inventory B20, spec
+; 13.6/14.5).  TOSD program, load 0x4000.
+;
+; Run: R GFXTST, then G 4000 [TEST|-V].  Loads
+; .GFXDRV itself (current drive, then FD), then
+; exercises SYS_FONT / SYS_TDISP / SYS_GRF_DRAW
+; through the RST 08H numbers only: font set/get,
+; user gaiji set/get/glyph, text size get/set
+; refusal, line/rect/fill/ellipse/move/rotate/text
+; with point readback.  Prints GFXTST PASS and
+; leaves evidence "GFX1" + counts at 0xE680.
+; The graphics plane is cleared and hidden at the
+; end; the font is reset to ANK8.  MISAKI8 glyph
+; read is reported in the evidence (live MDVFONT
+; allocation or the defined failure), not required.
+;
+; Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+NAMEBUF         equ     0e358h
+CUR_DRV         equ     0e904h
+ARGBUF          equ     0e600h
+EVID            equ     0e680h
+SYS_FS_LOAD     equ     041h
+SYS_FS_BEGIN    equ     042h
+SYS_TDISP       equ     064h
+SYS_GRF_DRAW    equ     072h
+SYS_FONT        equ     092h
+SYS_GRF_CLEAR   equ     070h
+SYS_DISP_GRAM   equ     060h
+
+        org     04000h
+        jp      gt_main
+
+        include "src/arglib.inc"
+        include "src/veropt.inc"
+
+gt_main:
+        call    ver_check
+        ret     c
+        xor     a
+        ld      (gt_fail), a
+        ld      (gt_pass), a
+        call    gt_load
+        jp      c, gt_no_drv
+        ld      a, 'L'
+        ld      (EVID), a
+        ; font reset + get = ANK8 8x8
+        ld      a, 5
+        call    gt_font
+        call    gt_ok
+        ld      a, 1
+        call    gt_font
+        call    gt_ok
+        ld      a, (gt_pb)
+        or      a
+        call    gt_eq0
+        ld      a, (gt_pb + 1)
+        cp      8
+        call    gt_eq
+        ; glyph read under ANK = defined failure
+        ld      a, 1
+        ld      (gt_pb + 4), a
+        ld      (gt_pb + 5), a
+        ld      hl, gt_gbuf
+        ld      (gt_pb + 6), hl
+        ld      a, 2
+        call    gt_font
+        call    gt_carry
+        ; set MISAKI16, get back 16x8
+        ld      a, 2
+        ld      (gt_pb), a
+        xor     a
+        call    gt_font
+        call    gt_ok
+        ld      a, 1
+        call    gt_font
+        ld      a, (gt_pb + 1)
+        cp      16
+        call    gt_eq
+        ; bad font id refused
+        ld      a, 9
+        ld      (gt_pb), a
+        xor     a
+        call    gt_font
+        call    gt_carry
+        ; user gaiji F0 set/get/glyph round trip
+        ld      a, 0f0h
+        ld      (gt_pb + 5), a
+        ld      hl, gt_pat
+        ld      (gt_pb + 6), hl
+        ld      a, 3
+        call    gt_font
+        call    gt_ok
+        ld      hl, gt_gbuf
+        ld      (gt_pb + 6), hl
+        ld      a, 4
+        call    gt_font
+        call    gt_ok
+        call    gt_pat_cmp
+        xor     a
+        ld      (gt_pb + 4), a          ; ku 0 = user
+        ld      a, 2
+        call    gt_font
+        call    gt_ok
+        call    gt_pat_cmp
+        ; MISAKI glyph ku1 ten1: live or defined fail
+        ld      a, 1
+        ld      (gt_pb + 4), a
+        ld      (gt_pb + 5), a
+        ld      a, 2
+        call    gt_font
+        ld      a, 0
+        jr      c, gt_misaki_done
+        inc     a
+gt_misaki_done:
+        ld      (EVID + 6), a
+        ld      a, 'F'
+        ld      (EVID), a
+        ; tdisp get: cols 40/80, rows 25
+        xor     a
+        call    gt_tdisp
+        call    gt_ok
+        ld      a, (gt_pb + 1)
+        cp      25
+        call    gt_eq
+        ld      a, (gt_pb)
+        ld      (gt_cols), a
+        ; set same size: ok, no clear
+        ld      a, 25
+        ld      (gt_pb + 1), a
+        ld      a, 1
+        call    gt_tdisp
+        call    gt_ok
+        ; rows 24 refused
+        ld      a, (gt_cols)
+        ld      (gt_pb), a
+        ld      a, 24
+        ld      (gt_pb + 1), a
+        ld      a, 1
+        call    gt_tdisp
+        call    gt_carry
+        ; graphics: clear, show, draw, read back
+        rst     008h
+        db      SYS_GRF_CLEAR
+        ld      a, 1
+        rst     008h
+        db      SYS_DISP_GRAM
+        ld      a, '1'
+        ld      (EVID), a
+        ; line (0,0)-(31,0) colour 7
+        call    gt_pb_zero
+        ld      hl, 31
+        ld      (gt_pb + 4), hl
+        ld      a, 7
+        ld      (gt_pb + 8), a
+        ld      a, 1
+        call    gt_grf
+        call    gt_ok
+        ld      hl, 16
+        call    gt_pget                 ; (16,0) = 7
+        cp      7
+        call    gt_eq
+        ld      a, '2'
+        ld      (EVID), a
+        ; rect outline (40,10)-(60,30) colour 1
+        call    gt_pb_zero
+        ld      hl, 40
+        ld      (gt_pb), hl
+        ld      hl, 10
+        ld      (gt_pb + 2), hl
+        ld      hl, 60
+        ld      (gt_pb + 4), hl
+        ld      hl, 30
+        ld      (gt_pb + 6), hl
+        ld      a, 1
+        ld      (gt_pb + 8), a
+        ld      a, 2
+        call    gt_grf
+        ld      hl, 40
+        ld      (gt_px), hl
+        ld      hl, 20
+        ld      (gt_py), hl
+        call    gt_pget2
+        cp      1
+        call    gt_eq
+        ld      a, '3'
+        ld      (EVID), a
+        ; fill (70,10)-(79,19) colour 2, centre read
+        call    gt_pb_zero
+        ld      hl, 70
+        ld      (gt_pb), hl
+        ld      hl, 10
+        ld      (gt_pb + 2), hl
+        ld      hl, 79
+        ld      (gt_pb + 4), hl
+        ld      hl, 19
+        ld      (gt_pb + 6), hl
+        ld      a, 2
+        ld      (gt_pb + 8), a
+        ld      a, 3
+        call    gt_grf
+        ld      hl, 75
+        ld      (gt_px), hl
+        ld      hl, 15
+        ld      (gt_py), hl
+        call    gt_pget2
+        cp      2
+        call    gt_eq
+        ld      a, '4'
+        ld      (EVID), a
+        ; ellipse centre (120,40) r 20x10 colour 4:
+        ; rightmost point (139,40): 20*255/256=19
+        call    gt_pb_zero
+        ld      hl, 120
+        ld      (gt_pb), hl
+        ld      hl, 40
+        ld      (gt_pb + 2), hl
+        ld      hl, 20
+        ld      (gt_pb + 4), hl
+        ld      hl, 10
+        ld      (gt_pb + 6), hl
+        ld      a, 4
+        ld      (gt_pb + 8), a
+        ld      a, 4
+        call    gt_grf
+        call    gt_ok
+        ld      hl, 139
+        ld      (gt_px), hl
+        ld      hl, 40
+        ld      (gt_py), hl
+        call    gt_pget2
+        or      a
+        call    gt_ne0
+        ld      a, '5'
+        ld      (EVID), a
+        ; move 8x8 from (70,10) to (90,10)
+        call    gt_pb_zero
+        ld      hl, 70
+        ld      (gt_pb), hl
+        ld      hl, 10
+        ld      (gt_pb + 2), hl
+        ld      hl, 8
+        ld      (gt_pb + 4), hl
+        ld      (gt_pb + 6), hl
+        ld      hl, 90
+        ld      (gt_pb + 10), hl
+        ld      hl, 10
+        ld      (gt_pb + 12), hl
+        ld      a, 5
+        call    gt_grf
+        call    gt_ok
+        ld      hl, 94
+        ld      (gt_px), hl
+        ld      hl, 14
+        ld      (gt_py), hl
+        call    gt_pget2
+        cp      2
+        call    gt_eq
+        ld      a, '6'
+        ld      (EVID), a
+        ; rotate that 8x8 one turn: still colour 2
+        call    gt_pb_zero
+        ld      hl, 90
+        ld      (gt_pb), hl
+        ld      hl, 10
+        ld      (gt_pb + 2), hl
+        ld      hl, 8
+        ld      (gt_pb + 4), hl
+        ld      (gt_pb + 6), hl
+        ld      a, 1
+        ld      (gt_pb + 9), a
+        ld      a, 6
+        call    gt_grf
+        call    gt_ok
+        ld      hl, 94
+        ld      (gt_px), hl
+        ld      hl, 14
+        ld      (gt_py), hl
+        call    gt_pget2
+        cp      2
+        call    gt_eq
+        ld      a, '7'
+        ld      (EVID), a
+        ; text: user gaiji pair at (0,100) colour 7
+        call    gt_pb_zero
+        ld      hl, 100
+        ld      (gt_pb + 2), hl
+        ld      a, 7
+        ld      (gt_pb + 8), a
+        ld      hl, gt_text
+        ld      (gt_pb + 10), hl
+        ld      hl, 1
+        ld      (gt_pb + 12), hl
+        ld      a, 7
+        call    gt_grf
+        call    gt_ok
+        ; pattern row0 = 0FFh, cell w 16: (0,100) set
+        ld      hl, 0
+        ld      (gt_px), hl
+        ld      hl, 100
+        ld      (gt_py), hl
+        call    gt_pget2
+        cp      7
+        call    gt_eq
+        ld      a, '8'
+        ld      (EVID), a
+        ; point get out of range refused
+        ld      hl, 0
+        ld      (gt_px), hl
+        ld      hl, 200
+        ld      (gt_py), hl
+        call    gt_pget2
+        call    gt_carry
+        ; cleanup: clear + hide + font reset
+        rst     008h
+        db      SYS_GRF_CLEAR
+        xor     a
+        rst     008h
+        db      SYS_DISP_GRAM
+        ld      a, 5
+        call    gt_font
+        ; evidence + verdict
+        ld      hl, evid_magic
+        ld      de, EVID
+        ld      bc, 4
+        ldir
+        ld      a, (gt_pass)
+        ld      (EVID + 4), a
+        ld      a, (gt_fail)
+        ld      (EVID + 5), a
+        ld      a, (gt_fail)
+        or      a
+        jr      nz, gt_failed
+        ld      hl, msg_pass
+        call    C_PRTMSG
+        xor     a
+        ld      (ARGBUF + 63), a
+        ret
+gt_failed:
+        ld      hl, msg_fail
+        call    C_PRTMSG
+        ld      a, 1
+        ld      (ARGBUF + 63), a
+        ret
+gt_no_drv:
+        ld      hl, msg_nodrv
+        call    C_PRTMSG
+        ld      a, 1
+        ld      (ARGBUF + 63), a
+        ret
+; gt_load: .GFXDRV via FS, current then FD.
+gt_load:
+        ld      a, (CUR_DRV)
+        ld      (gt_drv), a
+        call    gt_try
+        jr      nc, gt_ld_ok
+        ld      a, (gt_drv)
+        or      a
+        jr      z, gt_ld_fail
+        xor     a
+        ld      (CUR_DRV), a
+        call    gt_try
+        jr      c, gt_ld_fail
+gt_ld_ok:
+        ld      a, (gt_drv)
+        ld      (CUR_DRV), a
+        or      a
+        ret
+gt_ld_fail:
+        ld      a, (gt_drv)
+        ld      (CUR_DRV), a
+        scf
+        ret
+gt_try:
+        rst     008h
+        db      SYS_FS_BEGIN
+        ret     c
+        ld      hl, name_drv
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        rst     008h
+        db      SYS_FS_LOAD
+        ret
+gt_font:
+        ld      hl, gt_pb
+        rst     008h
+        db      SYS_FONT
+        ret
+gt_tdisp:
+        ld      hl, gt_pb
+        rst     008h
+        db      SYS_TDISP
+        ret
+gt_grf:
+        ld      hl, gt_pb
+        rst     008h
+        db      SYS_GRF_DRAW
+        ret
+gt_pb_zero:
+        ld      hl, gt_pb
+        ld      b, 16
+        xor     a
+gt_pz_lp:
+        ld      (hl), a
+        inc     hl
+        djnz    gt_pz_lp
+        ret
+; gt_pget: hl = x, y = 0 -> a = colour.
+gt_pget:
+        ld      (gt_px), hl
+        ld      hl, 0
+        ld      (gt_py), hl
+; gt_pget2: gt_px/gt_py -> a = colour, carry OOR.
+gt_pget2:
+        call    gt_pb_zero
+        ld      hl, (gt_px)
+        ld      (gt_pb), hl
+        ld      hl, (gt_py)
+        ld      (gt_pb + 2), hl
+        xor     a
+        call    gt_grf
+        ld      a, (gt_pb + 8)
+        ret
+gt_pat_cmp:
+        ld      hl, gt_pat
+        ld      de, gt_gbuf
+        ld      b, 8
+gt_pc_lp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, gt_bad
+        inc     hl
+        inc     de
+        djnz    gt_pc_lp
+        jp      gt_good
+; check helpers: gt_ok carry clear, gt_carry carry
+; set, gt_eq Z, gt_eq0 A=0, gt_ne0 A<>0.  Flags in.
+gt_ok:
+        jr      c, gt_bad
+        jp      gt_good
+gt_carry:
+        jr      nc, gt_bad
+        jp      gt_good
+gt_eq:
+        jr      nz, gt_bad
+        jp      gt_good
+gt_eq0:
+        or      a
+        jr      nz, gt_bad
+        jp      gt_good
+gt_ne0:
+        or      a
+        jr      z, gt_bad
+gt_good:
+        ld      a, 'P'
+        call    gt_log
+        ld      a, (gt_pass)
+        inc     a
+        ld      (gt_pass), a
+        ret
+gt_bad:
+        ld      a, 'F'
+        call    gt_log
+        ld      a, (gt_fail)
+        inc     a
+        ld      (gt_fail), a
+        ret
+; gt_log: append a to the result sequence at
+; 0xE690 (evidence detail; 30 checks).
+gt_log:
+        ld      (gt_tmp), a
+        push    hl
+        push    de
+        ld      hl, 0e690h
+        ld      a, (gt_seq)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (gt_tmp)
+        ld      (hl), a
+        pop     de
+        ld      a, (gt_seq)
+        inc     a
+        ld      (gt_seq), a
+        pop     hl
+        ret
+
+name_drv:       db      ".GFXDRV   "
+evid_magic:     db      "GFX1"
+gt_pat:         db      0ffh, 081h, 0a5h, 099h
+                db      099h, 0a5h, 081h, 0ffh
+gt_text:        db      0, 0f0h
+msg_banner:     db      "GFXTST - FONT/GRAPHIC/TEXT-DISPLAY DRIVER PROOF", 13, 10, 0
+msg_pass:       db      "GFXTST PASS", 13, 10, 0
+msg_fail:       db      "GFXTST FAIL", 13, 10, 0
+msg_nodrv:      db      "GFXTST: .GFXDRV NOT FOUND", 13, 10, 0
+gt_drv:         db      0
+gt_cols:        db      0
+gt_pass:        db      0
+gt_seq:         db      0
+gt_tmp:         db      0
+gt_fail:        db      0
+gt_px:          dw      0
+gt_py:          dw      0
+gt_pb:          ds      16
+gt_gbuf:        ds      8

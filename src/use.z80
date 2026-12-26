@@ -1262,6 +1262,7 @@ drv_table:
         db      "MMLDRV    ", 2, 0, 0
         db      "SEDRV     ", 2, 0, 0
         db      "GTLEDIT   ", 1, 0, 1
+        db      "GFXSET    ", 1, 0, 0
         db      0
 ; name aliases into the table (13-byte entries)
 name_rmm        equ     drv_table

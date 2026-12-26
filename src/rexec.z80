@@ -457,6 +457,76 @@ rx_svc_done:
         pop     ix
         ret
 
+; __rx_gfx(num, fn, pb, base) -> A, or 256 + A on
+; carry: the B20 driver form (SYS_TDISP 64h /
+; SYS_GRF_DRAW 72h / SYS_FONT 92h, A = function,
+; HL = param block, results in the block).
+__rx_gfx:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        ld      l, (ix + 10)
+        ld      h, (ix + 11)    ; base
+        ld      de, rx_gfxbyte - __rexec_base
+        add     hl, de
+        ld      a, (ix + 4)
+        ld      (hl), a         ; patch number byte
+        ld      l, (ix + 8)
+        ld      h, (ix + 9)     ; pb
+        ld      a, (ix + 6)     ; fn
+        push    ix
+        push    iy
+        rst     008h
+rx_gfxbyte:
+        db      0
+        pop     iy
+        pop     ix
+        ld      l, a
+        ld      h, 0
+        jr      nc, rx_gfx_done
+        inc     h               ; 256 + A
+rx_gfx_done:
+        ld      sp, ix
+        pop     ix
+        ret
+
+; __rx_load(name) -> 0 / -1: FS_BEGIN + FS_LOAD a
+; 10-byte TOSD name to its recorded load address
+; (current drive).  The DEVCTRL /dev/gfx install
+; path: delegating to GFXSET through rexec would
+; snapshot-restore 0x4000-0xDFFF over the freshly
+; loaded 0x9000 driver, so DEVCTRL loads it itself.
+__rx_load:
+        push    ix
+        ld      ix, 0
+        add     ix, sp
+        ld      l, (ix + 4)
+        ld      h, (ix + 5)     ; name
+        ld      de, 0e358h      ; NAMEBUF
+        ld      bc, 10
+        ldir
+        push    ix
+        push    iy
+        rst     008h
+        db      042h            ; FS_BEGIN
+        jr      c, rx_load_fail
+        rst     008h
+        db      041h            ; FS_LOAD
+        jr      c, rx_load_fail
+        pop     iy
+        pop     ix
+        ld      hl, 0
+        ld      sp, ix
+        pop     ix
+        ret
+rx_load_fail:
+        pop     iy
+        pop     ix
+        ld      hl, 0ffffh
+        ld      sp, ix
+        pop     ix
+        ret
+
 ; __rx_pm(pb) -> A, or 256 + A on carry: the PM
 ; exec service (RST 08H A0h, HL = parameter block).
 ; IX/IY are saved on the caller stack; with the

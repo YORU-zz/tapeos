@@ -693,6 +693,7 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 | MMLDRV／MMLTST | MML音楽ドライバ（PSG 3チャンネル、CTC割込み／ポーリング駆動）と実証 | fd.d88、uni3.d88（MMLTST は fd.d88） | [programs/mmldrv.md](programs/mmldrv.md) |
 | MATCH3 | Match 3 tiles Unlimited（マッチスリー、PCG／MML最初の消費者） | uni3.d88 | [programs/match3.md](programs/match3.md) |
 | GGTST | GGDRV ゲーム専用グラフィックライブラリ（PCGダブルバッファ）の実証 | fd.d88 | [programs/ggdrv.md](programs/ggdrv.md) |
+| GFXSET／GFXCTL／GFXTST | フォント・グラフィック・テキストディスプレイドライバ（.GFXDRV）の組み込み・設定（GFXCTL は DEVCTRL 委譲先）と実証 | ddmap.d88 | [programs/gfxdrv.md](programs/gfxdrv.md) |
 | SEDRV／SETST | 効果音ドライバ（MMLとは別系統、後勝ち上書き、BGM共存仲裁）と実証 | fd.d88 | [programs/sedrv.md](programs/sedrv.md) |
 | VSHOOT | 縦スクロールシューティング（原作第21話、GGDRV＋SEDRV消費者、2本目の展示ゲーム） | fd.d88 | [programs/vshoot.md](programs/vshoot.md) |
 | .CFIO／CFIOTST | 共通ファイルサービス（版3：上限指定可能な並行オープン）と実証 | fd.d88 ほか | [programs/cfiotst.md](programs/cfiotst.md) |

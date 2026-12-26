@@ -80,6 +80,14 @@ int system2(char *cmd);
 /* RST 08H service dispatch: returns A, or 256 + A
  * when the service returns carry. */
 int rx_svc(int num);
+/* B20 driver dispatch (SYS_TDISP 0x64 / SYS_GRF_DRAW
+ * 0x72 / SYS_FONT 0x92): A = fn, HL = param block,
+ * results in the block; returns A, or 256 + A on
+ * carry (256 + 2 = driver not installed). */
+int rx_gfx(int num, int fn, char *pb);
+/* FS_LOAD a 10-byte TOSD name to its recorded load
+ * address (current drive); 0 / -1. */
+int rx_load(char *name);
 /* MINFO descriptor sector into buf (256 bytes);
  * 0 / -1. */
 int rx_minfo(int drv, char *buf);

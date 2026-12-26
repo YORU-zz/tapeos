@@ -74,6 +74,7 @@
 | [rgcs.md](rgcs.md) | RGCS：PCG／外字エディタ（GAIJI8 作成・編集） |
 | [rgedit.md](rgedit.md) | RGEDIT：RGCS エディタ群（マップ／シナリオ／ミュージック／マップチップ／効果音、原作第25話） |
 | [gwdrv.md](gwdrv.md) | GWDRV／GWTST：GRAM 窓ドライバと実証 |
+| [gfxdrv.md](gfxdrv.md) | GFXDRV／GFXSET／GFXTST：フォント・グラフィック・テキストディスプレイドライバと実証 |
 | [gramsv.md](gramsv.md) | GRAMSV／GRMTST：GRAM リソース管理層と実証 |
 | [hooksv.md](hooksv.md) | HOOKSV／HOOKTST：フック管理者（KEYIN／CONOUT チェーン＋GETLIN 単一所有）と実証 |
 | [jcon.md](jcon.md) | JCON／JCONTST：日本語コンソールドライバ（全角2セル表示＋SKK変換）と実証 |

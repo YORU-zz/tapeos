@@ -440,7 +440,8 @@ i_argadr:
 ;     defined in this version, carry clear (0 = defined
 ;     but its backing absent occurs only on the MZ-80K
 ;     ROM form). BC/DE/HL preserved; Z reflects A == 0.
-;   0xF1 SYSVER: -> A = 12, carry clear. BC/DE/HL kept.
+;   0xF1 SYSVER: -> A = 13, carry clear. BC/DE/HL kept.
+;   (13: B20 font/graphic/text-display drivers 64/72/92)
 ;   (10: RD1 second RAMDISK unit + EMM cap lift, spec 2.4;
 ;    11: SYS_GRAM_EVICT 0x63, inventory B3)
 ;   else: unimplemented - carry set, A and BC/DE/HL kept,
@@ -508,7 +509,7 @@ sys_cap_entry:
 ; carry clear; carry set = not in table. Destroys b, hl.
 sys_tab_scan:
         ld      hl, sys_tab
-        ld      b, 15
+        ld      b, 18
 sys_tab_lp:
         cp      (hl)
         ret     z
@@ -527,9 +528,35 @@ sys_cap_yes:
         or      a
         ret
 sys_ver_entry:
-        ld      a, 12                   ; SYSVER: version 12
+        ld      a, 13                   ; SYSVER: version 13
         or      a                       ; carry clear
         ret
+sys_iocs:
+        ld      hl, IOCS_BASE
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        add     hl, de
+        add     hl, de                  ; hl = table entry
+        jr      sys_go
+sys_svc:
+        sub     040h
+        add     a, a                    ; 2 * service
+        ld      l, a
+        ld      h, 0
+        ld      de, svc_addr_list
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl                  ; hl = service address
+sys_go:
+        pop     bc
+        pop     af
+        pop     de
+        ex      (sp), hl                ; hl restored, target stacked
+        ret                             ; jump to the target
+
 sys_tab:
         db      SYS_DISP_GRAM
         dw      disp_gram
@@ -561,32 +588,12 @@ sys_tab:
         dw      pm_exec_stub
         db      SYS_PM_INFO
         dw      pm_info_stub
-sys_iocs:
-        ld      hl, IOCS_BASE
-        ld      e, a
-        ld      d, 0
-        add     hl, de
-        add     hl, de
-        add     hl, de                  ; hl = table entry
-        jr      sys_go
-sys_svc:
-        sub     040h
-        add     a, a                    ; 2 * service
-        ld      l, a
-        ld      h, 0
-        ld      de, svc_addr_list
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)
-        ex      de, hl                  ; hl = service address
-sys_go:
-        pop     bc
-        pop     af
-        pop     de
-        ex      (sp), hl                ; hl restored, target stacked
-        ret                             ; jump to the target
-
+        db      SYS_TDISP
+        dw      gfx_tdisp
+        db      SYS_GRF_DRAW
+        dw      gfx_grf
+        db      SYS_FONT
+        dw      gfx_font
 ; pm_exec_stub / pm_info_stub: PM layer entries
 ; (0xA0/0xA1).  The body is resident at 0xF700
 ; (.PMOVL, src/pmovl.z80) when installed; the stub
@@ -631,6 +638,45 @@ pm_info_stub:
         ret
         ENDIF
 
+
+; gfx_tdisp / gfx_grf / gfx_font: B20 driver entries
+; (SYS_TDISP 64h / SYS_GRF_DRAW 72h / SYS_FONT 92h,
+; spec 13.6/14.5).  The bodies are the .GFXDRV pool
+; module at 9000h (src/gfxdrv.z80, installed by
+; GFXSET / DEVCTRL / USE); the nucleus checks the
+; "GF" magic and jumps to its gate with C = entry,
+; A = function, HL = param block.  Absent (or another
+; pool occupant): carry set, A = 2.  X1 only; other
+; machines take the defined failure (dg_bad).
+        IF      DEFINED TARGET_X1
+gfx_tdisp:
+        ld      c, 0
+        jr      gfx_go
+gfx_grf:
+        ld      c, 1
+        jr      gfx_go
+gfx_font:
+        ld      c, 2
+gfx_go:
+        push    af
+        ld      a, (09000h)
+        cp      'G'
+        jr      nz, gfx_absent
+        ld      a, (09001h)
+        cp      'F'
+        jr      nz, gfx_absent
+        pop     af
+        jp      09004h
+gfx_absent:
+        pop     af
+        ld      a, 2
+        scf
+        ret
+        ELSE
+gfx_tdisp equ     dg_bad
+gfx_grf equ       dg_bad
+gfx_font equ      dg_bad
+        ENDIF
 
 ; ---------------------------------------------------------------
 ; Display / graphic layers (roadmap 248, spec 13). The

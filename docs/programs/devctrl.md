@@ -17,7 +17,7 @@ DEVCTRL 自体は新しいデバイス層ではありません。テープ搬送
 収録は ddmap.d88 です（MT／USE／USELOOP／PATHRUN／`.EPOOL` と
 同席。委譲には EMM プールと PATHRUN が要ります）。第一候補
 だった tools.d88 `/BIN` は空き 6 レコードで、DEVCTRL
-（17,403 バイト）が入らず、既存物を外すほどの理由は無いため
+（19,596 バイト）が入らず、既存物を外すほどの理由は無いため
 見送りました。MT も同じ理由で ddmap.d88 へ追加収録しました
 （従来の fd.d88／uni2.d88／tools.d88 `/BIN` 収録はそのまま）。
 
@@ -70,8 +70,19 @@ g 4000 [-v] /dev/<name> <sub> [args...]
   も可）→ `USELOOP [-r] LO0: FILE`、`unbind`／`detach` →
   `USELOOP -d LO0:`、`status`／`info`／省略 →
   `USELOOP LO0:`（状態表示）。
+- **FONT／TDISP／GFX**（フォント／テキストディスプレイ／
+  グラフィックドライバ、B20）：`/dev/font` は
+  `info`／`set ank|misaki|misaki16|gaiji`／`glyph KU TEN`／
+  `gaiji get|set CODE [HEX16]`／`reset`、`/dev/tdisp` は
+  `info`／`set COLS [ROWS]`（文字単位画面サイズ）、
+  `/dev/gfx` は `info`／`install`／`stop`／`clear`／
+  `show`／`hide` です。実体は `.GFXDRV` プール席
+  モジュールで、`install` は GFXSET へ委譲し設定
+  ファイル `GFX.CFG` の初期設定を適用します。
+  未組み込み時はその旨と組み込み案内を表示します。
+  詳細は [gfxdrv.md](gfxdrv.md)。
 - **ドライバ名**（RMM／BLINK／KEYMON／HOOKSV／JCON／IME／
-  HDDRV／MMLDRV／SEDRV／GTLEDIT）：`install [args...]`（別名
+  HDDRV／MMLDRV／SEDRV／GTLEDIT／GFXSET）：`install [args...]`（別名
   `start`／`on`）→ `USE <DRIVER> [args...]`、`stop`（別名
   `off`）→ `USE -s <DRIVER>`、`detach`／`uninstall` →
   `USE -u <DRIVER>`、`status`／`info`／`list`／省略 →
@@ -121,6 +132,9 @@ g 4000 [-v] /dev/<name> <sub> [args...]
 | SE（`/DEV/SE`） | ○ 自前（静的） | × | × | × | ○ block/nonblock | 送受信は `/DEV/SE` 読み書き（cf_ctl 15 記述子・16 poll・19 切替え）。開始・停止の概念が無い |
 | PTY（`/DEV/PTY`） | ○ 自前（繋ぎ先・状態） | ○ bind con/jcon/se | × | × | ○ block/nonblock | 停止はコンソールを殺すため作らない。繋ぎ先の開始は各デバイス側 |
 | MTB／MTC／MT | 委 MT status | 委 play/rec | 委 stop/eject | ― | 委 MT 全般 | MT0 と同じストリーム。面の違いは種別（MTB/MT=BLOCK、MTC=CHAR） |
+| FONT | 委 GFXCTL 現在フォント・セル寸法 | 委 GFXCTL set／reset | × | × | 委 GFXCTL glyph／gaiji get・set | 停止はコンソール文字を殺すため作らない（切り離しは /dev/gfx stop） |
+| TDISP | 委 GFXCTL 桁×行・セル寸法 | 委 GFXCTL set COLS [ROWS] | × | × | × | 同上。行数可変はフォント高切替待ち |
+| GFX | 委 GFXCTL 面寸法 | 委 GFXCTL install | 委 GFXCTL stop | 委 同左 | 委 GFXCTL clear／show／hide | 描画プリミティブは SYS_GRF_DRAW の領分。DEVCTRL 本体が 0x9000 席を覆うため全て委譲 |
 
 セルフビルドキットについては、平坦 C ツール群に
 `DEVCTRL.LST` のような個別キットの慣習が無い（CFILER も
@@ -131,7 +145,7 @@ g 4000 [-v] /dev/<name> <sub> [args...]
 ## 実装メモ
 
 平坦 C プログラム（`src/devctrl.c`、ロード 0x4000、
-17,403 バイト）。`tools/ccbuild.py` の平坦 C ツールとして
+19,596 バイト）。`tools/ccbuild.py` の平坦 C ツールとして
 登録し、crt は CFILER と同じ `ccrt_cc`、サイズ上限は
 CFILER 形（0x8000 未満。0xD000 のドライバ席とスタックを
 侵さない）です。出力は CFILER と同じく `__cc_conout` 直接で、

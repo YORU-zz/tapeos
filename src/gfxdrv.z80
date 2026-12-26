@@ -1,0 +1,1640 @@
+; ===============================================================
+; gfxdrv.z80 - font / graphic / text-display driver
+; module (.GFXDRV, inventory B20: graphic driver 42,
+; font driver 136, TOS-V 137; user direction
+; 2026-12-26, novel ep.60 Japanese console / DOS/V
+; V-TEXT shape).  TOSD file, load 0x9000 (the pool-
+; module seat, the GWDRV / CFIO pattern), X1 only.
+;
+; The bodies (about 3.1 KB) fit neither the nucleus
+; seat (43 bytes free) nor the 0xEFA0 overlay seat
+; (1632 bytes), so the driver is a pool module:
+; installing it (GFXSET, or DEVCTRL /dev/gfx install,
+; or USE GFXSET) loads it at 0x9000 and thereby adds
+; the three services to the system-call layer; the
+; nucleus stubs check the "GF" magic and answer the
+; defined failure (carry, A=2) while it is absent.
+; The seat is mutually exclusive with SCMCORE / CFIO /
+; EDIS / GWDRV there (pool header ID "GFXD", spec
+; 2.13): a program that loads CFIO over it loses the
+; driver until GFXSET runs again.
+;   gate +4: C = entry, A = function, HL = param block
+;   entry 0  SYS_TDISP 0x64 text-display driver
+;   entry 1  SYS_GRF_DRAW 0x72 graphic extension
+;   entry 2  SYS_FONT 0x92 font driver
+; Results ride in the parameter block; A = 0 + carry
+; clear on success, A = error + carry set on failure
+; (1 bad argument, 2 no backing, 3 out of range).
+; HL = param block on return; BC/DE/IX/IY destroyed.
+; Not reentrant (static work).
+;
+; Persistent state lives outside the seat so eviction
+; loses nothing: the font state cell FONTST (0EA80h,
+; 16 bytes, magic "FT") and the user gaiji table
+; (0EA90h, 16 codes 0F0h-0FFh x 8 bytes) sit in the
+; free work-page span past the scheduler table
+; (0EA10h-0EA74h) and below the PM trampoline
+; (0EB40h).  A missing magic means defaults (ANK
+; 8x8), so no boot initialisation is needed;
+; SYS_FONT fn5 resets.  Initial settings come from
+; the config file GFX.CFG, applied by GFXSET at
+; install time (docs/programs/gfxdrv.md).
+;
+; Glyph sources: MISAKI8 (ku 1-84) and GAIJI8 (ku
+; 85-94) are read from the shared EMM allocations
+; MDVFONT / GAIJI8 when live (JCON/MDV/KSCED load
+; them); this driver does not load font files itself.
+; ANK glyph readback is the defined failure: the X1
+; CGROM has no random-access read port.
+; ===============================================================
+
+TARGET_X1       equ     1
+FRONT_SEPARATE  equ     1
+
+        include "src/machine_x1.inc"
+        include "src/common.inc"
+
+FONTST          equ     0ea80h          ; font state cell
+GAIJI_USER      equ     0ea90h          ; 16 x 8B user gaiji
+C_NMADR_L       equ     IOCS_BASE + 3 * 35
+
+        org     09000h
+        db      "GF", 1, 0              ; magic, ver, err
+        jp      gfx_entry               ; +4 gate
+        ds      17, 0                   ; +7..+23 reserved
+        db      "GFXD"                  ; +24 pool ID
+        db      0                       ; +28 destructive flag
+        db      1                       ; +29 pool header ver.
+        ds      2, 0                    ; +30 reserved
+gfx_entry:
+        ld      (g_fn), a
+        push    hl
+        pop     iy                      ; iy = param block
+        inc     c
+        dec     c
+        jp      z, tdisp
+        dec     c
+        jp      z, grf
+        dec     c
+        jp      z, font
+        ld      a, 1
+        scf
+        ret
+
+g_ok:
+        push    iy
+        pop     hl                      ; HL = param block
+        xor     a
+        ret
+g_bad:
+        push    iy
+        pop     hl
+        ld      a, 1
+        scf
+        ret
+g_noback:
+        push    iy
+        pop     hl
+        ld      a, 2
+        scf
+        ret
+g_range:
+        push    iy
+        pop     hl
+        ld      a, 3
+        scf
+        ret
+
+; ---------------------------------------------------------------
+; Text-display driver (SYS_TDISP 0x64).  Character-unit
+; screen size get/set: the V-TEXT half of TOS-V.  The
+; X1 hardware offers 40x25 and 80x25 (text and graphic
+; planes share one width, spec 13.5); rows other than
+; 25 are refused until a font-height switch exists
+; (documented empty cell).  Cell size follows the
+; current font (FONTST), so display + font together
+; decide the character geometry.
+;   fn0 get: pb+0 cols, +1 rows, +2 cell w, +3 cell h,
+;            +4 flags (bit0 cols switchable, bit1
+;            font switchable)
+;   fn1 set: pb+0 cols (40/80), +1 rows (25 or 0=keep)
+;            switching clears the screen, cursor home
+;            (the DISP_MODE contract)
+; ---------------------------------------------------------------
+tdisp:
+        ld      a, (g_fn)
+        or      a
+        jp      z, td_get
+        dec     a
+        jp      z, td_set
+        jp      g_bad
+td_get:
+        ld      a, (scr_w)
+        ld      (iy + 0), a
+        ld      (iy + 1), 25
+        call    font_state              ; hl = FONTST
+        ld      a, (hl)                 ; cell w at +4
+        inc     hl
+        inc     hl
+        inc     hl
+        inc     hl
+        ld      a, (hl)
+        ld      (iy + 2), a
+        inc     hl
+        ld      a, (hl)
+        ld      (iy + 3), a
+        ld      (iy + 4), 003h
+        jp      g_ok
+td_set:
+        ld      a, (iy + 1)             ; rows
+        or      a
+        jp      z, td_rows_ok
+        cp      25
+        jp      nz, g_bad
+td_rows_ok:
+        ld      a, (iy + 0)             ; cols
+        cp      40
+        jp      z, td_cols_ok
+        cp      80
+        jp      nz, g_bad
+td_cols_ok:
+        ld      b, a
+        ld      a, (scr_w)
+        cp      b
+        jp      z, g_ok                 ; already there
+        ld      a, b
+        ld      (scr_w), a
+        ld      hl, td_tab40
+        cp      80
+        jp      nz, td_go
+        ld      hl, td_tab80
+td_go:
+        ld      e, 0                    ; CRTC register no.
+td_lp:
+        ld      bc, 01800h
+        ld      a, e
+        out     (c), a
+        inc     bc
+        ld      a, (hl)
+        out     (c), a
+        inc     hl
+        inc     e
+        ld      a, e
+        cp      4
+        jp      nz, td_lp
+        ld      bc, 01a03h              ; 8255 BSR: PC6
+        ld      a, (hl)
+        out     (c), a
+        call    C_CLRSCR
+        jp      g_ok
+td_tab40:
+        db      037h, 028h, 02dh, 034h, 00dh
+td_tab80:
+        db      06fh, 050h, 059h, 038h, 00ch
+
+; ---------------------------------------------------------------
+; Font driver (SYS_FONT 0x92).
+;   pb+0 font id, +1 cell w, +2 cell h, +3 flags,
+;   +4 ku, +5 ten / user code, +6 glyph buffer ptr
+;   fn0 set font: id 0 ANK8, 1 MISAKI8, 2 MISAKI16
+;       (16x8 double-width), 3 GAIJI8.  Cell size is
+;       derived from the id and written back.
+;   fn1 get current font (pb+0..3 filled)
+;   fn2 glyph read: ku/ten -> 8 bytes at ptr.
+;       ANK: defined failure (no CGROM read port).
+;       ku 1-84: MDVFONT; ku 85-94: GAIJI8;
+;       ku 0, ten 0F0h-0FFh: user gaiji table.
+;   fn3 gaiji set: ten 0F0h-0FFh, 8 bytes at ptr ->
+;       user table (GAIJI8 file editing is RGCS).
+;   fn4 gaiji get: ten 0F0h-0FFh -> 8 bytes at ptr.
+;   fn5 reset to defaults (ANK8, user table kept).
+; FONTST: +0 "F", +1 "T", +2 id, +3 flags,
+;         +4 cell w, +5 cell h, +6..15 reserved.
+; ---------------------------------------------------------------
+font:
+        ld      a, (g_fn)
+        or      a
+        jp      z, f_set
+        dec     a
+        jp      z, f_get
+        dec     a
+        jp      z, f_glyph
+        dec     a
+        jp      z, f_gaiji_set
+        dec     a
+        jp      z, f_gaiji_get
+        dec     a
+        jp      z, f_reset
+        jp      g_bad
+f_reset:
+        call    font_state
+        ld      (hl), 'F'
+        inc     hl
+        ld      (hl), 'T'
+        inc     hl
+        xor     a
+        ld      (hl), a                 ; id 0
+        inc     hl
+        ld      (hl), a                 ; flags
+        inc     hl
+        ld      (hl), 8
+        inc     hl
+        ld      (hl), 8
+        jp      g_ok
+; font_state: -> hl = FONTST, defaults planted when
+; the magic is absent.  Destroys a, hl.
+font_state:
+        ld      hl, FONTST
+        ld      a, (hl)
+        cp      'F'
+        jp      nz, fs_init
+        inc     hl
+        ld      a, (hl)
+        cp      'T'
+        jp      nz, fs_init
+        ld      hl, FONTST
+        ret
+fs_init:
+        ld      hl, FONTST
+        ld      (hl), 'F'
+        inc     hl
+        ld      (hl), 'T'
+        inc     hl
+        xor     a
+        ld      (hl), a
+        inc     hl
+        ld      (hl), a
+        inc     hl
+        ld      (hl), 8
+        inc     hl
+        ld      (hl), 8
+        ld      hl, FONTST
+        ret
+f_set:
+        ld      a, (iy + 0)
+        cp      4
+        jp      nc, g_bad
+        ld      (g_tmp), a
+        call    font_state
+        inc     hl
+        inc     hl
+        ld      a, (g_tmp)
+        ld      (hl), a                  ; id
+        inc     hl
+        ld      (hl), 0                 ; flags
+        inc     hl
+        ld      (hl), 8                 ; cell w
+        cp      2
+        jp      nz, f_set_h
+        ld      (hl), 16
+f_set_h:
+        inc     hl
+        ld      (hl), 8                 ; cell h
+        ; fall through: report the new setting
+f_get:
+        call    font_state
+        inc     hl
+        inc     hl
+        ld      a, (hl)
+        ld      (iy + 0), a
+        inc     hl
+        ld      a, (hl)
+        ld      (iy + 3), a
+        inc     hl
+        ld      a, (hl)
+        ld      (iy + 1), a
+        inc     hl
+        ld      a, (hl)
+        ld      (iy + 2), a
+        jp      g_ok
+f_gaiji_set:
+        ld      a, (iy + 5)
+        cp      0f0h
+        jp      c, g_bad
+        call    gaiji_slot              ; hl = slot
+        ex      de, hl
+        ld      l, (iy + 6)
+        ld      h, (iy + 7)
+        ld      bc, 8
+        ldir
+        jp      g_ok
+f_gaiji_get:
+        ld      a, (iy + 5)
+        cp      0f0h
+        jp      c, g_bad
+        call    gaiji_slot
+        ld      e, (iy + 6)
+        ld      d, (iy + 7)
+        ld      bc, 8
+        ldir
+        jp      g_ok
+; gaiji_slot: a = code 0F0h-0FFh -> hl = table slot.
+gaiji_slot:
+        and     00fh
+        add     a, a
+        add     a, a
+        add     a, a                    ; x8
+        ld      l, a
+        ld      h, 0
+        ld      de, GAIJI_USER
+        add     hl, de
+        ret
+; f_glyph: ku/ten -> 8 bytes at pb ptr.  Also the
+; graphic text path's glyph source (g_gbuf).
+f_glyph:
+        call    font_state
+        inc     hl
+        inc     hl
+        ld      a, (hl)                 ; font id
+        or      a
+        jp      z, g_noback             ; ANK: no read port
+        ld      (g_tmp), a
+        ld      a, (iy + 4)             ; ku
+        or      a
+        jp      z, fg_user
+        cp      85
+        jp      c, fg_misaki
+        cp      95
+        jp      nc, g_bad
+        ; ku 85-94: GAIJI8 allocation
+        sub     85
+        ld      (g_row), a
+        ld      hl, name_gaiji
+        jp      fg_emm
+fg_misaki:
+        ld      b, a
+        ld      a, (g_tmp)
+        cp      3
+        jp      z, g_bad                ; GAIJI8: ku 85-94 only
+        ld      a, b
+        dec     a
+        ld      (g_row), a
+        ld      hl, name_font
+fg_emm:
+        ld      a, (iy + 5)             ; ten 1-94
+        or      a
+        jp      z, g_bad
+        cp      95
+        jp      nc, g_bad
+        dec     a
+        ld      (g_col), a
+        call    emm_glyph               ; hl = name
+        ret     c                       ; A = 2 already
+        jp      g_ok
+fg_user:
+        ld      a, (iy + 5)
+        cp      0f0h
+        jp      c, g_bad
+        call    gaiji_slot
+        ld      e, (iy + 6)
+        ld      d, (iy + 7)
+        ld      bc, 8
+        ldir
+        jp      g_ok
+name_font:
+        db      "MDVFONT   "
+name_gaiji:
+        db      "GAIJI8    "
+; emm_glyph: hl = allocation name, g_row/g_col set,
+; destination = pb ptr.  Carry + A=2 when the named
+; EMM allocation is not live.
+emm_glyph:
+        ld      a, 1                    ; kind = EMM pool
+        ld      b, 0                    ; NM_FIND
+        push    iy
+        call    nm_call                 ; hl = head page
+        pop     iy
+        jp      c, g_noback
+        ; EMM address = head * 4096 + 16 + offset,
+        ; offset = 16 + (row * 94 + col) * 8
+        ld      (g_head), hl
+        ld      a, (g_row)
+        ld      l, a
+        ld      h, 0
+        ld      d, h
+        ld      e, l
+        add     hl, hl                  ; x2
+        ld      b, h
+        ld      c, l                    ; bc = row*2
+        add     hl, hl                  ; x4
+        add     hl, hl                  ; x8
+        add     hl, hl                  ; x16
+        add     hl, hl                  ; x32
+        ld      d, h
+        ld      e, l                    ; de = row*32
+        add     hl, hl                  ; x64
+        add     hl, de                  ; x96
+        or      a
+        sbc     hl, bc                  ; x94
+        ld      a, (g_col)
+        ld      e, a
+        ld      d, 0
+        add     hl, de                  ; index
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl                  ; x8
+        ld      de, 32                  ; 16 payload + 16 hdr
+        add     hl, de                  ; offset in extent
+        ld      (g_off), hl
+        ld      hl, (g_head)
+        ld      a, l
+        and     00fh
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a                    ; head low nibble <<4
+        ld      (g_addr + 1), a
+        ld      a, l
+        srl     a
+        srl     a
+        srl     a
+        srl     a
+        ld      e, a
+        ld      a, h
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a
+        or      e
+        ld      (g_addr + 2), a
+        xor     a
+        ld      (g_addr), a
+        ld      hl, (g_off)
+        ld      a, (g_addr)
+        add     a, l
+        ld      (g_addr), a
+        ld      a, (g_addr + 1)
+        adc     a, h
+        ld      (g_addr + 1), a
+        ld      a, (g_addr + 2)
+        adc     a, 0
+        ld      (g_addr + 2), a
+        ld      bc, 00d00h
+        ld      a, (g_addr)
+        out     (c), a
+        inc     c
+        ld      a, (g_addr + 1)
+        out     (c), a
+        inc     c
+        ld      a, (g_addr + 2)
+        out     (c), a
+        ld      l, (iy + 6)
+        ld      h, (iy + 7)
+        ld      bc, 00d03h
+        ld      e, 8
+eg_rd:
+        in      a, (c)
+        ld      (hl), a
+        inc     hl
+        dec     e
+        jp      nz, eg_rd
+        or      a                       ; carry clear
+        ret
+; nm_call: B = entry, A = kind, HL = name (nmlib.inc
+; contract, inlined: the library's pool-grow half is
+; not wanted in the seat).
+nm_call:
+        push    hl
+        push    af
+        push    bc
+        call    C_NMADR_L
+        jp      c, nm_absent
+        pop     bc
+        ld      a, b
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        inc     hl
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        pop     af
+        ex      (sp), hl
+        ret
+nm_absent:
+        pop     bc
+        pop     af
+        pop     hl
+        ld      a, 2
+        scf
+        ret
+
+; ---------------------------------------------------------------
+; Graphic driver extension (SYS_GRF_DRAW 0x72).
+;   pb+0 x0, +2 y0, +4 x1, +6 y1 (words),
+;   +8 colour, +9 aux, +10 ptr / dst x, +12 count / dst y
+;   fn0 point get: colour -> pb+8
+;   fn1 line x0,y0-x1,y1
+;   fn2 rectangle outline (inclusive corners)
+;   fn3 rectangle fill
+;   fn4 ellipse outline: centre x0,y0, radii x1,y1
+;       (32-segment approximation, radii <= 255)
+;   fn5 move (blit): src x0,y0, w=x1, h=y1,
+;       dst = pb+10/pb+12; overlap-safe direction
+;   fn6 rotate region: x0,y0, w=x1, h=y1,
+;       aux = quarter turns clockwise 1-3,
+;       w*h <= 256 (seat buffer cap)
+;   fn7 text: x0,y0, colour, ptr = ku/ten pairs,
+;       count = characters; advance = font cell w.
+;       aux bit0: opaque background (else transparent)
+;   fn8 glyph: x0,y0, colour, pb+10 ku, pb+11 ten
+; Drawing clips to the plane (scr_w*8 x 200); a fully
+; out-of-range point get is carry + A=3.  Colour bits
+; are B/R/G as GRF_POINT; planes whose bit is clear
+; are cleared, so colour 0 erases.
+; ---------------------------------------------------------------
+grf:
+        ld      a, (g_fn)
+        or      a
+        jp      z, gr_pget
+        dec     a
+        jp      z, gr_line
+        dec     a
+        jp      z, gr_rect
+        dec     a
+        jp      z, gr_fill
+        dec     a
+        jp      z, gr_ellipse
+        dec     a
+        jp      z, gr_move
+        dec     a
+        jp      z, gr_rotate
+        dec     a
+        jp      z, gr_text
+        dec     a
+        jp      z, gr_glyph
+        jp      g_bad
+gr_pget:
+        call    pb_xy0
+        call    px_get                  ; a = colour / carry
+        jp      c, g_range
+        ld      (iy + 8), a
+        jp      g_ok
+; pb_xy0: g_x/g_y = pb x0/y0.  pb_xy1 likewise x1/y1
+; into g_x1/g_y1.  Colour into g_color.
+pb_xy0:
+        ld      l, (iy + 0)
+        ld      h, (iy + 1)
+        ld      (g_x), hl
+        ld      l, (iy + 2)
+        ld      h, (iy + 3)
+        ld      (g_y), hl
+        ld      a, (iy + 8)
+        ld      (g_color), a
+        ret
+pb_xy1:
+        ld      l, (iy + 4)
+        ld      h, (iy + 5)
+        ld      (g_x1), hl
+        ld      l, (iy + 6)
+        ld      h, (iy + 7)
+        ld      (g_y1), hl
+        ret
+gr_line:
+        call    pb_xy0
+        call    pb_xy1
+        call    line_draw
+        jp      g_ok
+gr_rect:
+        call    pb_xy0
+        call    pb_xy1
+        call    norm_rect
+        ; corners saved: line_draw2 owns g_x/g_y
+        ld      hl, (g_x)
+        ld      (g_cx), hl
+        ld      hl, (g_y)
+        ld      (g_cy), hl
+        ; top and bottom
+        ld      hl, (g_cx)
+        ld      (g_lx0), hl
+        ld      hl, (g_x1)
+        ld      (g_lx1), hl
+        ld      hl, (g_cy)
+        ld      (g_ly0), hl
+        ld      (g_ly1), hl
+        call    line_draw2
+        ld      hl, (g_cx)
+        ld      (g_lx0), hl
+        ld      hl, (g_x1)
+        ld      (g_lx1), hl
+        ld      hl, (g_y1)
+        ld      (g_ly0), hl
+        ld      (g_ly1), hl
+        call    line_draw2
+        ; left and right
+        ld      hl, (g_cy)
+        ld      (g_ly0), hl
+        ld      hl, (g_y1)
+        ld      (g_ly1), hl
+        ld      hl, (g_cx)
+        ld      (g_lx0), hl
+        ld      (g_lx1), hl
+        call    line_draw2
+        ld      hl, (g_cy)
+        ld      (g_ly0), hl
+        ld      hl, (g_y1)
+        ld      (g_ly1), hl
+        ld      hl, (g_x1)
+        ld      (g_lx0), hl
+        ld      (g_lx1), hl
+        call    line_draw2
+        jp      g_ok
+gr_fill:
+        call    pb_xy0
+        call    pb_xy1
+        call    norm_rect
+        ld      hl, (g_x)
+        ld      (g_cx), hl              ; x0 survives
+        ld      hl, (g_y)               ; line_draw2
+        ld      (g_cy), hl              ; current row
+gf_y:
+        ld      hl, (g_cx)
+        ld      (g_lx0), hl
+        ld      hl, (g_x1)
+        ld      (g_lx1), hl
+        ld      hl, (g_cy)
+        ld      (g_ly0), hl
+        ld      (g_ly1), hl
+        call    line_draw2
+        ld      hl, (g_cy)
+        inc     hl
+        ld      (g_cy), hl
+        ld      de, (g_y1)
+        or      a
+        sbc     hl, de
+        jp      c, gf_y
+        jp      z, gf_y
+        jp      g_ok
+; norm_rect: order g_x<=g_x1, g_y<=g_y1.
+norm_rect:
+        ld      hl, (g_x1)
+        ld      de, (g_x)
+        or      a
+        sbc     hl, de
+        jp      nc, nr_y
+        ld      hl, (g_x)
+        ld      (g_x1), hl
+        ld      (g_x), de
+nr_y:
+        ld      hl, (g_y1)
+        ld      de, (g_y)
+        or      a
+        sbc     hl, de
+        ret     nc
+        ld      hl, (g_y)
+        ld      (g_y1), hl
+        ld      (g_y), de
+        ret
+; line_draw: g_x,g_y -> g_x1,g_y1.  line_draw2:
+; g_lx0,g_ly0 -> g_lx1,g_ly1 (rect/fill work cells,
+; so the caller's corners survive).  Bresenham,
+; endpoints may sit outside the plane (plot clips);
+; coordinates above 1023 are refused by the caller
+; contract (documented), the loop is bounded by
+; max(|dx|,|dy|) steps.
+line_draw:
+        ld      hl, (g_x)
+        ld      (g_lx0), hl
+        ld      hl, (g_y)
+        ld      (g_ly0), hl
+        ld      hl, (g_x1)
+        ld      (g_lx1), hl
+        ld      hl, (g_y1)
+        ld      (g_ly1), hl
+line_draw2:
+        ; dx = |x1-x0|, sx = sign
+        ld      hl, (g_lx1)
+        ld      de, (g_lx0)
+        or      a
+        sbc     hl, de
+        ld      (g_dx), hl
+        ld      a, 1
+        ld      (g_sx), a
+        bit     7, h
+        jp      z, ld_dy
+        ld      a, 0ffh
+        ld      (g_sx), a
+        call    neg_hl
+        ld      (g_dx), hl
+ld_dy:
+        ld      hl, (g_ly1)
+        ld      de, (g_ly0)
+        or      a
+        sbc     hl, de
+        ld      (g_dy), hl
+        ld      a, 1
+        ld      (g_sy), a
+        bit     7, h
+        jp      z, ld_err
+        ld      a, 0ffh
+        ld      (g_sy), a
+        call    neg_hl
+        ld      (g_dy), hl
+ld_err:
+        ; err = dx - dy
+        ld      hl, (g_dx)
+        ld      de, (g_dy)
+        or      a
+        sbc     hl, de
+        ld      (g_err), hl
+ld_lp:
+        ld      hl, (g_lx0)
+        ld      (g_x), hl
+        ld      hl, (g_ly0)
+        ld      (g_y), hl
+        call    px_plot
+        ld      hl, (g_lx0)
+        ld      de, (g_lx1)
+        or      a
+        sbc     hl, de
+        jp      nz, ld_step
+        ld      hl, (g_ly0)
+        ld      de, (g_ly1)
+        or      a
+        sbc     hl, de
+        ret     z
+ld_step:
+        ld      hl, (g_err)
+        add     hl, hl                  ; e2 = 2*err
+        ld      (g_e2), hl
+        ; if e2 > -dy: err -= dy, x += sx
+        ld      de, (g_dy)
+        call    neg_de
+        call    cmp_s                   ; e2 vs -dy, signed
+        jp      c, ld_ytest
+        jp      z, ld_ytest
+        ld      hl, (g_err)
+        ld      de, (g_dy)
+        or      a
+        sbc     hl, de
+        ld      (g_err), hl
+        ld      a, (g_sx)
+        ld      e, a
+        ld      d, 0
+        bit     7, a
+        jp      z, ld_xadd
+        ld      d, 0ffh
+ld_xadd:
+        ld      hl, (g_lx0)
+        add     hl, de
+        ld      (g_lx0), hl
+ld_ytest:
+        ; if e2 < dx: err += dx, y += sy
+        ld      hl, (g_e2)
+        ld      de, (g_dx)
+        call    cmp_s                   ; e2 vs dx, signed
+        jp      nc, ld_lp               ; no y step: loop
+        ld      hl, (g_err)
+        ld      de, (g_dx)
+        add     hl, de
+        ld      (g_err), hl
+        ld      a, (g_sy)
+        ld      e, a
+        ld      d, 0
+        bit     7, a
+        jp      z, ld_yadd
+        ld      d, 0ffh
+ld_yadd:
+        ld      hl, (g_ly0)
+        add     hl, de
+        ld      (g_ly0), hl
+        jp      ld_lp
+; cmp_s: signed HL vs DE -> carry if HL < DE,
+; zero if equal.  HL destroyed.
+cmp_s:
+        ld      a, h
+        xor     d
+        jp      p, cmp_u                ; same sign: unsigned
+        ld      a, h
+        or      1                       ; zero clear
+        add     a, a                    ; carry = HL sign
+        ret
+cmp_u:
+        or      a
+        sbc     hl, de
+        ret
+neg_hl:
+        ld      a, h
+        cpl
+        ld      h, a
+        ld      a, l
+        cpl
+        ld      l, a
+        inc     hl
+        ret
+neg_de:
+        ld      a, d
+        cpl
+        ld      d, a
+        ld      a, e
+        cpl
+        ld      e, a
+        inc     de
+        ret
+; ellipse: 32 segments, quarter sine table (x256).
+gr_ellipse:
+        call    pb_xy0                  ; centre
+        call    pb_xy1                  ; radii
+        ld      hl, (g_x)               ; centre survives
+        ld      (g_cx), hl              ; line_draw2/px_plot
+        ld      hl, (g_y)               ; (they own g_x/g_y)
+        ld      (g_cy), hl
+        ld      a, (g_x1 + 1)
+        or      a
+        jp      nz, g_bad
+        ld      a, (g_y1 + 1)
+        or      a
+        jp      nz, g_bad
+        xor     a
+        ld      (g_seg), a
+        call    ell_point               ; segment 0 point
+        ld      hl, (g_ex)
+        ld      (g_fx), hl
+        ld      hl, (g_ey)
+        ld      (g_fy), hl
+ge_lp:
+        ld      hl, (g_ex)
+        ld      (g_lx0), hl
+        ld      hl, (g_ey)
+        ld      (g_ly0), hl
+        ld      a, (g_seg)
+        inc     a
+        ld      (g_seg), a
+        cp      32
+        jp      z, ge_last
+        call    ell_point
+        jp      ge_draw
+ge_last:
+        ld      hl, (g_fx)
+        ld      (g_ex), hl
+        ld      hl, (g_fy)
+        ld      (g_ey), hl
+ge_draw:
+        ld      hl, (g_ex)
+        ld      (g_lx1), hl
+        ld      hl, (g_ey)
+        ld      (g_ly1), hl
+        call    line_draw2
+        ld      a, (g_seg)
+        cp      32
+        jp      nz, ge_lp
+        jp      g_ok
+; ell_point: g_seg 0-31 -> g_ex/g_ey.
+ell_point:
+        ld      a, (g_seg)
+        and     007h                    ; within quadrant
+        ld      (g_qi), a
+        ld      a, (g_seg)
+        srl     a
+        srl     a
+        srl     a
+        ld      (g_quad), a             ; 0-3
+        ; sin/cos index by quadrant parity
+        ld      a, (g_quad)
+        and     1
+        jp      nz, ep_odd
+        ld      a, (g_qi)               ; sin idx = qi
+        ld      (g_si), a
+        jp      ep_idx
+ep_odd:
+        ld      a, 8
+        ld      b, a
+        ld      a, (g_qi)
+        ld      c, a
+        ld      a, b
+        sub     c
+        ld      (g_si), a               ; sin idx = 8-qi
+        ld      a, (g_qi)
+        ld      (g_ci), a               ; cos idx = qi
+        jp      ep_val
+ep_idx:
+        ld      a, 8
+        ld      b, a
+        ld      a, (g_qi)
+        ld      c, a
+        ld      a, b
+        sub     c
+        ld      (g_ci), a               ; cos idx = 8-qi
+ep_val:
+        ld      a, (g_ci)
+        call    sin_tab                 ; a = cos x256 (255 max)
+        ld      b, a
+        ld      a, (g_x1)               ; rx
+        call    mul8                    ; hl = rx*cos
+        ld      a, h                     ; /256 approx: high byte
+        ld      l, a
+        ld      h, 0
+        ; sign x: quadrants 1,2 negative
+        ld      a, (g_quad)
+        cp      1
+        jp      z, ep_xneg
+        cp      2
+        jp      nz, ep_xpos
+ep_xneg:
+        call    neg_hl
+ep_xpos:
+        ld      de, (g_cx)
+        add     hl, de
+        ld      (g_ex), hl
+        ld      a, (g_si)
+        call    sin_tab
+        ld      b, a
+        ld      a, (g_y1)               ; ry
+        call    mul8
+        ld      a, h
+        ld      l, a
+        ld      h, 0
+        ld      a, (g_quad)
+        cp      2
+        jp      c, ep_ypos               ; quad 0,1: +y down
+        call    neg_hl
+ep_ypos:
+        ld      de, (g_cy)
+        add     hl, de
+        ld      (g_ey), hl
+        ret
+sin_tab:
+        ld      hl, sin_q
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, (hl)
+        ret
+sin_q:
+        db      0, 50, 98, 142, 181, 213, 237, 251, 255
+; mul8: a * b -> hl (unsigned bytes).
+mul8:
+        ld      hl, 0
+        ld      d, 0
+        ld      e, a
+        ld      a, b
+        or      a
+        ret     z
+        ld      b, a
+mul8_lp:
+        add     hl, de
+        djnz    mul8_lp
+        ret
+; move (blit) and rotate share the region walk.
+gr_move:
+        call    pb_xy0
+        call    pb_xy1                  ; w/h in x1/y1
+        ld      l, (iy + 10)
+        ld      h, (iy + 11)
+        ld      (g_dstx), hl
+        ld      l, (iy + 12)
+        ld      h, (iy + 13)
+        ld      (g_dsty), hl
+        call    region_check
+        ret     c
+        ; y direction: reverse when dsty > y0
+        ld      hl, (g_dsty)
+        ld      de, (g_y)
+        or      a
+        sbc     hl, de
+        ld      a, 0
+        jp      c, gm_ydir
+        jp      z, gm_ydir
+        ld      a, 1
+gm_ydir:
+        ld      (g_yrev), a
+        ld      hl, (g_dstx)
+        ld      de, (g_x)
+        or      a
+        sbc     hl, de
+        ld      a, 0
+        jp      c, gm_xdir
+        jp      z, gm_xdir
+        ld      a, 1
+gm_xdir:
+        ld      (g_xrev), a
+        ld      hl, (g_y1)
+        ld      (g_rows), hl
+gm_row:
+        ld      a, (g_yrev)
+        or      a
+        jp      nz, gm_yrev
+        ld      hl, (g_rows)
+        ld      de, (g_y1)
+        or      a
+        sbc     hl, de                  ; -(row index)
+        call    neg_hl                  ; row = h - rows
+        jp      gm_yhave
+gm_yrev:
+        ld      hl, (g_rows)
+        dec     hl                      ; row = rows-1
+gm_yhave:
+        ld      (g_rowi), hl
+        ld      hl, (g_x1)
+        ld      (g_cols), hl
+gm_col:
+        ld      a, (g_xrev)
+        or      a
+        jp      nz, gm_xrev
+        ld      hl, (g_cols)
+        ld      de, (g_x1)
+        or      a
+        sbc     hl, de
+        call    neg_hl
+        jp      gm_xhave
+gm_xrev:
+        ld      hl, (g_cols)
+        dec     hl
+gm_xhave:
+        ld      (g_coli), hl
+        ld      hl, (g_x)
+        ld      de, (g_coli)
+        add     hl, de
+        ld      (g_x), hl
+        push    hl
+        ld      hl, (g_y)
+        ld      de, (g_rowi)
+        add     hl, de
+        ld      (g_y), hl
+        push    hl
+        call    px_get                  ; a = colour / 0 OOR
+        ld      (g_color), a
+        ld      hl, (g_dstx)
+        ld      de, (g_coli)
+        add     hl, de
+        ld      (g_x), hl
+        ld      hl, (g_dsty)
+        ld      de, (g_rowi)
+        add     hl, de
+        ld      (g_y), hl
+        call    px_plot
+        pop     hl
+        ld      (g_y), hl
+        pop     hl
+        ; restore src x0: g_x currently dst; recompute
+        ld      l, (iy + 0)
+        ld      h, (iy + 1)
+        ld      (g_x), hl
+        ld      l, (iy + 2)
+        ld      h, (iy + 3)
+        ld      (g_y), hl
+        ld      hl, (g_cols)
+        dec     hl
+        ld      (g_cols), hl
+        ld      a, h
+        or      l
+        jp      nz, gm_col
+        ld      hl, (g_rows)
+        dec     hl
+        ld      (g_rows), hl
+        ld      a, h
+        or      l
+        jp      nz, gm_row
+        jp      g_ok
+; region_check: w/h (g_x1/g_y1) nonzero and <= 640/200.
+region_check:
+        ld      hl, (g_x1)
+        ld      a, h
+        or      l
+        jp      z, g_bad
+        ld      hl, (g_y1)
+        ld      a, h
+        or      l
+        jp      z, g_bad
+        or      a                        ; carry clear
+        ret
+gr_rotate:
+        call    pb_xy0
+        call    pb_xy1
+        call    region_check
+        ret     c
+        ld      a, (iy + 9)             ; turns 1-3
+        or      a
+        jp      z, g_bad
+        cp      4
+        jp      nc, g_bad
+        ld      (g_turns), a
+        ; w*h <= 256: both <= 256 and product check
+        ld      a, (g_x1 + 1)
+        or      a
+        jp      nz, g_bad
+        ld      a, (g_y1 + 1)
+        or      a
+        jp      nz, g_bad
+        ld      a, (g_x1)
+        ld      b, a
+        ld      a, (g_y1)
+        call    mul8                    ; hl = w*h
+        ld      a, h
+        or      a
+        jp      z, gr_cap_ok
+        cp      1
+        jp      nz, g_bad
+        ld      a, l
+        or      a
+        jp      nz, g_bad
+gr_cap_ok:
+        ; snapshot colours row-major into g_buf
+        ld      hl, g_buf
+        ld      (g_bufp), hl
+        ld      hl, (g_y1)
+        ld      (g_rows), hl
+        ld      hl, 0
+        ld      (g_rowi), hl
+gr_srow:
+        ld      hl, (g_x1)
+        ld      (g_cols), hl
+        ld      hl, 0
+        ld      (g_coli), hl
+gr_scol:
+        ld      l, (iy + 0)
+        ld      h, (iy + 1)
+        ld      de, (g_coli)
+        add     hl, de
+        ld      (g_x), hl
+        ld      l, (iy + 2)
+        ld      h, (iy + 3)
+        ld      de, (g_rowi)
+        add     hl, de
+        ld      (g_y), hl
+        call    px_get
+        ld      hl, (g_bufp)
+        ld      (hl), a
+        inc     hl
+        ld      (g_bufp), hl
+        ld      hl, (g_coli)
+        inc     hl
+        ld      (g_coli), hl
+        ld      hl, (g_cols)
+        dec     hl
+        ld      (g_cols), hl
+        ld      a, h
+        or      l
+        jp      nz, gr_scol
+        ld      hl, (g_rowi)
+        inc     hl
+        ld      (g_rowi), hl
+        ld      hl, (g_rows)
+        dec     hl
+        ld      (g_rows), hl
+        ld      a, h
+        or      l
+        jp      nz, gr_srow
+        ; write rotated: for each src (cx,cy) compute
+        ; dst by turns; 90 CW: (h-1-cy, cx) dims h x w
+        ld      hl, g_buf
+        ld      (g_bufp), hl
+        ld      hl, 0
+        ld      (g_rowi), hl
+        ld      hl, (g_y1)
+        ld      (g_rows), hl
+gr_wrow:
+        ld      hl, 0
+        ld      (g_coli), hl
+        ld      hl, (g_x1)
+        ld      (g_cols), hl
+gr_wcol:
+        ld      hl, (g_bufp)
+        ld      a, (hl)
+        inc     hl
+        ld      (g_bufp), hl
+        ld      (g_color), a
+        call    rot_dst                 ; g_x/g_y = dst
+        call    px_plot
+        ld      hl, (g_coli)
+        inc     hl
+        ld      (g_coli), hl
+        ld      hl, (g_cols)
+        dec     hl
+        ld      (g_cols), hl
+        ld      a, h
+        or      l
+        jp      nz, gr_wcol
+        ld      hl, (g_rowi)
+        inc     hl
+        ld      (g_rowi), hl
+        ld      hl, (g_rows)
+        dec     hl
+        ld      (g_rows), hl
+        ld      a, h
+        or      l
+        jp      nz, gr_wrow
+        jp      g_ok
+; rot_dst: src (g_coli,g_rowi), w=g_x1, h=g_y1,
+; origin pb x0/y0, turns -> g_x/g_y.
+rot_dst:
+        ld      a, (g_turns)
+        cp      2
+        jp      z, rd_180
+        cp      3
+        jp      z, rd_270
+        ; 90 CW: dx = h-1-cy, dy = cx
+        ld      hl, (g_y1)
+        dec     hl
+        ld      de, (g_rowi)
+        or      a
+        sbc     hl, de
+        ld      e, (iy + 0)
+        ld      d, (iy + 1)
+        add     hl, de
+        ld      (g_x), hl
+        ld      l, (iy + 2)
+        ld      h, (iy + 3)
+        ld      de, (g_coli)
+        add     hl, de
+        ld      (g_y), hl
+        ret
+rd_180:
+        ld      hl, (g_x1)
+        dec     hl
+        ld      de, (g_coli)
+        or      a
+        sbc     hl, de
+        ld      e, (iy + 0)
+        ld      d, (iy + 1)
+        add     hl, de
+        ld      (g_x), hl
+        ld      hl, (g_y1)
+        dec     hl
+        ld      de, (g_rowi)
+        or      a
+        sbc     hl, de
+        ld      e, (iy + 2)
+        ld      d, (iy + 3)
+        add     hl, de
+        ld      (g_y), hl
+        ret
+rd_270:
+        ; 270 CW: dx = cy, dy = w-1-cx
+        ld      l, (iy + 0)
+        ld      h, (iy + 1)
+        ld      de, (g_rowi)
+        add     hl, de
+        ld      (g_x), hl
+        ld      hl, (g_x1)
+        dec     hl
+        ld      de, (g_coli)
+        or      a
+        sbc     hl, de
+        ld      e, (iy + 2)
+        ld      d, (iy + 3)
+        add     hl, de
+        ld      (g_y), hl
+        ret
+gr_text:
+        call    pb_xy0
+        ld      l, (iy + 10)
+        ld      h, (iy + 11)
+        ld      (g_ptr), hl
+        ld      l, (iy + 12)
+        ld      h, (iy + 13)
+        ld      (g_count), hl
+gt_lp:
+        ld      hl, (g_count)
+        ld      a, h
+        or      l
+        jp      z, g_ok
+        dec     hl
+        ld      (g_count), hl
+        ld      hl, (g_ptr)
+        ld      a, (hl)
+        ld      (iy + 4), a             ; ku (pb scratch)
+        inc     hl
+        ld      a, (hl)
+        ld      (iy + 5), a             ; ten
+        inc     hl
+        ld      (g_ptr), hl
+        call    glyph_draw              ; at g_x/g_y
+        ret     c
+        call    font_state
+        inc     hl
+        inc     hl
+        inc     hl
+        inc     hl
+        ld      a, (hl)                 ; cell w
+        ld      e, a
+        ld      d, 0
+        ld      hl, (g_x)
+        add     hl, de
+        ld      (g_x), hl
+        jp      gt_lp
+gr_glyph:
+        call    pb_xy0
+        ld      a, (iy + 10)
+        ld      (iy + 4), a
+        ld      a, (iy + 11)
+        ld      (iy + 5), a
+        call    glyph_draw
+        ret     c
+        jp      g_ok
+; glyph_draw: ku/ten in pb+4/+5, origin g_x/g_y,
+; colour g_color (saved across the fetch), aux bit0
+; opaque.  Fetch into g_gbuf via the font path with
+; pb ptr redirected, then plot 8 rows; cell w 16
+; doubles each pixel horizontally.
+glyph_draw:
+        ld      a, (g_color)
+        ld      (g_svcol), a
+        ld      hl, (g_x)
+        ld      (g_svx), hl
+        ld      hl, (g_y)
+        ld      (g_svy), hl
+        ld      hl, g_gbuf
+        ld      (iy + 6), l
+        ld      (iy + 7), h
+        call    f_glyph                 ; A/carry contract
+        ret     c
+        call    font_state
+        inc     hl
+        inc     hl
+        inc     hl
+        inc     hl
+        ld      a, (hl)
+        ld      (g_cellw), a
+        xor     a
+        ld      (g_grow), a
+gd_row:
+        ld      a, (g_grow)
+        ld      e, a
+        ld      d, 0
+        ld      hl, g_gbuf
+        add     hl, de
+        ld      a, (hl)
+        ld      (g_bits), a
+        xor     a
+        ld      (g_gcol), a
+gd_col:
+        ld      a, (g_bits)
+        rlca
+        ld      (g_bits), a
+        jp      c, gd_set
+        ld      a, (iy + 9)             ; aux opaque?
+        and     1
+        jp      z, gd_next
+        xor     a
+        ld      (g_color), a
+        jp      gd_plot
+gd_set:
+        ld      a, (g_svcol)
+        ld      (g_color), a
+gd_plot:
+        ld      a, (g_gcol)
+        ld      e, a
+        ld      d, 0
+        ld      a, (g_cellw)
+        cp      16
+        jp      nz, gd_x
+        sla     e                       ; x2
+gd_x:
+        ld      hl, (g_svx)
+        add     hl, de
+        ld      (g_x), hl
+        ld      a, (g_grow)
+        ld      e, a
+        ld      d, 0
+        ld      hl, (g_svy)
+        add     hl, de
+        ld      (g_y), hl
+        call    px_plot
+        ld      a, (g_cellw)
+        cp      16
+        jp      nz, gd_next
+        ld      hl, (g_x)
+        inc     hl
+        ld      (g_x), hl
+        call    px_plot
+gd_next:
+        ld      a, (g_gcol)
+        inc     a
+        ld      (g_gcol), a
+        cp      8
+        jp      nz, gd_col
+        ld      a, (g_grow)
+        inc     a
+        ld      (g_grow), a
+        cp      8
+        jp      nz, gd_row
+        ld      hl, (g_svx)
+        ld      (g_x), hl
+        ld      hl, (g_svy)
+        ld      (g_y), hl
+        ld      a, (g_svcol)
+        ld      (g_color), a
+        or      a
+        ret
+; ---------------------------------------------------------------
+; Pixel core (X1 cell-addressed GRAM ports, the
+; GRF_POINT shape): cell = (y/8)*scr_w + x/8,
+; row = y&7, mask = 128 >> (x&7); plane row ports
+; ((8+row+plane*8) << 11) + cell for B/R/G.
+; px_plot: g_x/g_y/g_color, clips silently.
+; px_get: -> a = colour, carry set when out of range
+; (a = 0 then, so blit/rotate read OOR as erase).
+; ---------------------------------------------------------------
+px_plot:
+        call    px_addr
+        ret     c
+        ld      b, 3
+        ld      a, (g_color)
+        ld      (g_pcol), a
+pp_plane:
+        push    bc
+        call    px_port                 ; bc = port
+        in      a, (c)
+        ld      d, a
+        ld      a, (g_pcol)
+        and     1
+        jp      z, pp_clr
+        ld      a, (g_mask)
+        or      d
+        jp      pp_out
+pp_clr:
+        ld      a, (g_mask)
+        cpl
+        and     d
+pp_out:
+        out     (c), a
+        ld      a, (g_pcol)
+        srl     a
+        ld      (g_pcol), a
+        ld      a, (g_j)
+        add     a, 8
+        ld      (g_j), a
+        pop     bc
+        djnz    pp_plane
+        ret
+px_get:
+        call    px_addr
+        jp      c, pg_oor
+        ld      b, 3
+        xor     a
+        ld      (g_pcol), a
+        ld      a, 1
+        ld      (g_bit), a
+pg_plane:
+        push    bc
+        call    px_port
+        in      a, (c)
+        ld      d, a
+        ld      a, (g_mask)
+        and     d
+        jp      z, pg_next
+        ld      a, (g_pcol)
+        ld      e, a
+        ld      a, (g_bit)
+        or      e
+        ld      (g_pcol), a
+pg_next:
+        ld      a, (g_bit)
+        add     a, a
+        ld      (g_bit), a
+        ld      a, (g_j)
+        add     a, 8
+        ld      (g_j), a
+        pop     bc
+        djnz    pg_plane
+        ld      a, (g_pcol)
+        or      a
+        ret
+pg_oor:
+        xor     a
+        scf
+        ret
+; px_port: bc = plane port from g_cell/g_j.
+px_port:
+        ld      hl, (g_cell)
+        ld      a, (g_j)
+        add     a, a
+        add     a, a
+        add     a, a
+        or      h
+        ld      b, a
+        ld      c, l
+        ret
+; px_addr: g_x/g_y -> g_cell/g_mask/g_j, carry OOR.
+px_addr:
+        ld      hl, (g_y)
+        ld      a, h
+        or      a
+        jp      nz, pa_oor
+        ld      a, l
+        cp      200
+        jp      nc, pa_oor
+        ld      hl, (g_x)
+        ld      a, h
+        cp      3
+        jp      nc, pa_oor
+        ld      a, l
+        and     7
+        ld      (g_tmp), a
+        srl     h
+        rr      l
+        srl     h
+        rr      l
+        srl     h
+        rr      l                        ; hl = x/8
+        ld      a, (scr_w)
+        dec     a
+        cp      l
+        jp      c, pa_oor
+        push    hl                      ; x/8
+        ld      a, (g_y)
+        and     7
+        add     a, 8
+        ld      (g_j), a
+        ld      a, (g_y)
+        srl     a
+        srl     a
+        srl     a                       ; y/8
+        ld      l, a
+        ld      h, 0
+        add     hl, hl
+        add     hl, hl
+        add     hl, hl
+        ld      d, h
+        ld      e, l
+        add     hl, hl
+        add     hl, hl
+        add     hl, de                  ; (y/8)*40
+        ld      a, (scr_w)
+        cp      80
+        jp      nz, pa_cell
+        add     hl, hl
+pa_cell:
+        pop     de
+        add     hl, de
+        ld      (g_cell), hl
+        ld      a, (g_tmp)
+        or      a
+        ld      b, a
+        ld      a, 080h
+        jp      z, pa_mask
+pa_mlp:
+        srl     a
+        djnz    pa_mlp
+pa_mask:
+        ld      (g_mask), a
+        or      a
+        ret
+pa_oor:
+        scf
+        ret
+
+; work cells (seat-resident, not state)
+g_fn:           db      0
+g_tmp:          db      0
+g_row:          db      0
+g_col:          db      0
+g_head:         dw      0
+g_off:          dw      0
+g_addr:         ds      3
+g_x:            dw      0
+g_y:            dw      0
+g_x1:           dw      0
+g_y1:           dw      0
+g_lx0:          dw      0
+g_ly0:          dw      0
+g_lx1:          dw      0
+g_ly1:          dw      0
+g_dx:           dw      0
+g_dy:           dw      0
+g_err:          dw      0
+g_e2:           dw      0
+g_sx:           db      0
+g_sy:           db      0
+g_color:        db      0
+g_pcol:         db      0
+g_bit:          db      0
+g_mask:         db      0
+g_j:            db      0
+g_cell:         dw      0
+g_seg:          db      0
+g_quad:         db      0
+g_qi:           db      0
+g_si:           db      0
+g_ci:           db      0
+g_ex:           dw      0
+g_ey:           dw      0
+g_fx:           dw      0
+g_cx:           ds      2
+g_cy:           ds      2
+g_fy:           dw      0
+g_dstx:         dw      0
+g_dsty:         dw      0
+g_rows:         dw      0
+g_cols:         dw      0
+g_rowi:         dw      0
+g_coli:         dw      0
+g_xrev:         db      0
+g_yrev:         db      0
+g_turns:        db      0
+g_bufp:         dw      0
+g_ptr:          dw      0
+g_count:        dw      0
+g_svcol:        db      0
+g_svx:          dw      0
+g_svy:          dw      0
+g_cellw:        db      0
+g_grow:         db      0
+g_gcol:         db      0
+g_bits:         db      0
+g_gbuf:         ds      8
+g_buf:          ds      256

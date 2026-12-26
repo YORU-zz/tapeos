@@ -73,6 +73,7 @@ STOP／OFF は「席を底へ戻す／登録を外す」だけで、常駐体と
 | MMLDRV | STOP | — | プール |
 | SEDRV | STOP | — | プール |
 | GTLEDIT | 席マジック無効化 | — | 席像（0xE180） |
+| GFXSET | OFF | — | プール席モジュール（0x9000、[gfxdrv.md](gfxdrv.md)） |
 
 常駐形の実態：RMM／BLINK／KEYMON は dd-mmap 台帳が
 生きていれば MM0: 台帳の低位自由域（0x0700–0x19FF）固定席

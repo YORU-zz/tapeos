@@ -18,7 +18,9 @@ int build_args(char *prefix, int argc,
                char **argv, int from);
 int err_sub(char *valid);
 int do_pipe(int argc, char **argv, int sub);
+int do_aux(int argc, char **argv, int sub);
 int do_mml(int argc, char **argv, int sub);
 int do_se(int argc, char **argv, int sub);
 int do_pty(int argc, char **argv, int sub);
 int do_cursor(int argc, char **argv, int sub);
+int do_gfxdev(int argc, char **argv, int sub);

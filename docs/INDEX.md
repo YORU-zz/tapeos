@@ -71,6 +71,8 @@ TapeOS の公開文書の一覧です。目的別に並べています。
 - [CALC 利用ガイド](programs/calc.md) ― 表計算の入力・式・CSV。
 - [GGDRV／GGTST](programs/ggdrv.md) ― ゲーム専用グラフィック
   ライブラリ（PCGダブルバッファ＋差分描画）と実証。
+- [GFXDRV／GFXSET／GFXTST](programs/gfxdrv.md) ― フォント・
+  グラフィック・テキストディスプレイドライバ（B20）と実証。
 - [SEDRV／SETST](programs/sedrv.md) ― 効果音ドライバ
   （MMLとは別系統、後勝ち上書き、BGM共存）と実証。
 - [VSHOOT](programs/vshoot.md) ― 縦スクロール

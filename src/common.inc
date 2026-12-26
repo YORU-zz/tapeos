@@ -377,6 +377,21 @@ SYS_PM_INFO     equ     0a1h            ; -> A = swap depth
 SYS_GRF_CLEAR   equ     070h            ; clear graphics plane;
                                         ; carry = no plane.
                                         ; BC/DE/HL destroyed
+SYS_TDISP       equ     064h            ; text-display driver
+                                        ; (B20, spec 13.6):
+                                        ; A = function, HL =
+                                        ; param block.  Body
+                                        ; is the .GFXDRV pool
+                                        ; module (9000h);
+                                        ; absent = carry, A=2
+SYS_GRF_DRAW    equ     072h            ; graphic extension
+                                        ; (B20, spec 13.6):
+                                        ; A = function, HL =
+                                        ; param block (.GFXDRV)
+SYS_FONT        equ     092h            ; font driver (B20,
+                                        ; spec 14.5): A =
+                                        ; function, HL =
+                                        ; param block (.GFXDRV)
 SYS_GRF_POINT   equ     071h            ; HL = x, DE = y,
                                         ; A = colour (bit0 B,
                                         ; bit1 R, bit2 G;

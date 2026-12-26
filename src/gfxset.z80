@@ -1,0 +1,378 @@
+; gfxset.z80 - GFXSET: font / graphic / text-display
+; driver installer (inventory B20, spec 13.6/14.5).
+; TOSD program, load 0x4000, X1 classic only.
+;
+; Run: R GFXSET, then
+;   G 4000          install .GFXDRV at 0x9000 and
+;                   apply the config file GFX.CFG
+;   G 4000 INFO     print font / text-display state
+;   G 4000 OFF      detach (clear the module magic;
+;                   the syscall entries then answer
+;                   the defined failure again)
+;   G 4000 -V       banner only
+; Installing adds SYS_TDISP (64h) / SYS_GRF_DRAW
+; (72h) / SYS_FONT (92h) to the system-call layer
+; (the nucleus stubs gate on the module magic) and
+; to DEVCTRL (/dev/gfx, /dev/font, /dev/tdisp).
+; The 0x9000 seat is mutually exclusive with
+; SCMCORE / CFIO / EDIS / GWDRV: loading one of
+; those over the driver detaches it implicitly.
+;
+; Config file GFX.CFG (current drive, then FD;
+; recorded load address 0x6000, at most 512 bytes):
+;   FONT=1          0 ANK8, 1 MISAKI8, 2 MISAKI16,
+;                   3 GAIJI8
+;   COLS=80         text columns 40 or 80
+;   ROWS=25         text rows (25 only today)
+; Lines are KEY=decimal, '#' comments, unknown keys
+; ignored.  A missing config is not an error: the
+; defaults (ANK8, current columns) stand.  Put
+; "GFXSET" or "USE GFXSET" in INITRC for boot-time
+; initial settings.  Exit code in ARGBUF+63:
+; 0 ok, 1 module/config failure, 2 usage.
+; Argument form only (roadmap-82 convention).
+;
+; Assemble from the tapeos/ directory.
+
+IOCS_BASE       equ     0e400h
+C_CONOUT        equ     IOCS_BASE + 3 * 2
+C_PRTMSG        equ     IOCS_BASE + 3 * 3
+C_CRLF          equ     IOCS_BASE + 3 * 4
+NAMEBUF         equ     0e358h
+CUR_DRV         equ     0e904h
+ARGBUF          equ     0e600h
+CFG_BUF         equ     06000h
+SYS_FS_LOAD     equ     041h
+SYS_FS_BEGIN    equ     042h
+SYS_FS_FIND     equ     047h
+SYS_TDISP       equ     064h
+SYS_FONT        equ     092h
+
+        org     04000h
+        jp      gs_main
+
+        include "src/arglib.inc"
+        include "src/veropt.inc"
+
+gs_main:
+        call    ver_check
+        ret     c                       ; banner printed
+        call    get_argc
+        or      a
+        jp      z, gs_install
+        cp      1
+        jp      nz, gs_usage
+        xor     a
+        call    arg_nth                 ; hl = argv[0]
+        ld      de, word_off
+        call    gs_eq
+        jp      z, gs_off
+        xor     a
+        call    arg_nth
+        ld      de, word_info
+        call    gs_eq
+        jp      z, gs_info
+gs_usage:
+        ld      hl, msg_usage
+        call    C_PRTMSG
+        ld      a, 2
+        jp      gs_exit
+gs_off:
+        xor     a
+        ld      (09000h), a             ; magic gone
+        ld      hl, msg_off
+        call    C_PRTMSG
+        xor     a
+        jp      gs_exit
+gs_exit:
+        ld      (ARGBUF + 63), a
+        ret
+; gs_eq: hl = string, de = word (NUL term, upper).
+; Z when equal case-insensitively.
+gs_eq:
+        ld      a, (de)
+        or      a
+        jr      z, gs_eq_end
+        ld      b, a
+        ld      a, (hl)
+        cp      'a'
+        jr      c, gs_eq_cmp
+        cp      'z' + 1
+        jr      nc, gs_eq_cmp
+        sub     32
+gs_eq_cmp:
+        cp      b
+        ret     nz
+        inc     hl
+        inc     de
+        jr      gs_eq
+gs_eq_end:
+        ld      a, (hl)
+        or      a
+        ret
+gs_install:
+        ld      hl, name_drv
+        call    gs_load                 ; current, then FD
+        jr      nc, gs_loaded
+        ld      hl, msg_nodrv
+        call    C_PRTMSG
+        ld      a, 1
+        jp      gs_exit
+gs_loaded:
+        call    gs_config               ; best effort
+        ld      hl, msg_inst
+        call    C_PRTMSG
+        xor     a
+        jp      gs_exit
+; gs_load: hl = 10-byte name -> FS_LOAD it (recorded
+; load address), current drive first, then FD.
+; Carry set when absent on both.  cur_drv restored.
+gs_load:
+        ld      (gs_name), hl
+        ld      a, (CUR_DRV)
+        ld      (gs_drv), a
+        call    gs_try
+        jr      nc, gs_ld_ok
+        ld      a, (gs_drv)
+        or      a
+        jr      z, gs_ld_fail
+        xor     a
+        ld      (CUR_DRV), a
+        call    gs_try
+        jr      c, gs_ld_fail
+gs_ld_ok:
+        ld      a, (gs_drv)
+        ld      (CUR_DRV), a
+        or      a
+        ret
+gs_ld_fail:
+        ld      a, (gs_drv)
+        ld      (CUR_DRV), a
+        scf
+        ret
+gs_try:
+        rst     008h
+        db      SYS_FS_BEGIN
+        ret     c
+        ld      hl, (gs_name)
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        rst     008h
+        db      SYS_FS_FIND
+        ret     c
+        ld      de, 12
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (gs_size), de           ; file size
+        ld      hl, (gs_name)
+        ld      de, NAMEBUF
+        ld      bc, 10
+        ldir
+        rst     008h
+        db      SYS_FS_LOAD
+        ret
+; gs_config: read GFX.CFG (<=512B at CFG_BUF) and
+; apply FONT=/COLS=/ROWS=.  Absent = defaults.
+gs_config:
+        ld      hl, name_cfg
+        call    gs_load
+        ret     c
+        ld      hl, (gs_size)
+        ld      a, h
+        cp      3
+        ret     nc                      ; > 512: ignore
+        ld      de, CFG_BUF
+        add     hl, de
+        ld      (hl), 0                 ; NUL terminate
+        ld      hl, CFG_BUF
+        ld      (gs_ptr), hl
+gs_line:
+        ld      hl, (gs_ptr)
+        ld      a, (hl)
+        or      a
+        ret     z
+        ld      de, key_font
+        call    gs_key
+        jr      z, gs_do_font
+        ld      hl, (gs_ptr)
+        ld      de, key_cols
+        call    gs_key
+        jr      z, gs_do_cols
+        ld      hl, (gs_ptr)
+        ld      de, key_rows
+        call    gs_key
+        jr      z, gs_do_rows
+        jp      gs_next
+gs_do_font:
+        call    gs_num                  ; a = value
+        ld      (gs_pb), a
+        xor     a                       ; FONT fn0 set
+        ld      hl, gs_pb
+        rst     008h
+        db      SYS_FONT
+        jp      gs_next
+gs_do_cols:
+        call    gs_num
+        ld      (gs_cols), a
+        ld      (gs_pb), a
+        ld      a, (gs_rows)
+        ld      (gs_pb + 1), a
+        ld      a, 1                     ; TDISP fn1 set
+        ld      hl, gs_pb
+        rst     008h
+        db      SYS_TDISP
+        jp      gs_next
+gs_do_rows:
+        call    gs_num
+        ld      (gs_rows), a
+        ld      a, (gs_cols)
+        or      a
+        jp      z, gs_next               ; no COLS yet: keep
+        ld      (gs_pb), a
+        ld      a, (gs_rows)
+        ld      (gs_pb + 1), a
+        ld      a, 1
+        ld      hl, gs_pb
+        rst     008h
+        db      SYS_TDISP
+        jp      gs_next
+gs_next:
+        ld      hl, (gs_ptr)
+gs_skip:
+        ld      a, (hl)
+        or      a
+        ret     z
+        inc     hl
+        cp      10
+        jr      nz, gs_skip
+        ld      (gs_ptr), hl
+        jp      gs_line
+; gs_key: hl = line, de = "KEY=" -> Z and gs_ptr
+; past '=' when the line starts with the key.
+gs_key:
+        ld      a, (de)
+        or      a
+        jr      z, gs_key_ok
+        ld      b, a
+        ld      a, (hl)
+        cp      b
+        ret     nz
+        inc     hl
+        inc     de
+        jr      gs_key
+gs_key_ok:
+        ld      (gs_ptr), hl
+        xor     a
+        ret
+; gs_num: decimal at gs_ptr -> a (0-255, stops at
+; the first non-digit).  COLS value also remembered.
+gs_num:
+        ld      hl, (gs_ptr)
+        ld      b, 0
+gs_num_lp:
+        ld      a, (hl)
+        cp      '0'
+        jr      c, gs_num_done
+        cp      '9' + 1
+        jr      nc, gs_num_done
+        sub     '0'
+        ld      c, a
+        ld      a, b
+        add     a, a
+        add     a, a
+        add     a, b
+        add     a, a                    ; b*10
+        add     a, c
+        ld      b, a
+        inc     hl
+        jr      gs_num_lp
+gs_num_done:
+        ld      (gs_ptr), hl
+        ld      a, b
+        ret
+gs_info:
+        ld      a, (09000h)
+        cp      'G'
+        jr      nz, gs_info_absent
+        ld      a, (09001h)
+        cp      'F'
+        jr      nz, gs_info_absent
+        ld      a, 1                     ; FONT fn1 get
+        ld      hl, gs_pb
+        rst     008h
+        db      SYS_FONT
+        jr      c, gs_info_absent
+        ld      hl, msg_font
+        call    C_PRTMSG
+        ld      a, (gs_pb)
+        add     a, '0'
+        call    C_CONOUT
+        ld      a, ' '
+        call    C_CONOUT
+        ld      a, (gs_pb + 1)
+        call    gs_num2
+        ld      a, 'x'
+        call    C_CONOUT
+        ld      a, (gs_pb + 2)
+        call    gs_num2
+        call    C_CRLF
+        xor     a                       ; TDISP fn0 get
+        ld      hl, gs_pb
+        rst     008h
+        db      SYS_TDISP
+        jr      c, gs_info_absent
+        ld      hl, msg_tdisp
+        call    C_PRTMSG
+        ld      a, (gs_pb)
+        call    gs_num2
+        ld      a, 'x'
+        call    C_CONOUT
+        ld      a, (gs_pb + 1)
+        call    gs_num2
+        call    C_CRLF
+        xor     a
+        jp      gs_exit
+gs_info_absent:
+        ld      hl, msg_absent
+        call    C_PRTMSG
+        ld      a, 1
+        jp      gs_exit
+; gs_num2: a = 0-99 -> two decimal digits.
+gs_num2:
+        ld      b, '0' - 1
+gs_num2_lp:
+        inc     b
+        sub     10
+        jr      nc, gs_num2_lp
+        add     a, 10 + '0'
+        push    af
+        ld      a, b
+        call    C_CONOUT
+        pop     af
+        jp      C_CONOUT
+
+word_off:       db      "OFF", 0
+word_info:      db      "INFO", 0
+name_drv:       db      ".GFXDRV   "
+name_cfg:       db      "GFX.CFG   "
+key_font:       db      "FONT=", 0
+key_cols:       db      "COLS=", 0
+key_rows:       db      "ROWS=", 0
+msg_banner:     db      "GFXSET - FONT/GRAPHIC/TEXT-DISPLAY DRIVER INSTALLER", 13, 10, 0
+msg_usage:      db      "USAGE: GFXSET [INFO|OFF|-V]", 13, 10, 0
+msg_inst:       db      "GFXDRV INSTALLED (SYS 64H/72H/92H)", 13, 10, 0
+msg_off:        db      "GFXDRV DETACHED", 13, 10, 0
+msg_nodrv:      db      "GFXSET: .GFXDRV NOT FOUND", 13, 10, 0
+msg_absent:     db      "GFXDRV NOT INSTALLED", 13, 10, 0
+msg_font:       db      "FONT ", 0
+msg_tdisp:      db      "TDISP ", 0
+gs_name:        dw      0
+gs_drv:         db      0
+gs_size:        dw      0
+gs_ptr:         dw      0
+gs_rows:        db      0
+gs_cols:        db      0
+gs_pb:          ds      16
