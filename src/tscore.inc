@@ -2756,6 +2756,19 @@ cmp_args:
         ld      (op_b), hl
         jp      pa_end
 cmp_del:
+        pop     bc                      ; discard cmp_args
+                                        ; frame here, in the
+                                        ; caller layer: the
+                                        ; tower may sit behind
+                                        ; a paging trampoline
+                                        ; (TSCM overlay, B22
+                                        ; .SCMNT*), whose own
+                                        ; return frame must
+                                        ; not be popped by
+                                        ; num_arith instead
+                                        ; (B22 xmil check:
+                                        ; boxed < answered
+                                        ; #f from stale cells)
         ld      a, (tmp_dig)
         jp      num_del
 p_numeq:

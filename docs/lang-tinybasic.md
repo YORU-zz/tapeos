@@ -156,7 +156,7 @@ CFIO が無い場合 `fopen` は 0 を返します。CFIO と SCMCORE は 0x9000
 
 受け渡せる整数は Scheme の fixnum 範囲（-16384..16383）のみです。SCMCORE が無い場合、整数形は 0 を返し、`scmerr()` が 251 を返します（エラーで止まることはありません）。範囲外は 252、結果を整数にできない場合は 253 です。定義だけを行いたい場合は `(begin (define ...) 0)` の形にしてください。統一 ABI 形は失敗時に -1 を返します：SCMCORE が無い場合とゲート版数が7未満の場合は `scmerr()` が 251、容量 `cap` が結果文字列＋NUL に足りない場合は 254 で、コピーは行われません。その他の失敗はゲートのエラーバイトがそのまま `scmerr()` に入ります。サンプル `src/scm.tb` が両形を示します。
 
-なお、.SCMCORE のゲートは版数8になり（版数7で統一 ABI、版数8で数値塔入口 `num_dispatch`／`gate_module`＋helper表。数値塔実体は `.SCMCORE2`、席0xC800でTBIオーバーレイ席と競合、tinybasic.d88に収録。組込み数値はByte／Word／Long／Charまで、BigIntは後続）、文字列返し・文字列引数・配列フィル・マーク／リリースに加え、全データを S 式文字列で往復できる統一 ABI（`gate_eval_sexpr`／`gate_call_argv` と Scheme 側 `get-argc`／`get-argv`、roadmap 249）がコア側に用意されました。TinyBASIC の言語関数としては 2026-12-26（棚卸し B21）に `sevalx`／`scallx` が追随しました（SmallC・YAHBI も同日追随）。`seval`／`scall` の挙動は変わりません。エラーコード 254（容量超過）と 255（チェックポイントなし）は新経路でのみ現れます。
+なお、.SCMCORE のゲートは版数8になり（版数7で統一 ABI、版数8で数値塔入口 `num_dispatch`／`gate_module`＋helper表。数値塔本体は`.SCMCORE2`（席0xC800、記述子版数2）＋`.SCMNTA/B/C`（席0xEFA0）で、BigInt／Single（FP5）まで使えますが、登録は標準シェル`L`が行うもので、言語ホストのライブラリは現状登録しません（未登録では箱入り数値・BigInt／SingleリテラルはE_BIG。ホストが自前で記述子＋fetchを登録すれば使えます）。tinybasic.d88に収録、席0xC800はTBIオーバーレイ席と競合）、文字列返し・文字列引数・配列フィル・マーク／リリースに加え、全データを S 式文字列で往復できる統一 ABI（`gate_eval_sexpr`／`gate_call_argv` と Scheme 側 `get-argc`／`get-argv`、roadmap 249）がコア側に用意されました。TinyBASIC の言語関数としては 2026-12-26（棚卸し B21）に `sevalx`／`scallx` が追随しました（SmallC・YAHBI も同日追随）。`seval`／`scall` の挙動は変わりません。エラーコード 254（容量超過）と 255（チェックポイントなし）は新経路でのみ現れます。
 
 ## エラー
 

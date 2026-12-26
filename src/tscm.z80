@@ -161,8 +161,10 @@ C_ARGADR        equ     IOCS_BASE + 3 * 32
 C_EPADR         equ     IOCS_BASE + 3 * 34
 C_SHLSVC        equ     IOCS_BASE + 3 * 33
 
-NUM_NO_SINGLE   equ     1       ; SCMCORE v2: Single/BCD/Double reserved, honest E_BIG
-CONS_BASE       equ     07d90h
+; B22 (2026-12-26): Single core-resident, FP5 storage
+; (numtower full build).  BCD deferred / Double reserved:
+; honest E_BIG.  NUM_NO_SINGLE is no longer defined here.
+CONS_BASE       equ     07e10h
 ; TSCMSH stdio wiring (2026-12-16): the exec-program
 ; redirect/pipe body (handler template + file-direct
 ; capture/feed) was paid for by raising the cons base
@@ -243,6 +245,10 @@ CONS_BASE       equ     07d90h
 ; overwrite; see tools/mktscm 8h).  Cons base
 ; 0x7d30 -> 0x7d90, cap 3660 -> 3644 cells
 ; (the dl_* slice cells below ride along).
+; Eighth rebalance (2026-12-26, B22): Single FP5 in
+; the nt modules grows the resident stub/BSS block by
+; 127 bytes (15,755 -> 15,882); cons base
+; 0x7d90 -> 0x7e10, cap 3644 -> 3612 cells.
 CONS_END        equ     0b680h
 GC_MAP_BASE     equ     0b680h
 ATOM_BASE       equ     0b940h

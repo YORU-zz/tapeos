@@ -24,9 +24,11 @@
 ; Memory map (fixed; the host program must stay below
 ; SCMBASE when it uses Scheme -- the language drivers enforce
 ; this with their E_BIG / layout checks):
-;   09000h..0bd3fh  this image (gate + core code + data,
-;                   incl. the 60-byte GC mark bitmap)
-;   0bd40h..0bfbfh  cons arena (160 cells x 4 bytes)
+;   09000h..0b91fh  this image (gate + core code + data,
+;                   incl. the GC mark bitmap; B22 helper 16
+;                   fetch_ensure grew it past the old
+;                   0b900h cons base, so the base rose)
+;   0b920h..0bfbfh  cons arena (424 cells x 4 bytes)
 ;   0bfc0h..0c4bfh  atom arena (160 objects x 8 bytes)
 ;   0c4c0h..0c55fh  string arena (160 bytes)
 ;   0c560h..0c7ffh  reader token buffer (160 bytes at
@@ -264,14 +266,23 @@
 ;   gate_call_argv they return 0 / ().  The reference
 ;   is dropped at the next gate entry.
 ; gate_module (v8, SCMCORE v2): HL = numeric-tower
-;   module descriptor {db "S2", db 1 (descriptor
-;   version), dw dispatch table, dw init}.  Validates
-;   the descriptor, stores the dispatch table at +22
-;   and calls init with HL = the helper table (15 JP
-;   entries: obj_new, intern, make_string, err_throw,
-;   con_putc, con_puts, car_hl, cdr_hl, val_type,
-;   fix_decode, fix_from_int, pa_arg1, pa_end,
-;   need_fix, str_alloc).  The dispatch table is 8 JP
+;   module descriptor {db "S2", db version (1, or 2
+;   since B22 2026-12-26), dw dispatch table, dw init}.
+;   Validates the descriptor, stores the dispatch
+;   table at +22 and calls init with HL = the helper
+;   table (16 JP entries: obj_new, intern, make_string,
+;   err_throw, con_putc, con_puts, car_hl, cdr_hl,
+;   val_type, fix_decode, fix_from_int, pa_arg1,
+;   pa_end, need_fix, str_alloc, fetch_ensure).  A
+;   version 1 module's init copies only the first 15;
+;   version 2 is the paged full tower (resident
+;   dispatcher at 0c800h, body modules .SCMNTA/B/C
+;   fetched into the 0efa0h seat through fetch_ensure,
+;   helper 16: A = fetch id, HL = seat, carry =
+;   failure, running the gate_overlay fetch callback;
+;   no callback registered is a defined failure).  An
+;   older core rejects version 2 here, leaving the
+;   core module-less (E_BIG), never half-registered.  The dispatch table is 8 JP
 ;   entries in numtower.inc order: num_parse,
 ;   num_print, num_arith, num_pred, num_convert,
 ;   num_equal, num_tostr, num_isbox; the core's
@@ -303,7 +314,7 @@
         org     09000h
 
 SCMBASE         equ     09000h
-CONS_BASE       equ     0b900h
+CONS_BASE       equ     0b920h
 CONS_END        equ     0bfc0h
 ATOM_BASE       equ     0bfc0h
 ATOM_END        equ     0c4c0h
@@ -544,7 +555,7 @@ opa_next:
         jp      pa_next
 
 ; ---- gate_module (v8, SCMCORE v2) ----
-; HL = descriptor {db "S2", db 1, dw dispatch, dw init}.
+; HL = descriptor {db "S2", db 1|2, dw dispatch, dw init}.
 ; See the header notes.  Fail-closed: +22 is cleared
 ; before validation, so a bad descriptor (or an init
 ; returning carry) leaves the core module-less (E_BIG
@@ -566,8 +577,9 @@ gate_module:
         jr      nz, gm_bad
         inc     hl
         ld      a, (hl)
-        dec     a                       ; descriptor version 1
-        jr      nz, gm_bad
+        dec     a                       ; descriptor version 1..2
+        cp      2
+        jr      nc, gm_bad
         inc     hl
         ld      e, (hl)
         inc     hl
@@ -607,7 +619,8 @@ gm_ok:
         ret
 
 ; gate_helpers: the helper table handed to the module
-; init (15 JP entries, this order is the ABI).
+; init (16 JP entries, this order is the ABI; entry 16
+; fetch_ensure is B22, descriptor version 2).
 gate_helpers:
         jp      obj_new
         jp      intern
@@ -624,6 +637,32 @@ gate_helpers:
         jp      pa_end
         jp      need_fix
         jp      str_alloc
+        jp      scm_fetch_ensure
+
+; scm_fetch_ensure (helper 16, B22): A = fetch id,
+; HL = seat -> carry set on failure.  Runs the fetch
+; callback registered through gate_overlay (+80);
+; fetch may clobber registers but must preserve the
+; stack.  No callback is a defined failure, so a
+; version 2 tower module registered without one
+; fails its operations defined (E_TAPE in the module)
+; instead of jumping through a stale pointer.
+scm_fetch_ensure:
+        dec     a
+        jp      z, scm_ovl_ensure       ; id 1: cold module
+        inc     a
+        push    af                      ; fetch id in A
+        ld      de, (gate_fetch)
+        ld      a, d
+        or      e
+        jr      z, sfe_fail
+        pop     af
+        push    de
+        ret                             ; -> fetch (A=id, HL=seat)
+sfe_fail:
+        pop     af
+        scf
+        ret
 
 ; ---- gate_overlay (v9) + cold overlay trampoline ----
 ; 2026-12-25 tscore overlay implementation, stage 2.
@@ -639,8 +678,10 @@ gate_helpers:
 ; fetch is registered -- the honest ESCM answer, and
 ; the reason loaders that can reload (shell L) should
 ; register one.  Descriptor: {db "SO", db 1, dw fetch}
-; with fetch(A = module id 1, HL = seat 0xEFA0) ->
-; carry set on failure; fetch may clobber registers
+; with fetch(A = module id, HL = seat 0xEFA0) ->
+; carry set on failure (id 1 = .SCMCOLD; ids 2/3/4 =
+; the B22 tower modules .SCMNTA/B/C, reached through
+; helper 16 fetch_ensure); fetch may clobber registers
 ; (the trampoline saved them) but must preserve the
 ; stack.  Fail-closed like gate_module: the fetch
 ; pointer is cleared before validation.  Host stack;

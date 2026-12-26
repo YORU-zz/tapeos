@@ -165,7 +165,7 @@ g 4000 [SCRIPT [ARGS...]]
 - `scm`／`help`／`env`／`unset`／`export` 組み込みは
   ありません（空きセル）。`test` の数値比較・`-a`／`-o`
   結合、グロブ展開、コマンド置換もありません。
-- 数値塔（SCMCORE第2版）：TSCMと共通でByte／Word／Long／Char／BigInt（約77桁まで）が使え、結果は最小型へ正規化されます。Single／BCD／Doubleは型予約のみでE_BIG、`#\c`はCharacter型です（破壊的変更）。cons容量は3,000セルです（オーバーレイ退避で確保）。
+- 数値塔（SCMCORE第2版）：TSCMと共通でByte／Word／Long／Single（FP5）／Char／BigInt（約77桁まで）が使え、結果は最小型へ正規化されます。BCD／Doubleは型予約のみでE_BIG、`#\c`はCharacter型です（破壊的変更）。cons容量は3,612セルです（オーバーレイ退避で確保）。
 - TSCM の言語サブセットの注意：名前付き `let` と `letrec`
   は無く、`cond` は使えません（入れ子 `if` で書きます）。
   `let` の束縛値がクロージャ呼び出しの場合も壊れるため、

@@ -47,12 +47,12 @@ MDV のチェーン先エディタ設定 `MDV.CFG` は1枚目には
 | 分類 | ファイル |
 |---|---|
 | 起動系 | .TOSBODY、.SHELL、.EPOOL、.HISTMOD、.GTLEDIT、.DBGOVL、.SEROVL |
-| Scheme | TSCM＋.TSCMOVL（必須オーバーレイ）、.SCMCORE、.CFIO、FILER.SCM、OBASE.SCM（COBASE（C版）は2026-12-19階層化の容量再配分で3枚目へ移しました。SCALC.SCM は容量の都合で2枚目から外しました。shell.d88 にはあります） |
+| Scheme | TSCM＋.TSCMOVL（必須オーバーレイ）、.SCMCORE、.CFIO（FILER.SCMはB22 fetchステージングの前面成長の容量確保で2026-12-26に2枚目から外しました。shell.d88と1枚目にあります）、OBASE.SCM（COBASE（C版）は2026-12-19階層化の容量再配分で3枚目へ移しました。SCALC.SCM は容量の都合で2枚目から外しました。shell.d88 にはあります） |
 | 言語 | SCC / SCI＋.SCIOVL / .SCIOVL2 / .SCIOVL3（FIB.C は前面成長の容量確保で外しました。smallc.d88 にあります。Scheme 駆動フロントエンド用 .SCIOVL4／.SCIOVL5／FE0.SCM 等は容量の都合で未収録のため `/s` は使えません。`images/smallc.d88` を使ってください）、TBC / TBI＋.TBIOVL / .TBIOVL2（FIB.TB / CALC.TB は同理由で外しました。tinybasic.d88 にあります）、YAHBI（FIB サンプルは同理由で外しました。GUESS は容量の都合で `images/yahbi.d88` のみ） |
 | 表計算 | CALC＋CALCCFG＋.EXCALC / .EXCSFX / .EXCLAY（SAMPLE / SAMPLE.CSV は容量都合で calc.d88 のみ） |
 | エディタ | MCED、KSCED＋.KJOVL＋.KJDICT（＋MDV.CFG） |
 | 互換ラッパー | CPMWRAP / CPMGST / CPMLD.SCM（CP/M）。S-OS系（SOSCRN／SOSFIL／SOSWRAP／SOSTST／SOSGST／SOSLD.SCM）は3枚目へ移しました |
-| その他 | MT／WAVTAPE＋.CFAUOVL（テープ音声と WAV の往復、2026-12-19 追加。TAR は CFIO 版10 成長で2枚目から外しました。fd.d88 にあります（shell.d88 からも HEAD／TAIL／SORT 追加で2026-12-19に外しました）。RMM／STDIOTST／PRT は3枚目です） |
+| その他 | MT／WAVTAPE＋.CFAUOVL（テープ音声と WAV の往復、2026-12-19 追加。PIPEはB22の.TSCMOVL成長の容量確保で2026-12-26に2枚目から外しました。fd.d88にあります。TAR は CFIO 版10 成長で2枚目から外しました。fd.d88 にあります（shell.d88 からも HEAD／TAIL／SORT 追加で2026-12-19に外しました）。RMM／STDIOTST／PRT は3枚目です） |
 
 ## 3枚目 uni3.d88
 
@@ -68,8 +68,8 @@ fd.d88 にあります）も外しました。
 | FS2 | .FSMVEN、.FS2MOD、.FS2UTL、FSUTIL、REBUILD（cd／pwd／path／libpath／which 含む）、PATHRUN、DIR |
 | シェル | TISH、TVI（TSCMSH＋.SHBODY＋.TSCMOVL の重複は2026-12-19階層化の容量再配分で外しました。1枚目にあります） |
 | 開発系（再配分） | EDAS＋.EDIS（1枚目から）、COBASE（2枚目から） |
-| Scheme | .SCMCORE＋.SCMCORE2（数値塔モジュール、席0xC800。標準シェルLが自動読込） |
-| その他 | DATE、TIME、CAL、HELP、KANJI、BLINK、RMM、DIFF、PATCH、RCS、TLINK、SAR、TMAKE、TOUCH、ECHO、TRUE、FALSE、GWDRV、GRAMSV、RAYDEMO、HOOKSV、JCON、MKTAPE（1枚目から）、HDDRV、MMLDRV、MATCH3、IME、WIDTH、RGCS、DISASM、GRAMON、GRAMOFF、SOSCRN／SOSFIL／SOSWRAP／SOSLD.SCM（S-OS系。検証用 GRMTST／HOOKTST／HDDTST／MMLTST／STDIOTST は前面・RESCTL 成長の容量確保で fd.d88 へ、SOSTST／SOSGST は FDIR 成長の容量確保で tools.d88 へ移しました（2026-12-26））、PRT、WICS＋WICSC＋WGREP.WIC＋.CFIO（SAMPLE.WIC／WCAT.WIC／WWC.WIC は容量確保で外し、ソースは src/ に残存）（INDEX.MD は TLINK TOSR `-r` 化で、GUIDE.MD／REF.MD／KANJI.TXT／PAGE.TXT は前面 PIN/UNPIN 成長で、KANJI.MD は PATHRUN トランポリン成長で外しました、2026-12-18） |
+| Scheme | .SCMCORE＋.SCMCORE2／.SCMNTA/B/C／.SCMCOLD（数値塔一式、BigInt／Single。標準シェルLが自動読込・登録） |
+| その他 | DATE、TIME、CAL、HELP、KANJI、BLINK、RMM、DIFF、PATCH、RCS、TLINK、SAR、TMAKE、TOUCH、ECHO、TRUE、FALSE、GWDRV、GRAMSV、RAYDEMO、HOOKSV、JCON、HDDRV、MMLDRV、IME、WIDTH、RGCS、DISASM、GRAMON、GRAMOFF、SOSCRN（S-OS系。SOSFIL／SOSWRAPとMKTAPEはB22数値塔収録の容量確保で2026-12-26に3枚目から外しました。SOSFIL／SOSWRAPはshell.d88、MKTAPEはfd.d88にあります。検証用 GRMTST／HOOKTST／HDDTST／MMLTST／STDIOTST は前面・RESCTL 成長の容量確保で fd.d88 へ、SOSTST／SOSGST は FDIR 成長の容量確保で tools.d88 へ移しました（2026-12-26））、PRT、WICS＋WICSC＋WGREP.WIC＋.CFIO（SAMPLE.WIC／WCAT.WIC／WWC.WIC は容量確保で外し、ソースは src/ に残存）（INDEX.MD は TLINK TOSR `-r` 化で、GUIDE.MD／REF.MD／KANJI.TXT／PAGE.TXT は前面 PIN/UNPIN 成長で、KANJI.MD は PATHRUN トランポリン成長で外しました、2026-12-18） |
 
 CPP／CC（C プリプロセッサ＋フル K&R C コンパイラ）は
 3枚目にも収録していません。CPP＋CC 常駐＋オーバーレイ

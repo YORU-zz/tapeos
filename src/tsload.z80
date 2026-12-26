@@ -62,12 +62,19 @@ SCRH            equ     25              ; owns the bare
                                         ; 40-column CRTC/PPI
                                         ; state explicitly
 
-NUM_NO_SINGLE   equ     1       ; SCMCORE v2: Single/BCD/Double reserved, honest E_BIG
-CONS_BASE       equ     06800h
-CONS_END        equ     08000h
-ATOM_BASE       equ     08000h
-ATOM_END        equ     09000h
-STR_BASE        equ     09000h
+; B22 (2026-12-26): Single core-resident, FP5 storage
+; (numtower full build).  BCD deferred / Double reserved:
+; honest E_BIG.  NUM_NO_SINGLE is no longer defined here.
+; B22 arena rebalance: the Single FP5 body grows the
+; image 17,525 -> 20,755 bytes (ends 0x7113), so the
+; arenas shrink inside the same frame: cons
+; 1536 -> 1280 cells, atom 512 -> 384 objects,
+; string 4096 -> 3584 bytes.  SCRBUF/STAGE unchanged.
+CONS_BASE       equ     07200h
+CONS_END        equ     08600h
+ATOM_BASE       equ     08600h
+ATOM_END        equ     09200h
+STR_BASE        equ     09200h
 STR_END         equ     0a000h
 SCRBUF          equ     0a000h
 SCRPSIZE        equ     4096

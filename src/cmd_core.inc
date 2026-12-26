@@ -632,7 +632,13 @@ scm_bad:
 ; resident core is gate v8+ and the file is found by
 ; the media search.  No file (or an older core) keeps the
 ; previous behaviour: boxed numbers / float / BigInt
-; literals are E_BIG.  The file must carry 0c800h as
+; literals are E_BIG.  Since B22 the registered
+; module is the full tower (BigInt + Single FP5)
+; dispatcher; the body modules .SCMNTA/B/C ride the
+; fetch callback (scmovl_ensure, registered right
+; after this in cmd_scm), and a missing body file
+; fails tower operations defined with E_TAPE.  The
+; file must carry 0c800h as
 ; its TOSD load address.  SEAT CONFLICT: 0c800h is
 ; also the SCI/TBI overlay seat (OVLBASE) -- the
 ; module and a language overlay cannot be resident at
@@ -665,7 +671,11 @@ scm2_clr:
         ret
 
 ; scm2_check: carry clear iff the SCMCORE2 descriptor
-; ("S2", version 1) sits at 0c800h.
+; ("S2", version 1 or 2) sits at 0c800h.  Version 2
+; (B22) is the resident dispatcher of the paged full
+; tower; its body modules .SCMNTA/B/C are fetched
+; into the 0efa0h seat on demand (scmovl_fetch ids
+; 2/3/4), so they must be copied with .SCMCORE2.
 scm2_check:
         ld      hl, 0c800h
         ld      a, (hl)
@@ -677,8 +687,9 @@ scm2_check:
         jr      nz, scm2_no
         inc     hl
         ld      a, (hl)
-        dec     a                       ; descriptor version 1
-        jr      nz, scm2_no
+        dec     a                       ; descriptor version 1..2
+        cp      2
+        jr      nc, scm2_no
         or      a
         ret
 scm2_no:
@@ -686,9 +697,10 @@ scm2_no:
         ret
 
 ; scmovl_ensure (gate v9, 2026-12-25): register the
-; cold-overlay fetch callback so an evicted 0xEFA0
-; seat module (reader/printer/cold primitives)
-; reloads from the .SCMCOLD file by the media search.  Older cores (gate < 9) are left alone;
+; overlay fetch callback so an evicted 0xEFA0 seat
+; module reloads by the media search: id 1 is the
+; .SCMCOLD reader/printer/cold primitives, ids 2/3/4
+; are the B22 numeric-tower modules .SCMNTA/B/C.  Older cores (gate < 9) are left alone;
 ; a missing .SCMCOLD only means the fetch fails
 ; defined (E_TAPE) if the seat is evicted.
 scmovl_ensure:
@@ -700,8 +712,54 @@ scmovl_ensure:
 scmovl_fetch:                           ; A=id, HL=seat
         push    ix
         push    iy
-        ld      hl, scmovl_name
-        call    scm_try_load            ; to 0xEFA0 (file header)
+        ld      hl, scmovl_name         ; id 1: .SCMCOLD
+        dec     a
+        jr      z, scmf_go
+        ld      hl, scmnta_name         ; id 2: .SCMNTA
+        dec     a
+        jr      z, scmf_go
+        ld      hl, scmntb_name         ; id 3: .SCMNTB
+        dec     a
+        jr      z, scmf_go
+        ld      hl, scmntc_name         ; id 4: .SCMNTC
+        dec     a
+        jr      z, scmf_go
+        pop     iy                      ; unknown id: defined
+        pop     ix                      ; failure
+        scf
+        ret
+scmf_go:
+        ; Stage through 0x7000h, never load straight to
+        ; the seat: on an FS2 volume the load service
+        ; executes in the FSMVEN veneer, which lives in
+        ; the same 0xEFA0h seat, so a seat-addressed
+        ; load overwrites its own loader and hangs
+        ; (found by the B22 xmil check, 2026-12-26; the
+        ; same hazard applied to the .SCMCOLD fetch).
+        ; 0x7000h-0x8FFFh is idle program area while L
+        ; runs (front ends below it, SCMCORE at 0x9000h).
+        push    hl                      ; file name
+        ld      hl, 07000h
+        ld      (stl_ovr), hl           ; per-try override
+        pop     hl
+        call    scm_try_load            ; staged at 0x7000h
+        jr      c, scmf_fail
+        ld      bc, 4192                ; whole seat; the
+                                        ; tail past the file
+                                        ; is never entered
+        ld      hl, 07000h
+        ld      de, 0efa0h
+        ldir
+        ld      hl, 0
+        ld      (stl_ovr), hl
+        or      a
+        jr      scmf_out
+scmf_fail:
+        ld      hl, 0
+        ld      (fr_ovr), hl            ; drop stale override
+        ld      (stl_ovr), hl
+        scf
+scmf_out:
         pop     iy
         pop     ix
         ret
@@ -729,6 +787,9 @@ stl_lp:
         ld      (cur_drv), a
         ld      hl, (stl_name)
         call    parse_name              ; NAMEBUF = name
+        ld      hl, (stl_ovr)           ; a failed try on
+        ld      (fr_ovr), hl            ; an earlier drive
+                                        ; may consume it
         call    SVC_FS_LOAD
         jr      nc, stl_done
         ld      a, (stl_try)
@@ -745,6 +806,8 @@ stl_done:
         pop     af
         ret
 stl_name: dw    0
+stl_ovr: dw     0                       ; load override
+                                        ; (0 = recorded)
 stl_try: db     0
 stl_drvs: db    1, 2, 0                 ; RD0, RD1, FD0
 scmovl_desc:
@@ -752,6 +815,12 @@ scmovl_desc:
         dw      scmovl_fetch
 scmovl_name:
         db      ".SCMCOLD", 0
+scmnta_name:
+        db      ".SCMNTA", 0
+scmntb_name:
+        db      ".SCMNTB", 0
+scmntc_name:
+        db      ".SCMNTC", 0
 
 scm_id:
         db      "SCMC"

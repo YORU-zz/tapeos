@@ -17,7 +17,7 @@
 # canonical X1 monitor builds. Offset = iocs_template address -
 # LOADADDR, taken from each build's pasmo listing.
 IOCS build/tapeos-shell.bin 6275 8860e9e08e9165fb64e80d12f08da32e8b053f74b7330e66e5d3a5c55aca3e51 74
-IOCS build/tapeos-4800.bin 8296 a5369606fb56230b2af4614586592e459a56cfea47a6a5f2b3ea28477d5af39d 74
+IOCS build/tapeos-4800.bin 8397 512c26c85e07c635e56195ee927761c24641a84f2d7d1fea62f86650ac650f8f 74
 
 # --- Interface constants (equates). Values in decimal.
 EQU src/common.inc I_INKEY 0
@@ -227,7 +227,13 @@ HASH 810d15440cec054c676475d49058298dda7141147e3005e8a71798ae79cc45ad build/mnxf
 HASH 097806062e04d62446b419ce67fe0e72af8ce30cc91512723781b669610b98b2 build/mnxrb.bin
 HASH 647c5e942d6a087dbf9b3794fe6874bac88d59ec6546dafbd4adce607ac8088d build/mnxtst.bin
 SIZE build/scmcore2.bin 2048
-HASH 55aebfa704b5611d4b5ad2240cafe81e247d1ec18f38d92f07370bb36244022b build/scmcore2.bin
+HASH be0959d5785bfd70010d4f904bbde1abc53eed0e01edfd3ac75d5f8c330fe550 build/scmcore2.bin
+SIZE build/scmnt-a.bin 4192
+HASH c63d834dbdc4b568491a6ea401b34194f2c26d64d71488c53262e6778c8cfd89 build/scmnt-a.bin
+SIZE build/scmnt-b.bin 4192
+HASH 931b29cde4a8332456959edbe540519eb964835a6384c5bdb159fa5d62220bbb build/scmnt-b.bin
+SIZE build/scmnt-c.bin 4192
+HASH 2f532de2f47f5daaf62a160adca8884a580f33f265aa6779080b4b6a1af935ab build/scmnt-c.bin
 HASH 0773f31dc59660e48cac41b4cc2c43dc4e786df44c196452d3bf82429fc375e7 build/histmod.bin
 SIZE build/gfxdrv.bin 16384
 HASH ae60c480749f18e7dd4ce58bdb2f4f7f787cebd51c1a67a73324c64905b2d64b build/gfxdrv.bin

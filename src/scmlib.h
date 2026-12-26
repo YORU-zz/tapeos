@@ -21,15 +21,20 @@
  * 1..10 E_* codes, 254 buffer too small).  The
  * Byte/Word/Long/BigInt/Char constructors go through
  * the numeric-tower conversions (->byte etc.): in
- * the embedded core those need the .SCMCORE2 module
- * registered (gate v8), and without it they fail
- * honestly with E_BIG (8) instead of faking a type.
- * Single/BCD/Double are type reservations in
- * SCMCORE v2 (no constructor exists; BCD arithmetic
- * is a separate, not-yet-implemented layer), so
- * scmlib deliberately offers no constructor for
- * them; scm_type can still report them if a value
- * somehow exists.
+ * the embedded core those need the .SCMCORE2
+ * dispatcher (descriptor version 2) plus the
+ * .SCMNTA/B/C body modules registered with a fetch
+ * callback (gate v8/v9; the shell L command does
+ * this, host libraries currently do not), and
+ * without registration they fail honestly with
+ * E_BIG (8), or E_TAPE (6) when the dispatcher is
+ * registered but a body module cannot be fetched,
+ * instead of faking a type.  Single is FP5 storage
+ * since B22 (2026-12-26) but scmlib still offers no
+ * Single constructor (empty cell: construct one in
+ * Scheme text, e.g. scm_read("1.5")); BCD (deferred)
+ * and Double remain type reservations with no
+ * constructor.  scm_type reports all of them.
  *
  * Text arguments (symbol names, decimal strings,
  * S-expressions) are length-checked against the

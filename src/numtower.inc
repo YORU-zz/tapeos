@@ -1,8 +1,15 @@
 ; numtower.inc - SCMCORE v2 numeric tower (2026-12-16 spec:
 ; ourobo-ros/scmcore-v2-impl-spec-20261216.md).
 ; ---------------------------------------------------------------
-; Included by the packaging (TSCM/TSLOAD full build, or the
-; SCMCORE2 module with NUM_NO_SINGLE defined).  This file
+; Included by the packaging.  Since B22 (2026-12-26)
+; every packaging carries the full build (Single FP5
+; core-resident): TSCM splits it into the nt-a/b/c
+; overlay modules, TSLOAD includes it in-image, and the
+; embedded SCMCORE pages it through .SCMNTA/B/C behind
+; the resident .SCMCORE2 dispatcher (tools/mkscmnt).
+; NUM_NO_SINGLE / NUM_INT32_ONLY below are retained
+; build options only; no current packaging defines
+; either.  This file
 ; defines no type/error constants; the packaging provides:
 ;   types   T_SYM T_STR T_CLO T_PRIM T_SEG T_BYTE T_WORD
 ;           T_LONG T_SINGLE T_CHAR T_BIGINT T_BCD T_DOUBLE
@@ -57,20 +64,21 @@
 ;                num_arith, all jumps), cmp_args' return
 ;                address is still on the stack above the
 ;                primitive's own return address.  The
-;                comparison path therefore pops and discards
-;                that frame before returning, so the result
-;                reaches the primitive's caller instead of
-;                falling back into the primitive body, which
-;                would recompute from the stale fixnum
-;                op_a/op_b cells and discard this result
-;                (the 2026-12-16 boxed-comparison bug: strict
-;                comparisons and mixed-tower equality were
-;                answered from stale cells, equality of equal
-;                boxed values only appearing to work).  All
-;                other ops are entered by direct jump from
-;                the primitive and must not pop.  If cmp_args
-;                is ever fixed to discard its own frame, the
-;                pops at nt_ar_cmp (both builds) must go.
+;                cmp_del therefore pops and discards that
+;                frame itself before delegating, so the
+;                result reaches the primitive's caller
+;                instead of falling back into the primitive
+;                body, which would recompute from the stale
+;                fixnum op_a/op_b cells and discard this
+;                result (the 2026-12-16 boxed-comparison
+;                bug).  The pop must stay in cmp_del, not in
+;                num_arith: behind a paging trampoline
+;                (TSCM overlay modules, B22 .SCMNT*) the
+;                top frame is the trampoline's return, and
+;                popping it in the tower reintroduces the
+;                stale-cell answer (B22 xmil check,
+;                2026-12-26).  All other ops are entered by
+;                direct jump from the primitive.
 ;   num_pred:    a = which (0byte? 1word? 2long? 3single?
 ;                4char? 5bigint? 6integer? 7exact?
 ;                8inexact? 9number?), hl = value -> hl = #t/#f.
@@ -128,7 +136,8 @@
 ;     Single literals longer than 95 characters, or with
 ;     decimal magnitude outside about 1e-39..3.4e38,
 ;     throw E_BIG.
-;   - With NUM_INT32_ONLY defined (SCMCORE2 module) a
+;   - With NUM_INT32_ONLY defined (no current packaging;
+;     the pre-B22 SCMCORE2 module used it) a
 ;     separate 32-bit-only implementation below replaces
 ;     the whole body: Byte/Word/Long/Char only, foreign
 ;     types recognised/predicated/printed (#<number>)
@@ -145,8 +154,9 @@
         IF DEFINED NUM_INT32_ONLY
 
 ; ---- NUM_INT32_ONLY build ----
-; Byte/Word/Long/Char only, for the SCMCORE2 module
-; (2KB seat; this build is size-critical).  BigInt/
+; Byte/Word/Long/Char only (the pre-B22 SCMCORE2
+; module build; no current packaging defines
+; NUM_INT32_ONLY).  BigInt/
 ; Single/BCD/Double are recognised (type predicates,
 ; number?/exact?/inexact?, integer? for BigInt) and
 ; print as #<number>, but creating them, literals,
@@ -999,8 +1009,9 @@ nt_ar_sub_init:
         ld      (nt_sign), a
         jp      nt_norm
 nt_ar_cmp:
-        pop     bc                      ; discard cmp_args frame
-        call    nt_iter_nil             ; (see num_arith header)
+        call    nt_iter_nil             ; cmp_args frame is
+                                        ; discarded by
+                                        ; cmp_del itself
         jp      z, nt_ret_true
         call    nt_next
         call    nt_load_a
@@ -3476,8 +3487,9 @@ nt_ar_fmul_l:
 
 ; comparisons 6..10: chain over args; 0/1 args -> #t.
 nt_ar_cmp:
-        pop     bc                      ; discard cmp_args frame
-        ld      a, (nt_count)           ; (see num_arith header)
+        ld      a, (nt_count)           ; cmp_args frame is
+                                        ; discarded by
+                                        ; cmp_del itself
         cp      2
         jp      c, nt_ret_true
         call    nt_next

@@ -50,7 +50,7 @@ cc2.d88 にあります。`MATHLIB2.A`（`math.h` の
 `CLIB.A` から分離。scheme を使うリンクには追加が
 必要です）、`MATH.H`、自己検査サンプル
 `MATHSAMP.C`／`MATHSMP2.C`、`SCHEME.H`／`SCMLIB.H`／
-`SCMSAMP.C` と SCMCORE（ゲートv8。数値塔モジュール`.SCMCORE2`は収録していません）、
+`SCMSAMP.C` と SCMCORE（ゲートv9。数値塔`.SCMCORE2`／`.SCMNTA/B/C`は収録していません）、
 C版ツール [CCAT／CWC／CGREP](c-tools.md)
 （実行ファイルのみ）、TLINK／SAR／TMAKE／
 COPY／DIR／ECHO／TRUE／FALSE、HOOKSV、

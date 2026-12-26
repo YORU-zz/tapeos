@@ -1,44 +1,74 @@
-; scmcore2.z80 - SCMCORE2 numeric-tower module for the
-; embedded Tiny Scheme core (SCMCORE v2, gate v8).
+; scmcore2.z80 - SCMCORE2 numeric-tower dispatcher for
+; the embedded Tiny Scheme core (SCMCORE v2, gate v8;
+; B22 full tower 2026-12-26).
 ; ---------------------------------------------------------------
-; The integer tower + BigInt half of src/numtower.inc
-; (NUM_INT32_ONLY build: BigInt/Single/BCD/Double operations
-; fail honestly with E_BIG; the standalone TSCM/TSLOAD
-; carry the full tower in-image and need no module).
-; The shell L command loads this file (TOSD load
-; address 0c800h) after SCMCORE and registers it
-; through gate_module (+77); without the file the core
-; behaves as before (boxed numbers / float / BigInt
-; literals are E_BIG).
+; The full numtower build (Byte/Word/Long/Single-FP5/
+; Char/BigInt; BCD deferred and Double reserved, both
+; honest E_BIG) is 7,868 bytes and cannot live in this
+; 0xC800 seat (2 KB; the old NUM_INT32_ONLY subset was
+; 2,004).  So this file is now only the resident half:
+; descriptor, dispatch table, helper thunks, entry
+; stubs and the numtower work areas (BSS).  The tower
+; body is split like TSCM's nt-a/nt-b/nt-c overlay
+; modules (tools/mkscmnt, same split of
+; src/numtower.inc) into .SCMNTA/.SCMNTB/.SCMNTC,
+; paged one at a time through the 0xEFA0 overlay seat.
+; A stub ensures its module is in the seat through the
+; core's fetch-ensure helper (gate helper 16, added
+; with descriptor version 2), which runs the host
+; fetch callback registered through gate_overlay
+; (+80): fetch id 2/3/4 load .SCMNTA/B/C (id 1 stays
+; .SCMCOLD).  Module headers are "TN",1..3 -- not
+; TSCM's "TO" -- so a TSCM module left in the seat is
+; never mistaken for a tower module.  Cross-module
+; calls resolve to the resident stubs, and the
+; caller's module is restored after the callee
+; returns (the TSCM ovl_call discipline).
+;
+; Without a registered fetch callback (a host that
+; registers this module but no gate_overlay fetch), a
+; tower operation that needs a module fails defined
+; with E_TAPE; with no module registered at all the
+; core keeps the old behaviour (boxed numbers / float
+; / BigInt literals are E_BIG).  The shell L command
+; registers both, so ESCM gets the full tower.
 ;
 ; Seat warning: 0c800h..0cfffh (2 KB) is also the
-; SCI/TBI overlay seat (OVLBASE).  SCMCORE2 and a
-; language overlay cannot be resident at once: running
-; SCI/TBI overwrites this module, and loading this
-; module overwrites their overlay (they reload it on
-; demand).  gate_init clears the core's dispatch
-; pointer, and the shell loader re-loads + re-registers
-; this module on every L entry, so a stale dispatch
-; into an overwritten seat is never followed.
+; SCI/TBI overlay seat (OVLBASE), and 0efa0h is the
+; mutually evicting overlay seat (FSMVEN/DBGOVL/
+; .SCMCOLD/TSCM modules): neither half can stay
+; resident while those run.  gate_init clears the
+; core's dispatch pointer, and the shell loader
+; re-loads + re-registers this module on every L
+; entry; the stubs re-fetch evicted tower modules on
+; demand, so a stale dispatch is never followed.
+; Tower code calls core helpers (resident) and
+; con_putc for printing; a conout path that evicted
+; the 0xEFA0 seat mid-print would break the return
+; into the module -- the same accepted exposure the
+; .SCMCOLD reader/printer already has.  The reader/
+; printer themselves live in the seat (.SCMCOLD) and
+; call num_parse/num_print from there, so s2_call
+; records a cold-module caller and s2_post re-ensures
+; it (fetch id 1) before returning into the seat; a
+; caller in the seat that is neither a tower module
+; nor .SCMCOLD is not restored (documented limit).
 ;
 ; Layout at 0c800h:
-;   +0  descriptor {db "S2", db 1, dw dispatch, dw init}
+;   +0  descriptor {db "S2", db 2, dw dispatch, dw init}
 ;   +7  dispatch table: 8 JP entries in numtower.inc
 ;       order (num_parse, num_print, num_arith,
 ;       num_pred, num_convert, num_equal, num_tostr,
-;       num_isbox); the core stubs jump through the
-;       gate +22 pointer + 3*index.
-;   then init, the helper thunks, throw_* shims, and
-;   the numtower body (its work area is ds in-image).
-; Init (called by gate_module with HL = the core's
-; 15-entry JP helper table) copies that table over the
-; thunk area below, so numtower's calls to obj_new /
-; intern / ... land in the core.  The file image
-; carries zeros there: the thunks are only valid after
-; gate_module registration, which is also the only way
-; the core reaches this module.  Re-registration (the
-; loader reloads the file each L entry) simply copies
-; the table again.
+;       num_isbox), each landing on a resident stub.
+;   then init, the helper thunks, the s2_call
+;   trampoline, the generated entry stubs and the
+;   numtower BSS (which must survive module switches,
+;   hence resident here).  Init (called by gate_module
+;   with HL = the core's 16-entry JP helper table)
+;   copies that table over the thunk area: the file
+;   image carries zeros there, valid only after
+;   registration, which is also the only way the core
+;   reaches this module.
 ; ---------------------------------------------------------------
 
         org     0c800h
@@ -70,9 +100,11 @@ E_BIG           equ     8
 E_DIV0          equ     9
 E_FORM          equ     10
 
+S2_SEAT         equ     0efa0h          ; tower module seat
+
 ; ---- descriptor (gate_module argument) ----
         db      "S2"                    ; magic
-        db      1                       ; descriptor version
+        db      2                       ; descriptor version
         dw      s2_dispatch             ; dispatch table
         dw      s2_init                 ; init entry
 
@@ -87,18 +119,24 @@ s2_dispatch:
         jp      num_tostr               ; +18
         jp      num_isbox               ; +21
 
-; s2_init: HL = helper table (15 JP entries).  Copy it
+; s2_init: HL = helper table (16 JP entries).  Copy it
 ; over the thunk area; carry clear on success.  IX/IY
 ; preserved (gate_module also preserves them).
 s2_init:
         ld      de, obj_new             ; thunk area base
-        ld      bc, 45                  ; 15 entries x 3
+        ld      bc, 48                  ; 16 entries x 3
         ldir
-        or      a
-        ret
+        xor     a
+        ld      (s2_cur), a             ; no module in seat
+        ret                             ; carry clear (xor)
 
 ; ---- helper thunks (filled by s2_init) ----
-; Label order = the gate helper-table ABI order.
+; Label order = the gate helper-table ABI order; the
+; 16th entry (fetch_ensure, B22) is new with
+; descriptor version 2.  An old core rejects version
+; 2 in gate_module, so these thunks are never called
+; half-filled; a new core still accepts a version 1
+; module (its init copies only the first 15).
 obj_new:        ds      3
 intern:         ds      3
 make_string:    ds      3
@@ -114,6 +152,7 @@ pa_arg1:        ds      3
 pa_end:         ds      3
 need_fix:       ds      3
 str_alloc:      ds      3
+fetch_ensure:   ds      3
 
 ; ---- throw_* shims (numtower wrapper contract) ----
 throw_type:
@@ -129,6 +168,169 @@ throw_big:
         ld      a, E_BIG
         jp      err_throw
 
-; ---- the numeric tower (integer + BigInt) ----
-NUM_INT32_ONLY  equ     1
-        include "numtower.inc"
+; ---- s2_call trampoline ----
+; Stub form: call s2_call / db module (0..2), entry.
+; Argument registers (af/bc/de/hl/ix/iy) and flags are
+; preserved across module loads; the caller's module
+; (s2_cur, 0 = resident caller) is restored after the
+; callee returns.  The save cells only hold registers
+; across an ensure, never across the entry call, so
+; nested stub calls may clobber them; the caller id
+; rides the stack.
+s2_call:
+        call    s2_save
+        pop     hl                      ; stub return
+        ld      a, (hl)                 ; module
+        ld      (s2_want), a
+        inc     hl
+        ld      a, (hl)                 ; entry index
+        ld      (s2_entry), a
+        ; caller seat occupant: tower module (s2_cur),
+        ; else the cold module if its header is in the
+        ; seat (reader/printer calling num_parse/print)
+        ld      a, (s2_cur)
+        or      a
+        jr      nz, s2_caller_set
+        ld      hl, S2_SEAT
+        ld      a, (hl)
+        cp      'S'
+        jr      nz, s2_caller_set
+        inc     hl
+        ld      a, (hl)
+        cp      'O'
+        jr      nz, s2_caller_set
+        inc     hl
+        ld      a, (hl)
+        dec     a
+        jr      nz, s2_caller_set
+        ld      a, 4                    ; caller = cold module
+        ld      (s2_cur), a
+s2_caller_set:
+        ld      a, (s2_want)
+        call    s2_ensure
+        jr      c, s2_fail
+        ld      a, (s2_cur)
+        ld      l, a
+        ld      h, 0
+        push    hl                      ; caller module id
+        ld      hl, s2_post
+        push    hl
+        ld      a, (s2_want)
+        inc     a
+        ld      (s2_cur), a
+        ld      a, (s2_entry)
+        ld      l, a
+        add     a, a
+        add     a, l                    ; entry x 3 (JP table)
+        ld      l, a
+        ld      h, 0
+        ld      de, S2_SEAT + 3
+        add     hl, de
+        push    hl                      ; entry address
+        call    s2_restore
+        ret                             ; -> seat entry
+s2_post:
+        call    s2_save
+        pop     hl                      ; caller module id
+        ld      a, l
+        ld      (s2_cur), a
+        or      a
+        jr      z, s2_ret
+        cp      4
+        jr      z, s2_cold
+        dec     a
+        call    s2_ensure
+        jr      c, s2_fail
+        jr      s2_ret
+s2_cold:
+        xor     a
+        ld      (s2_cur), a
+        ld      a, 1                    ; fetch id 1: .SCMCOLD
+        ld      hl, S2_SEAT
+        call    fetch_ensure
+        jr      c, s2_fail
+s2_ret:
+        call    s2_restore
+        ret
+s2_fail:
+        ld      a, E_TAPE
+        jp      err_throw
+
+; s2_ensure: a = module (0..2) -> carry set on
+; failure.  Header-checked; reloads through the
+; fetch-ensure helper (fetch id = module + 2).
+; Clobbers registers (callers saved them).
+s2_ensure:
+        ld      (s2_ens), a
+        call    s2_check
+        ret     nc
+        ld      a, (s2_ens)
+        add     a, 2                    ; fetch id
+        ld      hl, S2_SEAT
+        call    fetch_ensure
+        ret     c
+        ld      a, (s2_ens)
+s2_check:                               ; a = module
+        inc     a                       ; header id 1..3
+        ld      hl, S2_SEAT
+        ld      b, a
+        ld      a, (hl)
+        cp      'T'
+        jr      nz, s2_bad
+        inc     hl
+        ld      a, (hl)
+        cp      'N'
+        jr      nz, s2_bad
+        inc     hl
+        ld      a, (hl)
+        cp      b
+        jr      nz, s2_bad
+        or      a
+        ret
+s2_bad:
+        scf
+        ret
+
+s2_save:
+        ld      (s2_sv_hl), hl
+        ld      (s2_sv_de), de
+        ld      (s2_sv_bc), bc
+        push    af
+        pop     hl
+        ld      (s2_sv_af), hl
+        push    ix
+        pop     hl
+        ld      (s2_sv_ix), hl
+        push    iy
+        pop     hl
+        ld      (s2_sv_iy), hl
+        ret
+s2_restore:
+        ld      hl, (s2_sv_iy)
+        push    hl
+        pop     iy
+        ld      hl, (s2_sv_ix)
+        push    hl
+        pop     ix
+        ld      bc, (s2_sv_bc)
+        ld      de, (s2_sv_de)
+        ld      hl, (s2_sv_af)
+        push    hl
+        pop     af
+        ld      hl, (s2_sv_hl)
+        ret
+
+s2_cur:         db      0               ; 0 resident, 1..3 module+1, 4 cold
+s2_want:        ds      1
+s2_entry:       ds      1
+s2_ens:         ds      1
+s2_sv_hl:       ds      2
+s2_sv_de:       ds      2
+s2_sv_bc:       ds      2
+s2_sv_af:       ds      2
+s2_sv_ix:      ds      2
+s2_sv_iy:      ds      2
+
+; ---- generated entry stubs + numtower BSS ----
+        include "scmnt-stubs.inc"
+        include "nt-bss.inc"

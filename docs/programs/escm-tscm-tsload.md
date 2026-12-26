@@ -13,13 +13,13 @@ Tiny Scheme には3つの利用形態があります。共通コア（`src/tscor
 | 項目 | ESCM（`L`） | TSCM | TSLOAD |
 |---|---|---|---|
 | 起動 | TMSH の `l [式...]`。引数なしで REPL（`scm> `） | `r tscm` → `g 4000 [SCRIPT]`。引数なしで REPL（`tscm> `） | テープ IPL ブート。第2段スクリプトがセレクタシェル（`TS> `）を構成 |
-| 前提 | カレントドライブに `.SCMCORE`（＋`.SCMCORE2`）。無ければ `NO SCMCORE` | ディスク（shell.d88 収録）。外来形式対応には EMM＋`.CFIO` | テープ（tsboot.cmt）。TOS カーネル不要、素の機械を占有 |
-| 位置 | 0x9000–0xC7FF（＋`.SCMCORE2` 席 0xC800） | 0x4000–0x929F（約21KB） | 0x2000–（ローダー像） |
+| 前提 | 媒体探索順に `.SCMCORE`（＋`.SCMCORE2`・`.SCMNTA/B/C`・`.SCMCOLD`）。無ければ `NO SCMCORE` | ディスク（shell.d88 収録）。外来形式対応には EMM＋`.CFIO` | テープ（tsboot.cmt）。TOS カーネル不要、素の機械を占有 |
+| 位置 | 0x9000–0xC7FF（＋`.SCMCORE2` 席 0xC800、`.SCMNT*`／`.SCMCOLD` 席 0xEFA0） | 0x4000–（常駐像＋`.TSCMOVL` 席 0xEFA0） | 0x2000–（ローダー像） |
 | 定義の保持 | `L` 呼び出しを跨いで保持。`(reinit)` で破棄 | プロセス内のみ。終了で消える。`AUTO.SCM` 自動読み込みあり | ブート内のみ。再ブートでリセット。スクリプトは `script-save` でテープへ書き戻し可 |
 | 原始手続き | 共通コアのみ（画面・キー・テープ系18個は外され、呼ぶと未束縛） | 共通コア84個＋単体版追加38個＝122個 | 共通コア＋テープ・スクリプト編集系（下記） |
 | ファイル入出力 | なし | `load`／`file-read`／`file-write`（各384バイト上限）、ストリーム（記述子0〜3）、`dir-list`、外来形式（CP/M／FAT12／Hu-BASIC、CFIO 経由） | ディスクファイルなし。テープ内ファイルは `tape-scan`／`boot` で選択・起動 |
 | スクリプト上限 | REPL 1行は画面幅40文字まで | 引数スクリプト／`AUTO.SCM` は最大16KB（EMM 分割評価）。`load` は384バイト | スクリプトブロック固定4KB（ヘッダ8バイト＋本文）。保存は後方ファイル合計12KBまでのテープ |
-| 数値 | Byte／Word／Long／Char（`NUM_INT32_ONLY`、遅延束縛）。BigInt は後続 | Byte／Word／Long／Char／BigInt（約77桁） | TSCM と同じ（BigInt 約77桁まで） |
+| 数値 | Byte／Word／Long／Single（FP5）／Char／BigInt（約77桁、遅延束縛） | Byte／Word／Long／Single（FP5）／Char／BigInt（約77桁） | TSCM と同じ |
 | Single／BCD／Double | 型予約のみ、E_BIG | 型予約のみ、E_BIG | 型予約のみ、E_BIG |
 | GC | 自動 GC 既定オン（ゲート v8）。弱い intern 表で無参照シンボルも回収 | 既定オフ。`(gc)`／`(gc-mode #t)` で有効化 | なし。バンプ確保のみ、使い切ると E_HEAP |
 | アリーナ | cons 160／atom 160／string 160 | cons 1,000セルほか再配分 | cons 1,536セル／atom 512／文字列4KB |

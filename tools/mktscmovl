@@ -113,9 +113,11 @@ NT_ENTRIES = ["num_parse", "num_print", "num_arith",
 
 
 def strip_no_single(lines):
-    """NUM_NO_SINGLE is defined for TSCM: keep the IF
-    branch, drop ELSE branches (FP5/Single bodies), so
-    entry computation sees only live labels."""
+    """NUM_NO_SINGLE is NOT defined for TSCM (B22,
+    2026-12-26: Single core-resident, FP5 storage):
+    keep the ELSE branch (FP5/Single bodies), drop the
+    IF branch (honest-E_BIG stubs), so entry
+    computation sees only live labels."""
     out = []
     i = 0
     while i < len(lines):
@@ -136,9 +138,8 @@ def strip_no_single(lines):
                     else_at = j
                 j += 1
             if else_at is not None:
-                out.extend(lines[i + 1:else_at])
-            else:
-                out.extend(lines[i + 1:j])
+                out.extend(lines[else_at + 1:j])
+            # no ELSE: the whole IF body is dead
             i = j + 1
         else:
             out.append(lines[i])

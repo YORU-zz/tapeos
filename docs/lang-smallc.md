@@ -495,7 +495,7 @@ Tiny Scheme の手続きを呼ぶ関数です。実行には、ディスク上�
 
 **ゲート版数4**：ホストサービス登録（`scmbind`）が追加されました。未登録名の呼び出しは通常の未束縛エラー、引数個数・型の不一致はサービスに渡る前にエラーになります。
 
-**ゲート版数8**（版数7の統一ABIに加え、版数8で数値塔入口。実体は`.SCMCORE2`、席0xC800でSCIオーバーレイ席と競合、smallc.d88に収録。組込み数値はByte／Word／Long／Charまで、BigIntは後続）：SCMCORE のゲートには、文字列返し（結果記述子によるゼロコピー）・文字列引数（型付き argv）・配列フィル・マーク／リリース（版数3）、ホストサービス登録（版数4）、コンテキスト分離（版数5）、オート GC（版数6）、そして全データを S 式文字列で往復できる統一 ABI（版数7、`gate_eval_sexpr`／`gate_call_argv` と Scheme 側 `get-argc`／`get-argv`、roadmap 249）が追加されました。消費者として CC（`SCHEME.H`）に加え、2026-12-26（棚卸し B21）に SmallC（SCC・SCI 両方）の `scmeval_sexpr`／`scmcall_argv`、TinyBASIC の `sevalx`／`scallx`、YAHBI の `SEVAL$`／`SCALL$` が追随しました。`scmeval`／`scmcall` の挙動は変わりません。エラーコード 254（容量超過）と 255（チェックポイントなし）は新経路でのみ現れます。
+**ゲート版数8**（版数7の統一ABIに加え、版数8で数値塔入口。数値塔本体は`.SCMCORE2`（席0xC800、記述子版数2）＋`.SCMNTA/B/C`（席0xEFA0）で、BigInt／Single（FP5）まで使えますが、登録は標準シェル`L`が行うもので、言語ホストのライブラリは現状登録しません（未登録では箱入り数値・BigInt／SingleリテラルはE_BIG。ホストが自前で記述子＋fetchを登録すれば使えます）。smallc.d88に収録、席0xC800はSCIオーバーレイ席と競合）：SCMCORE のゲートには、文字列返し（結果記述子によるゼロコピー）・文字列引数（型付き argv）・配列フィル・マーク／リリース（版数3）、ホストサービス登録（版数4）、コンテキスト分離（版数5）、オート GC（版数6）、そして全データを S 式文字列で往復できる統一 ABI（版数7、`gate_eval_sexpr`／`gate_call_argv` と Scheme 側 `get-argc`／`get-argv`、roadmap 249）が追加されました。消費者として CC（`SCHEME.H`）に加え、2026-12-26（棚卸し B21）に SmallC（SCC・SCI 両方）の `scmeval_sexpr`／`scmcall_argv`、TinyBASIC の `sevalx`／`scallx`、YAHBI の `SEVAL$`／`SCALL$` が追随しました。`scmeval`／`scmcall` の挙動は変わりません。エラーコード 254（容量超過）と 255（チェックポイントなし）は新経路でのみ現れます。
 
 ## 変数と型・メモリモデル
 

@@ -542,7 +542,7 @@ build/scmcore-res.bin: src/scmcore.z80 $(INCS)
 	$(PASMO) -I src -I build src/scmcore.z80 $@ build/scmcore.lst
 build/scmcore2.bin: src/scmcore2.z80 $(INCS)
 	mkdir -p build
-	$(PASMO) -I src src/scmcore2.z80 $@
+	$(PASMO) -I src -I build src/scmcore2.z80 $@ build/scmcore2.lst
 build/tscm.bin: src/tscm.z80 $(INCS)
 	mkdir -p build
 	$(PASMO) -I src -I build src/tscm.z80 $@ build/tscm.lst

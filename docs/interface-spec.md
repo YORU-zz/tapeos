@@ -160,22 +160,26 @@ v6（オートGC）／v7（統一ABI）を経て、SCMCORE第2版で
 `num_dispatch`、+77 `gate_module`とhelper表を追加する。
 既存オフセットは不変で、旧ホストは無影響である。新入口を
 使うホストは版数バイトが当該版以上であることを確認する
-（v8入口は>=8）。数値塔の実体は別モジュール`.SCMCORE2`
-（席0xC800、2KB、`NUM_INT32_ONLY`）で、標準シェルLが自動
-読込する。席0xC800はSCI／TBIオーバーレイ席と競合する）。
+（v8入口は>=8）。数値塔の実体は常駐ディスパッチャ`.SCMCORE2`
+（席0xC800、記述子版数2）＋本体モジュール`.SCMNTA/B/C`
+（席0xEFA0、fetchページング、B22 2026-12-26）で、標準
+シェルLが自動読込・登録する。helper表は16入口で16番目
+`fetch_ensure`が版数2で追加された（旧コアは版数2記述子を
+拒否してモジュール無し、新コアは版数1も受理）。席0xC800は
+SCI／TBIオーバーレイ席と競合する）。
 2026-12-25のtscoreオーバーレイ化で**ゲートv9**になった。
 v9は+80 `gate_overlay`（記述子`{"SO",1,dw fetch}`）を追加する。
 reader/printerと冷たい原始手続き（read-from-string／
 load-string／random／date／time）は席0xEFA0のモジュール
 `.SCMCOLD`（1,581バイト）へ追い出され、`.SCMCORE`ファイル末尾に
 付随して`gate_init`が席へ配置する。席が他オーバーレイに
-退避された後はfetchコールバック（A=モジュールID 1、HL=席）で
-再読込し、未登録なら定義済み失敗E_TAPEになる。標準シェルLは
-`.SCMCOLD`ファイルからのfetchを登録する。常駐像は
-11,583→10,419バイト、組込みconsアリーナは160→432セル
-（0xB900–0xBFBF）に広がった。TSCM側はreader/printerが
-`.TSCMOVL`モジュール14（rdrprt）になり、常駐17,303バイト、
-cons 3,264セルである。冷たい原始手続き（モジュール13）と
+退避された後はfetchコールバック（A=モジュールID、HL=席。
+ID 1=`.SCMCOLD`、2/3/4=`.SCMNTA/B/C`）で再読込し、未登録
+なら定義済み失敗E_TAPEになる。標準シェルLは媒体探索順の
+fetchを登録する。常駐像は10,497バイト、組込みcons
+アリーナは424セル（0xB920–0xBFBF、B22で基底上昇）である。
+TSCM側はreader/printerが`.TSCMOVL`モジュール14（rdrprt）
+になり、常駐15,882バイト、cons 3,612セルである。冷たい原始手続き（モジュール13）と
 ABI／SEGADR部（モジュール5）は既にオーバーレイ常駐だった。
 
 ### 1.4 RST 28H ラッパー（MZ-80B／MZ-80K、X1 は WICS 実行中）
@@ -1622,20 +1626,23 @@ EMM へ戻る際は核が面を非表示化する。
   高速チェック（言語ライブラリのマジック確認等）は
   従来どおりでよい。
 
-- **数値塔（SCMCORE第2版、ゲートv8）**: 単体版TSCM／
-  TSLOADはByte／Word／Long／Char／BigInt（上限32バイト
-  magnitude、約77桁）。組込み版は`.SCMCORE2`（席0xC800、
-  2KB、SCI／TBIオーバーレイ席と競合）経由でByte／Word／
-  Long／Charまで（`NUM_INT32_ONLY`）、遅延束縛。リーダーは
+- **数値塔（SCMCORE第2版、ゲートv8、B22で全形態フル化）**:
+  全形態でByte／Word／Long／Single（FP5格納）／Char／
+  BigInt（上限32バイトmagnitude、約77桁）。組込み版は
+  `.SCMCORE2`（席0xC800、記述子版数2、SCI／TBIオーバーレイ
+  席と競合）＋`.SCMNTA/B/C`（席0xEFA0）経由、遅延束縛。
+  本体ファイル欠落・fetch未登録では塔演算はE_TAPE、
+  モジュール未登録ではE_BIG。リーダーは
   範囲で型を決定し巻き戻しは廃止、`#x`可、`#\c`は
   Character（破壊的変更）。結果は最小型へ正規化する。
   新prim17個（`byte?` `word?` `long?` `single?` `char?`
   `bigint?` `integer?` `exact?` `inexact?` `->byte`
   `->word` `->long` `->single` `->bigint`
   `char->integer` `integer->char` `/`）。組込みアリーナは
-  cons 160／atom 160／string 160、TSCM cons容量は2,850（下記オーバーレイ退避で確保）。
-  Single／BCD／Doubleは型予約のみでリテラル・演算は
-  E_BIG。設計書§13との偏差（正直な明記）：Singleのコア常駐は未実施、FP5格納は未実施です。BCDは見送り確定（2026-12-17ユーザー決定、型予約のみで実装しません）、Doubleは型予約のみで後続、組込み版のBigIntも後続です。存在しない演算を前提にしないでください。
+  cons 424／atom 160／string 160、TSCM cons容量は3,612
+  （オーバーレイ退避で確保）、TSLOADはcons 1,280／atom
+  384／string 3,584。BCD（見送り確定）／Doubleは型予約
+  のみでリテラル・演算はE_BIG。設計書§13のSingleコア常駐・FP5格納は2026-12-26（棚卸しB22）に実施しました：SingleはFP5形式（YAHBI／AWKと同一、IEEEではありません）で格納され、全形態で演算できます。BCDは見送り確定（2026-12-17ユーザー決定、型予約のみで実装しません）、Doubleは型予約のみで後続です。存在しない演算を前提にしないでください。
 
 ### 2.14 IME（ロードマップ 139、X1 classic のみ）
 

@@ -1782,7 +1782,7 @@ python3 - <<'PYEOF'
 import os
 res = open("build/scmcore-res.bin", "rb").read()
 mod = open("build/scmcold.bin", "rb").read()
-assert len(res) <= 0x2d40, "scmcore resident overlaps cons arena: %d" % len(res)
+assert len(res) <= 0x2920, "scmcore resident overlaps cons arena: %d" % len(res)
 assert res[0:2] == b"SC" and res[2] == 9, "bad gate header"
 assert mod[0:2] == b"SO" and mod[2] == 1, "bad cold module header"
 mod = bytearray(mod)
@@ -1799,13 +1799,32 @@ with open("build/scmcore.bin", "wb") as f:
 print("scmcore.bin: resident %d + cold module %d (slot 1600) = %d bytes PASS"
       % (len(res), len(mod), len(res) + 1600))
 PYEOF
-# SCMCORE2: numeric-tower module (SCMCORE v2, gate v8 dispatch).
-"$PASMO" -I src src/scmcore2.z80 build/scmcore2.bin
+# SCMCORE2: numeric-tower dispatcher (SCMCORE v2, gate
+# v8 dispatch; B22 paged full tower 2026-12-26).  The
+# resident half (descriptor v2, stubs, BSS) assembles
+# against the generated stub table; the tower body
+# modules .SCMNTA/B/C (tools/mkscmnt, same numtower
+# split as TSCM's nt-a/b/c) assemble against the
+# resident symbols for the 0xEFA0 seat.
+python3 tools/mkscmnt stubs
+"$PASMO" -I src -I build src/scmcore2.z80 build/scmcore2.bin build/scmcore2.lst
+python3 tools/mkscmnt modules
+for m in a b c; do
+    "$PASMO" -I src -I build build/scmnt-$m.z80 build/scmnt-$m.bin build/scmnt-$m.lst
+done
 python3 - <<'PYEOF'
 import os
 n = os.path.getsize("build/scmcore2.bin")
 assert n <= 0x800, "scmcore2 exceeds its 0xc800 seat: %d" % n
 print("scmcore2.bin: %d bytes (load 0xc800) PASS" % n)
+for i, m in enumerate("abc"):
+    data = open("build/scmnt-%s.bin" % m, "rb").read()
+    assert data[0:2] == b"TN" and data[2] == i + 1, \
+        "bad scmnt-%s header" % m
+    assert len(data) <= 0x10000 - 0xefa0, \
+        "scmnt-%s exceeds its 0xefa0 seat: %d" % (m, len(data))
+    print("scmnt-%s.bin: %d bytes (load 0xefa0) PASS"
+          % (m, len(data)))
 PYEOF
 # TSCM: the standalone Tiny Scheme (roadmap 89).  Same core
 # source through the generated full variant (tools/mktscm);
@@ -1831,8 +1850,8 @@ python3 - <<'PYEOF'
 import os
 for name in ("tscm", "tscmsh"):
     n = os.path.getsize("build/%s.bin" % name)
-    assert 0x4000 + n <= 0x7d90, "%s overlaps cons arena: %d" % (name, n)
-    print("%s.bin: %d bytes (load 0x4000, cons arena 0x7d90) PASS" % (name, n))
+    assert 0x4000 + n <= 0x7e10, "%s overlaps cons arena: %d" % (name, n)
+    print("%s.bin: %d bytes (load 0x4000, cons arena 0x7e10) PASS" % (name, n))
 PYEOF
 # YAHBI: the Hu-BASIC compatible interpreter (roadmap 57).
 # One source, two forms: the TOSD program (STANDALONE=0) and
@@ -2108,7 +2127,6 @@ build/mnxmkl.bin /.MNXMKL 0xd000
 build/mnxfmt.bin /.MNXFMT 0xd000
 build/mnxrb.bin /.MNXRB 0xd000
 build/fs2utl.bin /.FS2UTL 0xd000
-build/gwdrv.bin /GWDRV 0x9000
 src/filer.scm /FILER.SCM 0
 src/obase.scm /OBASE.SCM 0
 src/obmemo.scm /OBMEMO.SCM 0
@@ -2126,9 +2144,6 @@ build/tail.bin /BIN/TAIL 0x4000
 build/sort.bin /BIN/SORT 0x4000
 build/rmm.bin /BIN/RMM 0x4000
 build/ime.bin /BIN/IME 0x4000
-build/width.bin /BIN/WIDTH 0x4000
-build/mktosd.bin /BIN/MKTOSD 0x4000
-build/mktape.bin /BIN/MKTAPE 0x4000
 build/soscrn.bin /BIN/SOSCRN 0x4000
 build/sosfil.bin /BIN/SOSFIL 0x4000
 build/soswrap.bin /BIN/SOSWRAP 0x4000
@@ -2142,10 +2157,19 @@ build/tshell.bin /BIN/TISH 0x4000
 build/fsutil.bin /BIN/FSUTIL 0x4000
 build/scmcore.bin /SHARE/.SCMCORE 0x9000
 build/scmcore2.bin /SHARE/.SCMCORE2 0xc800
+build/scmnt-a.bin /SHARE/.SCMNTA 0xefa0
+build/scmnt-b.bin /SHARE/.SCMNTB 0xefa0
+build/scmnt-c.bin /SHARE/.SCMNTC 0xefa0
+build/scmcold.bin /SHARE/.SCMCOLD 0xefa0
 build/cfio.bin /SHARE/.CFIO 0x9000
 build/tscmovl.bin /SHARE/.TSCMOVL 0
 src/INITRC /ETC/INITRC 0
 EOF
+# B22 numeric tower (2026-12-26): .SCMNTA/B/C join
+# /SHARE (30 records) and .TSCMOVL grows by the Single
+# FP5 modules, so GWDRV (21 records, remains on uni3
+# and the tape set) and WIDTH (2, remains on uni3 and
+# root) came off shell.d88.
 # SORT external merge (2026-12-26) grew sort.bin by
 # 15 records: RESCTL came off shell.d88 (remains on
 # root/uni3), MKTOSD off uni.d88 (fd/shell/tos),
@@ -2526,6 +2550,9 @@ python3 tools/putfiles build/tinybasic.d88 --fs0 \
     build/histmod.bin .HISTMOD 0x9000 \
     build/scmcore.bin .SCMCORE 0x9000 \
     build/scmcore2.bin .SCMCORE2 0xc800 \
+    build/scmnt-a.bin .SCMNTA 0xefa0 \
+    build/scmnt-b.bin .SCMNTB 0xefa0 \
+    build/scmnt-c.bin .SCMNTC 0xefa0 \
     build/scmcold.bin .SCMCOLD 0xefa0 \
     build/cfio.bin .CFIO 0x9000 \
     src/scdrv.tb SCDRV.TB 0x8000 \
@@ -2560,6 +2587,9 @@ python3 tools/putfiles build/smallc.d88 --fs0 \
     build/histmod.bin .HISTMOD 0x9000 \
     build/scmcore.bin .SCMCORE 0x9000 \
     build/scmcore2.bin .SCMCORE2 0xc800 \
+    build/scmnt-a.bin .SCMNTA 0xefa0 \
+    build/scmnt-b.bin .SCMNTB 0xefa0 \
+    build/scmnt-c.bin .SCMNTC 0xefa0 \
     build/scmcold.bin .SCMCOLD 0xefa0 \
     build/cfio.bin .CFIO 0x9000 \
     src/fib.c FIB.C 0x8000 \
@@ -3497,6 +3527,9 @@ python3 tools/putfiles build/yahbi.d88 --fs0 \
     build/yahbi_sa.bin YAHBI 0x4000 \
     build/scmcore.bin .SCMCORE 0x9000 \
     build/scmcore2.bin .SCMCORE2 0xc800 \
+    build/scmnt-a.bin .SCMNTA 0xefa0 \
+    build/scmnt-b.bin .SCMNTB 0xefa0 \
+    build/scmnt-c.bin .SCMNTC 0xefa0 \
     build/scmcold.bin .SCMCOLD 0xefa0 \
     src/fib.bas FIB 0x8000 \
     src/guess.bas GUESS 0x8000 \
@@ -3534,6 +3567,9 @@ python3 tools/putfiles build/ep56.d88 --fs0 \
     build/tbi.bin TBI 0x4000 \
     build/scmcore.bin .SCMCORE 0x9000 \
     build/scmcore2.bin .SCMCORE2 0xc800 \
+    build/scmnt-a.bin .SCMNTA 0xefa0 \
+    build/scmnt-b.bin .SCMNTB 0xefa0 \
+    build/scmnt-c.bin .SCMNTC 0xefa0 \
     build/scmcold.bin .SCMCOLD 0xefa0 \
     build/rhio.bin RHIO 0xD000 \
     build/rhfmt.bin RHFMT "$(cat build/fmtorg.txt)" \
@@ -3687,6 +3723,16 @@ EOF
 # EXCLAY (CALC layout module, still on shell.d88 /
 # smallc.d88) came off disk 2; SCC/SCI on disk 2 need
 # their overlays.
+# B22 tower modules .SCMNTA/B/C joining disk 3
+# /SHARE (30 records, 2026-12-26) overflowed disk 3,
+# so SOSFIL/SOSWRAP (32 records, still on shell.d88)
+# came off disk 3.
+# B22 Single FP5 growth of .TSCMOVL (+13 records,
+# 2026-12-26) overflowed disk 2, so PIPE (6 records,
+# still on fd.d88) came off disk 2; the B22 fetch
+# staging front growth then overflowed it again, so
+# FILER.SCM (still on shell.d88 and disk 1) came off
+# disk 2 too.
 # WAVTAPE T1B1 pack/unpack/music growth (2026-12-25,
 # +9 records) overflowed disk 2, so CPMWRAP (still
 # on shell.d88; its proof guest CPMGST already came
@@ -3710,7 +3756,6 @@ build/dbgovl.bin /.DBGOVL 0xefa0
 build/sysovl.bin /.SYSOVL 0xefa0
 build/serovl.bin /.SEROVL 0xefa0
 build/schovl.bin /.SCHOVL 0xefa0
-src/filer.scm /FILER.SCM 0
 build/fsmven.bin /.FSMVEN 0xefa0
 build/fs2mod.bin /.FS2MOD 0xd000
 build/fs2wrt.bin /.FS2WRT 0xd000
@@ -3726,7 +3771,6 @@ build/calc.bin /BIN/CALC 0x4000
 build/mced.bin /BIN/MCED 0x4000
 build/ksced.bin /BIN/KSCED 0x4000
 build/mt.bin /BIN/MT 0x4000
-build/pipe.bin /BIN/PIPE 0x4000
 build/wavtape.bin /BIN/WAVTAPE 0x4000
 build/tscmovl.bin /SHARE/.TSCMOVL 0
 build/scmcore.bin /SHARE/.SCMCORE 0x9000
@@ -3881,15 +3925,16 @@ build/rgcs.bin /BIN/RGCS 0x4000
 build/disasm.bin /BIN/DISASM 0x4000
 build/gramon.bin /BIN/GRAMON 0x4000
 build/gramoff.bin /BIN/GRAMOFF 0x4000
-build/sosfil.bin /BIN/SOSFIL 0x4000
-build/soswrap.bin /BIN/SOSWRAP 0x4000
 build/prt.bin /BIN/PRT 0x4000
-build/mktape.bin /BIN/MKTAPE 0x4000
 build/edas.bin /BIN/EDAS 0x4000
 build/cc/COBASE /BIN/COBASE 0x4000
 build/cfio.bin /SHARE/.CFIO 0x9000
 build/scmcore.bin /SHARE/.SCMCORE 0x9000
 build/scmcore2.bin /SHARE/.SCMCORE2 0xc800
+build/scmnt-a.bin /SHARE/.SCMNTA 0xefa0
+build/scmnt-b.bin /SHARE/.SCMNTB 0xefa0
+build/scmnt-c.bin /SHARE/.SCMNTC 0xefa0
+build/scmcold.bin /SHARE/.SCMCOLD 0xefa0
 build/edis.bin /SHARE/.EDIS 0x9000
 EOF
 # MATCH3 came off uni3.d88 on 2026-12-26 (B31:
@@ -4115,8 +4160,6 @@ build/fsutil.bin /BIN/FSUTIL 0x4000
 build/mt.bin /BIN/MT 0x4000
 build/cat.bin /BIN/CAT 0x4000
 build/grep.bin /BIN/GREP 0x4000
-build/wc.bin /BIN/WC 0x4000
-build/head.bin /BIN/HEAD 0x4000
 build/tail.bin /BIN/TAIL 0x4000
 build/sort.bin /BIN/SORT 0x4000
 build/sed.bin /BIN/SED 0x4000
@@ -4145,6 +4188,9 @@ src/errno.h /LIB/ERRNO.H 0
 src/scheme.h /LIB/SCHEME.H 0
 src/scmlib.h /LIB/SCMLIB.H 0
 EOF
+# B22 Single FP5 growth of .TSCMOVL (+13 records,
+# 2026-12-26) overflowed tools.d88, so WC/HEAD
+# (19 records, still on root/tos) came off tools.d88.
 # .CFSEOVL is not on tools.d88: the disk is full
 # (COPY growth, 2026-12-25) and it has no .SEROVL,
 # so /DEV/SE is a defined failure there anyway.
