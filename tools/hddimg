@@ -14,7 +14,7 @@ data 10..):
   tools/fs1v1 put hdd.img FILE.TXT --raw
   XMIL_HDD_IMAGE=hdd.img <emulator>
 
-`format` writes an FS2 volume (the FS1 ver.1 raw
+`format` writes an FS2 volume (the FS2 raw
 geometry) over the image. The FS2 file layer keeps
 block numbers in 16 bits, so the volume total is
 capped at 65535 blocks (just under 16MB) however
@@ -76,7 +76,7 @@ def info(path):
                   f"total {total} blocks")
             f.seek(9 * BLK)
             if f.read(4) == b"TOS1":
-                print("  FS1 ver.1 superblock at block 9")
+                print("  FS2 superblock at block 9")
         else:
             print("  no TOSD descriptor (blank image)")
 

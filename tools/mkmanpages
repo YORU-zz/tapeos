@@ -6,7 +6,7 @@ usage: mkmanpages <docs/programs dir> <outdir>
 Each docs/programs/<topic>.md becomes a Shift_JIS plain-text
 page <TOPIC8>.1 in the output directory (TOPIC8 = topic upper
 case truncated to 8 chars, so the file name fits the FS1
-ver.0 10-char name field; truncation collisions are an
+FS0 10-char name field; truncation collisions are an
 error).  Markdown link syntax is reduced to its text and
 characters with no cp932 mapping are replaced, so the page
 is readable as-is by MAN / MORE / CAT / MDV on the machine

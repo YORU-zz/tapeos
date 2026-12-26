@@ -20,10 +20,10 @@
 ;                       empty as [New]).  NAME may
 ;                       be a device descriptor /
 ;                       path (FD0:/BIN/FOO, RD0:FOO,
-;                       BIN/FOO): on an FS1 ver.1
+;                       BIN/FOO): on an FS2
 ;                       volume it resolves through
 ;                       FS2_PATH in that drive's
-;                       cwd; on a ver.0 / legacy
+;                       cwd; on a FS0 / legacy
 ;                       volume only a root name
 ;                       (<= 10 chars, optionally
 ;                       FD0:/RD0:-prefixed) works.
@@ -54,7 +54,7 @@
 ; it below/above as whole lines.
 ;
 ; Files: native formats only (TOSD legacy / FS1
-; ver.0 / FS1 ver.1 / RAMDISK).  Ver.0 and legacy
+; FS0 / FS2 / RAMDISK).  Ver.0 and legacy
 ; go through the embedded fs1prog layer, the COPY
 ; write pattern: reserve a fresh extent, write the
 ; sectors, commit the entry, then free the
@@ -66,7 +66,7 @@
 ; COPY/TOUCH pattern; a failed sector write
 ; reclaims the reservation with FS2_REBUILD.
 ; Directories and read-only files are refused by
-; the module.  A damaged FS1 ver.0 index (mode 2)
+; the module.  A damaged FS0 index (mode 2)
 ; is refused. Load accepts LF and CRLF; save
 ; writes LF. The load address of an existing
 ; file is preserved; a new file gets 0.
@@ -223,7 +223,7 @@ tv_loaderr:
 ; unsupported device descriptor (XXn: other than
 ; FD0:/RD0:).  Whether a path is usable at all
 ; depends on the volume form, so load_file /
-; save_file re-validate for ver.0 (spec_root).
+; save_file re-validate for FS0 (spec_root).
 parse_spec:
         ld      de, fpath
         ld      c, 0                    ; length
@@ -386,7 +386,7 @@ spec_resolve_drv:
         ld      (fs_drv), a
         ret
 
-; spec_root: for a ver.0 / legacy volume, fpath
+; spec_root: for a FS0 / legacy volume, fpath
 ; must be a plain root name (an FD0:/RD0: prefix
 ; is stripped).  -> NAMEBUF / fname set by
 ; parse_name, carry set = not a root name (a
@@ -431,7 +431,7 @@ sr_bad:
 ; load_file: fpath -> TEXT. Missing file
 ; = empty buffer, [New] message. carry = fatal
 ; (no TOSD disk, damaged index, too big, I/O error,
-; a path on a ver.0 volume, a directory), message
+; a path on a FS0 volume, a directory), message
 ; printed.
 load_file:
         xor     a
@@ -445,7 +445,7 @@ load_file:
         ld      (uvalid), a
         call    spec_resolve_drv
         ld      a, (fs_drv)
-        call    f2_is_ver1              ; carry = ver.0
+        call    f2_is_ver1              ; carry = FS0
         jp      nc, lf_ver1
         call    spec_root               ; root name only
         jp      c, lf_badname
@@ -516,7 +516,7 @@ lf_done:
         ld      (msgptr), hl
         or      a
         ret
-; FS1 ver.1 load: resolve fpath (cwd-aware);
+; FS2 load: resolve fpath (cwd-aware);
 ; absent (A = 0) is the [New] case, a malformed
 ; path / missing parent (A = 1) is an error.
 lf_ver1:
@@ -630,7 +630,7 @@ sc_done:
 
 ; save_file: TEXT -> fpath. carry = error, message
 ; in msgptr. COPY pattern: reserve, write, commit,
-; free the old extent (ver.1: ALLOC no-reuse +
+; free the old extent (FS2: ALLOC no-reuse +
 ; COMMIT, dst_mode 3; the module frees / COWs).
 save_file:
         ld      a, (hasname)
@@ -644,7 +644,7 @@ save_file:
         ld      (wr_old_exists), a
         call    spec_resolve_drv
         ld      a, (fs_drv)
-        call    f2_is_ver1              ; carry = ver.0
+        call    f2_is_ver1              ; carry = FS0
         jp      nc, sf_ver1
         call    spec_root               ; root name only
         jp      c, sf_badname
@@ -675,7 +675,7 @@ save_file:
         ld      d, (hl)
         ld      (fload), de              ; preserve load addr
         jp      sf_reserve
-; FS1 ver.1 save: resolve, then ALLOC (no-reuse,
+; FS2 save: resolve, then ALLOC (no-reuse,
 ; so the old entry/data stay readable until
 ; COMMIT and hard links COW) and join the common
 ; sector write at sf_reserved with dst_mode 3.
@@ -941,7 +941,7 @@ sf_done:
         ld      (msgptr), hl
         or      a
         ret
-; ver.1 commit: PB still holds the ALLOC pending
+; FS2 commit: PB still holds the ALLOC pending
 ; state; only size/load are read by COMMIT.
 sf_commit_v1:
         ld      hl, (tlen)
@@ -1014,7 +1014,7 @@ save_abort:
         ld      hl, (wr_start)
         call    fs_free_extent
         jp      flush_fd
-; ver.1 abort: reclaim the no-reuse reservation by
+; FS2 abort: reclaim the no-reuse reservation by
 ; recomputing the free index (the old file was
 ; never touched).  Work buffer: the free RAM at
 ; 06a00h (past IDXBUF, below TEXT), 1024 bytes.

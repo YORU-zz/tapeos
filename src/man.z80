@@ -21,8 +21,8 @@
 ; are NO MANUAL ENTRY.  Topic names are case-insensitive
 ; and a trailing .1/.md is dropped.
 ;
-; Page lookup order: /MAN/<NAME>.1 (FS1 ver.1 layout),
-; then <NAME8>.1 (the man disks' flat FS1 ver.0 names,
+; Page lookup order: /MAN/<NAME>.1 (FS2 layout),
+; then <NAME8>.1 (the man disks' flat FS0 names,
 ; 8 chars + ".1" fits the 10-char name field).  The
 ; index is MANINDEX, else /MAN/MANINDEX.  A missing page
 ; reports the man disk that holds it, from the index.
@@ -970,7 +970,7 @@ cfio_ensure:
         ld      hl, DIRBUF
         call    C_MINFO
         ret     c
-        ld      a, (DIRBUF + 4)         ; FS1 ver.1?
+        ld      a, (DIRBUF + 4)         ; FS2?
         cp      3
         jp      nz, cfe_legacy
         ld      a, (DIRBUF + 14)

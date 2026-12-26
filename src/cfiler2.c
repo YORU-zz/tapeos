@@ -1,20 +1,20 @@
 /* cfiler2.c - CFILER file layer: directory
  * listing, copy, rename and delete on FD0:/RD0:
- * for FS2 (hierarchy), FS1 ver.0 (flat with free
+ * for FS2 (hierarchy), FS0 (flat with free
  * index) and legacy flat volumes, mirroring the
  * TSCM primitives (dir-list) / (copy-file) /
  * (rename-file) / (delete-file) that FILER.SCM
  * rides, so the two filers behave the same on the
  * same disk.  FS2 goes through the common FSMOD
  * services (PATH/ENUM/ALLOC/COMMIT/DELETE/RENAME,
- * RST 08H 53h-5Dh); ver.0/legacy listing, rename
+ * RST 08H 53h-5Dh); FS0/legacy listing, rename
  * and delete work on the directory blocks
  * directly, and copy streams through the legacy
  * FS_ALLOC/FS_COMMIT services with no-reuse, so a
  * failure before COMMIT leaves the old destination
  * intact on every format.  Paths here are absolute
  * from the volume root ("/BIN/FOO", "/FOO"); on
- * ver.0/legacy only the root form is taken.
+ * FS0/legacy only the root form is taken.
  * Foreign-format media (CP/M / FAT / Hu-BASIC)
  * are refused, as in FILER.SCM. */
 #include "cfiler.h"
@@ -125,7 +125,7 @@ void cf_pb_put_parent(int *src)
     __cc_poke16(K_PB + 20, src[1]);
 }
 
-/* ---- ver.0 / legacy directory scan ---- */
+/* ---- FS0 / legacy directory scan ---- */
 
 int cf_dir_base(int drv)
 {

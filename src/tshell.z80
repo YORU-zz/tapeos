@@ -1021,7 +1021,7 @@ sef_no:
         ret
 
 ; do_cd / do_pwd: run FSUTIL through the PATHRUN
-; exec fallback (spec 3.7.4).  The ver.1 resolution
+; exec fallback (spec 3.7.4).  The FS2 resolution
 ; loads FS2MOD into the 0xD000 module seat, which
 ; overlaps this shell's resident seat, so the work
 ; must go through PATHRUN's save/restore path; the
@@ -2112,17 +2112,17 @@ load_file:
 
 ; find_file: FS_BEGIN + FS_FIND via RST 08H numbers.
 ; -> de = start record, bc = size, hl = load address.
-; On an FS1 ver.1 volume the bootstub resident reader
+; On an FS2 volume the bootstub resident reader
 ; (magic "BS" at 0x010a, entry 0x0107, spec 3.7.2) is
 ; tried first: root (dot-names also /LIB) without an
 ; FSMOD module reload, which would overwrite this
 ; shell's seat (0xc600-0xdf7f overlaps the 0xd000
-; module seat).  A ver.1 miss (A = 1 from the reader)
+; module seat).  A FS2 miss (A = 1 from the reader)
 ; returns carry at once, never FS_BEGIN: the module
 ; reload would destroy this shell before any stash
 ; could run (.TSHRC at startup).  External exec then
 ; reaches PATHRUN (root, reader-found) under the seat
-; stash.  A non-ver.1 volume falls through to
+; stash.  A non-FS2 volume falls through to
 ; FS_BEGIN + FS_FIND as before.
 find_file:
         ld      hl, (0010ah)
@@ -2133,7 +2133,7 @@ find_file:
         ld      a, (CUR_DRV)
         call    00107h
         jr      nc, ff_extract
-        dec     a               ; A = 1: ver.1 absent
+        dec     a               ; A = 1: FS2 absent
         scf
         ret     z
 ff_fs:

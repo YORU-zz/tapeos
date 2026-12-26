@@ -1,6 +1,6 @@
 ; rebuild.z80 - REBUILD: the FS1 free-index rebuild /
 ; repair utility (TOSD program, load 0x4000). Roadmap 68
-; (OUROBO/DOS Filesystem ver.0).
+; (OUROBO/DOS Filesystem FS0).
 ;
 ; The free index is derived data (spec 3.7): the free
 ; extents are always "the data area minus every live
@@ -153,7 +153,7 @@ rb_notosd:
         call    C_PRTMSG
         jp      rb_exit
 rb_ver1:
-        ; FS1 ver.1: recompute the TOSG free index via
+        ; FS2: recompute the TOSG free index via
         ; the FS2 REBUILD utility service (spec 3.7.2);
         ; RB_TBL (1024B) is the work buffer.
         call    f2_pb_clear

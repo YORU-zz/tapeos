@@ -564,7 +564,7 @@ pm_flags:       db      0
 pm_tsave:       dw      0
 pm_cont_pb:     dw      0
 
-; dir_scan: ver.0 root directory scan for the
+; dir_scan: FS0 root directory scan for the
 ; executor's load_prog, bypassing FS_BEGIN/FS_FIND.
 ; After a child evicted the FSMOD module seat (CC's
 ; overlay), the FS_BEGIN module-probe reload leaves

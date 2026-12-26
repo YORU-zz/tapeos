@@ -272,7 +272,7 @@ cflo_seek_bad:
 ; an absent device).  Layout: "LO0",0 ver flags
 ; blk(256) rec(256) total-blocks LE32, backing
 ; drive, reserved, backing name 16.
-; flags bit0 bound, bit1 read-only, bit2 ver.1.
+; flags bit0 bound, bit1 read-only, bit2 FS2.
 cf_lo_query:
         ld      a, (cf_lo_busy)
         or      a

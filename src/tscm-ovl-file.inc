@@ -147,7 +147,7 @@ pfw_foreign:
 
 ; (delete-file "PATH") -> #t / #f (absent).  FS1 only for
 ; the space reclaim; the entry is cleared either way on
-; writable media.  On an FS1 ver.1 volume (descriptor
+; writable media.  On an FS2 volume (descriptor
 ; generation 3 + flag bit1, fs_is_ver1) the path is
 ; resolved with the FSMOD PATH service (RST 08H 59h,
 ; spec 3.7.2/3.7.4: absolute, or relative to the drive's
@@ -155,12 +155,12 @@ pfw_foreign:
 ; is deleted through DELETE (56h) in its parent
 ; directory, which also reclaims the extent; names up
 ; to 16 characters work there.  A directory path is #f
-; (directories are not deleted here).  On ver.0 / legacy
+; (directories are not deleted here).  On FS0 / legacy
 ; media only a bare root name (10 characters) is taken;
 ; a path with separators is #f.  A drive prefix naming
 ; the current drive (FD0:/RD0:) is accepted and stripped
 ; in both forms; another drive is #f (fp_stripdrv).
-; Roadmap 777 (FILER side) widened the ver.1 form from
+; Roadmap 777 (FILER side) widened the FS2 form from
 ; the root to any directory.
 p_deletefile:
         call    st_nowriter             ; writer owns index/PB
@@ -226,7 +226,7 @@ pdf_clrsave:
         jp      c, throw_tape
         ret
 
-; pdf_v1: path text in linebuf on a ver.1 volume ->
+; pdf_v1: path text in linebuf on a FS2 volume ->
 ; #t / #f via PATH resolution + FSMOD DELETE in the
 ; parent directory (the PB name/directory fields PATH
 ; filled are exactly DELETE's input).
@@ -382,7 +382,7 @@ fpp_go:
         ret
 
 ; fp_bare: hl = path text -> NAMEBUF via parse_name,
-; carry = not a bare ver.0 root name (empty, over 10
+; carry = not a bare FS0 root name (empty, over 10
 ; characters, or containing a separator / drive colon /
 ; space, which parse_name alone would let through or
 ; silently truncate at).
@@ -459,7 +459,7 @@ fp_args2:
 
 ; fp_prep: rename/copy prologue -- writer check, two
 ; path arguments, layer established; failures return
-; #f from the primitive directly.  Carry = ver.1.
+; #f from the primitive directly.  Carry = FS2.
 fp_prep:
         call    st_nowriter
         call    fp_args2
@@ -509,7 +509,7 @@ fpu_bad:
 ; fp_xfer: copy fp_units sectors from record fp_start
 ; to record fp_dst on the current drive, one sector at
 ; a time through tscm_loadbuf (DIRBUF's 256 bytes;
-; IDXBUF at +256 is preserved for the ver.0 index).
+; IDXBUF at +256 is preserved for the FS0 index).
 ; Carry = I/O error.  The FSMPB ALLOC reservation is
 ; untouched, as in COPY's streaming form.
 fp_xfer:
@@ -576,10 +576,10 @@ fpx_wchk:
 ; each entry four elements (name sectors loadpage dir?)
 ; with dir? #t for a subdirectory.  The no-argument
 ; form is unchanged: root, files only, three elements.
-; On FS1 ver.1 the path resolves through PATH (59h,
+; On FS2 the path resolves through PATH (59h,
 ; absolute or cwd-relative) + FIND (53h) to the
 ; directory head block ENUM then walks; "." names the
-; cwd itself.  On ver.0 / legacy media only "/" is a
+; cwd itself.  On FS0 / legacy media only "/" is a
 ; directory (the root, dir? always #f); any other path
 ; is #f -- there is no hierarchy to list.
 ;
@@ -604,7 +604,7 @@ fpx_wchk:
 ; grow: SHBODY already holds cons 3491/3644 and
 ; atom 565/576 at its prompt (measured 2026-12-26).
 ;
-; FS1 ver.1: the directory is enumerated through the
+; FS2: the directory is enumerated through the
 ; FSMOD ENUM service (RST 08H 5Ch) in batches of 4 raw
 ; 32-byte entries staged in linebuf (not tscm_loadbuf:
 ; that is IDXBUF, which ENUM's free-block sum rereads,
@@ -622,7 +622,7 @@ fpx_wchk:
 ; scan's own dispatch; every other primitive re-runs
 ; file_begin before reading fs_mode.  ENUM needs FSMPB,
 ; so an open stream writer (which owns the PB between
-; ALLOC and COMMIT) makes the ver.1 form throw E_TAPE,
+; ALLOC and COMMIT) makes the FS2 form throw E_TAPE,
 ; like delete-file.  An ENUM failure before any entry
 ; returns #f; mid-scan it returns the entries gathered
 ; so far, mirroring a directory-block read failure.
@@ -737,7 +737,7 @@ pdl_v0chk:
         jp      c, ret_false
         ld      a, (hl)
         cp      '/'
-        jp      nz, ret_false           ; only "/" on ver.0
+        jp      nz, ret_false           ; only "/" on FS0
         inc     hl
         ld      a, (hl)
         or      a
@@ -769,7 +769,7 @@ pdl_go:                                 ; is a root (above)
         ld      a, (fs_mode)
         cp      3
         jp      nz, pdl_v0go
-        ld      a, (dl_slice)           ; ver.1: ENUM starts
+        ld      a, (dl_slice)           ; FS2: ENUM starts
         or      a                       ; at the window, so
         jp      z, pdl_v1               ; counting starts
         ld      hl, (dl_start)          ; there too
@@ -818,10 +818,10 @@ pdl_cut:
 pdl_fields:
         ld      a, (fs_mode)
         cp      3
-        jr      z, pdl_cons             ; ver.1 fields are
+        jr      z, pdl_cons             ; FS2 fields are
                                         ; extracted in pdl_vlp
         xor     a
-        ld      (dl_isdir), a           ; ver.0 has no dirs
+        ld      (dl_isdir), a           ; FS0 has no dirs
         ld      hl, (dl_ptr)
         ld      de, 12
         add     hl, de
@@ -862,7 +862,7 @@ pdl_cons:
         jp      nc, pdl_adv             ; past the window
 pdl_cons_go:
         ; page (0..255) and sectors (0..16383, clamped on
-        ; ver.1) are in fixnum range: encode directly.
+        ; FS2) are in fixnum range: encode directly.
         ; The path form conses dir? (#t = 4, #f = 2) as
         ; the fourth element first.
         ld      de, 0
@@ -976,7 +976,7 @@ pdl_vfalse:
         ld      (dl_list), hl
         jr      pdl_done
 
-; pdl_v1: FS1 ver.1 enumeration via ENUM batches of the
+; pdl_v1: FS2 enumeration via ENUM batches of the
 ; directory whose head block is in fp_dir (0 = root).
 ; dl_idx (the tscm_wentry cell, dead during dir-list)
 ; holds the next start index between batches.
@@ -1073,14 +1073,14 @@ pdl_vadv:
 
 
 ; (rename-file "OLD" "NEW") -> #t / #f (roadmap 777,
-; FILER side).  FS1 ver.1: both paths resolve through
+; FILER side).  FS2: both paths resolve through
 ; PATH (absolute or cwd-relative); the RENAME service
 ; (RST 08H 5Dh) then renames within the parent or moves
 ; a file to another directory -- a directory may only
 ; be renamed inside its own parent (the service refuses
 ; a cross-parent directory move).  An existing NEW is
 ; #f, as are an absent OLD and a trailing slash.  On
-; ver.0 / legacy media both names must be bare root
+; FS0 / legacy media both names must be bare root
 ; names (10 characters); the entry name field is
 ; rewritten in place.  Read-only media is #f here
 ; (delete-file's E_TAPE throw is its own older shape).
@@ -1159,7 +1159,7 @@ prn_v1:
 ; preserved, the attribute byte is not (the new entry
 ; is plain).  A directory on either side is #f.
 ;
-; FS1 ver.1: SRC/DST are paths (absolute or
+; FS2: SRC/DST are paths (absolute or
 ; cwd-relative).  The destination extent is reserved
 ; with ALLOC no-reuse, the sectors stream across, and
 ; COMMIT publishes the entry -- a failure before COMMIT
@@ -1452,7 +1452,7 @@ pcp_done:
         call    flush_fd
         jp      ret_true
 
-; pcp_v1: ver.1 copy through ALLOC (no-reuse) /
+; pcp_v1: FS2 copy through ALLOC (no-reuse) /
 ; streaming / COMMIT (see the head comment).
 pcp_v1:
         ld      hl, linebuf
@@ -1827,7 +1827,7 @@ fwd_fail:
 ; in the drive's cwd; a current-drive FD0:/RD0:
 ; prefix is accepted and stripped, another
 ; drive is refused (fp_stripdrv, as delete-file
-; already did).  On ver.0 / legacy media only a
+; already did).  On FS0 / legacy media only a
 ; bare root name works, exactly as before.
 ; OBASE / SCALC / TSCMSH inherit this through
 ; stream-open / file-write / load.

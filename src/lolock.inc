@@ -11,7 +11,7 @@
 ; link to the bound extent is locked under
 ; every name.  Enforcement points: FS_WRITE /
 ; FS_ALLOC (fs_core.inc), FS2 ALLOC / DELETE /
-; RENAME (fs2_core.inc / fs2utl.inc), the ver.0
+; RENAME (fs2_core.inc / fs2utl.inc), the FS0
 ; DEL / REN program bodies, and FORMAT of the
 ; backing drive (fs_core dir_init / fs2_format).
 ; Raw-device writes to the backing volume itself

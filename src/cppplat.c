@@ -18,7 +18,7 @@
  * every limit.  On an FS2 volume paths resolve
  * through the common FSMOD services (FS2_PATH /
  * ALLOC / COMMIT, spec 3.7.2, ENV cwd spec 3.7.4);
- * on a ver.0 / legacy volume the legacy shell
+ * on a FS0 / legacy volume the legacy shell
  * services (spec 11.1) resolve root names of
  * 1..10 chars and hierarchy is refused explicitly.
  * /DEV/* and dd-mmap segment descriptors are

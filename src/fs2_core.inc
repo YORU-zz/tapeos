@@ -1,9 +1,9 @@
-; fs2_core.inc - FS1 ver.1 file layer (spec 3.7.2).
+; fs2_core.inc - FS2 file layer (spec 3.7.2).
 ;
-; The ver.1 implementation body.  It does not live in the
+; The FS2 implementation body.  It does not live in the
 ; resident nucleus: the X1 nucleus had 288 bytes free under
 ; its 9,216-byte cap when this landed (measured 2026-12-15),
-; and the ver.1 layer is about 4 KB, so it is an FSMOD
+; and the FS2 layer is about 4 KB, so it is an FSMOD
 ; module (spec 3.7.3): the FSMVEN registry row claims
 ; descriptor generation 3 + flags bit0/bit1, the veneer
 ; loads this body as the TOSD file FS2MOD
@@ -314,13 +314,13 @@ dcn_bad:
         ret
 
 ; ---------------------------------------------------------------
-; v_open: validate the PB drive's volume as FS1 ver.1 (the
+; v_open: validate the PB drive's volume as FS2 (the
 ; three-point rule: descriptor generation 3 + non-compatible
 ; flag bit1 + TOS1 superblock, plus the old-tool guards
 ; +5 = 0 and the TOSG index magic) and set v_idx / v_dstart
 ; / v_cap / v_root.  IDXBUF ends holding the first TOSG
 ; block.  Carry = failure, with the FSMOD probe encoding
-; in A: 0 = not ver.1 (descriptor does not claim it),
+; in A: 0 = not FS2 (descriptor does not claim it),
 ; 1 = claimed but broken (read-only treatment). The
 ; probe entry fs2_probe wraps this and fills the PB
 ; data-start/total outputs on success.
@@ -2523,13 +2523,13 @@ pc_bad:
 
         ENDIF
         IF      DEFINED FS2_UTL
-; fs2_format: explicitly format the PB drive as FS1 ver.1.
+; fs2_format: explicitly format the PB drive as FS2.
 ; PB_NAME = volume label, PB_SIZE low word = total blocks
 ; override (0 = take the total from MINFO; required for a
 ; RAMDISK that MINFO cannot describe yet).  This is the
-; only ver.1 formatting path: the default initialisation
-; (FS_INIT / the I command) keeps writing ver.0, and
-; system disks stay ver.0 (spec 3.7.2).
+; only FS2 formatting path: the default initialisation
+; (FS_INIT / the I command) keeps writing FS0, and
+; system disks stay FS0 (spec 3.7.2).
 ; ff_descblk: de = descriptor block (FD 32, else 0).
 ff_descblk:
         ld      a, (v_drv)
@@ -2638,7 +2638,7 @@ ff_zlp:
         ld      a, 3
         ld      (DIRBUF + 4), a         ; generation 3
         xor     a
-        ld      (DIRBUF + 5), a         ; +5 = 0: ver.0 guard fails
+        ld      (DIRBUF + 5), a         ; +5 = 0: FS0 guard fails
         ld      hl, (v_cap)
         ld      (DIRBUF + 6), hl        ; next-free pinned to end
         ld      hl, (v_dstart)
@@ -2648,7 +2648,7 @@ ff_zlp:
         ld      hl, (v_idx)
         ld      (DIRBUF + 12), hl
         ld      a, 3
-        ld      (DIRBUF + 14), a        ; bit0 index + bit1 ver.1
+        ld      (DIRBUF + 14), a        ; bit0 index + bit1 FS2
         call    ff_descblk
 ff_wdesc:
         call    wr_dir
@@ -2745,7 +2745,7 @@ fs2_format:
         IF      NOT DEFINED FS2_UTL AND NOT DEFINED FS2_WRT
 ; ---------------------------------------------------------------
 ; Compatibility entries for the existing interfaces on a
-; ver.1 volume (root directory only, 10-character names,
+; FS2 volume (root directory only, 10-character names,
 ; 64 KB files; spec 3.7.2).  The kernel veneer fills the
 ; PB (drive, dir = 0, name) before calling these.
 ; ---------------------------------------------------------------

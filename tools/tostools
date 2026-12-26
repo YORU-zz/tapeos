@@ -151,8 +151,8 @@ def check_path(name):
 # Detection follows fs1v1's open(): descriptor generation 3,
 # +5 == 0, flags bit0+bit1, and a "TOS1" superblock (format
 # version 1) at index+1.  The peek is read-only and runs before
-# any ver.0 handling, so a ver.1 (or unknown-generation) image
-# is never written by the ver.0 code path.  The volume logic
+# any FS0 handling, so a FS2 (or unknown-generation) image
+# is never written by the FS0 code path.  The volume logic
 # itself is tools/fs1v1's, loaded from beside this script
 # (it has no .py extension, hence SourceFileLoader).
 
@@ -165,7 +165,7 @@ def load_fs1v1():
         here = os.path.dirname(os.path.realpath(__file__))
         cand = os.path.join(here, "fs1v1")
         if not os.path.isfile(cand):
-            die("FS1 ver.1 support needs the sibling fs1v1 next "
+            die("FS2 support needs the sibling fs1v1 next "
                 "to tostools (not found: %s); image unchanged"
                 % cand)
         loader = importlib.machinery.SourceFileLoader("fs1v1", cand)
@@ -177,11 +177,11 @@ def load_fs1v1():
 
 
 def peek_ver1(path):
-    """True if path is an FS1 ver.1 volume.  Refuses (without
-    writing anything) a volume that claims ver.1 or an unknown
+    """True if path is an FS2 volume.  Refuses (without
+    writing anything) a volume that claims FS2 or an unknown
     generation but fails the three-point check, instead of
-    falling through to the ver.0 path.  Anything else returns
-    False and keeps the legacy / ver.0 behaviour, errors
+    falling through to the FS0 path.  Anything else returns
+    False and keeps the legacy / FS0 behaviour, errors
     included."""
     if not os.path.isfile(path):
         return False

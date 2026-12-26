@@ -245,7 +245,7 @@ fsb_hd:
         ret
         ELSE
         ; HD0: MINFO has no drive 3; the raw descriptor
-        ; is block 0 (spec 2.17).  A ver.1 volume lands
+        ; is block 0 (spec 2.17).  A FS2 volume lands
         ; in fs_setup's read-only mode 2 as on FD/RD;
         ; the FS2 services own its writes.
         ld      de, 0
@@ -348,12 +348,12 @@ fss_ro:
         ret
 
 ; fs_is_ver1: carry set when DIRBUF (the descriptor left
-; by fs_begin) is an FS1 ver.1 volume (generation 3 +
-; flag bit1, spec 3.7.2).  The ver.0 tools must refuse
+; by fs_begin) is an FS2 volume (generation 3 +
+; flag bit1, spec 3.7.2).  The FS0 tools must refuse
 ; such a volume outright: REBUILD in particular would
 ; otherwise "repair" it by rewriting the index and the
 ; descriptor from the empty old directory area, which
-; destroys the ver.1 volume.  (A pre-ver.1 REBUILD binary
+; destroys the FS2 volume.  (A pre-FS2 REBUILD binary
 ; cannot be stopped by the format; that residual danger
 ; is documented in spec 3.7.2.)
 fs_is_ver1:

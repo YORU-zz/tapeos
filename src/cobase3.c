@@ -127,7 +127,7 @@ static int scan_ent(int ent, int maxlen,
 /* scan the current drive root; want=0 prints
  * *.OB table names.  Returns the count, or -1
  * when the directory is unreadable.  FS2
- * (FS1 ver.1) walks the root TDIR chain
+ * (FS2) walks the root TDIR chain
  * directly (the TASH glob shape), no ENUM
  * service call into the driver seat. */
 static int scan_root(char *want)
@@ -171,7 +171,7 @@ static int scan_root(char *want)
         }
         return cnt;
     }
-    /* flat TOSD / FS1 ver.0 / legacy root */
+    /* flat TOSD / FS0 / legacy root */
     blk = drv ? 0 : 32;
     if (__cc_blk_read(drv, blk,
                       (char *)DIRBUF) != 0 ||

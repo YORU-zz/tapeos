@@ -24,7 +24,7 @@
 ; subdirectory in turn; the pattern filters entry
 ; names at every level while directories are always
 ; traversed, and the footer count is the total of
-; the printed entries.  On a flat FS0/FS1 (ver.0)
+; the printed entries.  On a flat FS0/FS1 (FS0)
 ; volume and on dd-mmap segment devices there is no
 ; hierarchy to walk, so -r lists exactly as without
 ; it.  Depth is capped at 16 and the path at 120
@@ -34,7 +34,7 @@
 ; optional pattern filters by
 ; name ('*' = any run, '?' = any single character,
 ; matched against the 10-character space-padded name,
-; case-insensitive).  On FS1 ver.1 the pattern may
+; case-insensitive).  On FS2 the pattern may
 ; carry a directory path and/or a drive descriptor:
 ; FD0:/BIN/*.TXT, RD0:*.TXT (that drive's cwd),
 ; HD0:/BIN/*.TXT (the SASI HDD FS2 volume, spec 2.17;
@@ -83,7 +83,7 @@
 ; initialised prints NOT INITIALISED, an absent
 ; segment NO DEVICE.  DIR never writes the meta.
 ; With no pattern the selected
-; drive's cwd is listed (ver.1) / the root (ver.0,
+; drive's cwd is listed (FS2) / the root (FS0,
 ; which has no cwd; a prefix there just selects the
 ; drive and the rest is a root pattern).  The
 ; listing itself is the purpose
@@ -129,7 +129,7 @@
 ; ---- would both mislead. Judgement reads the first
 ; and last records only, read-only, into a scratch
 ; buffer that is not the directory/index/ENUM buffer
-; of the path in use. FS0 (ver.0), FS1 and FS2 files
+; of the path in use. FS0 (FS0), FS1 and FS2 files
 ; all have contiguous extents, so the trailer record
 ; is reachable from the entry start (ENUM entry's
 ; start field, spec 3.7.9) and FS2 files are judged
@@ -179,7 +179,7 @@ dir_beg:
         ld      (dr_rows), a
         ; a drive descriptor on the pattern decides
         ; the drive; strip it, the rest is the pattern
-        ; proper (cwd-relative on ver.1)
+        ; proper (cwd-relative on FS2)
         ld      hl, PATBUF
         call    dr_pfx
         jp      c, dir_badpat
@@ -221,7 +221,7 @@ dir_beg_go:
                                 ; the contiguous extent
                                 ; (no FS2 ???? gate)
 dir_beg_v0:
-        ; ver.0 has no directories: a path pattern
+        ; FS0 has no directories: a path pattern
         ; there is an error, not an empty listing
         ld      hl, PATBUF
 dr_v0scan:

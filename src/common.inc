@@ -203,7 +203,7 @@ SVC_VERSION     equ     7               ; table version 7 (entry 31
                                         ; spec 3.7.4; v6 = FS2 utility
                                         ; entries 28-30 enum/rename/
                                         ; rebuild; v5 = entries 19-27
-                                        ; FS2 services, FS1 ver.1;
+                                        ; FS2 services, FS2;
                                         ; v4 = entries 17-18 FS
                                         ; alloc/commit, roadmap 110;
                                         ; v3 = entry 16 scheduler, 161)
@@ -227,15 +227,15 @@ SVC_TP_LOAD     equ     SVCTBL + 3 + 3 * 15 ; tape-data load into the front (S2)
 SVC_SCHED       equ     SVCTBL + 3 + 3 * 16 ; cooperative scheduler (roadmap 161)
 SVC_FS_ALLOC    equ     SVCTBL + 3 + 3 * 17 ; streaming allocation (roadmap 110)
 SVC_FS_COMMIT   equ     SVCTBL + 3 + 3 * 18 ; streaming commit (roadmap 110)
-SVC_FS2_FIND    equ     SVCTBL + 3 + 3 * 19 ; FS1 ver.1 find (spec 3.7.2)
-SVC_FS2_ALLOC   equ     SVCTBL + 3 + 3 * 20 ; FS1 ver.1 alloc
-SVC_FS2_COMMIT  equ     SVCTBL + 3 + 3 * 21 ; FS1 ver.1 commit
-SVC_FS2_DELETE  equ     SVCTBL + 3 + 3 * 22 ; FS1 ver.1 delete
-SVC_FS2_MKDIR   equ     SVCTBL + 3 + 3 * 23 ; FS1 ver.1 mkdir
-SVC_FS2_RMDIR   equ     SVCTBL + 3 + 3 * 24 ; FS1 ver.1 rmdir
-SVC_FS2_PATH    equ     SVCTBL + 3 + 3 * 25 ; FS1 ver.1 path resolve
-SVC_FS2_LINK    equ     SVCTBL + 3 + 3 * 26 ; FS1 ver.1 hard link
-SVC_FS2_FORMAT  equ     SVCTBL + 3 + 3 * 27 ; FS1 ver.1 format (explicit)
+SVC_FS2_FIND    equ     SVCTBL + 3 + 3 * 19 ; FS2 find (spec 3.7.2)
+SVC_FS2_ALLOC   equ     SVCTBL + 3 + 3 * 20 ; FS2 alloc
+SVC_FS2_COMMIT  equ     SVCTBL + 3 + 3 * 21 ; FS2 commit
+SVC_FS2_DELETE  equ     SVCTBL + 3 + 3 * 22 ; FS2 delete
+SVC_FS2_MKDIR   equ     SVCTBL + 3 + 3 * 23 ; FS2 mkdir
+SVC_FS2_RMDIR   equ     SVCTBL + 3 + 3 * 24 ; FS2 rmdir
+SVC_FS2_PATH    equ     SVCTBL + 3 + 3 * 25 ; FS2 path resolve
+SVC_FS2_LINK    equ     SVCTBL + 3 + 3 * 26 ; FS2 hard link
+SVC_FS2_FORMAT  equ     SVCTBL + 3 + 3 * 27 ; FS2 format (explicit)
 SVC_FS2_ENUM    equ     SVCTBL + 3 + 3 * 28 ; FS2 enumerate directory
 SVC_FS2_RENAME  equ     SVCTBL + 3 + 3 * 29 ; FS2 rename / move file
 SVC_FS2_REBUILD equ     SVCTBL + 3 + 3 * 30 ; FS2 rebuild free index
@@ -277,7 +277,7 @@ SYS_FS_FIND     equ     040h + 7
 SYS_FS_PTRS     equ     040h + 8
 SYS_FS_ALLOC    equ     040h + 17
 SYS_FS_COMMIT   equ     040h + 18
-SYS_FS2_FIND    equ     053h            ; FS1 ver.1 services (3.7.2)
+SYS_FS2_FIND    equ     053h            ; FS2 services (3.7.2)
 SYS_FS2_ALLOC   equ     054h
 SYS_FS2_COMMIT  equ     055h
 SYS_FS2_DELETE  equ     056h

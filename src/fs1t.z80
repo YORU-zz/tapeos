@@ -2,7 +2,7 @@
 ; program, load 0x4000; spec 4.7).  FS1T is a block-device
 ; layer, not a filesystem: the tape is a sequence of fixed
 ; 4 KiB blocks (16 x 256-byte records) carried as ordinary
-; tape programs over IOCS entries 10-14, with an FS1 ver.1
+; tape programs over IOCS entries 10-14, with an FS2
 ; volume in raw geometry (spec 3.7.2) on those records.
 ; The block layer is src/fs1t.inc; this command is its
 ; consumer.  Nothing is added to the nucleus (it has no
@@ -12,9 +12,9 @@
 ; stages the whole volume into the RAMDISK, where DIR /
 ; COPY and the FSMOD services work on it unchanged, and
 ; `save` writes it back; `get` copies one tape file into
-; a ver.1 RAMDISK root and `put` copies one ver.1 RAMDISK
+; a FS2 RAMDISK root and `put` copies one FS2 RAMDISK
 ; root file onto the tape, both updating allocation,
-; free index and directory directly on the ver.1 raw
+; free index and directory directly on the FS2 raw
 ; geometry (new files only, so no copy-on-write case;
 ; no FS2 service dependency, so MZ works too).  `put`
 ; writes
@@ -31,16 +31,16 @@
 ; Run: R FS1T, then
 ;   G 4000 [-v] info            volume info (header scan)
 ;   G 4000 [-v] check           CRC-check every block
-;   G 4000 [-v] dir [PATH]      FS1 ver.1 listing on tape
+;   G 4000 [-v] dir [PATH]      FS2 listing on tape
 ;   G 4000 [-v] format N [Y]    empty volume, N tape blocks
 ;                               (2..256; 80 = 2D equivalent,
 ;                               154 = 2HD equivalent)
 ;   G 4000 [-v] load [Y]        tape -> RAMDISK (whole
 ;                               volume; RAMDISK must hold it)
-;   G 4000 [-v] save [Y]        RAMDISK ver.1 -> tape
-;   G 4000 [-v] get PATH        tape file -> RAMDISK ver.1
+;   G 4000 [-v] save [Y]        RAMDISK FS2 -> tape
+;   G 4000 [-v] get PATH        tape file -> RAMDISK FS2
 ;                               root (basename)
-;   G 4000 [-v] put NAME [Y]    RAMDISK ver.1 root file ->
+;   G 4000 [-v] put NAME [Y]    RAMDISK FS2 root file ->
 ;                               tape root (new file only,
 ;                               in-place block rewrite)
 ; Argument form follows the roadmap-82 convention and is
@@ -510,7 +510,7 @@ err_msg:                                ; hl = message
         scf
         ret
 
-; read_block0: block 0 -> T1_STAGE, validate the FS1 ver.1
+; read_block0: block 0 -> T1_STAGE, validate the FS2
 ; descriptor/superblock, fill ft_records/ft_root/ft_label.
 ; carry = error (message printed).
 read_block0:
@@ -536,7 +536,7 @@ rb0_magic:
         ld      a, (T1_STAGE + 4)        ; generation 3
         cp      3
         jp      nz, rb0_notver1
-        ld      a, (T1_STAGE + 14)       ; flag bit1 = ver.1
+        ld      a, (T1_STAGE + 14)       ; flag bit1 = FS2
         and     2
         jp      z, rb0_notver1
         ld      hl, (T1_STAGE + 10)
@@ -712,7 +712,7 @@ pt16_lp:
         ret
 
 ; ---------------------------------------------------------------
-; directory walk (read-only FS1 ver.1 over t1_read_rec)
+; directory walk (read-only FS2 over t1_read_rec)
 ; ---------------------------------------------------------------
 
 ; resolve_path: op1buf path ("" or "/" = root) ->
@@ -1111,7 +1111,7 @@ cf_usage:
         ld      hl, msg_usage
         jp      err_msg
 
-; build_block0: empty FS1 ver.1 raw volume head in
+; build_block0: empty FS2 raw volume head in
 ; T1_STAGE for (t1_total) tape blocks (records = total*16,
 ; descriptor rec 0, TOSG rec 8, TOS1 rec 9, root rec 10).
 build_block0:
@@ -1139,7 +1139,7 @@ bb_zero:
         ld      a, 3
         ld      (T1_STAGE + 4), a
         xor     a
-        ld      (T1_STAGE + 5), a       ; ver.0 guard fails
+        ld      (T1_STAGE + 5), a       ; FS0 guard fails
         ld      hl, (ft_records)
         ld      (T1_STAGE + 6), hl      ; pinned at the end
         ld      hl, 10
@@ -1320,7 +1320,7 @@ cmd_save:
         ld      (ft_sure), a
 csav_go:
         ld      a, 1
-        call    f2_is_ver1              ; RAMDISK ver.1?
+        call    f2_is_ver1              ; RAMDISK FS2?
         jp      c, csav_notver1
         ld      hl, (DIRBUF + 10)       ; total records
         ld      (ft_records), hl
@@ -1457,7 +1457,7 @@ csav_big:
 ; tape (ft_recsrc = 0, through the block cache) or the
 ; RAMDISK (ft_recsrc = 1, RREAD).  The directory/index
 ; walkers above are shared between the two sides; both
-; carry the same FS1 ver.1 raw geometry.
+; carry the same FS2 raw geometry.
 rec_read:
         ld      a, (ft_recsrc)
         or      a
@@ -1465,8 +1465,8 @@ rec_read:
         ex      de, hl                  ; hl = dest, de = rec
         jp      C_RREAD
 
-; rd_open: RAMDISK must claim FS1 ver.1; sets
-; ft_rdroot/ft_rdidx.  carry = not ver.1 (message printed
+; rd_open: RAMDISK must claim FS2; sets
+; ft_rdroot/ft_rdidx.  carry = not FS2 (message printed
 ; by caller paths that need it).
 rd_open:
         ld      a, 1
@@ -1484,9 +1484,9 @@ rd_open:
         ret
 
 ; ---------------------------------------------------------------
-; get (tape file -> RAMDISK ver.1 root, new file only;
+; get (tape file -> RAMDISK FS2 root, new file only;
 ; allocation/index/directory updated directly on the
-; ver.1 raw geometry, commit point = directory record)
+; FS2 raw geometry, commit point = directory record)
 ; ---------------------------------------------------------------
 cmd_get:
         ld      a, (op1buf)
@@ -1521,7 +1521,7 @@ cmd_get:
         inc     hl
 cg_units:
         ld      (ft_units), hl
-        ; RAMDISK side: ver.1, absent name, free slot, alloc
+        ; RAMDISK side: FS2, absent name, free slot, alloc
         call    rd_open
         jp      c, csav_notver1
         ld      a, 1
@@ -1672,7 +1672,7 @@ cp_exists_rd:
         jp      err_msg
 
 ; ---------------------------------------------------------------
-; put (RAMDISK ver.1 root file -> tape root, new file,
+; put (RAMDISK FS2 root file -> tape root, new file,
 ; in-place block rewrite; real deck only, see header)
 ; ---------------------------------------------------------------
 cmd_put:
@@ -1685,7 +1685,7 @@ cmd_put:
         ld      a, 1
         ld      (ft_sure), a
 cp_go:
-        ; source: RAMDISK ver.1 root file, read directly
+        ; source: RAMDISK FS2 root file, read directly
         ; on the raw geometry (no FS2 service dependency)
         call    rd_open
         jp      c, csav_notver1

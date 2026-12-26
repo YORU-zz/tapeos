@@ -293,7 +293,7 @@ f2c_go:
         jp      (hl)
 
 ; v1_find_root: NAMEBUF name on (fs_drv), fs_begin done
-; and ver.1 claimed -> hl = synthetic entry (+10 start,
+; and FS2 claimed -> hl = synthetic entry (+10 start,
 ; +12 size), carry = absent / directory / too big.
 v1_find_root:
         ld      a, (fs_drv)
@@ -330,7 +330,7 @@ v1_pathbuf:     ds      24
 
 ; guest_find: NAMEBUF(fs1prog) <- st_guest, fs_begin on
 ; (guest_drv), find_entry.  Carry = not found.  On a
-; ver.1 volume the guest is looked up at the root, then
+; FS2 volume the guest is looked up at the root, then
 ; in /BIN (the standard layout), via FS2 services.
 guest_find:
         ld      hl, st_guest
@@ -3078,7 +3078,7 @@ dc_done:
 
 ; v1_pb_name: FSMPB (0E9C0h) <- cleared, (cur_drv),
 ; root directory, NAMEBUF widened to a 16-char name.
-; FS1 ver.1 volumes must never be renamed/deleted
+; FS2 volumes must never be renamed/deleted
 ; through the old directory area: kern_find returns a
 ; synthetic compat entry (read-only) and writing it
 ; back plants a ghost entry in the descriptor.
@@ -3124,7 +3124,7 @@ fdel_pat:
         ld      a, (cur_drv)
         call    dir_begin
         jp      c, ret_ff
-        call    fs_is_ver1              ; carry = ver.1
+        call    fs_is_ver1              ; carry = FS2
         jr      c, fdel_ver1
         ld      a, (cur_drv)
         call    walk_init
@@ -3183,7 +3183,7 @@ fdel_done:
         jp      ret_zero
 
 fdel_ver1:
-        ; exact names only on ver.1 (no wildcard walk
+        ; exact names only on FS2 (no wildcard walk
         ; of the old directory area); FS2_DELETE does
         ; the real work at the root.
         ld      hl, srch_pattern
@@ -3222,7 +3222,7 @@ fn_rename:
         ld      a, (cur_drv)
         call    dir_begin
         jp      c, ret_ff
-        call    fs_is_ver1              ; carry = ver.1
+        call    fs_is_ver1              ; carry = FS2
         jr      c, fren_ver1
         ld      a, (cur_drv)
         call    kern_find               ; new must not exist

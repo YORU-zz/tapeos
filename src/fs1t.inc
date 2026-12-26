@@ -3,7 +3,7 @@
 ; a sequence of fixed 4 KiB blocks (16 x 256-byte records),
 ; each carried as one ordinary tape program (32-byte info
 ; block + 4096-byte data block, spec 4.1) over the existing
-; tape IOCS entries 10-14, and an FS1 ver.1 volume in raw
+; tape IOCS entries 10-14, and an FS2 volume in raw
 ; geometry (spec 3.7.2) lives on those records unchanged.
 ; The info header carries the block number, the total block
 ; count and a CRC-16 of the data, so a reader can scan

@@ -47,7 +47,7 @@ TapeOS の公開文書の一覧です。目的別に並べています。
 - [未結線・後続任せ・未実装の棚卸し](unwired-inventory.md) ― 2026-12-19時点の残件分類（判断待ち／実施可能／記録のみ）と推奨順の要約。
 - [盤毎概要（全 .d88 イメージ）](disk-overview.md) ―
   同梱40盤の用途・形式・収録物全件（実イメージ走査で生成）。
-- [FS1 ver.0 / FS2 対応表](fs1-compatibility.md) ―
+- [FS0 / FS2 対応表](fs1-compatibility.md) ―
   全プログラムの対応分類と統一条件（生成物、tools/fscompat）。
 - [ファイル指定規約](file-specification.md) ― DOS 共通のファイル
   指定形式、長さ・深さの規約提案、デバイス対称性マトリクス、

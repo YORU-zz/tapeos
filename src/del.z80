@@ -1,5 +1,5 @@
 ; del.z80 - DEL: the FS1 delete utility (TOSD program,
-; load 0x4000). Roadmap 68 (OUROBO/DOS Filesystem ver.0).
+; load 0x4000). Roadmap 68 (OUROBO/DOS Filesystem FS0).
 ;
 ; Deleting a file is too big for the resident shell, so -
 ; like KANJI and HELP before it - it lives in a disk
@@ -20,10 +20,10 @@
 ; decides that name's drive, overriding the 0|1
 ; argument / drive prompt, for the volume check, the
 ; resolution and the deletion alike (the TOUCH rule),
-; so one run may mix drives and FS1 ver.1 / ver.0
+; so one run may mix drives and FS2 / FS0
 ; volumes name by name; an unsupported descriptor
 ; (FD1:/HD1: etc.) is BAD NAME for that name.  On a
-; ver.0 volume the name after the prefix is a plain
+; FS0 volume the name after the prefix is a plain
 ; root name (a path there is NOT AN FS2
 ; VOLUME).  Each named file is deleted WITHOUT the
 ; DELETE? confirmation: the command line names the
@@ -143,9 +143,9 @@ dl_bare:
 dl_dispatch:
         ld      a, (dl_drv)
         call    f2_is_ver1
-        jp      nc, dv_one              ; FS1 ver.1 volume
-        ; ver.0 / legacy: a path separator means the
-        ; caller wanted ver.1 (the TOUCH rule)
+        jp      nc, dv_one              ; FS2 volume
+        ; FS0 / legacy: a path separator means the
+        ; caller wanted FS2 (the TOUCH rule)
         ld      hl, (dl_name)
 dl_scan:
         ld      a, (hl)
@@ -162,7 +162,7 @@ dl_v0go:
         ld      (fs_drv), a
         call    fs_begin
         jp      c, dl_notosd
-        call    fs_is_ver1              ; carry = ver.1
+        call    fs_is_ver1              ; carry = FS2
         jp      c, dv_one               ; (disk swapped?)
         ld      a, (fs_mode)
         cp      2
@@ -258,7 +258,7 @@ dl_free:
         ret     z
         ld      hl, msg_warnfull
         jp      C_PRTMSG
-; --- FS1 ver.1 name (spec 3.7.2): the name is a path
+; --- FS2 name (spec 3.7.2): the name is a path
 ; on (dl_drv), deletion rides the FS2 DELETE service
 ; (hard-link aware; directories/read-only refused by
 ; the module).

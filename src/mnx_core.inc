@@ -2325,7 +2325,7 @@ mn_fr_sh:
 ; the run, swaps the directory entry, frees the run
 ; tail and drops the old inode (a hard link to the
 ; old content keeps it: the link is broken, as in
-; FS1 ver.1).  Pending state is in PB+43: 'M',
+; FS2).  Pending state is in PB+43: 'M',
 ; run start zone, reserved zones, old inode; the
 ; name and parent stay in PB+2/+18 (the PB must not
 ; be destroyed between ALLOC and COMMIT, spec

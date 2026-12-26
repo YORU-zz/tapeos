@@ -14,7 +14,7 @@
 /* media kinds (cf_media) */
 #define CF_NONE 0       /* unreadable / absent */
 #define CF_LEGACY 1     /* pre-FS1 flat, no index */
-#define CF_FS1 2        /* FS1 ver.0, free index */
+#define CF_FS1 2        /* FS0, free index */
 #define CF_FS2 3        /* FS2 hierarchy */
 #define CF_RO 4         /* unknown flags: read only */
 

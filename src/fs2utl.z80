@@ -1,4 +1,4 @@
-; fs2utl.z80 - FS2UTL: the FS1 ver.1 utility overlay
+; fs2utl.z80 - FS2UTL: the FS2 utility overlay
 ; (spec 3.7.2), an FSMOD utility module (spec 3.7.3).
 ; A TOSD file loaded by the FSMVEN veneer into the
 ; driver-area seat (0D000h, shared with FS2MOD/EPOOL)

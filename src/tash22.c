@@ -20,7 +20,7 @@ static char secbuf[256];
    Glob enumerates one directory: the cwd (or
    the FD0:/RD0: drive's cwd), or the directory
    part of the pattern on an FS2 volume through
-   FS2_ENUM; ver.0/legacy volumes enumerate the
+   FS2_ENUM; FS0/legacy volumes enumerate the
    root only.  Matches are appended to fields[]
    in sorted order; no match returns 0 and the
    caller keeps the literal word (POSIX).  A

@@ -8,7 +8,7 @@
 ; compat FIND/LOAD and FS2_FIND dispatch.  Evidence at
 ; 0xE680: "FSMP", version, fail count, pass flags
 ; (+6 format, +7 claim, +8 compat find, +9 compat load,
-; +10 FS2 find, +11 back to FD ver.0).
+; +10 FS2 find, +11 back to FD FS0).
 FRONT_SEPARATE  equ     1
         include "src/machine_x1.inc"
         include "src/common.inc"

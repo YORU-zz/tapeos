@@ -472,7 +472,7 @@ fpr_z:
 ; find_root_res: NAMEBUF name, file_begin done ->
 ; (exec_start)/(exec_size) and (tscm_fstart)/
 ; (tscm_filelen) set, carry = absent.  Resident
-; bootstrap form: on a ver.1 volume the old
+; bootstrap form: on a FS2 volume the old
 ; directory cannot supply the file, so FIND goes
 ; through the FSMOD service (RST 08H 53h) exactly
 ; like autoload_v1; the extent is contiguous, so

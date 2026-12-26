@@ -70,18 +70,18 @@
 ;
 ; Device descriptors / paths (roadmap 045): SRC and OUT
 ; may instead carry an FD0:/RD0: descriptor and, on an
-; FS1 ver.1 volume, a hierarchical path (FD0:/BIN/FOO,
+; FS2 volume, a hierarchical path (FD0:/BIN/FOO,
 ; RD0:FOO = that drive's cwd, a bare BIN/FOO is cwd-
 ; relative on the selected drive; the DEL/TOUCH rule).
 ; The descriptor alone decides that file's drive,
 ; overriding the drive token; a bare OUT defaults to
 ; SRC's descriptor drive when SRC has one.  An
 ; unsupported descriptor (FD1:/HD0: etc.) is BAD NAME.
-; On a ver.0 / legacy volume the name after the prefix
+; On a FS0 / legacy volume the name after the prefix
 ; is a plain root name as before (10-char truncation
 ; kept); a path there is NOT AN FS2 VOLUME.
 ; Ver.1 reads resolve through FS2_PATH and stream the
-; contiguous extent; ver.1 writes ride FS2_ALLOC
+; contiguous extent; FS2 writes ride FS2_ALLOC
 ; (no-reuse, exact size) + sector writes + FS2_COMMIT,
 ; so the old OUT stays readable until commit and a
 ; hard-linked extent is never written through (the
@@ -533,8 +533,8 @@ upcase:
 ; path_resolve: HL = path text, A = default drive.
 ; (fs_drv) = the effective drive (a descriptor wins),
 ; HL = the text past any descriptor.  Carry clear =
-; FS1 ver.1 volume on that drive, set = ver.0 / legacy
-; (or unreadable: the ver.0 layer then reports it).
+; FS2 volume on that drive, set = FS0 / legacy
+; (or unreadable: the FS0 layer then reports it).
 ; The volume claim test and the FS2_PATH call below are
 ; the fs2cons.inc pattern, inlined: this program has
 ; its own file layer and a 9216-byte frame to keep.
@@ -553,7 +553,7 @@ pr_drv:
         ret
 
 ; f2_is_ver1: A = drive -> carry clear when the volume
-; claims FS1 ver.1 (descriptor generation 3 + flag
+; claims FS2 (descriptor generation 3 + flag
 ; bit1, spec 3.7.2).  Read-only (MINFO into NDIRBUF).
 f2_is_ver1:
         ld      hl, NDIRBUF
@@ -610,8 +610,8 @@ f2p_nocwd:
         ret
 
 ; v0_name: HL = stripped text, DE = name10 field, on a
-; ver.0 / legacy volume: a plain root name only.  A
-; path separator means the caller wanted ver.1 (the
+; FS0 / legacy volume: a plain root name only.  A
+; path separator means the caller wanted FS2 (the
 ; DEL rule); an empty name is BAD NAME.
 v0_name:
         ld      a, (hl)
@@ -820,7 +820,7 @@ fs_setup:
         jr      nz, fss_go
         ld      a, (NDIRBUF + 14)
         and     2
-        jr      nz, fss_ro              ; FS1 ver.1 claim:
+        jr      nz, fss_ro              ; FS2 claim:
                                         ; never legacy
 fss_go:
         ld      hl, (NDIRBUF + 8)
@@ -1239,7 +1239,7 @@ save_file:
         ld      a, (out_drv)
         call    path_resolve            ; (fs_drv), hl = text
         jp      c, sv_v0
-        ; FS1 ver.1 OUT: resolve, ALLOC no-reuse at the
+        ; FS2 OUT: resolve, ALLOC no-reuse at the
         ; exact size, write the records, COMMIT (the
         ; COPY pattern; PB pending state untouched
         ; between ALLOC and COMMIT)
@@ -5173,8 +5173,8 @@ assemble:
         ld      a, (src_drv)
         call    path_resolve            ; (fs_drv), hl = text
         jr      c, asm_v0
-        ; FS1 ver.1 SRC: FS2_PATH, then stream the
-        ; contiguous extent like a ver.0 file
+        ; FS2 SRC: FS2_PATH, then stream the
+        ; contiguous extent like a FS0 file
         ld      a, (fs_drv)
         call    f2_path
         jr      nc, asm_v1found

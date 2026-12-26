@@ -43,9 +43,9 @@
 ; refuses the bound backing file), streams
 ; sectors straight into it, and commits the
 ; exact length - no 2048-byte CFIO staging cap.
-; ver.0 commit length is 16-bit, so a ver.0 file
+; FS0 commit length is 16-bit, so a FS0 file
 ; caps at 65535 bytes (more input is an error
-; after committing what fit); ver.1 takes the
+; after committing what fit); FS2 takes the
 ; full reservation.  Device / /DEV / HD0: / LO0:
 ; outputs and seek= keep the CFIO stream path.
 ; A read error and
@@ -839,8 +839,8 @@ dd_s32:
 
 ; -------------------------------------------------
 ; ALLOC streaming destination (B12).  dd_stream_open:
-; carry clear = output reserved (dd_mode 1 ver.0 /
-; 2 ver.1); carry set + dd_mode 0 = not a regular
+; carry clear = output reserved (dd_mode 1 FS0 /
+; 2 FS2); carry set + dd_mode 0 = not a regular
 ; FD/RD file, use the CFIO path; carry set +
 ; dd_mode 3 = hard open error (locked bound file,
 ; directory, no space).  The input is already open
@@ -929,7 +929,7 @@ dso_have:
         ld      a, (dd_odrv)
         call    f2_is_ver1
         jr      nc, dso_ver1
-        ; ver.0: plain 10-char root name only
+        ; FS0: plain 10-char root name only
         ld      hl, (dd_rest)
         ld      de, K_NAMEBUF
         ld      b, 10
@@ -1030,7 +1030,7 @@ dd_putc:
         ld      a, c
         jp      CFIO_BASE + 13          ; putc
 ddp_stream:
-        ; ver.0 commit length is 16-bit: cap 65535
+        ; FS0 commit length is 16-bit: cap 65535
         cp      1
         jr      nz, ddp_put
         ld      hl, (dd_bytes)
@@ -1173,7 +1173,7 @@ cfio_ensure:
         ld      hl, DIRBUF
         call    C_MINFO
         ret     c
-        ld      a, (DIRBUF + 4)         ; FS1 ver.1?
+        ld      a, (DIRBUF + 4)         ; FS2?
         cp      3
         jr      nz, cfe_legacy
         ld      a, (DIRBUF + 14)

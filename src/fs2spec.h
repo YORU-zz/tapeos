@@ -12,7 +12,7 @@
  * On an FS2 volume the path resolves through
  * the common FSMOD services (FS2_PATH / ALLOC /
  * COMMIT, spec 3.7.2, ENV cwd spec 3.7.4); on a
- * ver.0 / legacy volume only a root name of
+ * FS0 / legacy volume only a root name of
  * 1..10 chars works, exactly as the loaders this
  * replaces behaved.  RD1:, HD0:, LO0:, SG0:,
  * /DEV/* and dd-mmap segment descriptors are
@@ -221,7 +221,7 @@ static int f2s_cur_drive(void)
     return d == 1 ? 1 : 0;
 }
 
-/* MINFO claim test: 1 = FS2, 0 = ver.0/legacy,
+/* MINFO claim test: 1 = FS2, 0 = FS0/legacy,
  * -1 = unreadable.  secbuf must hold 256. */
 static int fs2spec_is_fs2(int drv, char *secbuf)
 {
@@ -338,7 +338,7 @@ static int fs2spec_load(char *file, char *buf,
 #ifdef FS2SPEC_WRITE
 /* Write len bytes of data to file, replacing
  * it (no-reuse on FS2, legacy ALLOC/COMMIT on
- * ver.0).  0 / -1.  len must fit one extent
+ * FS0).  0 / -1.  len must fit one extent
  * reservation the volume can grant; callers
  * here write at most a few hundred bytes. */
 static int fs2spec_write(char *file, char *data,

@@ -23,7 +23,7 @@
 # The disk is an FS0 flat volume (spec 3.7): the wrappers
 # find their guest and files by the TOSD root scan and do
 # not depend on the shell-service table a TMSH front
-# provides (an FS1 ver.1 persona disk boots the wrapper
+# provides (an FS2 persona disk boots the wrapper
 # but the guest is not found -- measured on xmil).
 #
 # MODULES wiring: the selection governs this disk's packing.

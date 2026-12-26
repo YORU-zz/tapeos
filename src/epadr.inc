@@ -6,7 +6,7 @@
 ; This stub returns the driver's service table address,
 ; cold-initialising the pool on the first call (through
 ; the driver's own init service). The seat is shared with
-; the FS1 ver.1 layer (FS2MOD, spec 3.7.2) by eviction:
+; the FS2 layer (FS2MOD, spec 3.7.2) by eviction:
 ; when the seat does not hold EPOOL, EPADR reloads it
 ; from the FD first (clobbering NAMEBUF / fs state, like
 ; any module load). When the module cannot be loaded,
@@ -24,7 +24,7 @@ i_epadr:
         or      l
         jr      z, epa_reload
         ld      a, (EP_DRVBASE)         ; seat evicted by the
-        cp      EP_VERSION              ; FS1 ver.1 layer
+        cp      EP_VERSION              ; FS2 layer
         jr      z, epa_present          ; (FS2MOD, spec 3.7.2)?
 epa_reload:
         ; Lazy (re)load from the FD: at boot FS2MOD takes

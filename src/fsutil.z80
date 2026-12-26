@@ -1,7 +1,7 @@
-; fsutil.z80 - FSUTIL: FS1 ver.1 directory/link
+; fsutil.z80 - FSUTIL: FS2 directory/link
 ; utility (TOSD program, load 0x4000).  Consumer
-; follow-up for FS1 ver.1 (spec 3.7.2): the operations
-; that have no ver.0 counterpart live here, riding the
+; follow-up for FS2 (spec 3.7.2): the operations
+; that have no FS0 counterpart live here, riding the
 ; FSMOD services (MKDIR/RMDIR/LINK via PATH-resolved
 ; parent/name pairs).
 ;
@@ -25,7 +25,7 @@
 ;   G 4000 [-v] libpath [VALUE]   show/set LIBPATH
 ;   G 4000 [-v] [0|1] which NAME  PATH search
 ;   G 4000 [-v] [0|1] lwhich NAME LIBPATH search
-; Paths are ver.1 paths (FD0:/BIN/FOO form; a bare
+; Paths are FS2 paths (FD0:/BIN/FOO form; a bare
 ; name is cwd-relative, the cwd being the per-drive
 ; system state of spec 3.7.4).  A FD0:/RD0: prefix
 ; alone decides the drive, overriding the 0|1
@@ -53,7 +53,7 @@
 ; the current directory; MKDIR / DELDIR with no PATH
 ; print usage (no interactive prompt in preset form).
 ; DELDIR is also accepted as an FSUTIL subcommand, the
-; symmetric name of rmdir.  On a flat FS0/FS1 (ver.0)
+; symmetric name of rmdir.  On a flat FS0/FS1 (FS0)
 ; volume, which has no directories, pwd prints the
 ; drive root (FD0:/) and cd to the root forms (empty,
 ; ".", "..", "/", FD0:/) succeeds; mkdir / deldir
@@ -190,7 +190,7 @@ fu_run_cmd:
         ld      a, (CUR_DRV)
         ld      (fs_drv), a
 fu_run_go:
-        ; env commands need no ver.1 volume
+        ; env commands need no FS2 volume
         ld      hl, cmdbuf
         ld      a, (hl)
         call    upcase
@@ -468,7 +468,7 @@ fu_cd_set:
         ld      a, (F2PB + F2_DRV)      ; cd also selects
         ld      (CUR_DRV), a            ; the drive
         jp      fu_done
-; fu_cd_flat: a flat FS0/FS1 (ver.0) volume has only
+; fu_cd_flat: a flat FS0/FS1 (FS0) volume has only
 ; its root: the root forms (".", "..", "/", and the
 ; same past a drive prefix) select that drive with
 ; cwd = root; anything else is NOT FOUND (there are
@@ -524,7 +524,7 @@ fcf_root:
         ld      (CUR_DRV), a    ; the drive
         jp      fu_done
 ; fu_is_flat: carry clear when (fs_drv) is a readable
-; flat FS0/FS1 (ver.0) TOSD volume (MINFO answers and
+; flat FS0/FS1 (FS0) TOSD volume (MINFO answers and
 ; the descriptor generation is not 3/FS2).
 fu_is_flat:
         ld      a, (fs_drv)
@@ -812,7 +812,7 @@ fu_which_go:
         ld      a, (pl_f_ver1)
         or      a
         jr      nz, fu_which_print
-        ; ver.0 root hit: print drive + name
+        ; FS0 root hit: print drive + name
         ld      a, (pl_f_drv)
         or      a
         ld      hl, msg_fd0

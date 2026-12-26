@@ -64,7 +64,7 @@ fv_jp_lp:                               ; bc = 0306h is the
                                         ; it after a seat
                                         ; eviction on a disk
                                         ; that cannot supply
-                                        ; .FSMVEN (FS1 ver.1)
+                                        ; .FSMVEN (FS2)
         pop     bc                      ; b = entry argument,
         ld      e, c                    ; c = entry index,
         ld      d, 0                    ; a = argument
@@ -488,7 +488,7 @@ fsm_stash_call:
 ; default format (frontload.inc): stash its rows
 ; (main + utility overlay) while the system disk
 ; is in, then leave the main module resident, so
-; a later swap to a ver.1 data disk (whose old
+; a later swap to a FS2 data disk (whose old
 ; directory cannot supply .FS2UTL) still serves
 ; ENUM/RENAME/REBUILD from the EMM stash.
 ; Stashing every format at boot was measured at
@@ -1394,7 +1394,7 @@ fsm_seat_gen:
 ; prefix comes from the main row) and follow their
 ; main row.  Terminator ID 0.
 fsm_registry:
-        db      1, 039h, 3     ; FS1 ver.1 (3.7.2):
+        db      1, 039h, 3     ; FS2 (3.7.2):
                                         ; hier/compat/link/
                                         ; mtime, claim gen3
                                         ; flags bit0+bit1

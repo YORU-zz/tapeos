@@ -15,7 +15,7 @@
 ;   +0  "LO" magic
 ;   +2  version (1)
 ;   +3  flags: bit0 bound, bit1 read-only,
-;       bit2 backing volume is FS1 ver.1
+;       bit2 backing volume is FS2
 ;   +4  backing drive (0 FD0, 1 RD0, 2 RD1)
 ;   +5  reserved (0)
 ;   +6  backing file start sector LE32

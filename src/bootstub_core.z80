@@ -41,18 +41,18 @@
 ; remains impossible with the compatible IPL: it cannot
 ; read the system area to load this stub at all.
 ;
-; FS1 ver.1 boot (2026-12-19): when the descriptor says
+; FS2 boot (2026-12-19): when the descriptor says
 ; generation 3 with flags bit0+bit1, .TOSBODY is found
-; by walking the ver.1 root directory chain (superblock
+; by walking the FS2 root directory chain (superblock
 ; at record 41) instead of the empty old directory, so a
-; hierarchical ver.1 system disk boots directly. The
+; hierarchical FS2 system disk boots directly. The
 ; core then stays resident at 0x0100 as the bootstrap
-; ver.1 root reader: the nucleus find_entry, on a
+; FS2 root reader: the nucleus find_entry, on a
 ; read-only (mode 2) volume, calls the entry at 0x0107
 ; (magic "BSV1" at 0x010a) with A = drive and NAMEBUF
 ; set, and gets a synthetic 16-byte entry at DIRBUF+16.
 ; That is what lets the FSMOD veneer/module, the seat
-; overlays and the front load from a ver.1 root (and a
+; overlays and the front load from a FS2 root (and a
 ; dot-name from /SHARE or old /LIB) before any module is resident,
 ; with no EMM stash assumed. A program that overwrites
 ; low RAM (the CP/M guest TPA at 0x0100) destroys the
@@ -99,9 +99,9 @@ core_main:
         ld      a, '2'
         jp      nz, fail
 
-        ; --- FS1 ver.1 system disk: generation 3 with
+        ; --- FS2 system disk: generation 3 with
         ; flags bit0+bit1. The old directory is empty;
-        ; find .TOSBODY in the ver.1 root chain. ---
+        ; find .TOSBODY in the FS2 root chain. ---
         ld      a, (DIRBUF + 4)
         cp      3
         jr      nz, boot_old
@@ -601,13 +601,13 @@ fdw_to:
         ret
 
 ; ---------------------------------------------------------------
-; FS1 ver.1 root reader (boot + resident, spec 3.7.2).
+; FS2 root reader (boot + resident, spec 3.7.2).
 ; v1_find: A = drive (0 FD, nonzero RAMDISK), NAMEBUF =
 ; 10-byte name. -> HL = synthetic 16-byte entry at
-; DIRBUF+16 (name/start/size/load, the ver.0 entry form),
-; carry clear; carry set = not ver.1 / absent / broken /
+; DIRBUF+16 (name/start/size/load, the FS0 entry form),
+; carry clear; carry set = not FS2 / absent / broken /
 ; a directory / over the 64 KB old-interface limits.
-; On carry, A = 1 when the volume is FS1 ver.1 (the name
+; On carry, A = 1 when the volume is FS2 (the name
 ; is simply absent from root//SHARE//LIB), A = 0
 ; otherwise; a
 ; caller whose seat overlaps the FSMOD module seat
@@ -677,7 +677,7 @@ v1_super:
         jp      z, v1_bad
         ld      (v1_root), hl
         ld      a, 1
-        ld      (v1_isv1), a    ; volume is ver.1
+        ld      (v1_isv1), a    ; volume is FS2
         ; root scan for NAMEBUF
         ld      hl, NAMEBUF
         ld      (v1_want), hl
@@ -726,7 +726,7 @@ v1_found:
         ld      a, (v1_fattr)
         and     1
         jp      nz, v1_bad      ; a directory is no file
-        ; synthesize the ver.0-form entry at DIRBUF+16
+        ; synthesize the FS0-form entry at DIRBUF+16
         ld      hl, NAMEBUF
         ld      de, DIRBUF + 16
         ld      bc, 10

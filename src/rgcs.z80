@@ -47,8 +47,8 @@
 ;   q / ESC           quit (asks again when dirty)
 ;
 ; Files: native formats only (TOSD legacy / FS1
-; ver.0 through the embedded fs1prog layer, the TVI
-; COPY write pattern; FS1 ver.1 through the FSMOD
+; FS0 through the embedded fs1prog layer, the TVI
+; COPY write pattern; FS2 through the FSMOD
 ; FS2 services, the COPY pattern). A damaged FS1
 ; index (mode 2) is refused. The buffer is the
 ; staging area at 0x8000 (7,536 bytes); a resident
@@ -1024,7 +1024,7 @@ pn10_lp:
 
 ; ---------------------------------------------------------------
 ; file load / save (fs1prog layer, TVI/COPY pattern;
-; FS1 ver.1 through the FSMOD FS2 services)
+; FS2 through the FSMOD FS2 services)
 ; ---------------------------------------------------------------
 
 ; name_str: fname (10B padded) -> namestr (NUL term.)
@@ -1077,11 +1077,11 @@ load_file:
         ld      a, (fs_drv)
         call    f2_is_ver1
         jr      nc, lf_ver1
-        ; ver.0 / legacy path
+        ; FS0 / legacy path
         call    fs_begin
         jp      c, lf_notosd
         call    fs_is_ver1
-        jp      c, lf_damaged           ; never touch ver.1
+        jp      c, lf_damaged           ; never touch FS2
         ld      a, (fs_mode)
         cp      2
         jp      z, lf_damaged
@@ -1503,7 +1503,7 @@ save_abort:
         call    fs_free_extent
         jp      flush_fd
 
-; sv_ver1_path: FS1 ver.1 save through FS2_ALLOC /
+; sv_ver1_path: FS2 save through FS2_ALLOC /
 ; FS2_COMMIT (no-reuse, the COPY pattern). The
 ; parent directory is the one load resolved (root
 ; for the export name, which load never resolved:

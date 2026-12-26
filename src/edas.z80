@@ -53,16 +53,16 @@
 ;
 ; File specs (R / W / B name): a device descriptor
 ; / path form (FD0:/BIN/FOO, RD0:FOO, BIN/FOO, at
-; most 47 chars) is accepted.  On an FS1 ver.1
+; most 47 chars) is accepted.  On an FS2
 ; volume (X1 build) it resolves through FS2_PATH
 ; in that drive's cwd, reading by the resolved
 ; start/size and writing by ALLOC (no-reuse) + raw
-; sectors + COMMIT; on a ver.0 / legacy volume
+; sectors + COMMIT; on a FS0 / legacy volume
 ; only a root name (<= 10 chars, optionally
 ; FD0:/RD0:-prefixed) works, exactly as before.
 ; A descriptor prefix selects the drive (ed_drv
 ; follows it).  Directories / read-only files are
-; refused by the FS2 module on ver.1.
+; refused by the FS2 module on FS2.
 ;
 ; File layer: the unified edition carries RELOC support
 ; resident and reaches FS1 through the resident kernel's
@@ -101,10 +101,10 @@ ED_TOSW_F       equ     ED_TOSR_F * (1 - ED_MZ80K_F)
 ; keeps RELOC and drops Z.
 ED_Z_F          equ     1 - ED_MZ80K_F
 ED_LEGACY_F     equ     ED_TOSR_F - ED_TOSW_F
-; FS1 ver.1 hierarchy (device descriptor / path
+; FS2 hierarchy (device descriptor / path
 ; file specs) rides the FS2 services, which are
 ; X1-only (spec 3.7.2: the MZ / PC-8801 entries
-; are defined-failure stubs and ver.1 volumes are
+; are defined-failure stubs and FS2 volumes are
 ; read-only there).  Those builds still accept an
 ; FD0:/RD0: prefix on a root name; a path spec is
 ; refused.  The MZ-80K legacy build likewise.
@@ -551,7 +551,7 @@ pda_none:
 ; 10 chars, space padded, upper-cased, truncated
 ; for display).  An FD0:/RD0: prefix selects
 ; (ed_drv).  (ed_pflag) = 1 when the spec needs a
-; ver.1 volume (a path separator, or a root name
+; FS2 volume (a path separator, or a root name
 ; over 10 chars).  -> carry set if empty,
 ; over-long, a control byte, a trailing
 ; separator, or an unsupported descriptor
@@ -720,12 +720,12 @@ sd_no:
         ret
 
         IF      ED_FS2_F
-; --- FS1 ver.1 helpers (the fs2cons.inc pattern,
+; --- FS2 helpers (the fs2cons.inc pattern,
 ; inlined for size: FSMPB at 0e9c0h, FS2 services
 ; via RST 08H; see spec 3.7.2) ---
 F2PB            equ     0e9c0h
 ; f2_is_ver1: carry clear when (ed_drv) claims
-; FS1 ver.1 (descriptor generation 3 + flag
+; FS2 (descriptor generation 3 + flag
 ; bit1, via MINFO into EDIRBUF).
 f2_is_ver1:
         ld      a, (ed_drv)
@@ -1342,7 +1342,7 @@ write_file:
         IF      ED_FS2_F
         call    f2_is_ver1
         jp      c, wf_v0
-        ; FS1 ver.1: ALLOC (no-reuse) + raw sectors
+        ; FS2: ALLOC (no-reuse) + raw sectors
         ; + COMMIT (the COPY pattern).  PB name/
         ; parent from f2_path stay for ALLOC.
         call    f2_path
@@ -1434,7 +1434,7 @@ wfv_fail:
 wf_v0:
         ENDIF
         ld      a, (ed_pflag)           ; path spec on a
-        or      a                       ; ver.0 volume?
+        or      a                       ; FS0 volume?
         jr      z, wf_go
         scf
         ret
@@ -1527,7 +1527,7 @@ ds_1:
 
 ; dir_magic_ok: carry set if EDIRBUF lacks the "TOSD" magic
 ; or claims FS1 (flag bit0): this legacy layer must never
-; read or write an FS1 ver.0/ver.1 volume through the
+; read or write an FS0/FS2 volume through the
 ; empty old directory area (ghost entries in the
 ; descriptor).  The caller then reports an error instead
 ; of treating the volume as legacy.
@@ -1652,7 +1652,7 @@ esc_st:
 ; entry's space when the new data fits, else free it and
 ; append at the next-free record. carry set on error.
 write_file:
-        ld      a, (ed_pflag)           ; no ver.1 here:
+        ld      a, (ed_pflag)           ; no FS2 here:
         or      a                       ; root names only
         jr      z, wf_lgo
         scf
@@ -1919,7 +1919,7 @@ fs_setup:
         jr      nz, fss_go
         ld      a, (EDIRBUF + 14)
         and     2
-        jp      nz, fss_ro              ; FS1 ver.1 claim:
+        jp      nz, fss_ro              ; FS2 claim:
                                         ; never legacy
 fss_go:
         ld      hl, (EDIRBUF + 8)
@@ -2828,7 +2828,7 @@ ec_read:
 er_v0:
         ENDIF
         ld      a, (ed_pflag)           ; path spec on a
-        or      a                       ; ver.0 volume?
+        or      a                       ; FS0 volume?
         jp      nz, err_exit
         IF      ED_LEGACY_F
         call    dir_load
@@ -6383,7 +6383,7 @@ em_tsbig:
 ; A block of scratch variables (tgl_len..fx_b2)
 ; lives at fixed addresses in the free gap below
 ; ETEXT (06f91h..06ff5h, past ed_path), zeroed at
-; entry above, not in the image: the ver.1 file
+; entry above, not in the image: the FS2 file
 ; layer needed the room under the 9216-byte
 ; frame.  Their relative order is preserved.
 ed_sp:
@@ -6565,7 +6565,7 @@ ed_namebuf:
 ; past the ZPARM block at 06e00h..06e22h; EDIS
 ; uses no other part of the gap), not in the
 ; image: the binary is within bytes of the
-; 9216-byte frame and the ver.1 file layer needs
+; 9216-byte frame and the FS2 file layer needs
 ; the room.  Every buffer is written before it
 ; is read, as before.
 tok_buf         equ     06f23h          ; 17 bytes
@@ -6573,7 +6573,7 @@ tok1_buf        equ     06f34h          ; 17
 tok2_buf        equ     06f45h          ; 17
 num_buf         equ     06f56h          ; 10
 ed_path         equ     06f60h          ; 48: file spec
-ed_pflag        equ     06f90h          ; spec needs ver.1
+ed_pflag        equ     06f90h          ; spec needs FS2
 ; The three line buffers are sized to their proven write
 ; maxima (roadmap 171, to make room for the argument path):
 ; ed_linebuf takes GETLIN at b=80 at most (80 chars + the

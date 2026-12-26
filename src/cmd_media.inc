@@ -155,9 +155,9 @@ fl_next:
 
 
 ; fl_ver1: F listing on a module-format volume
-; (FS1 ver.1 today) over the FS2 ENUM service: root
+; (FS2 today) over the FS2 ENUM service: root
 ; entries, name16 (directories with a trailing /),
-; size hex32, load hex.  Paging as the ver.0 list.
+; size hex32, load hex.  Paging as the FS0 list.
 fl_ver1:
         ld      hl, 0
         ld      (fl_index), hl
@@ -292,7 +292,7 @@ fl_index:
 fl_buf:
         ds      64
 
-; fl_blocks_tosr: hl = ver.0/legacy entry. Print
+; fl_blocks_tosr: hl = FS0/legacy entry. Print
 ; " <blocks> TOSR", " <blocks> ----", or ???? when
 ; the trailer record cannot be read (2026-12-21:
 ; read errors and sub-32-byte files used to print

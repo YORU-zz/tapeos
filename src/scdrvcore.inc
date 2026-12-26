@@ -492,7 +492,7 @@ sv_bad:
 ; while the front end runs, but the nucleus is resident,
 ; so the directory walk copy that used to live here is
 ; absorbed into the nucleus FS_BEGIN / FS_FIND
-; services: ver.0 / FS0 / FS1 ver.1 volumes resolve
+; services: FS0 / FS0 / FS2 volumes resolve
 ; alike, names resolve exact-then-folded, and the
 ; drive search picks the RAMDISK up before the FD
 ; (media search order RAMDISK > FD, spec 8-18; RD0,

@@ -55,13 +55,13 @@ static void err_s(char *s)
    name space-padded to 10, +10 start record,
    +12 size, +14 load address: fs_core.inc).
    The FS services are deliberately not used:
-   on a ver.1 volume fs_begin loads the FS2MOD
+   on a FS2 volume fs_begin loads the FS2MOD
    module at 0xD000, which overwrites TASH's
    work buffers and, in a deep script call
    chain, live stack frames below 0xE000
    (measured on xmil: . HELLO.SH external exec
    garbled the script).  Root entries of a
-   ver.1 volume live in the same blocks, so the
+   FS2 volume live in the same blocks, so the
    scan sees them.  On success returns the
    drive and fills *rec/*size; the recorded
    load address must be 0x4000 and the size at

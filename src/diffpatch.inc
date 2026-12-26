@@ -30,9 +30,9 @@
 ; The optional 0/1 is the default drive (0 = FD,
 ; 1 = RAMDISK).  Every file operand is a path:
 ; FD0:/BIN/FOO, RD0:FOO, a hierarchical or
-; cwd-relative path on an FS1 ver.1 volume
+; cwd-relative path on an FS2 volume
 ; (16-char names, FS2 services via fs2cons.inc),
-; or a plain 10-char root name on a ver.0 /
+; or a plain 10-char root name on a FS0 /
 ; legacy volume; a drive prefix selects the
 ; drive per operand, a bare name uses the
 ; default drive and its cwd.  DIFF
@@ -383,7 +383,7 @@ dp_run:
 ; descriptor, (ld_buf) -> buffer.  -> (ld_size),
 ; (ld_load); carry = error with A = 1 no TOSD,
 ; 2 not found, 3 too big, 4 I/O, 6 bad name,
-; 7 directory, 8 path on a ver.0 volume.
+; 7 directory, 8 path on a FS0 volume.
 load_file:
         ld      hl, (ld_path)
         ld      a, (dp_drv)
@@ -615,7 +615,7 @@ uo_exact:
 ; (wr_size), (wr_load); data at OUTBUF. carry =
 ; error, A = 1 no TOSD, 2 damaged, 3 directory
 ; full, 4 disk full, 5 I/O, 6 bad name,
-; 7 directory, 8 path on a ver.0 volume.  The old
+; 7 directory, 8 path on a FS0 volume.  The old
 ; file stays intact until the commit.
 write_file:
         ld      hl, (wr_path)
@@ -719,7 +719,7 @@ dst_prepare:
         ld      (wr_old_exists), a
         ld      hl, (wr_desc)
         inc     hl
-        ld      a, (hl)                 ; ver.1?
+        ld      a, (hl)                 ; FS2?
         or      a
         jp      nz, dp_prepare_v1
         ld      hl, (wr_desc)
@@ -896,7 +896,7 @@ dst_abort:
         ld      (wr_active), a
         ld      hl, (wr_desc)
         inc     hl
-        ld      a, (hl)                 ; ver.1?
+        ld      a, (hl)                 ; FS2?
         or      a
         jp      nz, dp_abort_v1
         ld      a, (dst_mode)
@@ -919,7 +919,7 @@ dst_abort:
 dst_commit:
         ld      hl, (wr_desc)
         inc     hl
-        ld      a, (hl)                 ; ver.1?
+        ld      a, (hl)                 ; FS2?
         or      a
         jp      nz, dp_commit_v1
         ld      hl, (wr_desc)
@@ -1007,7 +1007,7 @@ dc_err:
         scf
         ret
 
-; --- FS1 ver.1 destination (FS2 ALLOC/COMMIT) ---
+; --- FS2 destination (FS2 ALLOC/COMMIT) ---
 ; Exact-size ALLOC with no-reuse: the old entry
 ; and data stay readable until COMMIT.  Between
 ; ALLOC and COMMIT no other FS2 service runs and
@@ -1078,26 +1078,26 @@ dp_abort_v1:
         ret
 
 ; ---------------------------------------------------------------
-; operand paths (FS1 ver.1 hierarchy + drive prefix)
+; operand paths (FS2 hierarchy + drive prefix)
 ; ---------------------------------------------------------------
 ; opp_resolve: HL = path text, A = default drive,
 ; DE = descriptor (32 bytes):
-;   +0 drive, +1 ver.1 flag, +2 exists, +3 fs_mode
-;   (0/1/2 ver.0, 3 ver.1), +4 start, +6 size,
-;   +8 load, +10 parent directory LE32 (ver.1),
+;   +0 drive, +1 FS2 flag, +2 exists, +3 fs_mode
+;   (0/1/2 FS0, 3 FS2), +4 start, +6 size,
+;   +8 load, +10 parent directory LE32 (FS2),
 ;   +14 name16 (space padded; the first 10 bytes
-;   are the ver.0 name10), +30 big flag (start or
-;   size past 16 bits), +31 attr (ver.1).
+;   are the FS0 name10), +30 big flag (start or
+;   size past 16 bits), +31 attr (FS2).
 ; A FD0:/RD0: prefix selects the drive; a bare or
 ; relative path resolves in that drive's cwd on a
-; ver.1 volume (f2_path) and as a root name on a
-; ver.0 / legacy volume.  Carry set on error with
+; FS2 volume (f2_path) and as a root name on a
+; FS0 / legacy volume.  Carry set on error with
 ; A = 1 no TOSD, 2 bad name/path, 3 directory,
-; 6 path on a ver.0 volume, 7 disk/corrupt.
+; 6 path on a FS0 volume, 7 disk/corrupt.
 ; An absent file is NOT an error: exists = 0 and
 ; the parent/name fields name the would-be entry,
 ; so the same descriptor serves readers and the
-; writer.  On ver.0 the fs1prog state for the
+; writer.  On FS0 the fs1prog state for the
 ; operand drive is left established.
 opp_resolve:
         ld      (opp_text), hl
@@ -1130,7 +1130,7 @@ opp_sp:
         ld      (hl), a                 ; +0 drive
         call    f2_is_ver1              ; a = drive
         jp      nc, opp_v1
-        ; --- ver.0 / legacy: root name only ---
+        ; --- FS0 / legacy: root name only ---
         ld      hl, (opp_text)
         ld      a, (opp_pfx)
         or      a
@@ -1139,7 +1139,7 @@ opp_sp:
         add     hl, de
 opp_v0_root:
         ld      a, (hl)                 ; one leading slash
-        cp      '/'                     ; is the ver.0 root
+        cp      '/'                     ; is the FS0 root
         jr      nz, opp_v0_scan
 opp_v0_skip:
         inc     hl
@@ -1233,11 +1233,11 @@ opp_v1:
         ld      hl, (opp_desc)
         inc     hl
         ld      a, 1
-        ld      (hl), a                 ; +1 ver.1
+        ld      (hl), a                 ; +1 FS2
         inc     hl
         inc     hl
         ld      a, 3
-        ld      (hl), a                 ; +3 mode = ver.1
+        ld      (hl), a                 ; +3 mode = FS2
         ; pre-validate components: FS2_PATH reports
         ; a malformed component with the same A = 0
         ; as an absent file, so length/character

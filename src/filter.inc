@@ -1591,7 +1591,7 @@ so_done:
 ; intermediate files for large ones).
 ;
 ; Decision: sort_presize sums the operand sizes when
-; every operand resolves on an FS1 ver.1 volume
+; every operand resolves on an FS2 volume
 ; (FS2_PATH).  A known total over 11000 bytes starts
 ; external (or streaming for -c) at once.  Otherwise
 ; lines accumulate in RAM (SWORK..SWORKEND, clear of
@@ -2413,7 +2413,7 @@ eat_ver:
         ld      (temp_ver1), a
         or      a
         jp      nz, eat_try
-        ld      hl, (tmp_sec)           ; ver.0: 255 max
+        ld      hl, (tmp_sec)           ; FS0: 255 max
         ld      de, 256
         or      a
         sbc     hl, de
@@ -3229,7 +3229,7 @@ spz_size:
         ret     nc                      ; other drive
         ld      (pres_drv), a
         call    f2_is_ver1
-        ret     c                       ; not ver.1: unknown
+        ret     c                       ; not FS2: unknown
         ld      hl, (pres_name)
         ld      a, (pres_drv)
         call    f2_path
@@ -3326,7 +3326,7 @@ sort_open_output:
         ld      a, (o_drv)
         call    f2_is_ver1
         jp      c, soo_v0
-        ; ver.1: ALLOC the largest extent (DD pattern)
+        ; FS2: ALLOC the largest extent (DD pattern)
         ld      hl, (arg_output)
         ld      a, (o_drv)
         call    f2_path
@@ -3422,7 +3422,7 @@ soo_writer:
         ld      a, (o_alloc)
         cp      1
         jp      nz, soo_wr_go
-        ld      hl, o_cap               ; ver.0 len cap
+        ld      hl, o_cap               ; FS0 len cap
         ld      de, cap65535
         call    cmp32
         jp      c, soo_wr_go
@@ -4021,7 +4021,7 @@ cfe_load:
         ld      hl, DIRBUF
         call    C_MINFO
         ret     c
-        ld      a, (DIRBUF + 4)         ; FS1 ver.1?
+        ld      a, (DIRBUF + 4)         ; FS2?
         cp      3
         jp      nz, cfe_legacy
         ld      a, (DIRBUF + 14)

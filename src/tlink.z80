@@ -43,10 +43,10 @@
 ; (-d0 = FD, the default; -d1 = RAMDISK), or device-
 ; descriptor / path forms (roadmap 045): FD0:/BIN/FOO,
 ; RD0:FOO (that drive's cwd), a bare BIN/FOO (cwd-
-; relative on the -d drive) on an FS1 ver.1 volume;
+; relative on the -d drive) on an FS2 volume;
 ; the descriptor alone decides that file's drive,
 ; overriding -d, so inputs and OUT may mix drives and
-; ver.1 / ver.0 volumes.  On a ver.0 / legacy volume
+; FS2 / FS0 volumes.  On a FS0 / legacy volume
 ; the name after the prefix is a plain root name
 ; (<= 10 chars) as before; a path there, an unsupported
 ; descriptor (FD1:/HD0: etc.) or an over-long component
@@ -54,7 +54,7 @@
 ; (the program frame is nearly full).
 ; @LIST itself and the names inside it take the same
 ; forms.  Ver.1 inputs resolve through FS2_PATH and
-; stream the contiguous extent; a ver.1 OUT rides
+; stream the contiguous extent; a FS2 OUT rides
 ; FS2_ALLOC (no-reuse, exact span) + sector writes +
 ; FS2_COMMIT (the COPY pattern), so an existing OUT
 ; stays readable until commit; a failed write
@@ -580,9 +580,9 @@ pf_bad:
 
 ; path_resolve: HL = path slot, A = default drive.
 ; (fs_drv) = effective drive (a descriptor wins), HL =
-; text past any descriptor.  Carry clear = FS1 ver.1
-; volume, set = ver.0 / legacy (or unreadable: the
-; ver.0 layer then reports it).  The claim test and
+; text past any descriptor.  Carry clear = FS2
+; volume, set = FS0 / legacy (or unreadable: the
+; FS0 layer then reports it).  The claim test and
 ; FS2_PATH below are the fs2cons.inc pattern, inlined
 ; for the program frame.
 path_resolve:
@@ -600,7 +600,7 @@ pr_drv:
         ret
 
 ; f2_is_ver1: A = drive -> carry clear when the volume
-; claims FS1 ver.1 (generation 3 + flag bit1).
+; claims FS2 (generation 3 + flag bit1).
 f2_is_ver1:
         ld      hl, DIRBUF
         call    C_MINFO
@@ -653,7 +653,7 @@ f2p_nocwd:
         ret
 
 ; v0_parse: HL = stripped text -> NAMEBUF name10 on a
-; ver.0 / legacy volume (plain root name only).
+; FS0 / legacy volume (plain root name only).
 ; Carry = path separator / empty / parse_name bad.
 v0_parse:
         ld      a, (hl)
@@ -3018,7 +3018,7 @@ nm_end:
 ; rd_open: HL = path slot -> reader on that file
 ; ((fs_drv) becomes the file's drive for rd_getc).
 ; Missing file / no disk is fatal (fail_nofile), a
-; path on a ver.0 volume is BAD NAME.
+; path on a FS0 volume is BAD NAME.
 rd_open:
         ld      (rd_path), hl
         ld      a, (lk_defdrv)
@@ -3313,7 +3313,7 @@ wo_commit:
 
 ; wr_begin: HL = OUT path slot, DE = load address.
 ; carry = error, (wr_err): 1 no disk, 2 damaged index,
-; 4 bad name; a ver.1 ALLOC failure is io_err 1 (disk
+; 4 bad name; a FS2 ALLOC failure is io_err 1 (disk
 ; full).  The output length (lk_outlen) is the
 ; exact reservation.
 wr_begin:

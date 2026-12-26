@@ -1,10 +1,10 @@
-; fs2mod.z80 - FS2MOD: the FS1 ver.1 file-layer module
+; fs2mod.z80 - FS2MOD: the FS2 file-layer module
 ; (spec 3.7.2), an FSMOD module (spec 3.7.3).  A TOSD
 ; file loaded by the nucleus veneer into the driver
 ; resident area (0D000h) at boot / on demand; the FS2
 ; services (table v5 entries 19-27, RST 08H 53H-5BH)
 ; dispatch through the JP table below.  Layout: +0
-; "FSMD", +4 ABI version 1, +5 format ID 1 (FS1 ver.1),
+; "FSMD", +4 ABI version 1, +5 format ID 1 (FS2),
 ; +6 caps 39h (hierarchy/compat/hard-link/mtime), +7
 ; entry count 13, +8 JP table (probe, the 9 FS2 services
 ; in table order, then the 3 compatibility entries the

@@ -2093,7 +2093,7 @@ cfio_ensure:
         ld      hl, DIRBUF
         call    C_MINFO
         ret     c
-        ld      a, (DIRBUF + 4)         ; FS1 ver.1?
+        ld      a, (DIRBUF + 4)         ; FS2?
         cp      3
         jr      nz, cfe_legacy
         ld      a, (DIRBUF + 14)

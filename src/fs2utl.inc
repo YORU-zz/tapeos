@@ -1,4 +1,4 @@
-; fs2utl.inc - FS1 ver.1 utility-overlay entries
+; fs2utl.inc - FS2 utility-overlay entries
 ; (ENUM / RENAME / REBUILD, FSMOD entries 13-15,
 ; services 28-30, RST 08H 5Ch-5Eh).  Included only by
 ; fs2utl.z80 after fs2_core.inc (FS2_UTL defined):

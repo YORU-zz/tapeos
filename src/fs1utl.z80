@@ -1,7 +1,7 @@
 ; fs1utl.z80 - FS1UTL: the utility FS1 file-layer module
 ; (spec 3.7.9), an FSMOD module (spec 3.7.3).  FS1 is
 ; TOSD plus one level of hierarchy: the flat 127-entry
-; TOSD root table of ver.0, subdirectory extents
+; TOSD root table of FS0, subdirectory extents
 ; holding 15 TOSD entries at MKDIR and growing in
 ; stages to 31 / 63 entries (version-2 header,
 ; contiguous 2/4-block extent), names of 10

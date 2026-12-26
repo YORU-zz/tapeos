@@ -30,7 +30,7 @@
 ;      only re-patching cur_x, and an extension shell
 ;      gets line editing from the start);
 ;   2. run the startup script INITRC (/ETC/INITRC on a
-;      ver.1 volume first, else the root of drive 0;
+;      FS2 volume first, else the root of drive 0;
 ;      at most 512 bytes; absent = defaults). Each line:
 ;        # comment / empty     skipped
 ;        SHELL=name            initial shell selection
@@ -573,7 +573,7 @@ upcase_a:
         sub     32
         ret
 
-; ver1_gate: carry set unless drive 0 is FS1 ver.1
+; ver1_gate: carry set unless drive 0 is FS2
 ; (the MINFO gate shared by load_initrc / find_file).
 ver1_gate:
         xor     a               ; drive 0
@@ -806,9 +806,9 @@ tramp_end:
 
 ; load_initrc: INITRC -> SCRIPTBUF, cap 512, hl = size.
 ; Standard placement is /ETC/INITRC (spec 3.7.6): on a
-; ver.1 volume that path is tried first through FS2_PATH,
+; FS2 volume that path is tried first through FS2_PATH,
 ; and the legacy root INITRC is the fallback, so old
-; flat disks keep working.  The MINFO gate keeps a ver.0
+; flat disks keep working.  The MINFO gate keeps a FS0
 ; boot disk from provoking an FSMOD module load (and the
 ; EPOOL eviction that would come with it) for nothing.
 load_initrc:
@@ -857,11 +857,11 @@ load_file:
 
 ; find_file: FS_BEGIN + FS_FIND on drive 0 (RST 08H).
 ; -> de = start record, bc = size, hl = load address.
-; On an FS1 ver.1 volume a root miss falls back to
+; On an FS2 volume a root miss falls back to
 ; /BIN/NAME through FS2_PATH (2026-12-19: hierarchical
 ; system disks keep commands in /BIN; INITRC resident
 ; lines and SHELL= selection must still find them).
-; The MINFO gate keeps a ver.0 boot disk from provoking
+; The MINFO gate keeps a FS0 boot disk from provoking
 ; an FSMOD module load for nothing, as in load_initrc.
 find_file:
         xor     a

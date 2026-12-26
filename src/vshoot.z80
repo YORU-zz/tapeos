@@ -665,8 +665,8 @@ tick_se:
 ; VSDATA tool data (ep.25): load + music.
 ; vs_load_data: VSDATA on FD0, then RD0, into
 ; VS_BUF (0x8000 work RAM).  The RGCS file
-; pattern: FS1 ver.1 through the FS2 services
-; (fs2cons.inc), ver.0 / legacy through the
+; pattern: FS2 through the FS2 services
+; (fs2cons.inc), FS0 / legacy through the
 ; embedded fs1prog layer; a damaged index
 ; (mode 2) is refused.  Any failure (absent,
 ; wrong size, bad header) leaves vsd_ok = 0
@@ -686,7 +686,7 @@ vld_try:
         call    fs_begin
         jp      c, vld_next
         call    fs_is_ver1
-        jp      c, vld_next             ; ver.1, no FS2
+        jp      c, vld_next             ; FS2, no FS2
         ld      a, (fs_mode)
         cp      2
         jp      z, vld_next             ; damaged index

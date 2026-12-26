@@ -56,10 +56,10 @@
 ; in plain SCED accept a device descriptor / path
 ; form
 ; (FD0:/BIN/FOO, RD0:FOO, BIN/FOO, at most 47
-; chars): on an FS1 ver.1 volume it resolves
+; chars): on an FS2 volume it resolves
 ; through FS2_PATH in that drive's cwd (read by
 ; start/size, write by ALLOC no-reuse + COMMIT);
-; on a ver.0 / legacy volume only a root name
+; on a FS0 / legacy volume only a root name
 ; (<= 10 chars, optionally FD0:/RD0:-prefixed)
 ; works, exactly as before.  Each buffer keeps
 ; its full spec (07e70h / 07ea0h slots) so a bare
@@ -73,10 +73,10 @@
 ; through 06800h, so the image cannot grow into
 ; the work area either.  KSCED therefore keeps
 ; the name-10 spec (root names only, no
-; descriptor), but a ver.1 volume's root works
+; descriptor), but a FS2 volume's root works
 ; for reading and writing (find_entry synthesis
 ; + ALLOC/COMMIT), so the overlay, font and
-; dictionary load from a ver.1 system disk.
+; dictionary load from a FS2 system disk.
 ;
 ; Operation is the user-specified "tiny-vim" (see ../sced.md
 ; for the subset definition and the cuts): NORMAL / INSERT
@@ -3413,7 +3413,7 @@ spec_resolve:
         ret
 
 ; spec_needs_v1: carry set when the spec at
-; (spec_ptr) cannot name a ver.0 root file (a
+; (spec_ptr) cannot name a FS0 root file (a
 ; path separator past the descriptor, or a root
 ; name over 10 chars).
 spec_needs_v1:
@@ -3778,18 +3778,18 @@ ps_store_c:
 ; (MINFO, descriptor stage 2). fs_begin reads directory
 ; block 0, validates it through MINFO and sets (fs_mode):
 ;   0 = legacy medium (append allocation at +6)
-;   1 = FS1 ver.0 (first-fit over the free index in
+;   1 = FS0 (first-fit over the free index in
 ;       SIDXBUF; the not-fit overwrite path registers the
 ;       old extent back, insert-only - DEL merges, REBUILD
 ;       canonicalises)
-;   2 = FS1 ver.0 with a damaged index: reads work,
+;   2 = FS0 with a damaged index: reads work,
 ;       writes are refused (run REBUILD)
-;   3 = FS1 ver.1 (descriptor generation 3 + flag
+;   3 = FS2 (descriptor generation 3 + flag
 ;       bit1): hierarchy through the FS2 services
 ;       (FSMPB at 0e9c0h, the fs2cons.inc pattern
 ;       inlined for size).  find_entry synthesises a
 ;       root entry so the KJOVL callbacks keep their
-;       name-10 contract on a ver.1 volume.
+;       name-10 contract on a FS2 volume.
 ; Directory search pages over all directory blocks (FS1:
 ; FD 8 blocks / 127 entries, RAMDISK 8 blocks / 127, roadmap 256).
 ; (MCED, the splice-built sibling, keeps the pre-FS1
@@ -3903,8 +3903,8 @@ fss_e1:
         jr      nz, fss_g1
         ld      a, (DIRBUF + 14)
         and     2
-        jr      z, fss_g1               ; not claimed ver.1
-        ld      a, 3                    ; FS1 ver.1
+        jr      z, fss_g1               ; not claimed FS2
+        ld      a, 3                    ; FS2
         ld      (fs_mode), a
         ret
 fss_g1:
@@ -4165,7 +4165,7 @@ fe_adv:
         ccf                             ; carry iff no block remains
         ret
 
-; --- FS1 ver.1 helpers (FSMPB 0e9c0h; PB +0
+; --- FS2 helpers (FSMPB 0e9c0h; PB +0
 ; drive, +1 flag, +2 name16, +18 directory,
 ; +22 start, +26 size, +30 load, +36 pointer) ---
 F2PB            equ     0e9c0h
@@ -4204,7 +4204,7 @@ f2_nocwd:
 
 ; find_entry: (fe_name) = name pointer -> hl = entry
 ; (in DIRBUF, (dirblk) = its block), carry clear; or
-; carry set if not found.  On a ver.1 volume
+; carry set if not found.  On a FS2 volume
 ; (fs_mode 3) the name is looked up in the root
 ; through FS2_PATH and a 16-byte entry is
 ; synthesised at DIRBUF + 16 (the KJOVL callback
@@ -4481,7 +4481,7 @@ str_tosd:
 ; read_file: the spec at (spec_ptr) -> STAGE +
 ; (fs_size); in KSCED the NAMEBUF root name
 ; (also the KJOVL load).  Carry
-; (with a message) if missing, a path on a ver.0
+; (with a message) if missing, a path on a FS0
 ; volume, or larger than the staging cap
 ; (STAGECAP: one text area, or 20 KB in KSCED so
 ; the EPOOL resident area at 0d000h is never
@@ -4499,7 +4499,7 @@ read_file:
         if      KJ_ED_F
         else
         call    spec_needs_v1
-        jp      c, rf_notfound          ; path on ver.0
+        jp      c, rf_notfound          ; path on FS0
         endif
 rf_find:
         ld      hl, NAMEBUF
@@ -4569,7 +4569,7 @@ rf_lp:
 rf_done:
         or      a
         ret
-; ver.1 read: resolve the spec (an internal
+; FS2 read: resolve the spec (an internal
 ; NAMEBUF name goes through the find_entry root
 ; synthesis instead).
 rf_ver1:
@@ -4744,7 +4744,7 @@ wf_have:
         if      KJ_ED_F
         else
         call    spec_needs_v1
-        jp      c, wf_ioerr             ; path on ver.0
+        jp      c, wf_ioerr             ; path on FS0
         endif
         ld      hl, b_name
         ld      (fe_name), hl
@@ -5029,7 +5029,7 @@ wf_ok:
         call    msg6
         or      a
         ret
-; ver.1 write: ALLOC (no-reuse) + the common
+; FS2 write: ALLOC (no-reuse) + the common
 ; sector loop (wf_sectors) + COMMIT at wf_upd.
 ; PB name/parent from f2_path stay for ALLOC;
 ; load address is written as 0, as before.
@@ -5065,7 +5065,7 @@ wfv_alloc:
         ld      hl, (F2PB + 22)         ; start
         ld      (wf_start), hl
         jp      wf_sectors
-; ver.1 commit (from wf_upd): PB still holds the
+; FS2 commit (from wf_upd): PB still holds the
 ; ALLOC pending state; only size/load are read.
 wfv_commit:
         ld      hl, (sv_total)
@@ -5077,7 +5077,7 @@ wfv_commit:
         db      055h                    ; FS2_COMMIT
         jr      c, wfv_abort
         jr      wf_flush
-; ver.1 abort: reclaim the reservation by
+; FS2 abort: reclaim the reservation by
 ; recomputing the free index (the old file was
 ; never touched).  Work buffer: STAGE (the
 ; serialised copy; the text lives in the EMM).

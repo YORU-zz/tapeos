@@ -154,7 +154,7 @@ pep_iof_out:
         ld      (io_flags), a
 pep_iof2:
         ; copy name / args text out of the arenas; the
-        ; name may be a ver.1 path (spec 3.7.4), staged
+        ; name may be a FS2 path (spec 3.7.4), staged
         ; in SCRBUF (dead during exec)
         ld      hl, (op_a)
         ld      de, SCRBUF
@@ -198,7 +198,7 @@ pep_ioval2:
         jp      z, ret_false
 pep_find:
         ; path form (contains / \ or :) resolves through
-        ; FS2_PATH; a bare name on a ver.1 volume is
+        ; FS2_PATH; a bare name on a FS2 volume is
         ; cwd-relative the same way; a bare name on a
         ; legacy volume keeps the embedded layer.
         ld      hl, SCRBUF
@@ -224,7 +224,7 @@ pep_bare:
         jp      c, pep_root             ; unreadable: try roots
         ld      a, (fs_mode)
         cp      3
-        jp      nc, pep_path            ; ver.1: cwd-relative
+        jp      nc, pep_path            ; FS2: cwd-relative
         call    find_entry
         jp      c, pep_root
         jp      pep_entry
@@ -244,7 +244,7 @@ pep_root:                               ; bare name: FD root,
         ld      a, (fs_mode)
         cp      3
         jr      c, pep_root_find
-        ; ver.1 root: "FD0:/NAME" / "RD0:/NAME"
+        ; FS2 root: "FD0:/NAME" / "RD0:/NAME"
         ld      hl, SCRBUF + 32
         ld      a, (fs_drv)
         or      a

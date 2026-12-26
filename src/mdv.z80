@@ -82,18 +82,18 @@
 ; (34 chars), link targets) accept a device
 ; descriptor / path form: FD0:/DOCS/A.MD,
 ; RD0:A.MD, DOCS/A.MD, ../A.MD, at most 47
-; chars.  On an FS1 ver.1 volume the spec is
+; chars.  On an FS2 volume the spec is
 ; resolved through FS2_PATH (cwd-relative, the
 ; descriptor prefix selects the drive); link
 ; targets are specs as written, resolved
 ; cwd-relative, not against the current
 ; document's directory (size limit).
-; On a ver.0 / legacy volume only a root name
+; On a FS0 / legacy volume only a root name
 ; (descriptor prefix stripped) is accepted.
 ; Internal files (.MDVOVL, MDVSTATE, the editor
 ; lookup) always resolve in the volume root,
-; on ver.1 through a synthesised directory
-; entry, so they work on a ver.1 system disk;
+; on FS2 through a synthesised directory
+; entry, so they work on a FS2 system disk;
 ; MDVSTATE is written/deleted through
 ; ALLOC+COMMIT / FS2_DELETE there.  The full
 ; spec of the current document is kept (and
@@ -834,7 +834,7 @@ fs_beg2:
 ; DIRBUF. Copies the effective fields into the fs_*
 ; variables and determines (fs_mode): 0 = legacy,
 ; 1 = FS1, 2 = FS1 read-only (a guard failed),
-; 3 = FS1 ver.1 (hierarchical; FS2 services). The +5
+; 3 = FS2 (hierarchical; FS2 services). The +5
 ; sane-value rule: a generation-2 FD header must say 8,
 ; a RAMDISK header 2; generation 1 has no +5 semantics
 ; and counts as 1 block.
@@ -878,7 +878,7 @@ fss_g3:
         ld      a, (DIRBUF + 14)
         and     2
         jr      z, fss_g1               ; not hierarchical
-        ld      a, 3                    ; FS1 ver.1
+        ld      a, 3                    ; FS2
         ld      (fs_mode), a
         ret
 fss_g2:
@@ -1128,7 +1128,7 @@ fe_adv:
         ccf                             ; carry iff no block remains
         ret
 
-; ---- FS1 ver.1 (FS2 services, FSMPB 0e9c0h) ----
+; ---- FS2 (FS2 services, FSMPB 0e9c0h) ----
 F2PB            equ     0e9c0h
 curpath         equ     07880h          ; current spec (48)
 specbuf         equ     078b0h          ; spec being opened
@@ -1198,7 +1198,7 @@ f2_root_path:
 
 ; find_entry: (fe_name) = name pointer -> hl = entry
 ; (in DIRBUF, (dirblk) = its block), carry clear; or
-; carry set if not found.  On ver.1 the root name
+; carry set if not found.  On FS2 the root name
 ; is resolved through FS2_PATH and a 16-byte
 ; entry synthesised at DIRBUF + 16 (the MDVOVL
 ; callback contract; write paths dispatch on
@@ -1470,7 +1470,7 @@ rf_begin:
         or      l
         jr      z, rf_find
         call    spec_needs_v1
-        jp      c, rf_notfound          ; path on ver.0
+        jp      c, rf_notfound          ; path on FS0
 rf_find:
         ld      hl, NAMEBUF
         ld      (fe_name), hl
@@ -1903,7 +1903,7 @@ wr_fail:
         scf
         ret
 
-; ver.1 write_raw (internal root name): ALLOC
+; FS2 write_raw (internal root name): ALLOC
 ; (no-reuse, load 0) + the common sector loop
 ; + COMMIT; failure reclaims the reservation
 ; with FS2_REBUILD (work buffer past the state
@@ -1994,9 +1994,9 @@ delete_file:
         inc     hl                      ; hl = units
         ex      de, hl                  ; hl = start, de = units
         call    fs_free_extent          ; may fail: leak
-        jp      dl_free                 ; ver.0: entry too
+        jp      dl_free                 ; FS0: entry too
                                         ; (never fall into
-                                        ; the ver.1 delete)
+                                        ; the FS2 delete)
 dl_ver1:
         ld      hl, NAMEBUF
         ld      (fe_name), hl
@@ -4898,7 +4898,7 @@ spec_resolve:
         ret
 
 ; spec_needs_v1: carry set if (spec_ptr)
-; cannot name a ver.0 root file (a separator,
+; cannot name a FS0 root file (a separator,
 ; or a component over 10 chars).
 spec_needs_v1:
         ld      hl, (spec_ptr)

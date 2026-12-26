@@ -13,7 +13,7 @@
 ; touched (kernel +/-0 bytes); the driver body is a
 ; named MM-pool resident (RMM shape, spec 2.9) and
 ; the file layer rides on it in a later consumer
-; item (drive HD0:, FS1 ver.1 / minix-fs volumes).
+; item (drive HD0:, FS2 / minix-fs volumes).
 ;
 ; Run: N I first (memory pool), R HDDRV, then
 ;   G 4000          install + probe; prints the

@@ -306,9 +306,9 @@ set_exit:
 ; search (RAMDISK before FD, spec 8-18: RD0, then
 ; RD1, then FD0) through the nucleus FS_LOAD service
 ; and read it to 0x9000. The embedded directory walk
-; copy (FD only, with its own FS1 ver.1 branch) is
-; absorbed into the service, which resolves ver.0 /
-; FS0 / FS1 ver.1 volumes alike. A resident live copy
+; copy (FD only, with its own FS2 branch) is
+; absorbed into the service, which resolves FS0 /
+; FS0 / FS2 volumes alike. A resident live copy
 ; is reused (9000H pool header ID or legacy magic,
 ; spec 2.13); a load over a different recognised
 ; occupant sets the destructive-load flag. The

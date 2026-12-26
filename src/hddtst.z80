@@ -16,7 +16,7 @@
 ;      capacity-3, first pattern still intact
 ;   +9 out-of-range read and write (block =
 ;      capacity) refused with carry
-;   +10 FS1 ver.1 rides on the driver: block 0
+;   +10 FS2 rides on the driver: block 0
 ;       carries the "TOSD" descriptor and block 9
 ;       the "TOS1" superblock (image prepared on
 ;       the host with tools/fs1v1 --raw)

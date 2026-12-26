@@ -17,7 +17,7 @@
 ; 0ffh byte.  Recipes are echoed as they run (make's
 ; usual echo; '@' suppresses it except under -n).
 ; A bare program name is searched in the current
-; drive's cwd (root on ver.0), then each PATH entry,
+; drive's cwd (root on FS0), then each PATH entry,
 ; then each LIBPATH entry, then the FD0:/RD0: roots
 ; (the PATHRUN order, spec 3.7.4), at execution time,
 ; so a recipe may run a program an earlier recipe

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""fs1v1 - create and edit FS1 ver.1 volumes (spec 3.7.2).
+"""fs1v1 - create and edit FS2 volumes (spec 3.7.2).
 
-Minimal host-side tool for the FS1 ver.1 format (hierarchical
+Minimal host-side tool for the FS2 format (hierarchical
 directories, 16-character names, 32-bit sizes, FAT-packed mtime,
 hard links by scan + copy-on-write overwrite).  It exists so a
-ver.1 volume can be made and verified on the host before the
+FS2 volume can be made and verified on the host before the
 consumer tools (tostools / putfiles follow-up) land; it is not a
 general mtools replacement.
 
@@ -13,7 +13,7 @@ Media forms:
     geometry is read from the image header, as in putfiles).
     Records 0..31 (boot/system) are never touched: `create`
     over an existing image preserves them (and the D88 name),
-    so an mkd88 bootstub image becomes a bootable ver.1
+    so an mkd88 bootstub image becomes a bootable FS2
     system disk once /.TOSBODY is put in the root
     (2026-12-19).  A created disk without a bootstub system
     area is a data disk.
@@ -113,7 +113,7 @@ def pad_name(name):
 
 
 class Volume:
-    """A ver.1 volume over a block device (list of 256B blocks
+    """A FS2 volume over a block device (list of 256B blocks
     addressed through get/put callbacks)."""
 
     def __init__(self, img, offs, raw):
@@ -157,7 +157,7 @@ class Volume:
         flags = hdr[14]
         if not (gen == 3 and nblk == 0 and flags & 2 and flags & 1):
             raise SystemExit(
-                "not an FS1 ver.1 volume (gen=%d +5=%d flags=%02x); "
+                "not an FS2 volume (gen=%d +5=%d flags=%02x); "
                 "refusing" % (gen, nblk, flags))
         if not (self.idx + 1 < self.dstart < self.total):
             raise SystemExit("descriptor invariants broken; refusing")
@@ -451,12 +451,12 @@ class Volume:
         hdr = bytearray(BLK)
         hdr[0:4] = b"TOSD"
         hdr[4] = 3                      # descriptor generation 3
-        hdr[5] = 0                      # ver.0 guard must fail
+        hdr[5] = 0                      # FS0 guard must fail
         struct.pack_into("<H", hdr, 6, min(total, 0xFFFF))  # pinned end
         struct.pack_into("<H", hdr, 8, dstart)
         struct.pack_into("<H", hdr, 10, min(total, 0xFFFF))
         struct.pack_into("<H", hdr, 12, idx)
-        hdr[14] = 3                     # bit0 index + bit1 ver.1
+        hdr[14] = 3                     # bit0 index + bit1 FS2
         self.write(dirrec, hdr)
         root = dstart
         sup = bytearray(BLK)
@@ -808,7 +808,7 @@ def main(argv):
             vol = make_blank_d88(path, two_hd=bool(opts.get("2hd")))
         vol.format(opts.get("label", ""))
         save_image(path, vol)
-        print("%s: FS1 ver.1 volume created (total %d, data from %d)"
+        print("%s: FS2 volume created (total %d, data from %d)"
               % (path, vol.total, vol.dstart))
         return 0
 
@@ -865,7 +865,7 @@ def main(argv):
             for p in problems:
                 print("CHECK FAIL: %s" % p)
             return 1
-        print("%s: FS1 ver.1 check PASS" % path)
+        print("%s: FS2 check PASS" % path)
     elif cmd == "rebuild":
         vol.rebuild()
         save_image(path, vol)

@@ -59,7 +59,7 @@ DISKS = {
     "mdv.d88": ("MDV／漢字エディタ盤",
                 "MDV／SCED／KSCED、漢字表示・SKK 変換の付随ファイルとサンプル文書を収めた起動盤です。"),
     "pagebin.d88": ("ページングバイナリ盤",
-                   "PAGEBIN と 80KB 超のデモ容器 PGDEMO を収めた FS2 起動盤です。64KB 超容器はサイズ欄 16bit の FS1 ver.0 盤には置けません。"),
+                   "PAGEBIN と 80KB 超のデモ容器 PGDEMO を収めた FS2 起動盤です。64KB 超容器はサイズ欄 16bit の FS0 盤には置けません。"),
     "prt.d88": ("PRT 専用盤",
                 "印刷プログラム PRT とサンプルを収めた起動盤です。"),
     "rdbg.d88": ("RDBG 専用盤",

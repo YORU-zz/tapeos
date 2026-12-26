@@ -14,7 +14,7 @@
 // Disk swap: set DUALRUN_SWAP_IMAGE=<path> and
 // DUALRUN_SWAP_FRAME=<n> to eject drive 0 at frame n and
 // insert the given image instead (libretro disk control).
-// This is how a ver.1 data disk (e.g. images/tools.d88) is
+// This is how a FS2 data disk (e.g. images/tools.d88) is
 // verified: boot a system disk, swap, then type commands.
 //
 // usage: harness core.so game.d88 sysdir [frames] [fb.ppm] [needle]

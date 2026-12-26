@@ -2843,7 +2843,7 @@ cc_blk_sav:     db      0
 ; The wics cfio_ensure pattern, generalised to try
 ; the RAMDISK after the FD.  Directory scan is the
 ; legacy layout (first block entries at +16, then
-; 16 per block), so CFIO must sit in a ver.0 root.
+; 16 per block), so CFIO must sit in a FS0 root.
 cc_dirbuf:      ds      256
 cc_cfe_drv:     db      0
 cc_cfe_nblk:    db      0

@@ -83,14 +83,14 @@
 ; g 4000 argument) accept a device descriptor /
 ; path form: FD0:/BIN/FOO, RD0:FOO, BIN/FOO,
 ; ../FOO, at most 47 chars (the prompt takes
-; 40).  On an FS1 ver.1 volume the spec is
+; 40).  On an FS2 volume the spec is
 ; resolved through FS2_PATH (cwd-relative, the
 ; descriptor prefix selects the drive) and
 ; written with ALLOC (no-reuse) + COMMIT; on a
-; ver.0 / legacy volume only a root name (the
+; FS0 / legacy volume only a root name (the
 ; descriptor prefix stripped) is accepted and a
 ; path spec is refused.  The kernel-service
-; layer below still serves ver.0.  Each buffer
+; layer below still serves FS0.  Each buffer
 ; keeps its full spec, so C-x C-s writes back
 ; to the path it was opened from; the status
 ; line shows the last component (b_name).
@@ -3703,7 +3703,7 @@ spec_resolve:
         ret
 
 ; spec_needs_v1: carry set when the spec at
-; (spec_ptr) cannot name a ver.0 root file (a
+; (spec_ptr) cannot name a FS0 root file (a
 ; path separator past the descriptor, or a root
 ; name over 10 chars).
 spec_needs_v1:
@@ -3763,9 +3763,9 @@ spec_commit:
         ret
 
 spec_ptr        equ     DIRBUF + 96     ; current spec text
-wf_v1           equ     DIRBUF + 98     ; write: ver.1 flag
+wf_v1           equ     DIRBUF + 98     ; write: FS2 flag
 f2_spec         equ     DIRBUF + 99     ; f2_path spec save
-wf_blk          equ     DIRBUF + 101    ; ver.1 write cells
+wf_blk          equ     DIRBUF + 101    ; FS2 write cells
 wf_src          equ     DIRBUF + 103
 wf_cnt          equ     DIRBUF + 105
 
@@ -4099,11 +4099,11 @@ blk_write:
         jp      z, C_DWRITE
         jp      C_RWRITE
 
-; ---- FS1 ver.1 (FS2 services, FSMPB 0e9c0h) ----
+; ---- FS2 (FS2 services, FSMPB 0e9c0h) ----
 F2PB            equ     0e9c0h
 
 ; f2_is_ver1: z set if the (cur_drv) volume is
-; FS1 ver.1 (MINFO descriptor generation 3 with
+; FS2 (MINFO descriptor generation 3 with
 ; the hierarchical flag).  MINFO reads into
 ; STAGE; callers check before staging is live.
 f2_is_ver1:
@@ -4116,9 +4116,9 @@ f2_is_ver1:
         jr      nz, f2_no
         ld      a, (STAGE + 14)
         and     2
-        ret     nz                      ; z clear: ver.1
+        ret     nz                      ; z clear: FS2
 f2_no:
-        xor     a                       ; z set: not ver.1
+        xor     a                       ; z set: not FS2
         ret
 
 f2_clear:
@@ -4230,7 +4230,7 @@ read_file:
         call    f2_is_ver1
         jr      nz, rf_ver1
         call    spec_needs_v1
-        jp      c, rf_notfound          ; path on ver.0
+        jp      c, rf_notfound          ; path on FS0
         ld      hl, NAMEBUF
         ld      (fe_name), hl
         call    fs_begin
@@ -4345,10 +4345,10 @@ rf_toobig:
 write_file:
         call    spec_resolve
         call    f2_is_ver1
-        ld      (wf_v1), a              ; nz = ver.1
+        ld      (wf_v1), a              ; nz = FS2
         jr      nz, wf_ser
         call    spec_needs_v1
-        jp      c, wf_ioerr             ; path on ver.0
+        jp      c, wf_ioerr             ; path on FS0
 wf_ser:
         ld      hl, STAGE
         ld      (sv_ptr), hl
@@ -4444,7 +4444,7 @@ wf_sec_ok:
         call    msg6
         or      a
         ret
-; ver.1 write: ALLOC (no-reuse, load 0) + raw
+; FS2 write: ALLOC (no-reuse, load 0) + raw
 ; sectors + COMMIT.  A sector/COMMIT failure
 ; reclaims the reservation with FS2_REBUILD
 ; (work buffer STAGE; the text is in the EMM),

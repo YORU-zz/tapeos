@@ -901,7 +901,7 @@ xpl_load:
         ; The directory walk / record read copy that used
         ; to live here (FD only) is absorbed into the
         ; nucleus FS_LOAD service: it resolves the name
-        ; on ver.0 / FS0 / FS1 ver.1 volumes alike, and
+        ; on FS0 / FS0 / FS2 volumes alike, and
         ; the drive search picks the RAMDISK up before
         ; the FD (media search order RAMDISK > FD, spec
         ; 8-18; RD0, then RD1, then FD0). The shell's

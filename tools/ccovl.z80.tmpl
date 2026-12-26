@@ -811,8 +811,8 @@ ovl_oa_ret:
         pop     ix
         ret
 ; ovl_oa_path: hl = path text -> ovl_oa_rec set,
-; carry = not found / not a ver.1 volume.  FS_FIND
-; is root-only, so a /BIN program on a ver.1 disk
+; carry = not found / not a FS2 volume.  FS_FIND
+; is root-only, so a /BIN program on a FS2 disk
 ; needs FS2_PATH (PB at 0E9C0h, spec 3.7.2).
 ovl_oa_path:
         ld      (ovl_oa_pptr), hl

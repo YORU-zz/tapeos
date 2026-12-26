@@ -3,7 +3,7 @@
 ; 0x4000).  User request 2026-12-16 ("touch ga nai"):
 ; the UNIX staple, and the companion of TMAKE -
 ; touching a dependency or a target moves its FS1
-; ver.1 mtime to now, which is what TMAKE's rebuild
+; FS2 mtime to now, which is what TMAKE's rebuild
 ; decision reads.
 ;
 ; Run: R TOUCH, then G 4000 [-v] [0|1|2|3|4] FILE [FILE ...]
@@ -23,7 +23,7 @@
 ;
 ; Media and formats (native only, like DEL/NEWFILE;
 ; foreign formats are out of scope):
-;   FS1 ver.1 / FS2 (FD, RAMDISK or HD0:): FILE is a path
+;   FS2 / FS2 (FD, RAMDISK or HD0:): FILE is a path
 ;     (FD0:/BIN/FOO form; a drive prefix selects the
 ;     drive, a bare name is cwd-relative).  An
 ;     absent file is created empty with the current
@@ -39,7 +39,7 @@
 ;     Directories and read-only files are refused.
 ;     Without an RTC the stamp is 0 (unknown), and
 ;     TMAKE then rebuilds on the safe side.
-;   FS1 ver.0 / legacy: FILE is a plain 10-char
+;   FS0 / legacy: FILE is a plain 10-char
 ;     name in the root.  The format has no mtime
 ;     field, so an existing file is a successful
 ;     no-op (TMAKE cannot compare times there and
@@ -233,11 +233,11 @@ to_pfx_chk:
         jp      z, to_badname
 to_dispatch:
         ld      a, (to_drv)
-        call    f2_is_ver1              ; carry clear = ver.1
+        call    f2_is_ver1              ; carry clear = FS2
         jp      nc, to_ver1
         jp      to_ver0
 
-; --- FS1 ver.1 path -------------------------------------------
+; --- FS2 path -------------------------------------------
 to_ver1:
         ld      hl, pathbuf
         ld      a, (to_drv)
@@ -405,9 +405,9 @@ sec_write_fd:
         jp      nz, C_RWRITE
         jp      C_DWRITE
 
-; --- FS1 ver.0 / legacy path ----------------------------------
+; --- FS0 / legacy path ----------------------------------
 to_ver0:
-        ; a path separator means the caller wanted ver.1
+        ; a path separator means the caller wanted FS2
         ld      hl, pathbuf
 tv0_scan:
         ld      a, (hl)

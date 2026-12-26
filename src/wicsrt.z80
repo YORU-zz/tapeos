@@ -1156,16 +1156,16 @@ cfio_ensure:
         ld      hl, DIRBUF
         call    C_MINFO
         ret     c
-        ld      a, (DIRBUF + 4)         ; FS1 ver.1?
+        ld      a, (DIRBUF + 4)         ; FS2?
         cp      3
         jr      nz, cfe_legacy
         ld      a, (DIRBUF + 14)
         and     2
         jr      z, cfe_legacy
-        ; ver.1: .CFIO sits in the root (bootstrap
+        ; FS2: .CFIO sits in the root (bootstrap
         ; exception); resolve it with FS2_PATH and
         ; read its extent, instead of scanning the
-        ; legacy directory records that a ver.1
+        ; legacy directory records that a FS2
         ; volume does not have.
         ld      hl, 0e9c0h              ; FSMPB
         ld      b, 64

@@ -46,7 +46,7 @@
 ;     (0 = none), BC=heap bytes, DE=image base.
 ;     Flat / RREL entry registers are unchanged.
 ;     This is the TSHELL exec fallback:
-;     the ver.1 search loads FS2MOD into the 0xD000
+;     the FS2 search loads FS2MOD into the 0xD000
 ;     module seat, which overlaps TSHELL's resident
 ;     seat 0xD600-0xDF7F, so -x saves the TSHELL
 ;     state tail (0xDD60-0xDF5F) at 0xA000 before the
@@ -191,10 +191,10 @@ pr_search:
         ; resident: save its seat and force a module
         ; reload.  When the header is intact (invoked
         ; from TMSH, FS2MOD resident) TISH cannot be
-        ; resident, so skip both: on a ver.1 data disk
+        ; resident, so skip both: on a FS2 data disk
         ; the reload cannot read the module file back
         ; (claim needs the module) and the seat save
-        ; itself disturbs the ver.1 search, so -x from
+        ; itself disturbs the FS2 search, so -x from
         ; /BIN failed with NO EXEC NAME (standard
         ; layout, spec 3.7.6).
         ld      hl, 0d000h

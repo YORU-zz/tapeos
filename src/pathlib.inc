@@ -1,7 +1,7 @@
 ; pathlib.inc - PATH/LIBPATH search + cwd helpers for
 ; standalone consumers (spec 3.7.4).  Rides the ENV
 ; service (RST 08H 5Fh) for state and the FSMOD FS2
-; services for ver.1 volumes; ver.0/legacy volumes are
+; services for FS2 volumes; FS0/legacy volumes are
 ; searched at the root only through the compat FS_FIND.
 ; The including program defines IOCS_BASE and DIRBUF
 ; (256B) before the include.  The nucleus PL_NAMEBUF cell
@@ -17,7 +17,7 @@
 ; paths in the FD0:/BIN grammar; an empty entry means
 ; the cwd).  Entries naming a drive that does not
 ; exist, a blank/foreign volume, or a subdirectory of
-; a ver.0 volume are skipped.  The search never writes
+; a FS0 volume are skipped.  The search never writes
 ; to a volume (MINFO gate before any FS_BEGIN).
 ;
 ; PL_HDIO (2026-12-23, HD0: file layer, spec 2.17):
@@ -82,7 +82,7 @@ pl_zero:
 
 ; pl_search: hl = name text, a = 0 PATH / 1 LIBPATH,
 ; b = current drive.  Carry clear = found:
-;   (pl_f_drv) drive, (pl_f_ver1) 1 = ver.1 (PB also
+;   (pl_f_drv) drive, (pl_f_ver1) 1 = FS2 (PB also
 ;   filled), (pl_f_start) LE32, (pl_f_size) LE32,
 ;   (pl_f_load) LE16 recorded load, (pl_f_name) name16.
 ; Carry set = not found.  Clobbers DIRBUF, NAMEBUF,
@@ -323,7 +323,7 @@ pl_ent_colon:
         inc     hl
         jr      pl_ent_colon
 pl_ent_join:
-        ; root-ok for ver.0: entry is "", ".", "FD0:",
+        ; root-ok for FS0: entry is "", ".", "FD0:",
         ; "FD0:/", "RD0:", "RD0:/" (after drive strip the
         ; rest is empty, "." or "/")
         ld      hl, pl_cand + 3
@@ -414,9 +414,9 @@ pl_notfound:
         ret
 
 ; pl_resolve: hl = candidate path, (pl_try_drv) drive,
-; (pl_root_ok) ver.0 root permission.  Carry clear =
+; (pl_root_ok) FS0 root permission.  Carry clear =
 ; found (pl_f_* filled).  The candidate may carry a
-; drive prefix (FS2_PATH honours it; the ver.0 path
+; drive prefix (FS2_PATH honours it; the FS0 path
 ; uses pl_try_drv and the bare name).
 pl_resolve:
         ld      (pl_cand_ptr), hl
@@ -443,7 +443,7 @@ pl_res_desc:
         ld      a, (DIRBUF + 14)
         and     2
         jr      z, pl_res_ver0
-        ; ver.1: FS2_PATH with that drive's cwd
+        ; FS2: FS2_PATH with that drive's cwd
         ld      hl, PL_PB
         ld      b, 64
         xor     a

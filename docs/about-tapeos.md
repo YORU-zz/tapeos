@@ -80,7 +80,7 @@ TapeOS は、作中の系譜と同じく発展の途上にあります。
 - 現在は「テープ時代の OS」に、FD と RAMDISK のファイル環境が
   実用になった段階です。
 - ファイルシステムの拡張（空き領域の再利用とディレクトリ拡張を
-  入れた OUROBO/DOS Filesystem ver.0）で、DOS と呼べる段階へ
+  入れた OUROBO/DOS Filesystem FS0）で、DOS と呼べる段階へ
   進みます。
 - その先には、TapeOS を第 1 段として S-OS や CP/M を互換レイヤ
   経由で載せる「2 段階 OS」、さらに作中の OUROBO/DOS、そして

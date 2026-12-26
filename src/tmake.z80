@@ -70,7 +70,7 @@
 ; targets); built-in rules carry both upper- and
 ; lower-case extension forms.  Names are at most 31
 ; characters and may carry an FD0:/RD0:/RD1:
-; descriptor and, on a ver.1 volume, a hierarchical
+; descriptor and, on a FS2 volume, a hierarchical
 ; path; the -f makefile path has no cap beyond the
 ; argument buffer.  A bare prerequisite with no rule
 ; and no file in the cwd is searched in LIBPATH then
@@ -82,8 +82,8 @@
 ; Rebuild decision: a target is rebuilt when it is
 ; missing, phony, -B is given, a prerequisite was (or
 ; will be) rebuilt, or a prerequisite is newer than
-; the target.  Times are the FS1 ver.1 mtime (FAT
-; pack, spec 3.7.2); on ver.0 / legacy media, or when
+; the target.  Times are the FS2 mtime (FAT
+; pack, spec 3.7.2); on FS0 / legacy media, or when
 ; either time is unknown (0, e.g. no RTC), the
 ; comparison cannot be made and the target is rebuilt
 ; (safe side for self-builds; preview with -n).
@@ -540,7 +540,7 @@ dc_copy:
 dc_flat:
         or      a
         jr      nz, dc_nodir            ; bad desc / unreadable
-        ; ver.0: only the root forms select the drive
+        ; FS0: only the root forms select the drive
         ld      hl, (cd_path)
         call    pfx_drive               ; hl past descriptor
         ld      a, (hl)

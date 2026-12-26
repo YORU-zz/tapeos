@@ -1,12 +1,12 @@
-; fs2cons.inc - consumer-side FS1 ver.1 helpers for
+; fs2cons.inc - consumer-side FS2 helpers for
 ; standalone TOSD programs (DIR / DEL / REN / COPY /
 ; REBUILD / FSUTIL).  Everything here rides the FSMOD
 ; boundary (spec 3.7.3): the FS2 services via RST 08H
 ; numbers 53h-5Eh and the FSMPB parameter block at
-; 0E9C0h.  No consumer reads ver.1 on-disk structures
+; 0E9C0h.  No consumer reads FS2 on-disk structures
 ; directly; the only format knowledge is the volume
 ; claim test (descriptor generation 3 + flag bit1,
-; spec 3.7.2) used to choose the ver.1 path.
+; spec 3.7.2) used to choose the FS2 path.
 ;
 ; The including program defines IOCS_BASE and DIRBUF
 ; (256B) before the include and provides fs_drv
@@ -30,10 +30,10 @@ F2_DIR2         equ     38
 F2_ATTR         equ     42
 
 ; f2_is_ver1: a = drive -> carry clear when the volume
-; claims FS1 ver.1 (descriptor generation 3 + flag
+; claims FS2 (descriptor generation 3 + flag
 ; bit1).  Read-only (MINFO into DIRBUF).  Carry set =
-; not ver.1 / unreadable; the caller then takes its
-; legacy/ver.0 path, which refuses ver.1 volumes it
+; not FS2 / unreadable; the caller then takes its
+; legacy/FS0 path, which refuses FS2 volumes it
 ; cannot handle.
 f2_is_ver1:
         IF      DEFINED F2_HDIO
@@ -77,7 +77,7 @@ f2v_claim:
         ld      (F2PB + F2_PTR), hl
         rst     008h
         db      059h                    ; FS2_PATH
-        ret                             ; carry = not ver.1
+        ret                             ; carry = not FS2
 f2v_root:
         db      "/", 0
         ENDIF

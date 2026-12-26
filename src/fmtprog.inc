@@ -23,7 +23,7 @@
 ; own variables must never reach the buffer block.)
 ;
 ; Format kinds (fmt_kind):
-;   0 unknown / 1 TOSD legacy / 2 TOSD FS1 ver.0 /
+;   0 unknown / 1 TOSD legacy / 2 TOSD FS0 /
 ;   3 FAT / 4 undecided (possibly Hu-BASIC, no
 ;   signature) / 5 CP/M / 6 Hu-BASIC (signature
 ;   matched) / 7 TOSD FS2 (descriptor generation
@@ -2866,8 +2866,8 @@ fr_buf:         dw      0
 ; FNEW / REN: foreign list, format, rename) define
 ; FMT_NO_TSD to drop this whole section.
         IF      NOT DEFINED FMT_NO_TSD
-; Legacy / FS1 ver.0 volumes use the embedded fs1prog
-; layer.  FS1 ver.1 volumes (spec 3.7.2) are handled
+; Legacy / FS0 volumes use the embedded fs1prog
+; layer.  FS2 volumes (spec 3.7.2) are handled
 ; at the root only, through the FS2 services
 ; (FIND / ALLOC / COMMIT, RST 08H 53h-55h, FSMPB at
 ; 0E9C0h): the 10-char NAMEBUF name is widened to a
@@ -2875,8 +2875,8 @@ fr_buf:         dw      0
 ; directly, and a write is ALLOC (no-reuse) ..
 ; COMMIT, so an aborted copy leaves the old file
 ; untouched and the reservation reclaimable by
-; REBUILD.  This ver.1 path is excluded under
-; FMT_MINIMAL (CFIO has its own hierarchical ver.1
+; REBUILD.  This FS2 path is excluded under
+; FMT_MINIMAL (CFIO has its own hierarchical FS2
 ; path and its seat is full), so CFIO is unchanged.
 ; fs_read2 / fs_write2: de = record, hl = buffer, the
 ; drive taken from (fs_drv).
@@ -2920,7 +2920,7 @@ tsd_read_open:
         IF      NOT DEFINED FMT_MINIMAL
         xor     a
         ld      (tsd_v1), a
-        call    fs_is_ver1              ; carry = ver.1
+        call    fs_is_ver1              ; carry = FS2
         jp      c, tsd_v1_read
         ENDIF
         call    find_entry
@@ -2976,7 +2976,7 @@ tvp_pad:
 ; tsd_v1_read: FS2_FIND the root name; reject
 ; directories and start/size beyond the 16-bit
 ; streaming contract.  Sets the same cells as the
-; ver.0 path.
+; FS0 path.
 tsd_v1_read:
         ld      a, 1
         ld      (tsd_v1), a
@@ -3091,7 +3091,7 @@ tw_s1:
         IF      NOT DEFINED FMT_MINIMAL
         xor     a
         ld      (tsd_v1), a
-        call    fs_is_ver1              ; carry = ver.1
+        call    fs_is_ver1              ; carry = FS2
         jp      c, tsd_v1_write
         ENDIF
         ld      a, (fs_mode)
@@ -3460,9 +3460,9 @@ tsd_write_resume:
         ld      a, (tsd_v1)
         or      a
         jr      z, twr_v0
-        ; ver.1: the ALLOC reservation and (t_start)
+        ; FS2: the ALLOC reservation and (t_start)
         ; stand; only confirm the swapped-in volume
-        ; still claims ver.1 (MINFO does not touch
+        ; still claims FS2 (MINFO does not touch
         ; the FSMPB pending state)
         call    fs_is_ver1
         jr      nc, twr_bad

@@ -8,11 +8,11 @@
 ;
 ; Device descriptors / paths (roadmap 045): a name may
 ; carry an FD0:/RD0:/RD1: descriptor and, on an FS1
-; ver.1 volume, a hierarchical path (FD0:/BIN/FOO,
+; FS2 volume, a hierarchical path (FD0:/BIN/FOO,
 ; RD0:FOO = that drive's cwd, a bare BIN/FOO is
 ; cwd-relative on the current drive; the DEL/TOUCH
 ; rule).  The descriptor alone decides that file's
-; drive.  On a ver.0 / legacy volume the name after
+; drive.  On a FS0 / legacy volume the name after
 ; the prefix is a plain root name (the current-drive
 ; cell is switched for the lookup and restored); a
 ; path there reads as missing.  An unsupported
@@ -123,8 +123,8 @@ pf_bad:
 
 ; path_resolve: hl = text -> (rf_drv) = effective
 ; drive (descriptor wins, else CUR_DRV), hl = text
-; past any descriptor.  Carry clear = FS1 ver.1
-; volume; carry set + a = 0 = ver.0 / legacy readable
+; past any descriptor.  Carry clear = FS2
+; volume; carry set + a = 0 = FS0 / legacy readable
 ; volume; a = 1 = bad descriptor; a = 2 = unreadable /
 ; blank / foreign volume (never FS_BEGIN there).
 path_resolve:
@@ -145,8 +145,8 @@ pr_bad:
         ret
 
 ; f2_is_ver1: a = drive -> carry clear when the volume
-; claims FS1 ver.1 (generation 3 + flag bit1); carry
-; set + a = 0 readable ver.0 / legacy, a = 2 MINFO
+; claims FS2 (generation 3 + flag bit1); carry
+; set + a = 0 readable FS0 / legacy, a = 2 MINFO
 ; failure (blank / foreign / absent).
 f2_is_ver1:
         ld      hl, DIRBUF
@@ -202,7 +202,7 @@ f2p_nocwd:
 
         IF      NOT DEFINED EXECUTOR
 ; cur_switch / cur_restore: point CUR_DRV at (rf_drv)
-; for a ver.0 kernel lookup, then put it back.  The
+; for a FS0 kernel lookup, then put it back.  The
 ; kernel layer state is re-established by every
 ; FS_BEGIN, so no other state needs saving.
 cur_switch:

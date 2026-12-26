@@ -179,7 +179,7 @@ svc_addr_list:
         dw      fsm_stub29              ; services (enum/rename/
         dw      fsm_stub30              ; rebuild, utility ovl)
         ELSE
-        dw      i_stub                  ; 19-30: no ver.1 layer on
+        dw      i_stub                  ; 19-30: no FS2 layer on
         dw      i_stub                  ; this target yet; the
         dw      i_stub                  ; defined failure
         dw      i_stub
@@ -1508,7 +1508,7 @@ sysovl_name:
 
 ; ---------------------------------------------------------------
 ; FSMOD trampoline (spec 3.7.3, X1 only): the generic FS
-; module frame. Every non-resident file format (FS1 ver.1
+; module frame. Every non-resident file format (FS2
 ; today; foreign formats next) is a TOSD module file
 ; dispatched through a registry table. The registry,
 ; probe scan, dispatch, module ensure and compat veneers
@@ -1516,7 +1516,7 @@ sysovl_name:
 ; 0EFA0h, mutually evicting with DBGOVL), because the
 ; nucleus has no room for them; the nucleus keeps only
 ; these trampolines, the raw module loader, and the
-; resident ver.0/legacy layer (fs_core.inc), which is the
+; resident FS0/legacy layer (fs_core.inc), which is the
 ; bootstrap fallback every module load stands on (loading
 ; a module itself needs a file layer). Adding a format is
 ; one registry row in FSMVEN (plus its formatter row when
@@ -1695,7 +1695,7 @@ fsm_ensure_veneer:
         call    fsm_ensure_seat
         ret     nc
         ; Seat evicted and this disk cannot supply
-        ; .FSMVEN (FS1 ver.1 old directory is empty):
+        ; .FSMVEN (FS2 old directory is empty):
         ; restore the veneer's EMM stash (page 51 of
         ; the FSMD reservation, written at every
         ; veneer entry). Without EMM the copy reads
@@ -1817,7 +1817,7 @@ fsm_copy10:
         ret
 ; fsm_try_load: one load attempt from (cur_drv), with the
 ; entry size/load-address pre-check.  When the resident
-; directory cannot supply the file (an FS1 ver.1 root:
+; directory cannot supply the file (an FS2 root:
 ; .EPOOL / .DBGOVL / .FSMVEN live there on tools.d88),
 ; the compat find/load pair supplies the same synthetic
 ; entry and load through the mounted module, so the
@@ -1852,7 +1852,7 @@ fsm_tl_compat:
         ; overwrite the executing code.  Seat overlays
         ; load through the resident directory only and
         ; fail defined on a volume it cannot read
-        ; (FS1 ver.1 root).
+        ; (FS2 root).
         ld      hl, (fsm_ld_magic)
         ld      a, (hl)
         cp      'F'

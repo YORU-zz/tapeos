@@ -26,9 +26,9 @@
 ; 1 = RAMDISK).  The archive and, for r, each
 ; member source are paths: FD0:/LIB/CLIB.A,
 ; RD0:FOO.OBJ, a hierarchical or cwd-relative
-; path on an FS1 ver.1 volume (FS2 services via
+; path on an FS2 volume (FS2 services via
 ; fs2cons.inc), or a plain 10-char root name on
-; a ver.0 / legacy volume; a drive prefix
+; a FS0 / legacy volume; a drive prefix
 ; selects the drive per operand, a bare name
 ; uses the default drive and its cwd.  Member
 ; names inside the archive stay 10-char TOSD
@@ -1352,7 +1352,7 @@ nm_end:
 ; ---------------------------------------------------------------
 ; rd_open_desc: HL = resolved descriptor ->
 ; reader on that file's extent (raw sector reads,
-; so it works while a ver.1 writer ALLOC is
+; so it works while a FS2 writer ALLOC is
 ; pending).  Missing / oversize is fatal
 ; (fail_nofile on (cur_name10)).
 rd_open_desc:
@@ -1484,7 +1484,7 @@ rd_filepos:
 ; 0FFFFh when the streamed size is not known yet.
 ; carry = error, (wr_err): 1 no disk, 2 damaged
 ; index, 3 directory full, 4 disk full.
-; On a ver.1 volume this is FS2 ALLOC (exact size,
+; On a FS2 volume this is FS2 ALLOC (exact size,
 ; or reserve-max when unknown) with no-reuse, so
 ; the old file stays readable until COMMIT;
 ; between ALLOC and COMMIT no other FS2 service
@@ -1511,7 +1511,7 @@ wr_begin_desc:
         ld      (wr_total), hl
         ld      (wr_units), hl
         ld      (wr_pos), hl
-        ld      a, (wr_desc + 1)        ; ver.1?
+        ld      a, (wr_desc + 1)        ; FS2?
         or      a
         jp      nz, wb_v1
         ld      a, (wr_drv)
@@ -1805,7 +1805,7 @@ wc_pad:
         or      a
         jp      nz, wc_fail
 wc_entry:
-        ld      a, (wr_desc + 1)        ; ver.1?
+        ld      a, (wr_desc + 1)        ; FS2?
         or      a
         jp      nz, wc_v1
         ld      a, (wr_drv)
@@ -1936,7 +1936,7 @@ wr_abort:
         ret     z
         xor     a
         ld      (wr_active), a
-        ld      a, (wr_desc + 1)        ; ver.1?
+        ld      a, (wr_desc + 1)        ; FS2?
         or      a
         jp      nz, wa_v1
         ld      a, (wr_drv)
@@ -2161,26 +2161,26 @@ fw_print:
         ret
 
 ; ---------------------------------------------------------------
-; operand paths (FS1 ver.1 hierarchy + drive prefix)
+; operand paths (FS2 hierarchy + drive prefix)
 ; ---------------------------------------------------------------
 ; opp_resolve: HL = path text, A = default drive,
 ; DE = descriptor (32 bytes):
-;   +0 drive, +1 ver.1 flag, +2 exists, +3 fs_mode
-;   (0/1/2 ver.0, 3 ver.1), +4 start, +6 size,
-;   +8 load, +10 parent directory LE32 (ver.1),
+;   +0 drive, +1 FS2 flag, +2 exists, +3 fs_mode
+;   (0/1/2 FS0, 3 FS2), +4 start, +6 size,
+;   +8 load, +10 parent directory LE32 (FS2),
 ;   +14 name16 (space padded; the first 10 bytes
-;   are the ver.0 name10), +30 big flag (start or
-;   size past 16 bits), +31 attr (ver.1).
+;   are the FS0 name10), +30 big flag (start or
+;   size past 16 bits), +31 attr (FS2).
 ; A FD0:/RD0: prefix selects the drive; a bare or
 ; relative path resolves in that drive's cwd on a
-; ver.1 volume (f2_path) and as a root name on a
-; ver.0 / legacy volume.  Carry set on error with
+; FS2 volume (f2_path) and as a root name on a
+; FS0 / legacy volume.  Carry set on error with
 ; A = 1 no TOSD, 2 bad name/path, 3 directory,
-; 6 path on a ver.0 volume, 7 disk/corrupt.
+; 6 path on a FS0 volume, 7 disk/corrupt.
 ; An absent file is NOT an error: exists = 0 and
 ; the parent/name fields name the would-be entry,
 ; so the same descriptor serves readers and the
-; writer.  On ver.0 the fs1prog state for the
+; writer.  On FS0 the fs1prog state for the
 ; operand drive is left established.
 opp_resolve:
         ld      (opp_text), hl
@@ -2213,7 +2213,7 @@ opp_sp:
         ld      (hl), a                 ; +0 drive
         call    f2_is_ver1              ; a = drive
         jp      nc, opp_v1
-        ; --- ver.0 / legacy: root name only ---
+        ; --- FS0 / legacy: root name only ---
         ld      hl, (opp_text)
         ld      a, (opp_pfx)
         or      a
@@ -2222,7 +2222,7 @@ opp_sp:
         add     hl, de
 opp_v0_root:
         ld      a, (hl)                 ; one leading slash
-        cp      '/'                     ; is the ver.0 root
+        cp      '/'                     ; is the FS0 root
         jr      z, opp_v0_skip
         cp      05ch
         jr      nz, opp_v0_scan
@@ -2318,11 +2318,11 @@ opp_v1:
         ld      hl, (opp_desc)
         inc     hl
         ld      a, 1
-        ld      (hl), a                 ; +1 ver.1
+        ld      (hl), a                 ; +1 FS2
         inc     hl
         inc     hl
         ld      a, 3
-        ld      (hl), a                 ; +3 mode = ver.1
+        ld      (hl), a                 ; +3 mode = FS2
         ; pre-validate components: FS2_PATH reports
         ; a malformed component with the same A = 0
         ; as an absent file, so length/character

@@ -164,7 +164,7 @@ static int s_len(char *s)
 
 /* Locate PATHRUN in the root directory of the
  * current drive, then the FD root.  On a flat
- * (ver.0 / legacy) volume the directory blocks
+ * (FS0 / legacy) volume the directory blocks
  * are scanned directly (the tash20.c shape).  On
  * an FS2 volume the root directory lives in its
  * own TDIR blocks (descriptor at the flat

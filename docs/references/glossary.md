@@ -31,7 +31,7 @@ TapeOS の文書で使う用語の早見表です。接口の正本は
 ## 形式と層
 
 - **TOSD** ― 全ドライブ共通の初期ファイル規約。
-- **FS1** ― OUROBO/DOS Filesystem。FS1 ver.0 は削除と再利用、
+- **FS1** ― OUROBO/DOS Filesystem。FS0 は削除と再利用、
   FS2 は階層・16文字名・更新時刻を持ちます。
 - **FSMOD／FSMVEN** ― ファイルシステム層の差し替え接口と、
   その汎用ベニアです。

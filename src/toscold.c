@@ -11,7 +11,7 @@
  * so CC compiles it itself.  See tosplat.c for the
  * file-specification contract: FS2 volumes resolve
  * hierarchical descriptor paths through the common
- * FSMOD services, ver.0/legacy volumes keep the
+ * FSMOD services, FS0/legacy volumes keep the
  * root 1..10-char legacy interface, and every
  * over-limit or unsupported form is refused
  * explicitly, never truncated. */

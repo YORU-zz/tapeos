@@ -9,7 +9,7 @@
 ; a consumer-specified cap of files open at once
 ; (UNIX-style, cap 1..8; the default cap is 1, which
 ; is exactly the version 2 behaviour).  Version 4
-; adds drive prefixes and FS1 ver.1 hierarchy (below)
+; adds drive prefixes and FS2 hierarchy (below)
 ; without changing the gate or the context size.
 ; Version 5 adds cf_ctl function 4 (flush, below) and
 ; moves the buffer block up 256 bytes (code cap
@@ -59,7 +59,7 @@
 ;                        -> HL = 0 / -1, carry = err.
 ;                        Read handles and nothing-current
 ;                        succeed as no-ops.  TOSD/FS1
-;                        (ver.1 included): commit the
+;                        (FS2 included): commit the
 ;                        staged bytes as a snapshot and
 ;                        keep staging, so later writes
 ;                        append and close commits the
@@ -97,7 +97,7 @@
 ; the drive; without one the current drive (the
 ; kernel cur_drv cell, 0E904h) is used, so a bare or
 ; hierarchical name is that drive's cwd-relative
-; path.  On an FS1 ver.1 volume the path resolves
+; path.  On an FS2 volume the path resolves
 ; through the FS2 services (FS2_PATH with the ENV
 ; cwd for that drive; reads stream from the resolved
 ; start/size, writes ALLOC/COMMIT at close into the
@@ -118,16 +118,16 @@
 ; positional 8+rest); unmappable names are refused,
 ; never silently deformed.  Duplicate entries
 ; resolve first-seen (the drivers' find order).
-; cf_kind reports a ver.1 file as kind 2 (FS1);
+; cf_kind reports a FS2 file as kind 2 (FS1);
 ; cf_detect still classifies the FD medium only.
 ;
-; TOSD/FS1 writes (ver.1 included) are staged in
+; TOSD/FS1 writes (FS2 included) are staged in
 ; RAM (the TOSD layer needs the size up front) and
 ; committed at close (or at flush, as a snapshot);
 ; the staging cap is 2048
 ; bytes and the committed load address is 8000h.
 ; Foreign writes stream without a cap.  Reads
-; stream everywhere (ver.1 sizes are 32-bit).
+; stream everywhere (FS2 sizes are 32-bit).
 ;
 ; The module occupies 0x9000..0xCEFF (code below the
 ; buffer block at 0xC400; version 6 moved the buffer
@@ -318,7 +318,7 @@ cf_ctl_tramp:
 FS1_HDIO        equ     1       ; HD0: record route
 LO_NO_CHECKVOL  equ     1       ; fingerprint is
                                         ; probe-side (FS2)
-FS1_LO_LEGACY_OFF equ   1       ; CFIO LO0: is ver.1
+FS1_LO_LEGACY_OFF equ   1       ; CFIO LO0: is FS2
                                         ; only (seat; legacy
                                         ; LO0: via DIR/COPY)
         include "src/fs1prog.inc"
@@ -386,7 +386,7 @@ cf_live_end:
 ; (mapped "NAME.EXT" text / the CP/M gate answer)
 ; sits on FENTBUF (the FAT retry path copies the
 ; name out to PATHBUF before FENTBUF is refilled).
-; The ver.1 state likewise lives in context fields:
+; The FS2 state likewise lives in context fields:
 ; fs_drv + fs_mode (= 3) in region 3, the resolved
 ; name16 + parent in PATHBUF, the read position in
 ; t_rec / cf_rem (32-bit remaining) in region 2/1.
@@ -593,7 +593,7 @@ cfo_rd:
         jr      nz, cf_open_err         ; volume at all
         jr      cfo_tosd
 cfo_tosdchk:
-        ; a ver.1 FD classifies as kind 1 above (its
+        ; a FS2 FD classifies as kind 1 above (its
         ; index sector is TOSG, not TOSF); the MINFO
         ; generation/flag test decides the path.  A
         ; MINFO failure here keeps the legacy path,
@@ -630,7 +630,7 @@ cfo_ok:
         ld      (09003h), a
         ld      hl, 0                   ; (cf_rem/cf_cpmrec
         ld      (cf_pos), hl            ; were set by the
-        ld      (cf_len), hl            ; CP/M / ver.1 open)
+        ld      (cf_len), hl            ; CP/M / FS2 open)
         ld      (cf_wlen), hl
         ld      (cf_stage), hl
         ld      a, (cf_tmp_h)
@@ -666,7 +666,7 @@ cfoe_done:
 
 ; --- TOSD / FS1 ---
 cfo_tosd:
-        ; ver.0 / legacy root form: one leading '/' is
+        ; FS0 / legacy root form: one leading '/' is
         ; the canonical root marker (FD0:/FOO, /FOO);
         ; any further separator is a hierarchy this
         ; volume does not have, so refuse it rather
@@ -797,10 +797,10 @@ cfp_no:
         or      a                       ; carry clear
         ret
 
-; cf_v1chk: is (cf_drv) an FS1 ver.1 volume?
+; cf_v1chk: is (cf_drv) an FS2 volume?
 ; (descriptor generation 3 + flag bit1 via MINFO,
-; the fs2cons claim test).  Carry clear = ver.1.
-; Carry set = not ver.1, with A = 0 when MINFO
+; the fs2cons claim test).  Carry clear = FS2.
+; Carry set = not FS2, with A = 0 when MINFO
 ; described a TOSD volume (cf_fkind then holds
 ; 1 legacy / 2 FS1 from flag bit0) and A = 1 when
 ; MINFO failed (not TOSD / unreadable).
@@ -867,7 +867,7 @@ cfpb_l:
         djnz    cfpb_l
         ret
 
-; --- FS1 ver.1 (hierarchical, either drive) ---
+; --- FS2 (hierarchical, either drive) ---
 ; Resolve SRCNAM with FS2_PATH, seeded with that
 ; drive's ENV cwd (the fs2cons f2_path pattern;
 ; the prefix is already stripped, so the path is
@@ -935,7 +935,7 @@ cfv_save:
         ld      bc, 20
         ldir
         ld      a, 3
-        ld      (fs_mode), a            ; ver.1 marker
+        ld      (fs_mode), a            ; FS2 marker
         jp      cfo_ok
 
 ; cf_v1valid: SRCNAM path components are 1..16
@@ -1339,7 +1339,7 @@ cf_refill:
         jr      z, cfr_cpm
         cp      6
         jr      z, cfr_hub
-        ld      a, (fs_mode)             ; TOSD: ver.1?
+        ld      a, (fs_mode)             ; TOSD: FS2?
         cp      3
         jr      z, cfr_v1
         ld      hl, cf_buf
@@ -1811,7 +1811,7 @@ cfc_v1commit:
         jp      nc, cfc_ok
         ; fall into the reclaim below
 cfc_werr:
-        ; a ver.1 write failed after ALLOC: hand the
+        ; a FS2 write failed after ALLOC: hand the
         ; reservation back by rebuilding the free
         ; index (the COPY abort pattern; STAGE is the
         ; 1 KB work buffer, its data already lost).

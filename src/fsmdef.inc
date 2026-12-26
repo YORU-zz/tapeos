@@ -1,7 +1,7 @@
 ; fsmdef.inc - FSMOD frame constants (spec 3.7.3), shared
 ; by the nucleus trampoline (shellsvc.inc), the veneer
 ; overlay (fsmven.z80) and the test module/program.
-; Format IDs: 1 = FS1 ver.1; 2 = CP/M, 3 = DOS-FAT16,
+; Format IDs: 1 = FS2; 2 = CP/M, 3 = DOS-FAT16,
 ; 4 = S-OS, 5 = minix-fs;
 ; 7Fh = test format (FSMTST, test veneer builds only).
 FSM_ABI         equ     1               ; module header ABI

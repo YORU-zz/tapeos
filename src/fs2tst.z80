@@ -1,8 +1,8 @@
-; fs2tst.z80 - FS2TST: FS1 ver.1 file-layer check
+; fs2tst.z80 - FS2TST: FS2 file-layer check
 ; (spec 3.7.2).  TOSD program, load 0x4000 (X1).
 ;
 ; Run: R FS2TST, then G 4000.  The RAMDISK is
-; re-initialised (256 blocks), formatted as ver.1 with
+; re-initialised (256 blocks), formatted as FS2 with
 ; FS2_FORMAT, and the FS2 services are exercised through
 ; RST 08H numbers only: hierarchy (MKDIR/RMDIR), PATH
 ; resolution (absolute / relative / ".." / drive prefix /
@@ -10,7 +10,7 @@
 ; hard link + overwrite copy-on-write, directory-link
 ; refusal, extent stress (many files, delete, reuse,
 ; coalesce), and the existing-interface compatibility
-; path (FS_WRITE / FS_FIND / FS_LOAD on the ver.1 root).
+; path (FS_WRITE / FS_FIND / FS_LOAD on the FS2 root).
 ; Prints FS2TST PASS / FAIL and leaves an evidence block
 ; at 0xE680: "FS2T", version, fail count, then one pass
 ; flag per group (+6 format/hierarchy, +7 path, +8 file
@@ -18,7 +18,7 @@
 ; +11 compatibility, +12 corruption refusal, +13 utility
 ; overlay ENUM/RENAME/REBUILD).
 ;
-; G 4000 FD instead formats the FD as ver.1 (DESTROYING
+; G 4000 FD instead formats the FD as FS2 (DESTROYING
 ; its contents - run only on a scratch copy) and proves
 ; a 70,000-byte file (over the old 65,535 limit) round
 ; trips with a hard link.  This is the FD half of the
@@ -415,7 +415,7 @@ rmdir_here:
         ret
 
 ; ---------------------------------------------------------------
-; t_format: RAMDISK 256 blocks, ver.1 format, hierarchy.
+; t_format: RAMDISK 256 blocks, FS2 format, hierarchy.
 ; ---------------------------------------------------------------
 t_format:
         ld      a, 1
@@ -874,7 +874,7 @@ sn_ones:
         ret
 
 ; ---------------------------------------------------------------
-; t_compat: existing interfaces on the ver.1 root
+; t_compat: existing interfaces on the FS2 root
 ; (FS_WRITE / FS_FIND / FS_LOAD through RST numbers).
 ; ---------------------------------------------------------------
         ld      a, 7
@@ -883,9 +883,9 @@ t_compat:
         ld      a, 70
         ld      (STATUS + 15), a
         ld      a, 1
-        ld      (cur_drv), a            ; RAMDISK (ver.1)
+        ld      (cur_drv), a            ; RAMDISK (FS2)
         rst     008h
-        db      SYS_FS_BEGIN            ; detect ver.1 (mode 3)
+        db      SYS_FS_BEGIN            ; detect FS2 (mode 3)
         jp      c, fail
         ld      hl, nm_compat10
         ld      de, NAMEBUF
@@ -1265,7 +1265,7 @@ tu_enum_done:
         ret
 
 ; ---------------------------------------------------------------
-; t_chk: the RAMDISK ver.1 volume left by the RAM suite is
+; t_chk: the RAMDISK FS2 volume left by the RAM suite is
 ; still intact (used after running the old DEL / REBUILD
 ; against it: both must refuse and leave it untouched).
 ; ---------------------------------------------------------------
@@ -1310,7 +1310,7 @@ t_chk:
         ret
 
 ; ---------------------------------------------------------------
-; t_fd: FD suite (destructive): format ver.1, 70,000-byte
+; t_fd: FD suite (destructive): format FS2, 70,000-byte
 ; file round trip + hard link.  Sector count 274 does not
 ; fit t_sec, so this drives ALLOC/COMMIT directly with a
 ; 16-bit sector loop.

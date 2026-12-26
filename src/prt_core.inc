@@ -12,7 +12,7 @@
 ; an optional FD0:/RD0:/RD1: descriptor and, on an
 ; FS2 volume, a hierarchical path with components
 ; of up to 16 chars (resolved through FS2_PATH in
-; that drive's cwd); on a ver.0 / legacy volume a
+; that drive's cwd); on a FS0 / legacy volume a
 ; root name of at most 10 chars.  A bare name
 ; still means the FD root, as before.  Other
 ; descriptors (HD0:/LO0:/SG0:/DEV) are refused
@@ -129,7 +129,7 @@ af_none:
 ; historical bare-name meaning) and refuses any
 ; other ?D<digit>: descriptor.  (spec_ptr) keeps
 ; the whole token for FS2_PATH; (spec_rest) is
-; past the descriptor for the ver.0 root parse.
+; past the descriptor for the FS0 root parse.
 ; ---------------------------------------------------------------
 F2PB            equ     0e9c0h
 CURDRV_CELL     equ     0e904h          ; spec 11 cur_drv
@@ -231,7 +231,7 @@ prt_upcase:
 ; space padded, a-z folded to A-Z).  Carry set
 ; when the root name is empty, over 10 chars, or
 ; contains a separator / colon / backslash:
-; hierarchy on a ver.0 volume is refused, never
+; hierarchy on a FS0 volume is refused, never
 ; truncated to a different file.
 parse_name:
         ld      hl, (spec_rest)
@@ -282,7 +282,7 @@ pn_bad:
 ; ---------------------------------------------------------------
 ; Read-only file layer.  On an FS2 volume the spec
 ; resolves through FS2_PATH (FSMOD, spec 3.7.2)
-; in the drive's cwd; on ver.0 / legacy the root
+; in the drive's cwd; on FS0 / legacy the root
 ; directory is paged as before (entries 16 bytes:
 ; name 10 / start / size / load).  Data records
 ; are read by sr_fill on (prt_drv).
@@ -291,7 +291,7 @@ fopen:
         call    spec_parse
         call    f2_is_ver1
         jr      nc, fo_fs2
-        ; ver.0 / legacy root
+        ; FS0 / legacy root
         call    parse_name
         jp      c, prt_nofile
         call    dir_begin

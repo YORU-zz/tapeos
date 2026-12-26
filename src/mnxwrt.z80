@@ -4,7 +4,7 @@
 ; 0..3.  Body: src/mnx_core.inc with MNX_MODE 2.
 ; See mnxmod.z80 for the format.
 ;
-; Overwrite is copy-on-write (as FS1 ver.1): ALLOC
+; Overwrite is copy-on-write (as FS2): ALLOC
 ; reserves a contiguous zone run, marked in the zone
 ; bitmap at once (an abandoned reservation is
 ; recovered by MNXRB REBUILD), the caller streams

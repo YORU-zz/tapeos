@@ -37,7 +37,7 @@
  * every limit (never silent truncation).  On an FS2
  * volume the path resolves through the common FSMOD
  * services (FS2_PATH/ALLOC/COMMIT, spec 3.7.2, with
- * the ENV per-drive cwd, spec 3.7.4); on a ver.0 /
+ * the ENV per-drive cwd, spec 3.7.4); on a FS0 /
  * legacy volume the legacy shell services (spec
  * 11.1) resolve root names of 1..10 chars and
  * hierarchy is refused explicitly.  Without a

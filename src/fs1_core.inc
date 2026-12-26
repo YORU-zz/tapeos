@@ -38,13 +38,13 @@
 ;   deleted / empty slot: name byte 0 = 00h (the slot
 ;     is zeroed on delete).  Names are 10 characters,
 ;     upper-case stored, space padded; sizes <= 65535.
-;   allocation is the ver.0 TOSF free index (first-fit,
+;   allocation is the FS0 TOSF free index (first-fit,
 ;     sorted extents, neighbours merged on free).
 ;
 ; Old-code safety: FS2's probe requires +5 = 0, so it
-; reports "not mine" on FS1; the resident ver.0 layer
+; reports "not mine" on FS1; the resident FS0 layer
 ; and the standalone fs1prog layer treat flag bit2 as
-; read-only; a pre-ver.0 tool sees a full disk (+6 at
+; read-only; a pre-FS0 tool sees a full disk (+6 at
 ; the end) and the root table only.
 ;
 ; PB contract: the generic FSMOD one (spec 3.7.3).

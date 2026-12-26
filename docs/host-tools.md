@@ -13,7 +13,7 @@ Python 3 が必要です。一部は pasmo（Z80 アセンブラ）を呼びま�
 ### tostools
 
 既存の .d88 イメージをその場で編集する汎用 CLI（mtools 風）。
-旧形式・FS1 ver.0・FS2（§3.7.2）対応。詳細は
+旧形式・FS0・FS2（§3.7.2）対応。詳細は
 [tostools](tostools.md)。
 
 ```
@@ -25,14 +25,14 @@ tools/tostools del    <image.d88> <NAME|PATH>
 tools/tostools create <image.d88> [--legacy|--fs0|--fs1|--fs2|--ver1] [--2hd] [--label NAME] [--force]
 ```
 
-制限：名前は旧形式・FS1 ver.0 で 1〜10 文字、FS2 では
+制限：名前は旧形式・FS0 で 1〜10 文字、FS2 では
 `/` 区切り PATH の各成分 1〜16 文字（`dir` の PATH は
 FS2 のみ、省略時はルート）。いずれも大文字で保存し、
 上書きには `--replace` が要ります。FS2 の判定は記述子
 世代 3＋フラグ bit0/bit1＋`TOS1` スーパーブロックの三点で、
 主張しながら壊れた像は書き換えずに拒否します。FS2 操作と
 `create --ver1` は同階層の `tools/fs1v1` を読み込んで委譲
-するため、tostools 単体コピーでは旧形式・FS1 ver.0 のみ動きます。
+するため、tostools 単体コピーでは旧形式・FS0 のみ動きます。
 `create` は単体では起動しないデータディスクを作ります
 （起動可能化は `mkd88` のブートスタブ＋ルート `.TOSBODY`
 配置、またはゲスト側 MKTOSD。FS2 階層盤も同じ手順で

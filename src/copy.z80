@@ -37,9 +37,9 @@
 ; geometry, descriptor at record 32, is not the HD raw
 ; geometry, descriptor at block 0 -- file copy or the
 ; host image tool is the route)
-; NAME.  A bare NAME is cwd-relative on a ver.1
-; source, a plain root name on ver.0 (a directory
-; operand naming a subdirectory of a ver.0 volume
+; NAME.  A bare NAME is cwd-relative on a FS2
+; source, a plain root name on FS0 (a directory
+; operand naming a subdirectory of a FS0 volume
 ; is NO SUCH DIRECTORY).  The destination file
 ; keeps the source's final name component: the
 ; operand list is source names, so there is no
@@ -54,13 +54,13 @@
 ; rule); without it the confirmation is asked.
 ; Recursive form (-r / -R / --recursive, combinable
 ; with -v as -vr): a NAME that is a directory on a
-; ver.1 source is copied with its whole subtree into
+; FS2 source is copied with its whole subtree into
 ; the D directory as D/<final component>, creating
-; directories on a ver.1 destination (existing ones
+; directories on a FS2 destination (existing ones
 ; are reused, files are replaced as usual); a NAME
 ; file copies as before, and "*" copies the whole
 ; S directory tree into the D directory.  An EMPTY
-; ver.0 destination (the shell-I RAMDISK in
+; FS0 destination (the shell-I RAMDISK in
 ; particular) is first formatted in the source's
 ; hierarchy form -- FS1 from an FS1 source, FS2
 ; otherwise -- for the bulk, directory and named-
@@ -68,10 +68,10 @@
 ; used to stay flat, so the TOS scaled-down
 ; selective copy could never make RD0 hierarchical;
 ; plain non-recursive copy keeps the flat FS0
-; destination, and a non-empty ver.0 destination is
+; destination, and a non-empty FS0 destination is
 ; never formatted).  A NAME of
 ; "/" / "." / a bare descriptor copies the contents
-; without the extra component.  On a ver.0
+; without the extra component.  On a FS0
 ; destination only the top-level files land (flat);
 ; subdirectories are reported and skipped, since a
 ; flat volume cannot hold the hierarchy.  FD -> FD
@@ -108,9 +108,9 @@
 ; RAMDISK, initialise it with the shell I command
 ; first); COPY never initialises a blank medium.
 ; The one format it does is the recursive form on
-; an empty ver.0 destination, formatted ver.1 via
+; an empty FS0 destination, formatted FS2 via
 ; FS2_FORMAT so the tree lands with its hierarchy
-; (I writes ver.0 by spec; a non-empty ver.0
+; (I writes FS0 by spec; a non-empty FS0
 ; destination is never formatted).  An uninitialised
 ; destination is judged once at the start of a file
 ; copy run (except FD -> FD swap, whose target disk
@@ -118,7 +118,7 @@
 ; the initialisation command named, instead of one
 ; NO TOSD DISK (DEST) per file; the same message on
 ; the swap path, NO TOSD DISK (SOURCE), and the
-; ver.0-destination DIR SKIPPED notice are likewise
+; FS0-destination DIR SKIPPED notice are likewise
 ; printed once per run, with failures still counted
 ; per file/directory.  DISK FULL / DIRECTORY FULL
 ; is fatal to the run (2026-12-25 root-disk report:
@@ -661,7 +661,7 @@ cd_diff:
 ; medium: that erases, so it stays the user's own
 ; command (shell I / MKTOSD).  (The one formatting
 ; COPY does is rec_dst_ver1's: an empty, already
-; initialised ver.0 destination of a recursive copy
+; initialised FS0 destination of a recursive copy
 ; from a hierarchy source.)  FD -> FD swap is
 ; exempt: the target disk is not inserted yet, so
 ; there is nothing to judge; that path still prints
@@ -893,7 +893,7 @@ cb_collect:
         ld      a, (cp_src)
         call    f2_is_ver1
         jp      nc, cv_bulk_collect
-        ; ver.0 source: a subdirectory operand has
+        ; FS0 source: a subdirectory operand has
         ; nowhere to point
         ld      a, (cp_sdir_on)
         or      a
@@ -1077,10 +1077,10 @@ co_probe_done:
         jp      nz, cv_copy
         ld      a, (cp_swap)
         or      a
-        jp      nz, cv_copy         ; dst may be ver.1:
+        jp      nz, cv_copy         ; dst may be FS2:
                                     ; decided after swap
-        ; both ver.0: directory operands must name
-        ; the root (ver.0 has no subdirectories)
+        ; both FS0: directory operands must name
+        ; the root (FS0 has no subdirectories)
         call    cp_v0_dirs_ok
         jp      c, co_nodir
         ld      a, (cp_badname)
@@ -1278,25 +1278,25 @@ co_ioerr:
 
 
 ; ---------------------------------------------------------------
-; FS1 ver.1 copy path (spec 3.7.2), riding the FSMOD
-; services.  Source may be ver.1 (NAME is a path, the
+; FS2 copy path (spec 3.7.2), riding the FSMOD
+; services.  Source may be FS2 (NAME is a path, the
 ; destination name is its final component, placed in
 ; the D operand's directory or the destination
-; root), destination may be ver.1 (ALLOC/COMMIT
+; root), destination may be FS2 (ALLOC/COMMIT
 ; streaming, no-reuse so a failed copy leaves the
 ; old file intact; an abort reclaims the reservation
 ; with the REBUILD service), or both.
-; A ver.0 destination still refuses names over 10
+; A FS0 destination still refuses names over 10
 ; chars and files over 65,535 bytes.  Bulk (*) from a
-; ver.1 source lists the S directory (the root
+; FS2 source lists the S directory (the root
 ; without one) only; directories are skipped.
 ; ---------------------------------------------------------------
 ; cp_set_path: hl = raw name/path text -> cp_path,
 ; (cp_namepfx) = its descriptor drive or 0ffh,
 ; (cp_baddesc) = unsupported descriptor / over-long
-; text, cp_name/cp_badname via the ver.0 parser on
+; text, cp_name/cp_badname via the FS0 parser on
 ; the text past any descriptor (a separator there
-; makes it not a plain ver.0 name).
+; makes it not a plain FS0 name).
 cp_set_path:
         xor     a
         ld      (cp_baddesc), a
@@ -1337,7 +1337,7 @@ csp_pfx_ok:
 csp_plain:
         push    hl
 csp_scan:                               ; separator = path,
-        ld      a, (hl)                 ; not a ver.0 name
+        ld      a, (hl)                 ; not a FS0 name
         or      a
         jr      z, csp_name
         cp      '/'
@@ -1460,7 +1460,7 @@ cbs_bad:
         scf
         ret
 ; cp_dir_root: hl = directory operand text; carry
-; clear when it names the root / cwd of a ver.0
+; clear when it names the root / cwd of a FS0
 ; volume ("", "/", "\", "."), set for a subdirectory.
 cp_dir_root:
         ld      a, (hl)
@@ -1525,7 +1525,7 @@ cv_copy:
         ldir
         jp      cv_units
 cv_src_v0:
-        ; ver.0 source: an S subdirectory operand has
+        ; FS0 source: an S subdirectory operand has
         ; nowhere to point (unless the NAME descriptor
         ; overrode the S operand altogether)
         ld      a, (cp_namepfx)
@@ -1637,7 +1637,7 @@ cv_dst:
         ld      a, (cv_dv1)
         or      a
         jp      nz, cv_dst1
-        ; ver.0 destination: a D subdirectory operand
+        ; FS0 destination: a D subdirectory operand
         ; has nowhere to point
         ld      a, (cp_ddir_on)
         or      a
@@ -1810,7 +1810,7 @@ cv_badname:
         scf
         ret
 
-; cv_bulk_collect: enumerate the ver.1 source
+; cv_bulk_collect: enumerate the FS2 source
 ; directory (the S operand's directory, else the
 ; root) into LISTBUF as 16-byte names (files only),
 ; then copy each by name through copy_one (which
@@ -1959,7 +1959,7 @@ cv_bc_adv:
         jp      cv_bc_loop
 
 ; ---------------------------------------------------------------
-; recursive copy (cp -r): walk a ver.1 source tree
+; recursive copy (cp -r): walk a FS2 source tree
 ; entry by entry (FS2_ENUM one at a time, so the
 ; walk state survives copy_one / mkdir clobbering
 ; the PB and SECBUF), creating destination
@@ -1978,7 +1978,7 @@ cp_rec_bulk_run:
         ld      (rec_esrc), a
         call    f2_is_ver1
         jr      nc, rb_v1
-        call    cp_bulk_run             ; ver.0: flat bulk
+        call    cp_bulk_run             ; FS0: flat bulk
         jp      rec_restore
 rb_v1:
         call    rec_check_drives
@@ -2029,7 +2029,7 @@ rn_esrc:
         ld      (rec_esrc), a
         ld      (cp_src), a
         call    f2_is_ver1
-        jp      c, rn_file              ; ver.0: plain copy
+        jp      c, rn_file              ; FS0: plain copy
         ; source path text -> rec_spath
         ld      a, (cp_namepfx)
         cp      0ffh
@@ -2050,13 +2050,13 @@ rn_scopy:
         jp      c, rn_notfound
         ld      a, (F2PB + F2_FLAG)
         and     2
-        jr      z, rn_file_fmt          ; a file on a ver.1
+        jr      z, rn_file_fmt          ; a file on a FS2
                                         ; source (below)
         call    rec_check_drives
         jp      c, rec_restore
         call    rec_dst_base
         call    rec_dst_ver1
-        jr      z, rn_walk              ; ver.0 dest: flat,
+        jr      z, rn_walk              ; FS0 dest: flat,
                                         ; top files to D dir
         call    rec_basename            ; -> rec_name, carry
         jr      c, rn_ensure            ; "/" "." "..": contents
@@ -2078,9 +2078,9 @@ rn_walk:
         ld      (rec_depth), a
         call    rec_walk
         jp      rec_restore
-; rn_file_fmt: a named FILE from a ver.1 source in
+; rn_file_fmt: a named FILE from a FS2 source in
 ; recursive form.  The -r form is the explicit tree
-; intent, so an empty ver.0 destination is formatted
+; intent, so an empty FS0 destination is formatted
 ; in the source's hierarchy form first, exactly as
 ; the bulk and directory forms do (rec_dst_ver1);
 ; without this the selective copy of the TOS
@@ -2088,10 +2088,10 @@ rn_walk:
 ; refused (2026-12-22).  Same-drive copies never
 ; format (the FD -> FD swap target is not inserted
 ; yet, and formatting it would erase the source).
-; When the destination ends up ver.1 and a D
+; When the destination ends up FS2 and a D
 ; directory operand names a subdirectory, create it
 ; (the bulk form's rule) so the file has somewhere
-; to land; a non-empty ver.0 destination keeps the
+; to land; a non-empty FS0 destination keeps the
 ; old flat behaviour and its NO SUCH DIRECTORY.
 rn_file_fmt:
         ld      a, (rec_esrc)
@@ -2099,7 +2099,7 @@ rn_file_fmt:
         cp      (hl)
         jr      z, rn_file             ; same drive: no format
         call    rec_dst_ver1
-        jr      z, rn_file             ; ver.0 dest: flat
+        jr      z, rn_file             ; FS0 dest: flat
         ld      a, (cp_ddir_on)
         or      a
         jr      z, rn_file
@@ -2177,13 +2177,13 @@ rdb_root:
         ret
 
 ; rec_dst_ver1: (rec_dv1) = 1 and Z clear when the
-; destination volume is ver.1.  An EMPTY ver.0
+; destination volume is FS2.  An EMPTY FS0
 ; destination (the shell I RAMDISK in particular:
-; I keeps writing ver.0 by spec, FS2_FORMAT is the
-; explicit ver.1 path) is formatted ver.1 first --
+; I keeps writing FS0 by spec, FS2_FORMAT is the
+; explicit FS2 path) is formatted FS2 first --
 ; the -r form is the explicit tree intent and an
 ; empty volume has nothing to erase.  A non-empty
-; ver.0 destination is never formatted: the walk
+; FS0 destination is never formatted: the walk
 ; stays flat and skips subdirectories as before.
 rec_dst_ver1:
         ld      a, (cp_dst)
@@ -2241,11 +2241,11 @@ rdv_msg:
 rdv_yes:
         ld      a, 1
         ld      (rec_dv1), a
-        or      a                       ; Z clear: ver.1
+        or      a                       ; Z clear: FS2
         ret
 rdv_no:
         xor     a
-        ld      (rec_dv1), a            ; Z set: ver.0
+        ld      (rec_dv1), a            ; Z set: FS0
         ret
 
 ; dst_empty: carry clear when the (fs_drv) volume

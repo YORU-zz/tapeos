@@ -14,9 +14,9 @@
 ;   G 4000 [-v] [-r] LO0: FILE   bind (FILE is a
 ;     path: FD0:/RD0:/RD1: prefix picks the
 ;     drive, a bare name is the current drive's
-;     cwd on FS1 ver.1, a root 10-char name on
-;     ver.0/legacy; -r binds read-only, and a
-;     ver.1 read-only attribute binds read-only
+;     cwd on FS2, a root 10-char name on
+;     FS0/legacy; -r binds read-only, and a
+;     FS2 read-only attribute binds read-only
 ;     either way)
 ;   G 4000 [-v] -d LO0:          detach
 ;   G 4000 [LO0:]                status (the
@@ -466,11 +466,11 @@ ulb_pfx_chk:
         jp      z, ul_badname           ; XXn: unsupported
 ulb_dispatch:
         ld      a, (ul_drv)
-        call    f2_is_ver1              ; carry clear = ver.1
+        call    f2_is_ver1              ; carry clear = FS2
         jp      nc, ul_ver1
         jp      ul_ver0
 
-; --- FS1 ver.1 backing file ----------------------
+; --- FS2 backing file ----------------------
 ul_ver1:
         ld      hl, pathbuf
         ld      a, (ul_drv)
@@ -507,7 +507,7 @@ ulv_attr:
         ld      (ul_ver1flag), a
         jp      ul_finish
 
-; --- FS1 ver.0 / legacy backing file -------------
+; --- FS0 / legacy backing file -------------
 ul_ver0:
         ; strip a drive prefix for the root name
         ld      hl, pathbuf

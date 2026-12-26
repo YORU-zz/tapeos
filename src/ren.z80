@@ -139,7 +139,7 @@ rn_main_go:
         jp      C_PRTMSG
 
 
-; ---------- FS1 ver.1 (spec 3.7.2) ----------
+; ---------- FS2 (spec 3.7.2) ----------
 ; OLD and NEW are paths; the rename/move rides the
 ; FS2 RENAME utility service (directories rename
 ; within their parent only; never overwrite).

@@ -131,7 +131,7 @@ lt_setup:
         call    CFIO_BASE + 7
         ret     c
         ; resolve the extent (legacy FS1 volume:
-        ; ddmap.d88 is a ver.0 system disk)
+        ; ddmap.d88 is a FS0 system disk)
         xor     a
         ld      (lt_drv), a
         ld      hl, DIRBUF
@@ -227,7 +227,7 @@ lts_clr:
         ld      (hl), 'O'
         ld      a, 1
         ld      (LOOPREC + LO_VER), a
-        ld      a, 1                    ; bound, ver.0
+        ld      a, 1                    ; bound, FS0
         ld      (LOOPREC + LO_FLAGS), a
         ld      a, (lt_drv)
         ld      (LOOPREC + LO_DRV), a

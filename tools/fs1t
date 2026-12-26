@@ -4,7 +4,7 @@
 FS1T is a block-device layer, not a filesystem: a tape is a
 sequence of fixed 4 KiB blocks (16 x 256-byte records), each
 carried as one ordinary tape program (32-byte info block +
-4096-byte data block, spec 4.1), and an FS1 ver.1 volume in
+4096-byte data block, spec 4.1), and an FS2 volume in
 raw geometry (spec 3.7.2, tools/fs1v1 --raw) lives on those
 records unchanged.  The info block header carries the block
 number, the total block count and a CRC-16 of the data, so a
@@ -41,7 +41,7 @@ The 2-byte info checksum (byte sum, LE) follows as usual.
 usage:
   fs1t create <out.cmt> [--blocks=N | --2d | --2hd]
                         [--label=NAME] [--force]
-       empty FS1 ver.1 volume; default 80 blocks (2D
+       empty FS2 volume; default 80 blocks (2D
        equivalent, 1280 records); --2hd = 154 blocks
        (2464 records)
   fs1t pack <in.raw> <out.cmt> [--blocks=N] [--force]
@@ -52,7 +52,7 @@ usage:
   fs1t info <in.cmt>
   fs1t check <in.cmt>
        header sequence + CRCs, then the extracted raw image
-       is checked as FS1 ver.1 by the adjacent tools/fs1v1
+       is checked as FS2 by the adjacent tools/fs1v1
        when present
   fs1t rewrite <in.cmt> <block> <datafile> [-o <out.cmt>]
        replace one 4 KiB block (the host-side form of the
@@ -257,7 +257,7 @@ def raw_of(blocks):
     return b"".join(data for _, _, _, data in ordered)
 
 
-# -- empty FS1 ver.1 raw volume (tools/fs1v1 raw geometry) --------
+# -- empty FS2 raw volume (tools/fs1v1 raw geometry) --------
 
 def empty_volume(total_records, label):
     img = bytearray(total_records * REC)
@@ -268,12 +268,12 @@ def empty_volume(total_records, label):
     hdr = bytearray(REC)
     hdr[0:4] = b"TOSD"
     hdr[4] = 3                      # descriptor generation 3
-    hdr[5] = 0                      # ver.0 guard must fail
+    hdr[5] = 0                      # FS0 guard must fail
     struct.pack_into("<H", hdr, 6, min(total_records, 0xFFFF))
     struct.pack_into("<H", hdr, 8, 10)          # data start
     struct.pack_into("<H", hdr, 10, min(total_records, 0xFFFF))
     struct.pack_into("<H", hdr, 12, 8)          # free index
-    hdr[14] = 3                     # bit0 index + bit1 ver.1
+    hdr[14] = 3                     # bit0 index + bit1 FS2
     put(0, hdr)
     idx = bytearray(REC)
     idx[0:4] = b"TOSG"
@@ -304,8 +304,8 @@ def empty_volume(total_records, label):
 
 
 def volume_label_free(raw):
-    """(label, free records) from an FS1 ver.1 raw image, or
-    (None, None) when it does not claim ver.1."""
+    """(label, free records) from an FS2 raw image, or
+    (None, None) when it does not claim FS2."""
     if len(raw) < 11 * REC:
         return None, None
     hdr = raw[0:REC]
@@ -397,7 +397,7 @@ def main(argv):
             blocks = blocks_of_raw(raw, n)
             open(out, "wb").write(encode(blocks))
             print("%s: FS1T volume, %d blocks (%d records), "
-                  "empty FS1 ver.1" % (out, n, n * 16))
+                  "empty FS2" % (out, n, n * 16))
         elif cmd == "pack":
             raw = open(pos[0], "rb").read()
             out = pos[1]
@@ -446,7 +446,7 @@ def main(argv):
                     os.unlink(tmp)
             else:
                 print("fs1v1 not found beside fs1t; "
-                      "FS1 ver.1 check skipped")
+                      "FS2 check skipped")
         elif cmd == "rewrite":
             blocks = decode(pos[0])
             total = verify_sequence(blocks)

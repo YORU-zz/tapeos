@@ -10,7 +10,7 @@
 ; err_exit (the caller owns the error report).
 ; ---------------------------------------------------------------
 ; FS1 (roadmap 68, 2026-12-03): the resident layer speaks
-; OUROBO/DOS Filesystem ver.0 (spec 3.7) - paged directory,
+; OUROBO/DOS Filesystem FS0 (spec 3.7) - paged directory,
 ; TOSF free-extent index, first-fit allocation - and keeps
 ; the legacy append-only format readable (a legacy FD is
 ; migrated in place on the first allocating write). The
@@ -32,7 +32,7 @@
 ;     holds the first directory sector, blocks 1.. are the
 ;     file data area. Capacity is the RINIT block count.
 ;
-; FS1 (OUROBO/DOS Filesystem ver.0, spec 3.7): the directory
+; FS1 (OUROBO/DOS Filesystem FS0, spec 3.7): the directory
 ; spans several blocks (FD 8 = records 32..39, RAMDISK
 ; 8 = blocks 0..7, both 127 entries; roadmap 256 - the
 ; pre-256 RAMDISK form was 2 blocks / 31 entries and is
@@ -63,13 +63,13 @@
 ; Layer state (set by fs_begin / dir_init):
 ;   fs_drv   drive the layer works on (= cur_drv, or 0 for
 ;            the kanji FD path)
-;   fs_mode  0 = legacy (append), 1 = FS1 ver.0, 2 = read-only
+;   fs_mode  0 = legacy (append), 1 = FS0, 2 = read-only
 ;            (descriptor flag set but guards failed, or a
 ;            claimed FSMOD volume that is broken / whose
 ;            module is absent), >= 3 = FSMOD module format
-;            (spec 3.7.3, X1 only; 3 = FS1 ver.1, 4 = test
+;            (spec 3.7.3, X1 only; 3 = FS2, 4 = test
 ;            format; other targets treat such a volume as
-;            mode 2). ver.0/legacy stay resident in the
+;            mode 2). FS0/legacy stay resident in the
 ;            nucleus: loading a module itself needs a file
 ;            layer (bootstrap), so they are the fallback
 ;            every module load stands on (spec 3.7.3).
@@ -309,7 +309,7 @@ fs_begin2:
         ; may still claim the volume through its module
         ; probe (spec 3.7.3). While a module load is in
         ; progress this is skipped (the loader stands on
-        ; the resident ver.0/legacy layer; recursion guard).
+        ; the resident FS0/legacy layer; recursion guard).
         ld      a, (fsm_loading)
         or      a
         scf
@@ -352,7 +352,7 @@ fss_nb_ok:
         ; match this descriptor gets its module probe
         ; called. Claimed -> fs_mode >= 3 (set there);
         ; broken claim -> read-only, never legacy; no
-        ; claim -> the resident ver.0/legacy path below.
+        ; claim -> the resident FS0/legacy path below.
         xor     a                       ; descriptor gate
         call    fsm_probe
         ret     nc
@@ -732,10 +732,10 @@ find_entry:
         or      a
         jp      z, fsm_compat_find_entry ; module root (3.7.3)
 fe_old:
-        ; FS1 ver.1 bootstrap (2026-12-19): on a
+        ; FS2 bootstrap (2026-12-19): on a
         ; read-only volume the resident bootstub core
         ; at 0x0100 (magic "BS" at 0x010a) walks the
-        ; ver.1 root chain, so the veneer/module/seat
+        ; FS2 root chain, so the veneer/module/seat
         ; overlays and the front load before any FSMOD
         ; module is resident. Absent magic (tape boot,
         ; CP/M TPA overwrite) falls through as before.
