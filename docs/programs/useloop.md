@@ -35,7 +35,7 @@ g 4000 -V
 
 - **束縛** `LO0: FILE`：FILE は `FD0:`／`RD0:`／`RD1:` 接頭辞で
   ドライブを指定でき、裸の名前はカレントドライブの cwd 相対
-  （FS2）／ルートの10文字名（ver.0・旧形式）です。
+  （FS2）／ルートの10文字名（FS1 ver.0・旧形式）です。
   `-r` で読取り専用束縛になります。FS2 の読取り専用属性が
   付いたファイルは自動で読取り専用束縛です。空ファイルは
   束縛できません。
@@ -63,7 +63,7 @@ LO0: はその区間を 256 バイトセクタの生ストリームとして
   同名でも別ディレクトリの別ファイルは対象外で、ハード
   リンクはどの名前でも拒否されます。強制点は FS_WRITE／
   FS_ALLOC、FS2 ALLOC／DELETE／RENAME、DEL／REN の
-  ver.0 経路、FS_INIT／FSUTIL FORMAT です（DEL／REN／
+  FS1 ver.0 経路、FS_INIT／FSUTIL FORMAT です（DEL／REN／
   FSUTIL は `LOCKED BY LO0:` と表示します）。COPY の
   宛先・CFIO 書込み・DD の通常ファイル出力・TOUCH・
   エディタ保存はこの経路で拒否されます。読取り（COPY の
@@ -84,7 +84,7 @@ LO0: はその区間を 256 バイトセクタの生ストリームとして
   DIR／COPY／DEL／REN／TOUCH／DIFF／PATCH と CFIO 経由の
   フィルター系が `LO0:/PATH` で階層パスを扱えます。平坦
   FS0／FS1 ver.0 イメージは DIR／COPY 等の従来消費者が読み、
-  CFIO ファイル経路は ver.1 のみです。ENV cwd セルは無く
+  CFIO ファイル経路は FS1 ver.1 のみです。ENV cwd セルは無く
   相対パスはルート相対、`CD LO0:/...` は定義済み失敗です。
 
 ## 使い方の例

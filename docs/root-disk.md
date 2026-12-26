@@ -108,7 +108,7 @@ Minix root disk と同じく、本盤を RAMDISK へコピーして
    `COPY -r 0 1 *` でも移せます。宛先 RAMDISK が
    未初期化なら初期化方法を表示して即終了し、
    標準シェルの `I` で初期化した空の RAMDISK
-   （ver.0）なら COPY が FS2 に整形してから
+   （FS1 ver.0）なら COPY が FS2 に整形してから
    階層ごと複写します。
    手順の詳細は [programs/copy.md](programs/copy.md)
    を参照。

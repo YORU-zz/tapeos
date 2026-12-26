@@ -32,7 +32,7 @@ FS2 ボリュームでは標準ディレクトリ配置
 実物は [tools.d88](tools-disk.md) と、2026-12-19 から
 FS2 階層で起動する root／uni／uni2／uni3／shell／fd／
 man／man2／man3／man4／cc／cc2／cc3 です（単機能専用盤は
-平置き ver.0 のまま。man ページは `/MAN`）。標準シェル TMSH
+平置き FS1 ver.0 のまま。man ページは `/MAN`）。標準シェル TMSH
 単体では階層の中身は見えないため、一覧は DIR の `BIN/`
 形式、移動・実行は FILER を使います（現行の制限は
 tools-disk.md の既知の問題を参照）。
@@ -126,7 +126,7 @@ tools-disk.md の既知の問題を参照）。
 | TLINK | TLINK（0x4000）のみ。FS1 層内蔵、CFIO 不要 | 付随ファイル依存なし。入力・出力は同一ドライブ（`-d1` で RAMDISK）。TOSAR 1 アーカイブ入力対応（未定義シンボルを定義するメンバーだけ引き込む）。uni3.d88 と shell.d88／fd.d88／cc.d88 に収録 |
 | SAR | SAR（0x4000）のみ。FS1 層内蔵、CFIO 不要 | TOSAR 1 オブジェクトアーカイブ（Small AR）の作成・一覧・取り出し・削除。付随ファイル依存なし。fd.d88／uni3.d88／cc2.d88 に収録（shell.d88 は満杯のため未収録。cc.d88 からは CC `-S` オーバーレイ収録のため 2026-12-17 に外しました） |
 | TMAKE | TMAKE（0x4000）のみ。付随ファイル不要 | Makefile とレシピのプログラムはカレントドライブのルートに置く。常駐席 0xC600–0xCF7F は TISH 席 0xC600–0xDF7F の前半と共有（同時使用不可）。uni3.d88／cc2.d88 に収録（cc.d88 からは CC `-S` オーバーレイ収録のため外しました） |
-| TOUCH／ECHO／TRUE／FALSE | 各プログラム（0x4000）のみ。付随ファイル不要 | TOUCH は FS2 の mtime 更新（ver.0 では空作成のみ）と TMAKE の相方。ECHO／TRUE／FALSE は TISH 組み込みの外部版でレシピ用。uni3.d88／fd.d88 に収録、ECHO／TRUE は cc.d88 にも収録（TOUCH／FALSE は cc.d88 に収まらない） |
+| TOUCH／ECHO／TRUE／FALSE | 各プログラム（0x4000）のみ。付随ファイル不要 | TOUCH は FS2 の mtime 更新（FS1 ver.0 では空作成のみ）と TMAKE の相方。ECHO／TRUE／FALSE は TISH 組み込みの外部版でレシピ用。uni3.d88／fd.d88 に収録、ECHO／TRUE は cc.d88 にも収録（TOUCH／FALSE は cc.d88 に収まらない） |
 | SOSCRN | SOSCRN（0x4000）のみ。X1専用 | 付随ファイル依存なし。S-OS系はuni3.d88に収録（uni2.d88からは移動）。ファイル系コールは未対応スタブ（ファイル担当は SOSFIL） |
 | SOSWRAP | SOSWRAP（0x4000）。検証ゲスト SOSGST（0x8000 記録）と Scheme 起動 SOSLD.SCM（TSCM 経由、EMM 要）も併録。X1専用 | SOSGST が無いと既定ゲスト実行が失敗する（ゲスト名引数で別プログラムを指定可）。セッション中は前面再ロード・.EPOOL ロード不可 |
 | CPMWRAP | CPMWRAP（0x4000、BDOS/BIOS 本体内蔵）。検証ゲスト CPMGST（0x0100 記録）と Scheme 起動 CPMLD.SCM（TSCM 経由、EMM 要）も併録。核 .TOSBODY が読めると TPA 約34KB、読めないと小 TPA。X1専用 | CPMGST が無いと既定ゲスト実行が失敗する（ゲスト名引数で別プログラムを指定可）。セッション中のディスク交換時は標準シェル復帰不可 |

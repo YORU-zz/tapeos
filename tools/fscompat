@@ -12,15 +12,15 @@ may cover several commands; mixed units say so in
 their note).  Classes:
 
   A  both, hierarchical: FS2 paths / 16-char names
-     and ver.0 root names (fs2cons.inc, CFIO path
+     and FS1 ver.0 root names (fs2cons.inc, CFIO path
      resolution, or FS2 services directly)
-  B  both, root-compatible: works on ver.0 and
+  B  both, root-compatible: works on FS1 ver.0 and
      FS2, but only root 10-char names (compat
      interface, CFIO root names, or the fmtprog
      TOSD streaming layer)
-  C  FS2 only: no ver.0 counterpart; refuses
+  C  FS2 only: no FS1 ver.0 counterpart; refuses
      non-FS2 volumes explicitly
-  D  ver.0 only, safe on FS2: refuses, reports
+  D  FS1 ver.0 only, safe on FS2: refuses, reports
      empty, or is an intentional format operation;
      never silently corrupts a FS2 volume
   E  no FS file operation (display / driver /
@@ -30,7 +30,7 @@ their note).  Classes:
 
 Policy (2026-12-19/20): FS1 FS2 is called FS2
 between us and unification to FS2 happens after
-the exhibit; until then ver.0 is not removed, and
+the exhibit; until then FS1 ver.0 is not removed, and
 every program must be safe on both formats (both-
 capable, root-compatible, or explicit refusal).
 New programs must be added here; --check fails
@@ -147,7 +147,7 @@ CLASS = {
     "cwd": ("A", "FSUTIL 標準名版（CD 別名）。v0 はルート形式のみ"),
     "mkdir": ("C", "FSUTIL 標準名版。v0 は明示拒否"),
     "deldir": ("C", "FSUTIL 標準名版。v0 は明示拒否"),
-    # D: ver.0 only, safe on FS2
+    # D: FS1 ver.0 only, safe on FS2
     "cpmwrap": ("M", "8.3→10文字。FS2 ルート改名/削除は FS2 経由、検索は空"),
     "fdir": ("D", "外来一覧。TOSD v1 は判定して案内"),
     "fnew": ("D", "外来整形。TOSD v1 は拒否"),
@@ -237,10 +237,10 @@ HOST = [
 ]
 
 CLASSES = [
-    ("A", "両対応・階層", "FS2 階層パス/16文字と ver.0 ルートの両方"),
+    ("A", "両対応・階層", "FS2 階層パス/16文字と FS1 ver.0 ルートの両方"),
     ("B", "両対応・ルート互換", "両形式で動くがルート10文字まで"),
-    ("C", "FS2のみ", "ver.0 に対応物なし。非v1 は明示拒否"),
-    ("D", "ver.0のみ・安全", "FS2 では拒否/空/意図的整形。無言破壊なし"),
+    ("C", "FS2のみ", "FS1 ver.0 に対応物なし。非v1 は明示拒否"),
+    ("D", "FS1 ver.0のみ・安全", "FS2 では拒否/空/意図的整形。無言破壊なし"),
     ("M", "混在", "副機能ごとに A/B/D が割れる"),
     ("E", "FS操作なし", "表示・ドライバ・診断・テープ・メモリのみ"),
 ]
@@ -280,12 +280,12 @@ def render():
     out.append("## 方針")
     out.append("")
     out.append("- 旧称 FS1 ver.1 は FS2 と呼ぶ（2026-12-21 確定）。"
-               "独自 FAT16 は FS3（未実装）。ver.0 は削除しない。")
+               "独自 FAT16 は FS3（未実装）。FS1 ver.0 は削除しない。")
     out.append("- 展示前の統一条件は「全プログラムが両形式で安全」であること："
                "両対応、ルート互換、または明示拒否のいずれかで、"
                "FS2 ボリュームを無言で壊す経路を持たない。")
-    out.append("- システム盤は FS2 階層、単機能専用盤は平置き ver.0 "
-               f"（現行 {v1 + v0} 盤中 FS2 {v1} 枚 / ver.0 {v0} 枚。"
+    out.append("- システム盤は FS2 階層、単機能専用盤は平置き FS1 ver.0 "
+               f"（現行 {v1 + v0} 盤中 FS2 {v1} 枚 / FS1 ver.0 {v0} 枚。"
                "盤毎の内訳は [disk-overview.md](disk-overview.md)）。")
     out.append("- 新規プログラムはこの表への登録が必須で、"
                "未登録は `tools/fscompat --check` が失敗する。")

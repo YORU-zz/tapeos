@@ -23,7 +23,7 @@ Z80 アセンブリと SmallC でシステムプログラミング
 第1分冊は
 [book-vol1-z80-assembler-intro.md](book-vol1-z80-assembler-intro.md)
 です。用語は確定形で書きます。FS0＝TOSD 平坦127エントリ（15件は旧形式）、FS1＝TOSD＋階層1段階・127エントリ、
-FS2＝一般階層・名前16文字（現行 ver.1）、
+FS2＝一般階層・名前16文字（現行 FS1 ver.1）、
 FS3＝独自 FAT16（未実装）。TOS は FS0/FS1 まで、
 ドライブ指定 `0`/`1` は TOS の凍結例外です。
 DOS 共通規約（成分16・深さ4段・全体127・
