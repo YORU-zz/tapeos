@@ -162,7 +162,7 @@ C_EPADR         equ     IOCS_BASE + 3 * 34
 C_SHLSVC        equ     IOCS_BASE + 3 * 33
 
 NUM_NO_SINGLE   equ     1       ; SCMCORE v2: Single/BCD/Double reserved, honest E_BIG
-CONS_BASE       equ     07d30h
+CONS_BASE       equ     07d90h
 ; TSCMSH stdio wiring (2026-12-16): the exec-program
 ; redirect/pipe body (handler template + file-direct
 ; capture/feed) was paid for by raising the cons base
@@ -237,6 +237,12 @@ CONS_BASE       equ     07d30h
 ; evicted to module 15, cons base 0x8400 -> 0x7d30,
 ; cap 3264 -> 3660 cells, room for the extended
 ; .SHBODY definitions.
+; Seventh rebalance (2026-12-26, B16): linebuf back
+; to resident BSS (the B29 overlay on 0e700h put the
+; path texts in IDXBUF, which FSMOD services
+; overwrite; see tools/mktscm 8h).  Cons base
+; 0x7d30 -> 0x7d90, cap 3660 -> 3644 cells
+; (the dl_* slice cells below ride along).
 CONS_END        equ     0b680h
 GC_MAP_BASE     equ     0b680h
 ATOM_BASE       equ     0b940h
@@ -1997,6 +2003,11 @@ dl_idx          equ     tscm_wentry     ; ENUM next index;
 ; resident because kernel services (svc_wrap) evict and
 ; reload the module between calls.
 dl_four:        db      0               ; dir-list 4-element form
+dl_slice:       db      0               ; dir-list window form (B16)
+dl_start:       ds      2               ; window start index
+dl_end:         ds      2               ; window end index (excl.)
+dl_total:       ds      2               ; entries counted in scan
+dl_ncap:        db      0               ; window name length cap
 dl_isdir:       db      0               ; current entry is a directory
 fp_dir:         ds      4               ; directory head LE32
 fp_dir2:        ds      4               ; second directory head LE32

@@ -583,11 +583,36 @@ fpx_wchk:
 ; directory (the root, dir? always #f); any other path
 ; is #f -- there is no hierarchy to list.
 ;
+; (dir-list "PATH" START COUNT) (B16) is the window
+; form for large directories: only the COUNT entries
+; from directory index START are consed (still in
+; reverse directory order within the window), and the
+; result is (TOTAL entry ...) with TOTAL the whole
+; directory entry count, so a caller (FILER) can page
+; through a directory whose full list would exhaust
+; the string arena (16-character names past a hundred
+; entries).  START/COUNT below 0 count as 0; a window
+; past the end is (TOTAL) alone.  #f as above when
+; the directory cannot be read at all.  An optional
+; fourth argument NAMELEN caps each returned name at
+; that many characters (0 or absent = full names);
+; FILER pages with NAMELEN 10 (its display cell) and
+; fetches the selected entry's full name with a
+; one-entry window, because even one page of
+; 16-character names (54 x 16 = 864 bytes) exceeds
+; the 768-byte string arena, and the arena cannot
+; grow: SHBODY already holds cons 3491/3644 and
+; atom 565/576 at its prompt (measured 2026-12-26).
+;
 ; FS1 ver.1: the directory is enumerated through the
-; FSMOD ENUM service (RST 08H 5Ch) in batches of 12 raw
-; 32-byte entries staged in SCRBUF (not tscm_loadbuf:
+; FSMOD ENUM service (RST 08H 5Ch) in batches of 4 raw
+; 32-byte entries staged in linebuf (not tscm_loadbuf:
 ; that is IDXBUF, which ENUM's free-block sum rereads,
-; overwriting the first entries), following the
+; overwriting the first entries; and not SCRBUF, which
+; holds the script chunk being evaluated -- a dir-list
+; call mid-script used to overwrite the forms after
+; it.  The path text in linebuf is dead by then:
+; PATH/FIND have consumed it), following the
 ; next-index output until it reads FFFFh; the PB
 ; directory field (+18, LE32, 0 = root) is the resolved
 ; head block.  Names are the 16-byte field with trailing
@@ -602,11 +627,42 @@ fpx_wchk:
 ; returns #f; mid-scan it returns the entries gathered
 ; so far, mirroring a directory-block read failure.
 p_dirlist:
+        xor     a
+        ld      (dl_slice), a
         ld      a, h
         or      l
         jr      z, pdl_noarg
         call    pa_arg1
         ld      (op_a), hl
+        ld      hl, (pa_rest)
+        ld      a, h
+        or      l
+        jr      z, pdl_patharg
+        call    pa_arg1                 ; START
+        call    need_fix
+        call    pdl_clamp0
+        ld      (dl_start), hl
+        ld      hl, (pa_rest)
+        call    pa_arg1                 ; COUNT
+        call    need_fix
+        call    pdl_clamp0
+        ld      de, (dl_start)
+        add     hl, de
+        ld      (dl_end), hl
+        ld      a, 1
+        ld      (dl_slice), a
+        xor     a
+        ld      (dl_ncap), a
+        ld      hl, (pa_rest)
+        ld      a, h
+        or      l
+        jr      z, pdl_patharg
+        call    pa_arg1                 ; NAMELEN
+        call    need_fix
+        call    pdl_clamp0
+        ld      a, l
+        ld      (dl_ncap), a
+pdl_patharg:
         call    pa_end
         ld      hl, (op_a)
         ld      de, linebuf
@@ -618,6 +674,13 @@ p_dirlist:
 pdl_noarg:
         xor     a
         ld      (dl_four), a
+        jr      pdl_begin
+; pdl_clamp0: hl = raw fixnum value -> hl, floored at 0.
+pdl_clamp0:
+        bit     7, h
+        ret     z
+        ld      hl, 0
+        ret
 pdl_begin:
         call    file_begin
         jp      c, ret_false
@@ -684,13 +747,35 @@ pdl_gc:
         ld      (dl_gcon), a
         or      a
         jr      z, pdl_go
-        call    gc_collect              ; gc stays on: dl_list
+        ld      a, (dl_slice)           ; window form: collect
+        or      a                       ; up front only when an
+        jr      z, pdl_collect          ; arena is nearly full
+        ld      hl, (str_ptr)           ; (dead chunk names
+        ld      de, STR_END - 192       ; otherwise pile up and
+        or      a                       ; fragment the string
+        sbc     hl, de                  ; arena until ERR 5);
+        jr      nc, pdl_collect         ; FILER fetches chunks
+        ld      hl, (atom_ptr)          ; often, so an every-
+        ld      de, ATOM_END - 96       ; time collect is too
+        or      a                       ; slow there
+        sbc     hl, de
+        jr      c, pdl_go
+pdl_collect:
+        call    gc_collect
 pdl_go:                                 ; is a root (above)
         ld      hl, 0
         ld      (dl_list), hl
+        ld      (dl_total), hl
         ld      a, (fs_mode)
         cp      3
-        jp      z, pdl_v1
+        jp      nz, pdl_v0go
+        ld      a, (dl_slice)           ; ver.1: ENUM starts
+        or      a                       ; at the window, so
+        jp      z, pdl_v1               ; counting starts
+        ld      hl, (dl_start)          ; there too
+        ld      (dl_total), hl
+        jp      pdl_v1
+pdl_v0go:
         xor     a
         ld      (dirblk), a
 pdl_blk:
@@ -756,6 +841,26 @@ pdl_fields:
 pdl_sec:
         ld      (dl_sec), hl
 pdl_cons:
+        ; count every candidate entry; the window form
+        ; conses only indices [dl_start, dl_end).
+        ld      hl, (dl_total)
+        inc     hl
+        ld      (dl_total), hl
+        ld      a, (dl_slice)
+        or      a
+        jr      z, pdl_cons_go
+        dec     hl                      ; this entry's index
+        ld      de, (dl_start)
+        or      a
+        sbc     hl, de
+        jp      c, pdl_adv              ; before the window
+        ld      hl, (dl_total)
+        dec     hl
+        ld      de, (dl_end)
+        or      a
+        sbc     hl, de
+        jp      nc, pdl_adv             ; past the window
+pdl_cons_go:
         ; page (0..255) and sectors (0..16383, clamped on
         ; ver.1) are in fixnum range: encode directly.
         ; The path form conses dir? (#t = 4, #f = 2) as
@@ -787,6 +892,16 @@ pdl_cpage:
         call    mk_cons
         push    hl
         ld      hl, (dl_ptr)
+        ld      a, (dl_ncap)
+        or      a
+        jr      z, pdl_nfull
+        ld      e, a
+        ld      a, (dl_nlen)
+        cp      e
+        jr      c, pdl_nfull
+        ld      a, e
+        ld      (dl_nlen), a
+pdl_nfull:
         ld      a, (dl_nlen)
         ld      e, a
         ld      d, 0
@@ -797,6 +912,20 @@ pdl_cpage:
         call    mk_cons
         ld      (dl_list), hl
 pdl_adv:
+        ld      a, (dl_slice)           ; filled window:
+        or      a                       ; stop scanning
+        jr      z, pdl_adv2
+        ld      hl, (dl_end)
+        ld      de, (dl_start)
+        or      a
+        sbc     hl, de
+        jr      z, pdl_adv2             ; count probe: all
+        ld      hl, (dl_total)
+        ld      de, (dl_end)
+        or      a
+        sbc     hl, de
+        jp      nc, pdl_done
+pdl_adv2:
         ld      a, (fs_mode)
         cp      3
         jp      z, pdl_vadv
@@ -816,6 +945,15 @@ pdl_next:
 pdl_done:
         ld      a, (dl_gcon)
         ld      (gc_on), a
+        ld      a, (dl_slice)
+        or      a
+        jr      z, pdl_retlist
+        ld      hl, (dl_total)          ; (TOTAL entry ...)
+        add     hl, hl
+        inc     hl
+        ld      de, (dl_list)
+        jp      mk_cons
+pdl_retlist:
         ld      hl, (dl_list)
         ret
 
@@ -826,6 +964,14 @@ pdl_vfail:
         ld      a, h
         or      l
         jr      nz, pdl_done
+        ld      a, (dl_slice)           ; window past the end
+        or      a                       ; still reports TOTAL
+        jr      z, pdl_vfalse
+        ld      hl, (dl_total)
+        ld      a, h
+        or      l
+        jr      nz, pdl_done
+pdl_vfalse:
         ld      hl, 2                   ; #f
         ld      (dl_list), hl
         jr      pdl_done
@@ -836,6 +982,11 @@ pdl_vfail:
 ; holds the next start index between batches.
 pdl_v1:
         ld      hl, 0
+        ld      a, (dl_slice)
+        or      a
+        jr      z, pdl_v1go
+        ld      hl, (dl_start)
+pdl_v1go:
         ld      (dl_idx), hl
 pdl_vb:
         call    fsm_pb0                 ; drive, zeroed PB
@@ -843,10 +994,10 @@ pdl_vb:
         ld      de, FSMPB + 18
         ld      bc, 4
         ldir                            ; directory LE32
-        ld      hl, SCRBUF
+        ld      hl, linebuf
         ld      (FSMPB + 36), hl        ; entry buffer
         ld      (dl_ptr), hl
-        ld      a, 12                   ; SCRBUF / 32
+        ld      a, 4                    ; linebuf / 32
         ld      (FSMPB + 26), a         ; capacity, entries
         ld      hl, (dl_idx)
         ld      (FSMPB + 22), hl        ; start index

@@ -1798,8 +1798,8 @@ python3 - <<'PYEOF'
 import os
 for name in ("tscm", "tscmsh"):
     n = os.path.getsize("build/%s.bin" % name)
-    assert 0x4000 + n <= 0x7d30, "%s overlaps cons arena: %d" % (name, n)
-    print("%s.bin: %d bytes (load 0x4000, cons arena 0x7d30) PASS" % (name, n))
+    assert 0x4000 + n <= 0x7d90, "%s overlaps cons arena: %d" % (name, n)
+    print("%s.bin: %d bytes (load 0x4000, cons arena 0x7d90) PASS" % (name, n))
 PYEOF
 # YAHBI: the Hu-BASIC compatible interpreter (roadmap 57).
 # One source, two forms: the TOSD program (STANDALONE=0) and
@@ -4068,7 +4068,6 @@ build/tail.bin /BIN/TAIL 0x4000
 build/sort.bin /BIN/SORT 0x4000
 build/sed.bin /BIN/SED 0x4000
 build/awk.bin /BIN/AWK 0x4000
-build/more.bin /BIN/MORE 0x4000
 build/less.bin /BIN/LESS 0x4000
 build/diff.bin /BIN/DIFF 0x4000
 build/patch.bin /BIN/PATCH 0x4000
@@ -4102,6 +4101,10 @@ EOF
 # WAVTAPE came off tools.d88 on 2026-12-24 (TLINK
 # span expansion growth on a full disk; WAVTAPE
 # remains on uni2.d88).
+# MORE came off tools.d88 on 2026-12-26 (B16 FILER
+# window reading + dir-list window form growth on
+# a full disk; MORE remains on shell/UNI# disks,
+# LESS stays here).
 python3 tools/fs1v1 check build/tools.d88
 # FS1 (roadmap 68): the tape image carries a shell body
 # assembled at 0x1C00 (the two-stage boot's base), so a

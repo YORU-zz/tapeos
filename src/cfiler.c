@@ -343,10 +343,14 @@ static void edit(void)
         return;
     if (run_child("FD0:/BIN/TVI", tviargs))
         return;
-    if (run_child("KSCED", argbuf2))
-        return;
-    if (run_child("FD0:/BIN/KSCED", argbuf2))
-        return;
+    /* KSCED cannot open a path (image cap, B16):
+     * in a subdirectory fall through to SCED. */
+    if (cp[dv][0] == '/' && cp[dv][1] == 0) {
+        if (run_child("KSCED", argbuf2))
+            return;
+        if (run_child("FD0:/BIN/KSCED", argbuf2))
+            return;
+    }
     if (run_child("SCED", argbuf2))
         return;
     if (run_child("FD0:/BIN/SCED", argbuf2))
