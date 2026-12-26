@@ -1545,7 +1545,7 @@ eval_int:
         jp      pop_int
 
 ; ===============================================================
-; built-in functions (ep_func: token in A, 0xc0..0xde)
+; built-in functions (ep_func: token in A, 0xc0..0xe0)
 ; ===============================================================
 ep_func:
         sub     0c0h
@@ -1568,6 +1568,7 @@ func_table:
         dw err_syntax, err_syntax     ; TAB( / SPC( are
                                       ; PRINT-only
         dw fn_seval, fn_scall, fn_inputs, fn_scmerr
+        dw fn_sevals, fn_scalls
 ; fn_arg1: '(' expr ')' then pop_num -> FAC
 fn_arg1:
         ld      a, '('

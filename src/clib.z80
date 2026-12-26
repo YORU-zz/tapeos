@@ -69,6 +69,11 @@
 ;   fread/fwrite forms, shared body; in both SCC and
 ;   SCI -- SCI maps them to ids 38/39 in its table,
 ;   see tools/mkclibtab)
+;  44 x_scmsexpr 45 x_scmargv (2026-12-26, B21: the
+;   unified ABI consumers, same names/semantics as
+;   CC's scmeval_sexpr/scmcall_argv, shared body;
+;   in both SCC and SCI -- SCI maps them to ids
+;   40/41 in its table)
 ;  31 x_fflush (2026-12-18: the CC stdio fflush
 ;   counterpart; CFIO version 5 ctl flush)
 ;   (roadmap 118: the CFIO file-service gate; 24 also
@@ -131,6 +136,8 @@ X_FSAVE         equ     0c072h
 X_FLOADFILE     equ     0c075h
 X_FREAD         equ     0c07eh
 X_FWRITE        equ     0c081h
+X_SCMSEXPR      equ     0c084h
+X_SCMARGV       equ     0c087h
 
         org     __ORG__
 
@@ -2056,6 +2063,136 @@ RTB_43:
         ld      hl, 1                   ; fwrite marker
         push    hl
         jp      X_FREAD                 ; common body (42)
+
+; ---------------------------------------------------------------
+; 44: x_scmsexpr -- scmeval_sexpr(text, buf, cap):
+; marker entry into the shared body below (45).
+; ---------------------------------------------------------------
+RTB_44:
+        ld      hl, 71                  ; gate_eval_sexpr
+        push    hl
+        jp      X_SCMARGV               ; common body (45)
+        dw      X_SCMLOAD               ; dependency anchor
+
+; ---------------------------------------------------------------
+; 45: x_scmargv -- scmcall_argv(name, argc, argv, buf,
+; cap): the unified ABI form (gate v7, roadmap 249;
+; B21).  Any Scheme datum comes back as a write-form
+; S-expression string copied into buf (NUL-terminated);
+; the return is its length, or -1 on error, on cap
+; too small (scmerr 254, nothing copied then), or
+; with no core / a gate older than v7 (scmerr 251).
+; Same names and semantics as CC's SCHEME.H forms;
+; 44 (scmeval_sexpr) enters here with the gate offset
+; 71 pushed as a marker, this entry pushes 74.  Each
+; argv string is read by the gate as one datum.
+; ---------------------------------------------------------------
+RTB_45:
+        pop     hl                      ; marker or return
+        ld      a, h
+        or      a
+        jr      nz, xsx_direct          ; HL = return: argv
+        pop     hl                      ; real return: sexpr
+        xor     a                       ; mode 0 = sexpr
+        jr      xsx_mode
+xsx_direct:
+        ld      a, 3                    ; mode 3 = argv
+xsx_mode:
+        push    hl
+        push    af                      ; mode at (IY+3)
+        push    iy
+        ld      iy, 0
+        add     iy, sp                  ; arg1 at (IY+6)
+        ld      hl, (09000h)
+        ld      de, 04353h              ; "SC"
+        or      a
+        sbc     hl, de
+        jr      nz, xsx_err             ; no core: scmerr 251
+        ld      a, (09002h)
+        cp      7
+        jr      c, xsx_old              ; gate too old
+        ; buf/cap slots: sexpr (IY+8)/(IY+10),
+        ; argv (IY+12)/(IY+14)
+        push    iy
+        pop     hl
+        ld      de, 8
+        ld      a, (iy + 3)
+        or      a
+        jr      z, xsx_buf
+        ld      de, 12
+xsx_buf:
+        add     hl, de                  ; HL = &buf slot
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; DE = buf
+        inc     hl
+        ld      c, (hl)
+        inc     hl
+        ld      b, (hl)                 ; BC = cap
+        push    bc                      ; cap
+        push    de                      ; buf
+        ld      a, (iy + 3)
+        or      a
+        jr      nz, xsx_argv
+        ld      l, (iy + 6)
+        ld      h, (iy + 7)             ; HL = text
+        ld      bc, 0                   ; DE/BC unused: zero
+        ld      d, b                    ; them as CC does
+        ld      e, c
+        call    09047h                  ; gate_eval_sexpr
+        jr      xsx_copy
+xsx_argv:
+        ld      e, (iy + 10)
+        ld      d, (iy + 11)            ; DE = argv
+        ld      c, (iy + 8)
+        ld      b, (iy + 9)             ; BC = argc
+        ld      l, (iy + 6)
+        ld      h, (iy + 7)             ; HL = name
+        call    0904ah                  ; gate_call_argv
+xsx_copy:
+        pop     de                      ; buf
+        pop     bc                      ; cap
+        jr      c, xsx_err              ; gate error byte set
+        bit     7, b
+        jr      nz, xsx_cap             ; cap <= 0
+        ld      a, b
+        or      c
+        jr      z, xsx_cap
+        ld      hl, (09014h)            ; descriptor length
+        or      a
+        sbc     hl, bc                  ; len - cap
+        jr      nc, xsx_cap             ; len >= cap: no room
+        add     hl, bc                  ; HL = length again
+                                        ; for the NUL
+        push    hl                      ; return length
+        ld      a, h
+        or      l
+        jr      z, xsx_nul
+        ld      c, l
+        ld      b, h
+        ld      hl, (09012h)            ; descriptor address
+        ldir
+xsx_nul:
+        xor     a
+        ld      (de), a                 ; NUL-terminate
+        pop     hl                      ; length
+        jr      xsx_out
+xsx_cap:
+        ld      a, 0feh                 ; 254: cap too small
+        ld      (09003h), a
+xsx_err:
+        ld      hl, -1
+        jr      xsx_out
+xsx_old:
+        ld      a, 0fbh                 ; 251: gate too old
+        ld      (09003h), a
+xsx_none:
+        ld      hl, -1
+xsx_out:
+        pop     iy
+        pop     af                      ; discard the mode
+        ret
+        dw      X_SCMLOAD               ; dependency anchor
 
 RTB_END:
         end

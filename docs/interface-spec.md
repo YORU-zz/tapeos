@@ -1542,7 +1542,9 @@ EMM へ戻る際は核が面を非表示化する。
   helper表が置かれる（+22は`num_dispatch`）。v7 で
   統一 ABI 入口 gate_eval_sexpr（+71）／gate_call_argv
   （+74）が末尾追加され、Scheme 側 get-argc／get-argv と
-  合わせて全データを S 式文字列で往復できる。v3 は
+  合わせて全データを S 式文字列で往復できる。
+  消費者は CC／SmallC（SCC・SCI）／TinyBASIC／YAHBI の
+  4言語（2026-12-26、B21。形は docs/abi.md の表）。v3 は
   ロードマップ 154、v4 バインドは 149、v5 コンテキスト
   分離は 150、v6 オート GC は 151。フロントエンド
   partition はホスト供給の連続メモリ（11,760 バイト、

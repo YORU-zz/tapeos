@@ -545,29 +545,103 @@ udc_nx:
         ret
 
 ; ---------------------------------------------------------------
-; 20: x_seval -- SEVAL(text): evaluate the NUL-terminated
-; Scheme text through the embedded core's gate and return
-; the result converted to an int.  Errors (and a missing
-; core) return 0; SCMERR distinguishes.  The gate entry is
-; the fixed header at 09000h (see scheme-call.md).
+; 20: x_seval -- SEVAL(text) / SEVALX(text, buf, cap):
+; evaluate the NUL-terminated Scheme text through the
+; embedded core's gate.  A = 0 (SEVAL): return the
+; result converted to an int; errors and a missing
+; core return 0.  A = 1 (SEVALX, the unified ABI,
+; gate v7; B21): any datum comes back as a write-form
+; S-expression string copied into buf (NUL-terminated,
+; read it back with PEEK); the return is its length,
+; or -1 on error, on cap too small (SCMERR 254,
+; nothing copied), or with no core / a gate older
+; than v7 (SCMERR 251).  A = 2 is the shared copy
+; tail entered from x_scall's SCALLX form with
+; DE = buf, BC = cap, the caller's IY frame live and
+; SP = IY.  SCMERR distinguishes throughout.  The
+; gate entry is the fixed header at 09000h.
 ; ---------------------------------------------------------------
 RTB_20:
+        cp      2
+        jr      z, xse_tail             ; SCALLX copy tail
         push    iy
         ld      iy, 0
         add     iy, sp
-        ld      a, (09000h)
-        cp      'S'
+        ld      b, a                    ; B = mode
+        ld      hl, (09000h)
+        ld      de, 04353h              ; "SC"
+        or      a
+        sbc     hl, de
         jr      nz, xse_none
-        ld      a, (09001h)
-        cp      'C'
-        jr      nz, xse_none
+        ld      a, b
+        or      a
+        jr      z, xse_int
+        ld      a, (09002h)
+        cp      7
+        jr      c, xse_old              ; gate too old
+        ld      l, (iy + 8)
+        ld      h, (iy + 9)             ; HL = text pointer
+        call    09047h                  ; gate_eval_sexpr
+        jr      c, xse_err
+        ld      e, (iy + 6)
+        ld      d, (iy + 7)             ; DE = buf
+        ld      c, (iy + 4)
+        ld      b, (iy + 5)             ; BC = cap
+        jr      xse_tail
+xse_int:
         ld      l, (iy + 4)
         ld      h, (iy + 5)             ; HL = text pointer
         call    09007h                  ; gate_eval
         jr      nc, xse_ok
 xse_none:
         ld      hl, 0
+        ld      a, b
+        or      a
+        jr      z, xse_ok               ; int form: 0
+        dec     hl                      ; sexpr form: -1
+        jr      xse_ok
+xse_old:
+        ld      a, 0fbh                 ; 251: gate too old
+        ld      (09003h), a
+xse_err:
+        ld      hl, -1
 xse_ok:
+        pop     iy
+        ret
+; xse_tail: copy the gate result descriptor (+18
+; address / +20 length) into buf.  DE = buf, BC = cap,
+; IY frame live, SP = IY.  Returns the length, or -1
+; with SCMERR 254 when cap cannot hold it plus NUL.
+xse_tail:
+        bit     7, b
+        jr      nz, xse_cap             ; cap <= 0
+        ld      a, b
+        or      c
+        jr      z, xse_cap
+        ld      hl, (09014h)            ; descriptor length
+        push    hl
+        or      a
+        sbc     hl, bc                  ; len - cap
+        pop     hl
+        jr      nc, xse_cap             ; len >= cap
+        push    hl                      ; return length
+        ld      a, h
+        or      l
+        jr      z, xse_nul
+        ld      c, l
+        ld      b, h
+        ld      hl, (09012h)            ; descriptor address
+        ldir
+xse_nul:
+        xor     a
+        ld      (de), a                 ; NUL-terminate
+        pop     hl                      ; length
+        pop     iy
+        ret
+xse_cap:
+        ld      a, 0feh                 ; 254: cap too small
+        ld      (09003h), a
+        ld      hl, -1
         pop     iy
         ret
         ; dependency anchor: this word is registered by
@@ -577,26 +651,34 @@ xse_ok:
         dw      X_SCMLOAD
 
 ; ---------------------------------------------------------------
-; 21: x_scall -- SCALL(name, ...): call a Scheme procedure
-; by name with int arguments (at most 8; the gate enforces
-; it) and return its value converted to int.  Variadic
-; like PRINT: the code generator loads A with the number
-; of int arguments (after the name) before the CALL and
-; cleans the stack itself.  Argument slots lie at (IY+4)
-; last-first -- exactly the gate's argv order -- so the
-; gate reads them in place.  Errors and a missing core
-; return 0.
+; 21: x_scall -- SCALL(name, ...) / SCALLX(name, buf,
+; cap, datum...): call a Scheme procedure by name.
+; Variadic like PRINT: the code generator loads A with
+; the argument count before the CALL and cleans the
+; stack itself.  A bit 7 clear (SCALL): int arguments
+; (at most 8), result converted to int, errors and a
+; missing core return 0.  Argument slots lie at (IY+4)
+; last-first -- exactly the gate's argv order -- so
+; the gate reads them in place.  A bit 7 set (SCALLX,
+; the unified ABI; B21): each datum argument is a
+; string (literal or address) read by the gate as one
+; datum, and the result is the S-expression string
+; form copied into buf exactly as SEVALX (length or
+; -1, SCMERR 251/254 as there).  The gate's argv is
+; source order, so the slots are copied reversed into
+; a 16-byte stack frame.
 ; ---------------------------------------------------------------
 RTB_21:
         push    iy
         ld      iy, 0
         add     iy, sp
-        ld      b, a                    ; B = int argument count
-        ld      a, (09000h)
-        cp      'S'
-        jr      nz, xsc_none
-        ld      a, (09001h)
-        cp      'C'
+        ld      b, a                    ; B = count / mode
+        bit     7, b
+        jr      nz, xsc_sexpr
+        ld      hl, (09000h)
+        ld      de, 04353h              ; "SC"
+        or      a
+        sbc     hl, de
         jr      nz, xsc_none
         ld      l, b
         ld      h, 0
@@ -625,6 +707,115 @@ RTB_21:
 xsc_none:
         ld      hl, 0
 xsc_ok:
+        pop     iy
+        ret
+xsc_sexpr:
+        ld      a, b
+        and     07fh
+        ld      c, a                    ; C = datum count
+        ld      hl, (09000h)
+        ld      de, 04353h              ; "SC"
+        or      a
+        sbc     hl, de
+        jr      nz, xsc_xnone
+        ld      a, (09002h)
+        cp      7
+        jr      c, xsc_xold
+        ; slots: datum args at (IY+4) last-first, then
+        ; cap, buf, name at increasing addresses
+        push    iy
+        pop     hl
+        ld      a, c
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      de, 4
+        add     hl, de                  ; HL = &cap slot
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        push    de                      ; cap
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        push    de                      ; buf
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        push    de                      ; name
+        ld      hl, -16
+        add     hl, sp
+        ld      sp, hl                  ; argv frame (8 words)
+        ld      a, c
+        or      a
+        jr      z, xsc_xcall
+        ld      b, c                    ; copy count
+        push    iy
+        pop     hl
+        ld      de, 4
+        add     hl, de                  ; HL = &last datum slot
+        ld      a, c
+        add     a, a                    ; 2k: the push below
+        ld      e, a                    ; makes SP = argv - 2
+        ld      d, 0
+        push    hl
+        ld      hl, 0
+        add     hl, sp                   ; HL = argv base
+        add     hl, de
+        ex      de, hl                  ; DE = &argv[count-1]
+        pop     hl
+xsc_xcp:
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        inc     de
+        ld      a, (hl)
+        ld      (de), a
+        inc     hl
+        dec     de
+        dec     de
+        dec     de
+        djnz    xsc_xcp
+xsc_xcall:
+        ld      hl, 0
+        add     hl, sp
+        ex      de, hl                  ; DE = argv
+        push    de
+        ld      hl, 18                  ; name push above the
+        add     hl, sp                   ; argv frame (+2 saved DE)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl                  ; HL = name
+        pop     de                      ; DE = argv
+        ld      b, 0                    ; BC = argc (C kept)
+        call    0904ah                  ; gate_call_argv
+        ld      b, 0                    ; latch the carry:
+        jr      nc, xsc_xok             ; ADD HL,SP below
+        inc     b                       ; would destroy it
+xsc_xok:
+        ld      hl, 16
+        add     hl, sp
+        ld      sp, hl                  ; drop the argv frame
+        pop     hl                      ; name (discard)
+        pop     de                      ; buf
+        ld      a, b
+        pop     bc                      ; cap
+        or      a
+        jr      nz, xsc_xerr
+        ld      a, 2
+        jp      X_SCMEVAL               ; shared copy tail
+xsc_xold:
+        ld      a, 0fbh                 ; 251: gate too old
+        ld      (09003h), a
+        jr      xsc_xerr
+xsc_xnone:
+        ; no core: SCMERR reports 251
+xsc_xerr:
+        ld      hl, -1
         pop     iy
         ret
         ; dependency anchor (see x_seval): -> x_scmload.

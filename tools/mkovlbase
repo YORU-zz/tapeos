@@ -65,7 +65,7 @@ WHITELIST_SCCOVL = [
     "K_UNION",
     "syn_err",
     "ts_base",
-    "lex",
+    "lex", "lex_tok",
     "T_IDENT",
     "E_UNDEF",
     "p1_dup",
@@ -178,7 +178,8 @@ WHITELIST_SCCOVL = [
     "el_wa",
     "bm_set",
     "libdum",
-    "el_tgt",
+    "el_tgt", "cap_len", "el_entry", "el_cnt_at",
+    "el_bump", "el_prep",  # B21 running selfidx in emit_library
     "emit_call_lib", "C_ARGADR", "e_seq",
     "ef_tr", "ef_ck", "ef_val", "BITMAP",
     "obj_mode", "obj_nomain", "obj_globase", "gk_link",

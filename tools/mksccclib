@@ -40,7 +40,7 @@ NAMES = [
     "_x_fload", "_x_poolload", "scmbind", "fflush",
     "gets", "fgets", "fputs", "signal", "raise",
     "_revargs", "fsave", "fload", "rd", "wr", "fread",
-    "fwrite",
+    "fwrite", "scmeval_sexpr", "scmcall_argv",
 ]
 
 
@@ -86,19 +86,22 @@ def parse_clibtab(path):
         raise SystemExit(
             "mksccclib: LIB_NROUT %r, expected %d "
             "(NAMES table out of date)" % (nrout, len(NAMES)))
-    # libtab entry stream: dw off, dw len, dw selfidx,
-    # db nself, dw dumidx, db ndum (10 bytes).
+    # libtab entry stream: dw len, db nself, db ndum
+    # (4 bytes; off/selfidx/dumidx are cumulative).
     routines = []
     stream = words["libtab"]
     i = 0
+    off = selfidx = dumidx = 0
     for _ in range(nrout):
-        off, length, selfidx = stream[i:i + 3]
-        nself = stream[i + 3][1]
-        dumidx = stream[i + 4]
-        ndum = stream[i + 5][1]
+        length = stream[i]
+        nself = stream[i + 1][1]
+        ndum = stream[i + 2][1]
         routines.append((off, length, selfidx, nself,
                          dumidx, ndum))
-        i += 6
+        off += length
+        selfidx += nself
+        dumidx += ndum
+        i += 3
     libself = [(words["libself"][j], words["libself"][j + 1])
                for j in range(0, len(words["libself"]), 2)]
     libdum = []
@@ -144,7 +147,9 @@ def main(argv):
     # the full C name.  _x_poolload is the one over-long
     # case (2026-12-24: stock archive was BAD OBJECT on
     # the machine while host tlink.py accepted it).
-    member_names = {"_x_poolload": "_x_poolld"}
+    member_names = {"_x_poolload": "_x_poolld",
+                    "scmeval_sexpr": "scmevsexpr",
+                    "scmcall_argv": "scmclargv"}
     parts = ["TOSAR 1\n"]
     for rid in range(len(NAMES)):
         text = member_text(rid, routines, libself, libdum, img)

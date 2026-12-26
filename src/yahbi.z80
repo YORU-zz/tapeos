@@ -127,6 +127,8 @@ F_SEVAL   equ 0dbh
 F_SCALL   equ 0dch
 F_INPUTS  equ 0ddh      ; INPUT$
 F_SCMERR  equ 0deh
+F_SEVALS  equ 0dfh      ; SEVAL$ (unified ABI, B21)
+F_SCALLS  equ 0e0h      ; SCALL$
 
 ; variable types (entry +8): low bits = base type,
 ; 080h = array flag
@@ -632,6 +634,8 @@ kw_table:
         db F_PAI, "PAI", 0
         db F_TAB, "TAB(", 0
         db F_SPC, "SPC(", 0
+        db F_SEVALS, "SEVAL$", 0
+        db F_SCALLS, "SCALL$", 0
         db F_SEVAL, "SEVAL", 0
         db F_SCALL, "SCALL", 0
         db F_SCMERR, "SCMERR", 0

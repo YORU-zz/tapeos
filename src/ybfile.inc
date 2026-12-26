@@ -829,7 +829,11 @@ ll_process:
         pop     hl
         ld      (tok_base), hl
         ret
-asmbuf: ds 256
+; asmbuf shares linebuf (the immediate-input line
+; buffer, dead while LOAD executes): the 256 bytes
+; used to sit in the binary, where every byte shrinks
+; the program area below the SCMCORE seat (B21).
+asmbuf equ linebuf
 tokbuf2: ds 512
 
 ; ===============================================================
@@ -2203,6 +2207,157 @@ scm_argc: db 0
 scm_range: db 0
 scm_args: ds 16
 scm_argv: ds 16
+; fn_sevals: SEVAL$(string) -> string (unified ABI,
+; gate v7; B21).  Any Scheme datum comes back as a
+; write-form S-expression string (copied to the string
+; heap, so it survives the next gate call).  Errors, a
+; missing core and a gate older than v7 return ""
+; with SCMERR set (251 for the last two); a result
+; over 255 bytes (the string limit) is "" / 254.
+fn_sevals:
+        ld      a, '('
+        call    expect
+        call    eval_expr
+        ld      a, ')'
+        call    expect
+        call    pop_str
+        call    scm_str_copy
+        call    scm_ensure
+        jp      c, fss_empty            ; SCMERR = 251
+        ld      a, (SCMBASE + 2)
+        cp      7
+        jp      c, fss_old
+        ld      hl, scmbuf
+        call    SCMBASE + 71            ; gate_eval_sexpr
+        jp      c, fss_err
+        jp      fss_result
+; fn_scalls: SCALL$(name, datum$...) -> string.  Each
+; datum string is read by the gate as one datum
+; ("42" a number, "\"hi\"" a string, "(1 2)" a list).
+; At most 8 datum arguments (more is SCMERR 3,
+; E_ARITY); their total length plus NULs must fit
+; the 256-byte iobuf staging (more is SCMERR 254).
+; Result and errors as SEVAL$.
+fn_scalls:
+        ld      a, '('
+        call    expect
+        call    eval_expr               ; name string
+        call    pop_str
+        call    scm_str_copy
+        xor     a
+        ld      (scm_argc), a
+        ld      (scm_range), a          ; staging overflow
+        ld      hl, iobuf
+        ld      (scm_argp), hl
+fss_l:  call    peekok
+        cp      ')'
+        jr      z, fss_go
+        ld      a, ','
+        call    expect
+        call    eval_expr
+        call    pop_str                 ; HL = ptr, BC = len
+        ld      a, (scm_argc)
+        cp      8
+        jr      nc, fss_cnt             ; evaluate, don't store
+        ; fit check: argp + len + 1 <= iobuf + 256
+        push    hl
+        push    bc
+        ld      hl, (scm_argp)
+        add     hl, bc
+        inc     hl
+        ld      de, iobuf + 256
+        or      a
+        sbc     hl, de
+        pop     bc
+        pop     hl
+        jr      c, fss_fit
+        jr      z, fss_fit
+        ld      a, 1
+        ld      (scm_range), a
+        jr      fss_cnt
+fss_fit:
+        ld      de, (scm_argp)
+        ld      a, (scm_argc)
+        add     a, a
+        push    hl
+        push    bc
+        ld      l, a
+        ld      h, 0
+        push    de
+        ld      de, scm_argv
+        add     hl, de
+        pop     de
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d                 ; argv[argc] = argp
+        pop     bc
+        pop     hl
+        ld      a, b
+        or      c
+        jr      z, fss_nul
+        ldir                            ; DE = argp + len
+fss_nul:
+        xor     a
+        ld      (de), a
+        inc     de
+        ld      (scm_argp), de
+fss_cnt:
+        ld      a, (scm_argc)
+        inc     a
+        ld      (scm_argc), a
+        jr      fss_l
+fss_go: call    nxtok                   ; ')'
+        ld      a, (scm_argc)
+        cp      9
+        jr      c, fss_arity_ok
+        ld      a, 3                    ; E_ARITY
+        ld      (scm_err), a
+        jr      fss_empty
+fss_arity_ok:
+        ld      a, (scm_range)
+        or      a
+        jr      z, fss_call
+        ld      a, 0feh                 ; 254: staging full
+        ld      (scm_err), a
+        jr      fss_empty
+fss_call:
+        call    scm_ensure
+        jr      c, fss_empty
+        ld      a, (SCMBASE + 2)
+        cp      7
+        jr      c, fss_old
+        ld      hl, scmbuf
+        ld      de, scm_argv
+        ld      a, (scm_argc)
+        ld      c, a
+        ld      b, 0
+        call    SCMBASE + 74            ; gate_call_argv
+        jr      c, fss_err
+fss_result:
+        ld      a, (SCMBASE + 3)
+        ld      (scm_err), a
+        ld      bc, (SCMBASE + 20)      ; descriptor length
+        ld      a, b
+        or      a
+        jr      z, fss_copy
+        ld      a, 0feh                 ; 254: over 255 bytes
+        ld      (scm_err), a
+        jr      fss_empty
+fss_copy:
+        ld      hl, (SCMBASE + 18)      ; descriptor address
+        jp      heap_copy_push
+fss_old:
+        ld      a, 0fbh                 ; 251: gate too old
+        ld      (scm_err), a
+        jr      fss_empty
+fss_err:
+        ld      a, (SCMBASE + 3)
+        ld      (scm_err), a
+fss_empty:
+        ld      hl, scmbuf
+        ld      bc, 0
+        jp      heap_copy_push
+scm_argp: dw 0
 ; scm_str_copy: HL = ptr, BC = len -> scmbuf (NUL-term)
 scm_str_copy:
         ld      de, scmbuf
@@ -2220,4 +2375,9 @@ ssc_l:  ld      a, (hl)
 ssc_2:  xor     a
         ld      (de), a
         ret
-scmbuf: ds 256
+; scmbuf shares inbuf (the INPUT line buffer, dead
+; while an expression evaluates): the 256 bytes used
+; to sit in the binary, where every byte shrinks the
+; program area below the SCMCORE seat at 09000h
+; (B21: SEVAL$/SCALL$ growth is funded from here).
+scmbuf equ inbuf

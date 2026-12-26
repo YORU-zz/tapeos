@@ -88,11 +88,13 @@
 ;                   return from an include, and the
 ;                   directory sector is never live while
 ;                   source bytes are being served)
-;   0d800h..0da0fh  FORBUF / pnames / toksav / exp_seg /
-;                   libaddr / fdef (roadmap 118: moved
-;                   above the output image so the binary
-;                   could grow by 512 bytes for the file
-;                   library; below LINEBUF at 0da40h)
+;   0d800h..0da13h  FORBUF / pnames / toksav / exp_seg /
+;                   libaddr (roadmap 118: moved above
+;                   the output image so the binary could
+;                   grow by 512 bytes for the file
+;                   library; below LINEBUF at 0da40h;
+;                   fdef is at 0da10h in SCC and moved
+;                   to 0dd98h in SCI, 2026-12-26 B21)
 ;   08000h..        output file image (stub at 08000h,
 ;                   body at 0806dh); the image is capped
 ;                   so it ends by 0c800h
@@ -163,12 +165,23 @@ pnames          equ     0d8c0h          ; pass-1 K&R names (8 x 16)
 toksav          equ     0d940h          ; pending-token save (104)
 exp_seg         equ     0d9a8h          ; 24 bytes
 IF DEFINED SCI_BUILD
-libaddr         equ     0d9c0h          ; LIB_NROUT words (40: to 0da0fh)
+libaddr         equ     0d9c0h          ; LIB_NROUT words (42: to 0da13h)
+fdef            equ     0dd98h          ; FMAX bytes (24); above
+                                        ; fret_stid (0dd80h), below
+                                        ; the 0ddc0h temporaries.
+                                        ; Moved from 0da10h
+                                        ; 2026-12-26 (B21): the
+                                        ; unified-ABI pair grew
+                                        ; libaddr past it.
 ELSE
-libaddr         equ     0dd50h          ; SCC: 44 words above labtab2
-                                        ; (0d9c0h would cross fdef)
-ENDIF
+libaddr         equ     0dd48h          ; SCC: 46 words above labtab2
+                                        ; (0d9c0h would cross fdef;
+                                        ; lowered 8 bytes
+                                        ; 2026-12-26, B21, so the
+                                        ; 46th word ends below
+                                        ; fret_stid at 0dda8h)
 fdef            equ     0da10h          ; FMAX bytes (24)
+ENDIF
 capstk          equ     0d000h          ; for-capture save stack (256;
                                         ; SCIOVL5 also loads here in
                                         ; SCI, so only write-before-
@@ -2547,21 +2560,65 @@ copy_name:
 
 ; ---------------------------------------------------------------
 ; Library table access (clibtab.inc, generated from
-; clib.z80). Entry = 10 bytes: off, len, selfidx,
-; nself(1), dumidx, ndum(1).  (The dep mask was
-; dropped 2026-12-24; lay_sweep walks libdum.)
+; clib.z80). Entry = 4 bytes: len, nself(1), ndum(1);
+; off/selfidx/dumidx are cumulative sums over the
+; preceding entries (2026-12-26, B21; the dep mask
+; was dropped 2026-12-24 and lay_sweep walks libdum).
 ; ---------------------------------------------------------------
 lib_ptr:                                ; A = id -> HL
         ld      l, a
         ld      h, 0
         add     hl, hl                  ; *2
-        ld      e, l
-        ld      d, h
-        add     hl, hl                  ; *4
-        add     hl, hl                  ; *8
-        add     hl, de                  ; *10 (entry size)
+        add     hl, hl                  ; *4 (entry size)
         ld      de, libtab
         add     hl, de
+        ret
+
+; Library-walk helpers for the overlay's layout /
+; emit_library (B21 cumulative indices).  They live
+; in the base because the overlay seat is full; the
+; base gained the room from the 4-byte libtab entry.
+; el_entry: (el_tab) = entry of (lay_id); Z iff the
+; routine is not used.
+el_entry:
+        ld      a, (lay_id)
+        call    lib_ptr
+        ld      (el_tab), hl
+        ld      a, (lay_id)
+        jp      used_test
+; el_cnt_at: A = entry offset (2 nself / 3 ndum) ->
+; A = that count byte.
+el_cnt_at:
+        ld      e, a
+        ld      d, 0
+        ld      hl, (el_tab)
+        add     hl, de
+        ld      a, (hl)
+        ret
+; el_bump: HL = running-index word, A = delta byte.
+el_bump:
+        ld      e, a
+        ld      d, 0
+        ld      a, (hl)
+        add     a, e
+        ld      (hl), a
+        ret     nc
+        inc     hl
+        inc     (hl)
+        ret
+; el_prep: HL = pair table, DE = cumulative index,
+; A = count.  Sets (el_ptr)/(el_cnt); Z if none.
+el_prep:
+        ld      (el_cnt), a
+        push    hl
+        ex      de, hl                  ; HL = index
+        add     hl, hl
+        add     hl, hl                  ; *4 (pair size)
+        pop     de
+        add     hl, de                  ; &table[index]
+        ld      (el_ptr), hl
+        ld      a, (el_cnt)
+        or      a
         ret
 
 ; mark_used: A = library id; set its bit in used_mask.
@@ -6157,10 +6214,13 @@ exttab:
         db      35, 2, 0, "signal", 0
         db      36, 1, 0, "raise", 0
 IF DEFINED SCI_BUILD
-        ; SCI table ids 38/39 are fread/fwrite (the
-        ; templates are mapped there by mkclibtab)
+        ; SCI table ids 38/39 are fread/fwrite and
+        ; 40/41 the unified-ABI pair (the templates
+        ; are mapped there by mkclibtab)
         db      38, 4, 0, "fread", 0
         db      39, 4, 0, "fwrite", 0
+        db      40, 3, 0, "scmeval_sexpr", 0
+        db      41, 5, 0, "scmcall_argv", 0
 ELSE
         db      38, 4, 0, "fsave", 0
         db      39, 3, 0, "fload", 0
@@ -6168,6 +6228,8 @@ ELSE
         db      43, 4, 0, "fwrite", 0
         db      40, 1, 0, "rd", 0
         db      41, 2, 0, "wr", 0
+        db      44, 3, 0, "scmeval_sexpr", 0
+        db      45, 5, 0, "scmcall_argv", 0
 ENDIF
         db      0eeh
 
@@ -6186,7 +6248,7 @@ ENDIF
 ; must end below gtab).  Common gap: 0d4e0h..0d4ffh
 ; (above MACTAB, below DIRBUF).  Per-build gaps: SCC
 ; 0d9c0h.. (libaddr lives elsewhere there), SCI
-; 0da28h..0da3fh (above fdef, below LINEBUF) plus the
+; 0da28h..0da3fh (below LINEBUF) plus the
 ; layout words at 0dbf2h..0dbffh (above the SCI
 ; interactive overlay's variables, below labtab) and
 ; total_file/heap_blocks at 0daceh (below SWB; neither

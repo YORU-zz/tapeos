@@ -485,14 +485,12 @@ td_name:
         ld      hl, namebuf
         ld      de, td_namebuf
         call    copy16                  ; lex overwrites it
-        call    lex                     ; past the name
-        ld      a, (tok)
+        call    lex_tok                     ; past the name
         cp      '('
         jp      z, type_err              ; function typedef
         cp      '['
         jr      nz, td_reg
-        call    lex
-        ld      a, (tok)
+        call    lex_tok
         cp      T_NUM
         jp      nz, syn_err
         ld      hl, (tokval)
@@ -868,8 +866,7 @@ pts_def_new:
         ld      (st_defunion), a
         ld      hl, 0
         ld      (st_defsize), hl
-        call    lex                     ; first member type
-        ld      a, (tok)
+        call    lex_tok                     ; first member type
         cp      '}'
         jp      z, syn_err              ; empty struct
 pts_mem_lp:
@@ -925,8 +922,7 @@ pts_mname2:
         ld      a, (tok)
         cp      '['
         jr      nz, pts_mreg
-        call    lex
-        ld      a, (tok)
+        call    lex_tok
         cp      T_NUM
         jp      nz, syn_err
         ld      hl, (tokval)
@@ -1050,8 +1046,7 @@ pts_def_skip:
         ld      a, 1
         ld      (p1_depth), a
 pts_sk_lp:
-        call    lex
-        ld      a, (tok)
+        call    lex_tok
         or      a
         jp      z, syn_err
         cp      '{'
@@ -1929,8 +1924,7 @@ esh_mul:
 ; operand expression is parsed with emission suppressed
 ; (pass 0) and never evaluated.
 pu_sizeof:
-        call    lex                     ; past SIZEOF
-        ld      a, (tok)
+        call    lex_tok                     ; past SIZEOF
         cp      '('
         jp      nz, psz_expr
         call    lex                     ; token inside
@@ -1970,8 +1964,7 @@ psz_arrq:
         ld      a, (tok)
         cp      '['
         jr      nz, psz_trp
-        call    lex
-        ld      a, (tok)
+        call    lex_tok
         cp      T_NUM
         jp      nz, syn_err
         ld      hl, (tokval)
@@ -2085,8 +2078,7 @@ ppf_arrow:
         ld      a, (expr_stid)
         ld      (sub_stid), a
 ppf_mem:
-        call    lex                     ; member name
-        ld      a, (tok)
+        call    lex_tok                     ; member name
         cp      T_IDENT
         jp      nz, syn_err
         ld      a, (sub_stid)
@@ -2385,9 +2377,7 @@ lay_al:
         inc     hl
         ld      (hl), d
         ld      a, (lay_id)
-        call    lib_ptr
-        ld      de, 2
-        add     hl, de
+        call    lib_ptr                 ; len at entry +0
         ld      e, (hl)
         inc     hl
         ld      d, (hl)                 ; DE = routine length
@@ -2607,23 +2597,26 @@ lay_nomain2:
 ; lay_sweep: for each used routine, mark every
 ; libdum target used (the dependency closure; the
 ; dep mask was dropped 2026-12-24, the dummy list
-; already names exactly the dependencies).
+; already names exactly the dependencies).  The
+; libdum index is cumulative (B21): (pp_len) walks
+; it in id order, dead at layout time.
 lay_sweep:
         xor     a
         ld      (lay_id), a
+        ld      hl, 0
+        ld      (pp_len), hl            ; running dumidx
 lsw_lp:
         ld      a, (lay_id)
         cp      LIB_NROUT
         ret     nc
-        call    used_test
-        jr      z, lsw_nx
-        ld      a, (lay_id)
-        call    lib_ptr
-        ld      (el_tab), hl
-        ld      a, 7
+        call    el_entry
+        jr      z, lsw_adv
+        ld      a, 3
+        call    el_cnt_at               ; ndum
+        ld      de, (pp_len)
         ld      hl, libdum
         call    el_prep
-        jr      z, lsw_nx
+        jr      z, lsw_adv
 lsw_df:
         call    el_pair                 ; C = target id
         ld      a, c
@@ -2632,7 +2625,11 @@ lsw_df:
         dec     a
         ld      (el_cnt), a
         jr      nz, lsw_df
-lsw_nx:
+lsw_adv:
+        ld      a, 3
+        call    el_cnt_at               ; ndum
+        ld      hl, pp_len
+        call    el_bump
         ld      a, (lay_id)
         inc     a
         ld      (lay_id), a
@@ -2649,25 +2646,26 @@ emit_library:
         ld      (lay_cur), hl           ; body offset cursor
         xor     a
         ld      (lay_id), a
+        ld      hl, 0
+        ld      (lay_val), hl           ; running libimg off
+        ld      (cap_len), hl           ; running selfidx
+        ld      (pp_len), hl            ; running dumidx
 el_lp:
         ld      a, (lay_id)
         cp      LIB_NROUT
         jp      nc, el_done
-        call    used_test
-        jp      z, el_inc
-        ld      a, (lay_id)
-        call    lib_ptr
-        ld      (el_tab), hl
+        call    el_entry
+        jp      z, el_adv
         ; copy the template bytes: libimg + off -> OUTBASE + cur
+        ld      hl, (el_tab)
         ld      e, (hl)
         inc     hl
-        ld      d, (hl)                 ; DE = off
-        inc     hl
-        ld      c, (hl)
-        inc     hl
-        ld      b, (hl)                 ; BC = len
-        ld      (el_len), bc
+        ld      d, (hl)                 ; DE = len
+        ld      (el_len), de
+        ld      c, e
+        ld      b, d                    ; BC = len
         ld      hl, libimg
+        ld      de, (lay_val)           ; cumulative off
         add     hl, de                  ; source
         push    hl
         push    bc
@@ -2681,7 +2679,9 @@ el_lp:
         ; patch self references, then dummy
         ; (cross-routine) references; both lists are
         ; (pos, tgt) word pairs in libself/libdum.
-        ld      a, 4
+        ld      a, 2
+        call    el_cnt_at               ; nself
+        ld      de, (cap_len)
         ld      hl, libself
         call    el_prep
         jr      z, el_dum
@@ -2697,7 +2697,9 @@ el_sf:
         ld      (el_cnt), a
         jr      nz, el_sf
 el_dum:
-        ld      a, 7
+        ld      a, 3
+        call    el_cnt_at               ; ndum
+        ld      de, (pp_len)
         ld      hl, libdum
         call    el_prep
         jr      z, el_next
@@ -2721,29 +2723,6 @@ el_df:
         ld      (el_cnt), a
         jr      nz, el_df
         jr      el_next
-; el_prep: A = libtab field offset (4 self / 7 dummy),
-; HL = pair table.  Sets (el_ptr)/(el_cnt); Z if none.
-el_prep:
-        push    hl
-        ld      hl, (el_tab)
-        ld      e, a
-        ld      d, 0
-        add     hl, de
-        ld      e, (hl)
-        inc     hl
-        ld      d, (hl)                 ; index
-        inc     hl
-        ld      a, (hl)                 ; count (low byte)
-        ld      (el_cnt), a
-        pop     hl
-        add     hl, de
-        add     hl, de
-        add     hl, de
-        add     hl, de                  ; &table[index]
-        ld      (el_ptr), hl
-        ld      a, (el_cnt)
-        or      a
-        ret
 ; el_pair: DE = pos, BC = target word of the next pair.
 el_pair:
         ld      hl, (el_ptr)
@@ -2778,7 +2757,26 @@ el_next:
         ld      de, (el_len)
         add     hl, de
         ld      (lay_cur), hl
-el_inc:
+el_adv:
+        ; advance the cumulative off/selfidx/dumidx
+        ; past this entry, used or not (B21)
+        ld      hl, (el_tab)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; len
+        push    hl
+        ld      hl, (lay_val)
+        add     hl, de
+        ld      (lay_val), hl
+        pop     hl
+        ld      a, 2
+        call    el_cnt_at               ; nself
+        ld      hl, cap_len
+        call    el_bump
+        ld      a, 3
+        call    el_cnt_at               ; ndum
+        ld      hl, pp_len
+        call    el_bump
         ld      a, (lay_id)
         inc     a
         ld      (lay_id), a
@@ -2866,8 +2864,7 @@ p2_name:
         cp      T_IDENT
         jp      nz, syn_err
 p2_after_name:
-        call    lex
-        ld      a, (tok)
+        call    lex_tok
         cp      '('
         jp      z, parse_function
         jr      parse_global2
@@ -2880,8 +2877,7 @@ pg2_lp:
         ld      a, (tok)
         cp      '['
         jr      nz, pg2_nx
-        call    lex                     ; size
-        ld      a, (tok)
+        call    lex_tok                     ; size
         cp      ']'
         jr      nz, pg2_size
         call    lex                     ; unsized extern array
@@ -2889,8 +2885,7 @@ pg2_lp:
 pg2_size:
         cp      T_NUM
         jp      nz, syn_err
-        call    lex
-        ld      a, (tok)
+        call    lex_tok
         cp      ']'
         jp      nz, syn_err
         call    lex
@@ -2967,12 +2962,10 @@ pld_nm:
         ld      (al_arr), a
         ld      hl, (ts_elems)
         ld      (al_elems), hl
-        call    lex
-        ld      a, (tok)
+        call    lex_tok
         cp      '['
         jr      nz, pld_reg
-        call    lex
-        ld      a, (tok)
+        call    lex_tok
         cp      T_NUM
         jp      nz, syn_err
         ld      hl, (tokval)
@@ -2984,8 +2977,7 @@ pld_nm:
         ld      (al_elems), hl
         ld      a, 1
         ld      (al_arr), a
-        call    lex
-        ld      a, (tok)
+        call    lex_tok
         cp      ']'
         jp      nz, syn_err
         call    lex

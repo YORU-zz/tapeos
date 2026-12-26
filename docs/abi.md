@@ -20,9 +20,9 @@ TapeOS の各言語・各層が「外とどう繋がるか」を1枚に
 | 言語 | (1) 機械語呼出 | (2) call-in | (3) Scheme | (4) 外部実行 |
 |---|---|---|---|---|
 | CC | ○ ポインタ・関数ポインタ、asm モジュールを NEWASM で TOSOBJ 化してリンク | △ リンク時 asm⇔C 相互呼出、signal/atexit/qsort コールバック、`scmbind`（下記） | ○ `scmeval`/`scmcall`＋統一 ABI `scmeval_sexpr`/`scmcall_argv` | △ `system`/`exec` は成功時戻らない |
-| SmallC（SCC/SCI） | △ `peek`/`poke`。専用 CALL は無し。呼出規約は CC と統一（2026-12-24、int/char/ポインタ引数） | ○ `scmbind`、SCI は VECTAB 0xD600 経由で Scheme から呼出可 | ○ `scmeval`/`scmcall`（整数のみ）。統一 ABI 消費者は未了 | ― |
-| TinyBASIC | △ `peek`/`poke`。CALL は無し | △ 対話基盤を Scheme から VECTAB 経由で呼出可 | ○ `seval`/`scall`（整数のみ）。統一 ABI は未了 | × 起動手段なしと明記 |
-| YAHBI | ○ `PEEK`/`POKE`/`CALL` | ― | ○ `SEVAL`/`SCALL`（整数のみ）。統一 ABI は未了 | △ BASIC プログラムの LOAD/RUN のみ |
+| SmallC（SCC/SCI） | △ `peek`/`poke`。専用 CALL は無し。呼出規約は CC と統一（2026-12-24、int/char/ポインタ引数） | ○ `scmbind`、SCI は VECTAB 0xD600 経由で Scheme から呼出可 | ○ `scmeval`/`scmcall`＋統一 ABI `scmeval_sexpr`/`scmcall_argv`（CC と同名・同意味論） | ― |
+| TinyBASIC | △ `peek`/`poke`。CALL は無し | △ 対話基盤を Scheme から VECTAB 経由で呼出可 | ○ `seval`/`scall`＋統一 ABI `sevalx`/`scallx`（文字列型が無いためバッファ形） | × 起動手段なしと明記 |
+| YAHBI | ○ `PEEK`/`POKE`/`CALL` | ― | ○ `SEVAL`/`SCALL`＋統一 ABI `SEVAL$`/`SCALL$` | △ BASIC プログラムの LOAD/RUN のみ |
 | WICS | ○ `PEEK`/`POKE`/`INP`/`OUT`/`USR`/`CALL`、`ASM` 埋込（コンパイラ専用） | ― | ― | ― |
 | TSCM／SCMCORE | ○ `(call addr [val])`、`peek`/`poke`、TSCM は `seg-peek`/`seg-poke`/`syscall` | ○ TSCM `(primitive addr)` 登録（最大32個）、組込側はホストサービス登録（gate v4） | ○ 本体。ゲート v8、統一 ABI | ○ TSCM `(exec-program ...)` 戻る（要 EMM） |
 | TinyPerl | ― | ― | ― | × `system`/`exec` は die と明記 |
@@ -43,10 +43,14 @@ TapeOS の各言語・各層が「外とどう繋がるか」を1枚に
   公開する場合は本表の該当セルを埋める形で、
   規約（引数・戻り・エラー）を各言語仕様に書いて
   ください。
-- 統一 ABI（S 式文字列往復）の消費者は現状 CC
-  のみです。SmallC／TinyBASIC／YAHBI は整数形
-  までで、SEVAL$ 相当は後続項目です
-  （[unwired-inventory.md](unwired-inventory.md)）。
+- 統一 ABI（S 式文字列往復）の消費者は CC／
+  SmallC（SCC・SCI）／TinyBASIC／YAHBI の4言語
+  です（2026-12-26、棚卸し B21 で追随）。形は
+  言語の型に合わせます：C 系は `scmeval_sexpr`／
+  `scmcall_argv`、文字列型の無い TinyBASIC は
+  バッファ形 `sevalx`／`scallx`、YAHBI は
+  `SEVAL$`／`SCALL$`。WICS・Tiny 言語棚は
+  Scheme 列自体が空きのままです（上記）。
 - 戻る外部実行は TSCM／TASH のみです。CC の
   `system`/`exec` は呼び出し側を上書きするため
   戻りません（[lang-cc.md](lang-cc.md) 参照）。
@@ -175,8 +179,8 @@ C 側が保存しますが、AF/BC/DE/HL は壊れる前提で
 
 - 呼出側（C／SmallC／TinyBASIC／YAHBI）→Scheme：
   整数形 `scmeval`/`scmcall`（各言語の綴りは
-  上表）と、統一 ABI（S 式文字列往復、CC のみ
-  消費者）。値変換・エラーコードは各言語仕様と
+  上表）と、統一 ABI（S 式文字列往復、消費者4言語
+  の形は上表）。値変換・エラーコードは各言語仕様と
   `scheme.h` が正本です。
 - Scheme→ホスト機械語：`scmbind(name, addr, sig)`
   で名前＋シグネチャ登録し、Scheme からその

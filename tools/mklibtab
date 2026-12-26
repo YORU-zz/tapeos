@@ -8,11 +8,14 @@ same routine); words equal to 0xC000 + 3*id are calls to
 another routine (dummy addresses). From those facts this
 tool emits libtab.inc, which the compiler embeds:
 
-  libtab:  32 entries x 16 bytes (all words):
-             off, len, selfidx, nself, dumidx, ndum,
-             dep_lo, dep_hi
-           off/len locate the routine inside libimg;
-           selfidx/dumidx are indices into libself/libdum;
+  libtab:  32 entries x 8 bytes:
+             len(2), nself(1), ndum(1), dep_lo, dep_hi
+           (off/selfidx/dumidx dropped 2026-12-26,
+           B21: cumulative sums of len/nself/ndum over
+           the preceding entries, which the layout/
+           emit walks visit in id order; the saved
+           8 bytes per entry fund the unified-ABI
+           consumers under the 06b00h cap)
            dep is the dependency bitmask (routine ids).
   libself: per entry: pos(2) tgt(2) -- operand position and
            target, both relative to the routine start.
@@ -114,9 +117,9 @@ def main():
     sidx = didx = 0
     for i in range(NROUT):
         lines.append(
-            f"\tdw\t{bounds[i]},\t{bounds[i + 1] - bounds[i]},\t{sidx},"
-            f"\t{len(self_by[i])},\t{didx},\t{len(dum_by[i])},"
-            f"\t{deps[i] & 0xFFFF},\t{deps[i] >> 16}")
+            f"\tdw\t{bounds[i + 1] - bounds[i]}\n"
+            f"\tdb\t{len(self_by[i])},\t{len(dum_by[i])}\n"
+            f"\tdw\t{deps[i] & 0xFFFF},\t{deps[i] >> 16}")
         sidx += len(self_by[i])
         didx += len(dum_by[i])
     lines.append("libself:")

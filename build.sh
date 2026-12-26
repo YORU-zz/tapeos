@@ -3499,7 +3499,8 @@ python3 tools/putfiles build/yahbi.d88 --fs0 \
     build/scmcore2.bin .SCMCORE2 0xc800 \
     build/scmcold.bin .SCMCOLD 0xefa0 \
     src/fib.bas FIB 0x8000 \
-    src/guess.bas GUESS 0x8000
+    src/guess.bas GUESS 0x8000 \
+    src/scm.bas SCM 0x8000
 python3 tools/mkd88 build/bootstub.bin build/disasm.d88 0x2000 0x2000 full tp=1c
 python3 tools/putfiles build/disasm.d88 --fs0 \
     build/tapeos-x1.tosr .TOSBODY 0x2000 \

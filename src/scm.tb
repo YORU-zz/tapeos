@@ -5,7 +5,11 @@
    name, on an out-of-range argument (E_RANGE) and on a
    non-integer result (E_RESULT), and writes the result
    signature ("TBRS", tag 11) at 0E680h with words
-   (42, 5040, 144, 9, 0, 1, 252, 253).
+   (42, 5040, 144, 9, 0, 1, 252, 253).  It then shows
+   the unified ABI (B21): SEVALX writes a list result
+   as an S-expression string into a buffer at 0E700h
+   and SCALLX passes datum strings; their lengths and
+   the final SCMERR go to 0E6A0h as three words.
    Run on a disk WITHOUT SCMCORE, every call returns 0
    and SCMERR reports 251 (0FBh, core not loaded); the
    scmnc session checks the words
@@ -63,5 +67,27 @@ func int Main()
     print(e1)
     print()
     sig8(r1, r2, r3, e1, r4, e2, e3, e4)
+    r1 = sevalx("(list 1 'sym #t #f '() (cons 1 2))", 0xE700, 128)
+    print("SEXPR=")
+    d = 0
+    while d < r1
+        putc(peek(0xE700 + d))
+        d = d + 1
+    endwhile
+    print()
+    r2 = scallx("cons", 0xE700, 128, "1", "(2 3)")
+    print("ARGV=")
+    d = 0
+    while d < r2
+        putc(peek(0xE700 + d))
+        d = d + 1
+    endwhile
+    print()
+    poke(0xE6A0, r1 & 255)
+    poke(0xE6A1, (r1 >> 8) & 255)
+    poke(0xE6A2, r2 & 255)
+    poke(0xE6A3, (r2 >> 8) & 255)
+    poke(0xE6A4, scmerr() & 255)
+    poke(0xE6A5, 0)
     return 0
 endfunc

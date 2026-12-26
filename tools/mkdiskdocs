@@ -212,6 +212,7 @@ ELEMENTS = {
     "FATTST": "DOS-FAT16 外来形式の破壊的 FD 検証プログラム（スクラッチ像専用）",
     "FIB": "フィボナッチ数列サンプル（YAHBI）",
     "GUESS": "数当てゲーム・サンプル（YAHBI）",
+    "SCM": "Tiny Scheme ゲート呼び出しサンプル（YAHBI）",
     "FS2TST": "FS2 の検証プログラム（破壊的スイート含む）",
     "LOTST": "ループデバイス LO0: の検証プログラム",
     "MNXTST": "minix-fs 外来形式の破壊的 FD 検証プログラム（スクラッチ像専用）",

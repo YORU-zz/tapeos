@@ -1244,16 +1244,16 @@ cn_lp:
 
 ; ---------------------------------------------------------------
 ; Library table access (libtab.inc, generated from
-; tblib.z80). Entry = 16 bytes: off, len, selfidx, nself,
-; dumidx, ndum, dep_lo, dep_hi.
+; tblib.z80). Entry = 8 bytes: len, nself(1), ndum(1),
+; dep_lo, dep_hi; off/selfidx/dumidx are cumulative
+; sums over the preceding entries (2026-12-26, B21).
 ; ---------------------------------------------------------------
 lib_ptr:                                ; A = id -> HL
         ld      l, a
         ld      h, 0
         add     hl, hl
         add     hl, hl
-        add     hl, hl
-        add     hl, hl                  ; *16
+        add     hl, hl                  ; *8
         ld      de, libtab
         add     hl, de
         ret
@@ -1662,9 +1662,7 @@ lay_al:
         inc     hl
         ld      (hl), d
         ld      a, (lay_id)
-        call    lib_ptr
-        ld      de, 2
-        add     hl, de
+        call    lib_ptr                 ; len at entry +0
         ld      e, (hl)
         inc     hl
         ld      d, (hl)                 ; DE = routine length
@@ -1782,7 +1780,7 @@ lsw_lp:
         jr      z, lsw_nx
         ld      a, (lay_id)
         call    lib_ptr
-        ld      de, 12
+        ld      de, 4
         add     hl, de                  ; HL = &dep_lo
         ld      e, (hl)
         inc     hl
@@ -1851,27 +1849,29 @@ emit_library:
         ld      (lay_cur), hl           ; body offset cursor
         xor     a
         ld      (lay_id), a
+        ld      hl, 0
+        ld      (lsw_lo), hl            ; running libimg off
+        ld      (lsw_hi), hl            ; running selfidx
+        ld      (lay_val), hl           ; running dumidx
 el_lp:
         ld      a, (lay_id)
         cp      LIB_NROUT
         jp      nc, el_done
-        call    used_test
-        jp      z, el_inc
-        ld      a, (lay_id)
         call    lib_ptr
         ld      (el_tab), hl
+        ld      a, (lay_id)
+        call    used_test
+        jp      z, el_adv
         ; copy the template bytes: libimg + off -> OUTBASE + cur
-        ld      de, 0
-        add     hl, de                  ; HL = entry (off at +0)
+        ld      hl, (el_tab)
         ld      e, (hl)
         inc     hl
-        ld      d, (hl)                 ; DE = off
-        inc     hl
-        ld      c, (hl)
-        inc     hl
-        ld      b, (hl)                 ; BC = len
-        ld      (el_len), bc
+        ld      d, (hl)                 ; DE = len
+        ld      (el_len), de
+        ld      c, e
+        ld      b, d                    ; BC = len
         ld      hl, libimg
+        ld      de, (lsw_lo)            ; cumulative off
         add     hl, de                  ; source
         push    hl
         push    bc
@@ -1884,14 +1884,11 @@ el_lp:
         ldir
         ; patch self references
         ld      hl, (el_tab)
-        ld      de, 4
-        add     hl, de
-        ld      e, (hl)
         inc     hl
-        ld      d, (hl)                 ; selfidx
         inc     hl
-        ld      a, (hl)                 ; nself (low byte)
+        ld      a, (hl)                 ; nself
         ld      (el_cnt), a
+        ld      de, (lsw_hi)            ; cumulative selfidx
         ld      hl, libself
         add     hl, de
         add     hl, de
@@ -1941,14 +1938,12 @@ el_sf:
 el_dum:
         ; patch dummy (cross-routine) references
         ld      hl, (el_tab)
-        ld      de, 8
-        add     hl, de
-        ld      e, (hl)
         inc     hl
-        ld      d, (hl)                 ; dumidx
         inc     hl
-        ld      a, (hl)                 ; ndum (low byte)
+        inc     hl
+        ld      a, (hl)                 ; ndum
         ld      (el_cnt), a
+        ld      de, (lay_val)           ; cumulative dumidx
         ld      hl, libdum
         add     hl, de
         add     hl, de
@@ -2000,7 +1995,32 @@ el_next:
         ld      de, (el_len)
         add     hl, de
         ld      (lay_cur), hl
-el_inc:
+el_adv:
+        ; advance the cumulative off/selfidx/dumidx
+        ; past this entry, used or not (B21)
+        ld      hl, (el_tab)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                 ; len
+        push    hl
+        ld      hl, (lsw_lo)
+        add     hl, de
+        ld      (lsw_lo), hl
+        pop     hl
+        inc     hl
+        ld      e, (hl)                 ; nself
+        ld      d, 0
+        push    hl
+        ld      hl, (lsw_hi)
+        add     hl, de
+        ld      (lsw_hi), hl
+        pop     hl
+        inc     hl
+        ld      e, (hl)                 ; ndum
+        ld      d, 0
+        ld      hl, (lay_val)
+        add     hl, de
+        ld      (lay_val), hl
         ld      a, (lay_id)
         inc     a
         ld      (lay_id), a
@@ -3591,17 +3611,27 @@ pc_alp:
         jr      pc_pushed
 pc_str:
         ; a string literal is allowed only as the first
-        ; argument of SEVAL / SCALL (the Scheme text /
-        ; procedure name; libids 0feh / 0fdh) and of
-        ; FOPEN (the file name; libid 27, roadmap 117);
+        ; argument of SEVAL / SCALL / SEVALX / SCALLX
+        ; (the Scheme text / procedure name; libids
+        ; 0feh / 0fdh / 0fch / 0fbh), as a SCALLX
+        ; argument after name/buf/cap (each is read by
+        ; the gate as one datum, B21), and of FOPEN
+        ; (the file name; libid 27, roadmap 117);
         ; everywhere else it stays E_STR as before
         ld      a, (pc_n)
         or      a
-        jr      nz, pc_strerr
+        jr      z, pc_str1
+        cp      3
+        jr      c, pc_strerr
+        ld      a, (pc_libid)
+        cp      0fbh
+        jr      z, pc_strgo             ; SCALLX datum arg
+        jr      pc_strerr
+pc_str1:
         ld      a, (pc_libid)
         cp      27
         jr      z, pc_strgo
-        cp      0fdh
+        cp      0fbh
         jr      c, pc_strerr
 pc_strgo:
         ld      a, 021h                 ; LD HL, literal
@@ -3630,6 +3660,8 @@ pc_fin:
         ld      a, (pc_libid)
         cp      0fdh
         jr      z, pc_scall             ; SCALL is variadic
+        cp      0fbh
+        jr      z, pc_scallx            ; SCALLX is variadic
         ld      a, (pc_n)
         ld      hl, pc_nargs
         cp      (hl)
@@ -3652,11 +3684,23 @@ pc_ext:
         ld      a, (pc_libid)
         cp      0feh
         jr      z, pc_seval             ; SEVAL -> routine 20
+        cp      0fch
+        jr      z, pc_sevalx            ; SEVALX -> routine 20
         call    mark_used
         ld      a, (pc_libid)
         call    emit_call_lib
         jr      pc_clean
 pc_seval:
+        xor     a                       ; A = 0: int form
+        jr      pc_sev2
+pc_sevalx:
+        ld      a, 1                    ; A = 1: sexpr form
+pc_sev2:
+        push    af
+        ld      a, 03eh                 ; LD A, mode
+        call    e_b
+        pop     af
+        call    e_b
         ld      a, 20
         call    mark_used
         ld      a, 20
@@ -3674,10 +3718,23 @@ pc_scall:
         cp      10
         jp      nc, pc_args
         dec     a
+        jr      pc_scall2
+pc_scallx:
+        ; SCALLX(name, buf, cap, datum...): 3..11 slots
+        ; (at most 8 datum arguments).  A = count with
+        ; bit 7 set selects the sexpr form in routine 21.
+        ld      a, (pc_n)
+        cp      3
+        jp      c, pc_args
+        cp      12
+        jp      nc, pc_args
+        sub     3
+        or      080h
+pc_scall2:
         ld      (pc_n2), a
         ld      a, 21
         call    mark_used
-        ld      a, 03eh                 ; LD A, int count
+        ld      a, 03eh                 ; LD A, count / mode
         call    e_b
         ld      a, (pc_n2)
         call    e_b
@@ -4345,7 +4402,9 @@ kwtab:
 ; ret: 0 = void, 1 = int. libid 0ffh = PRINT (special);
 ; 0feh = SEVAL and 0fdh = SCALL (special ids for library
 ; routines 20 / 21, roadmap id 61: their first argument is
-; a string literal, which the general grammar forbids).
+; a string literal, which the general grammar forbids);
+; 0fch = SEVALX and 0fbh = SCALLX (the unified-ABI
+; forms, B21, same routines with a mode in A).
 exttab:
         db      0ffh, 0, 0, "PRINT", 0
         db      8, 0, 1, "INPUT", 0
@@ -4359,6 +4418,8 @@ exttab:
         db      16, 1, 0, "PUTC", 0
         db      0feh, 1, 1, "SEVAL", 0
         db      0fdh, 0ffh, 1, "SCALL", 0
+        db      0fch, 3, 1, "SEVALX", 0
+        db      0fbh, 0ffh, 1, "SCALLX", 0
         db      23, 0, 1, "SCMERR", 0
         db      24, 0, 1, "ARGC", 0
         db      25, 1, 1, "ARGPTR", 0

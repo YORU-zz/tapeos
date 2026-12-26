@@ -59,10 +59,12 @@ ow_nobm:
         add     hl, de
         ld      (w_text), hl
         ld      (w_ptr), hl
-        ; clear the used-extern table (85 entries)
+        ; clear the used-extern table (90 entries:
+        ; k = 44 + libid, libid <= 45; B21 -- the
+        ; table was 85, short of fread/fwrite)
         ld      hl, w_used
         ld      de, w_used + 1
-        ld      bc, 84
+        ld      bc, 89
         ld      (hl), 0
         ldir
         ; first scan: record used externs (the bitmap
@@ -354,7 +356,7 @@ ow_exts:
         ld      (w_i), a
 owe_lp:
         ld      a, (w_i)
-        cp      85
+        cp      90
         ret     nc
         ld      l, a
         ld      h, 0
@@ -719,6 +721,8 @@ clib_names:
         db      "wr", 0                 ; 41
         db      "fread", 0              ; 42
         db      "fwrite", 0             ; 43
+        db      "scmeval_sexpr", 0      ; 44
+        db      "scmcall_argv", 0       ; 45
 
 w_text:   dw    0
 w_ptr:    dw    0
@@ -728,6 +732,6 @@ w_i:      db    0
 w_k:      db    0
 w_chunk:  db    0
 w_name:   defs  17
-w_used:   defs  85
+w_used:   defs  90
 
         end
