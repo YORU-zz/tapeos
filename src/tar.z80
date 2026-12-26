@@ -109,6 +109,8 @@ IDXBUF          equ     07900h
         include "src/lzrc.inc"
 
 tar_main:
+        xor     a
+        call    set_exit                ; B17: exit 0
         call    ver_check               ; -V/--version?
         ret     c                       ; banner only
         xor     a
@@ -196,10 +198,26 @@ tar_arch:
 tar_usage:
         ld      hl, msg_usage
         call    C_PRTMSG
-        ret
+        ld      a, 2
+        jp      set_exit
 tar_badname:
         ld      hl, msg_badname
         call    C_PRTMSG
+        ld      a, 1
+        jp      set_exit
+; set_exit: a = exit code -> ARGBUF+63 (spec 1.6).
+; 0 = done, 1 = error / missing file, 2 = usage.
+set_exit:
+        push    af
+        call    C_ARGADR
+        pop     af
+        ld      de, 63
+        add     hl, de
+        ld      (hl), a
+        ret
+set_exit_c:                             ; a=code, carry set
+        call    set_exit
+        scf
         ret
 tar_reserr:                             ; a = opp error
         ld      (la_carry), a
@@ -222,7 +240,9 @@ tar_reserr:                             ; a = opp error
         jr      z, tre_prt
         ld      hl, msg_badname
 tre_prt:
-        jp      C_PRTMSG
+        call    C_PRTMSG
+        ld      a, 1
+        jp      set_exit
 
 ; parse_mode: arg0 -> (t_mode) c/t/x, (t_z). carry=bad
 parse_mode:
@@ -517,26 +537,31 @@ tar_wrerr:
         jr      z, tar_full
         ld      hl, msg_notosd
         call    C_PRTMSG
-        ret
+        ld      a, 1
+        jp      set_exit
 tar_damaged:
         ld      hl, msg_damaged
         call    C_PRTMSG
-        ret
+        ld      a, 1
+        jp      set_exit
 tar_dirfull:
         ld      hl, msg_dirfull
         call    C_PRTMSG
-        ret
+        ld      a, 1
+        jp      set_exit
 tar_ioerr:
         ld      a, (io_err)
         cp      1
         jr      z, tar_full
         ld      hl, msg_ioerr
         call    C_PRTMSG
-        ret
+        ld      a, 1
+        jp      set_exit
 tar_full:
         ld      hl, msg_full
         call    C_PRTMSG
-        ret
+        ld      a, 1
+        jp      set_exit
 
 ; collect_files: build the create list (name/size/load/
 ; start per file) and (t_total) = tar stream size.
@@ -607,47 +632,47 @@ cf_resmsg:
         ld      hl, (cf_arg)
         call    print_str
         call    C_CRLF
-        scf
-        ret
+        ld      a, 1
+        jp      set_exit_c
 cf_bad:
         ld      hl, msg_badname2
         call    C_PRTMSG
         ld      hl, (cf_arg)
         call    print_str
         call    C_CRLF
-        scf
-        ret
+        ld      a, 1
+        jp      set_exit_c
 cf_missing:
         ld      hl, msg_nofile
         call    C_PRTMSG
         ld      hl, (cf_arg)
         call    print_str
         call    C_CRLF
-        scf
-        ret
+        ld      a, 1
+        jp      set_exit_c
 cf_bigfile:
         ld      hl, msg_bigfile
         call    C_PRTMSG
         ld      hl, (cf_arg)
         call    print_str
         call    C_CRLF
-        scf
-        ret
+        ld      a, 1
+        jp      set_exit_c
 cf_toomany:
         ld      hl, msg_toomany
         call    C_PRTMSG
-        scf
-        ret
+        ld      a, 1
+        jp      set_exit_c
 cf_notosd:
         ld      hl, msg_notosd
         call    C_PRTMSG
-        scf
-        ret
+        ld      a, 1
+        jp      set_exit_c
 tar_usage_c:
         ld      hl, msg_usage
         call    C_PRTMSG
-        scf
-        ret
+        ld      a, 2
+        jp      set_exit_c
 ; desc_to_entry: tmp_desc -> rdsec (name10 /
 ; start / size / load, the list_add_entry shape)
 desc_to_entry:
@@ -855,13 +880,13 @@ cf_done:
 cf_none:
         ld      hl, msg_nofiles
         call    C_PRTMSG
-        scf
-        ret
+        ld      a, 1
+        jp      set_exit_c
 cf_big:
         ld      hl, msg_toobig
         call    C_PRTMSG
-        scf
-        ret
+        ld      a, 1
+        jp      set_exit_c
 
 ; list_add_entry: HL = directory entry -> append to the
 ; create list, add to (t_total24), print name+size.
@@ -1724,6 +1749,8 @@ pa_rep_lp:
         pop     hl
         or      a
         jp      nz, pa_rep_nx
+        ld      a, 1
+        call    set_exit                ; missing filter
         push    hl
         ld      hl, msg_nofile
         call    C_PRTMSG
@@ -1738,7 +1765,8 @@ pa_rep_nx:
 pa_bad:
         ld      hl, msg_badtar
         call    C_PRTMSG
-        ret
+        ld      a, 1
+        jp      set_exit
 pa_desterr:                             ; a = opp error
         ld      (la_carry), a
         ld      hl, (cf_arg)
@@ -1760,16 +1788,22 @@ pa_desterr:                             ; a = opp error
         jr      z, pde_prt
         ld      hl, msg_badname
 pde_prt:
-        jp      C_PRTMSG
+        call    C_PRTMSG
+        ld      a, 1
+        jp      set_exit
 pa_same:
         ld      hl, msg_badname
-        jp      C_PRTMSG
+        call    C_PRTMSG
+        ld      a, 1
+        jp      set_exit
 pa_openerr:
         ld      hl, msg_noarch
         call    C_PRTMSG
         ld      hl, arch_name
         call    print_name10
-        jp      C_CRLF
+        call    C_CRLF
+        ld      a, 1
+        jp      set_exit
 
 ; pa_container_hdr: hdrbuf[0]=0 profile, [1..4] size
 ; -> (t_total), carry = bad

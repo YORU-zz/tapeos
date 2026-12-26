@@ -31,8 +31,8 @@
 ;
 ; File I/O goes through CFIO (roadmap 118), loaded by
 ; this program itself to 0x9000 when not resident
-; (the TinyAWK pattern). Script (4 KB at 0xC000) and
-; input (5 KB at 0xD000) are read whole into RAM
+; (the TinyAWK pattern). Script (4 KB at 0x5800) and
+; input (5 KB at 0x6800) are read whole into RAM
 ; because CFIO is single-open; output then streams
 ; through CFIO. Without a CFIO file on the disk SED
 ; refuses with NO CFIO and returns to the shell.
@@ -55,9 +55,12 @@ C_DREAD         equ     IOCS_BASE + 3 * 15
 C_MINFO         equ     IOCS_BASE + 3 * 31
 CFIO_BASE       equ     09000h
 DIRBUF          equ     08e00h
-SCRBUF          equ     0c000h
+; B17: buffers live below DIRBUF/CFIO, clear of the
+; TISH seat (0xC600-DF7F), CFIO buffers and EPOOL
+; (0xD000), so returning to TISH no longer degrades.
+SCRBUF          equ     05800h
 SCRMAX          equ     0fffh
-INBUF           equ     0d000h
+INBUF           equ     06800h
 INMAX           equ     13ffh
 MAXCMD          equ     32
 CMDSZ           equ     16

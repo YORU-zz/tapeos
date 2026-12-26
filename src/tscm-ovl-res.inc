@@ -43,6 +43,7 @@ io_drv          equ     auto_depth
 io_argn         equ     auto_left
 io_orig_co      equ     auto_have
 io_orig_ki      equ     auto_take
+io_orig_gl      equ     auto_cut
 io_rec          equ     sh_src
 io_sec          equ     sh_len
 io_off          equ     sh_i
@@ -666,6 +667,8 @@ exec_back:
         ld      (C_CONOUT + 1), hl
         ld      hl, (io_orig_ki)
         ld      (C_KEYIN + 1), hl
+        ld      hl, (io_orig_gl)
+        ld      (C_GETLIN + 1), hl
         ld      hl, (TRAMP + TD_OUTLEN)
         ld      (io_outlen), hl
         ld      a, (TRAMP + TD_OVF)

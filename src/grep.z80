@@ -38,9 +38,9 @@
 ; File I/O goes through CFIO (roadmap 118), loaded by
 ; this program itself to 0x9000 when not resident
 ; (the TinyAWK pattern). Each input file (5 KB at
-; 0xD000) is read whole into RAM because CFIO is
+; 0x6000) is read whole into RAM because CFIO is
 ; single-open; -o output accumulates in a 4 KB RAM
-; buffer at 0xC000 and is written out at the end
+; buffer at 0x5000 and is written out at the end
 ; (overflow aborts with an error and writes nothing).
 ; No banner is printed; -V or --version as the first
 ; argument shows the banner instead.
@@ -58,9 +58,12 @@ C_DREAD         equ     IOCS_BASE + 3 * 15
 C_MINFO         equ     IOCS_BASE + 3 * 31
 CFIO_BASE       equ     09000h
 DIRBUF          equ     08e00h
-OUTBUF          equ     0c000h
+; B17: buffers live below DIRBUF/CFIO, clear of the
+; TISH seat (0xC600-DF7F), CFIO buffers and EPOOL
+; (0xD000), so returning to TISH no longer degrades.
+OUTBUF          equ     05000h
 OUTMAX          equ     0fffh
-INBUF           equ     0d000h
+INBUF           equ     06000h
 INMAX           equ     13ffh
 
         org     04000h

@@ -163,10 +163,15 @@ io_plant:
         ld      hl, (C_KEYIN + 1)
         ld      (io_orig_ki), hl
         ld      (IOSEAT + ioh_orig_ki + 1 - ioh_start), hl
+        ld      hl, (C_GETLIN + 1)
+        ld      (io_orig_gl), hl
+        ld      (IOSEAT + ioh_orig_gl + 1 - ioh_start), hl
         ld      hl, IOSEAT
         ld      (C_CONOUT + 1), hl
         ld      hl, IOSEAT + ioh_keyin - ioh_start
         ld      (C_KEYIN + 1), hl
+        ld      hl, IOSEAT + ioh_getlin - ioh_start
+        ld      (C_GETLIN + 1), hl
         ret
 
 ; io_write_outfile: write the capture area back to
@@ -724,6 +729,81 @@ ioh_eof:
         pop     bc
         pop     af
         jp      IOSEAT + ioh_orig_ki - ioh_start
+ioh_getlin:                     ; B17: GETLIN supply
+        push    af
+        ld      a, (IOSEAT + ioh_flags - ioh_start)
+        and     2
+        jr      nz, ioh_glfeed
+        pop     af
+        jp      IOSEAT + ioh_orig_gl - ioh_start
+ioh_glfeed:
+        pop     af
+        push    bc
+        push    de
+        ld      (IOSEAT + ioh_glbuf - ioh_start), hl
+        ld      a, b
+        ld      (IOSEAT + ioh_glmax - ioh_start), a
+        xor     a
+        ld      (IOSEAT + ioh_gllen - ioh_start), a
+ioh_gllp:
+        ld      hl, (IOSEAT + ioh_inpos - ioh_start)
+        ld      de, (IOSEAT + ioh_inlen - ioh_start)
+        or      a
+        sbc     hl, de
+        jr      nc, ioh_gldone  ; EOF: empty/short line
+        ld      hl, (IOSEAT + ioh_inpos - ioh_start)
+        ld      de, 03000h
+        call    IOSEAT + ioh_seek - ioh_start
+        in      a, (c)
+        ld      (IOSEAT + ioh_char - ioh_start), a
+        ld      hl, (IOSEAT + ioh_inpos - ioh_start)
+        inc     hl
+        ld      (IOSEAT + ioh_inpos - ioh_start), hl
+        ld      a, (IOSEAT + ioh_char - ioh_start)
+        cp      10
+        jr      z, ioh_gldone
+        cp      13
+        jr      z, ioh_glcr
+        ld      b, a
+        ld      a, (IOSEAT + ioh_gllen - ioh_start)
+        ld      hl, IOSEAT + ioh_glmax - ioh_start
+        cp      (hl)
+        jr      nc, ioh_gllp    ; over max: discard
+        ld      hl, (IOSEAT + ioh_glbuf - ioh_start)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      (hl), b
+        inc     a
+        ld      (IOSEAT + ioh_gllen - ioh_start), a
+        jr      ioh_gllp
+ioh_glcr:                       ; swallow following LF
+        ld      hl, (IOSEAT + ioh_inpos - ioh_start)
+        ld      de, (IOSEAT + ioh_inlen - ioh_start)
+        or      a
+        sbc     hl, de
+        jr      nc, ioh_gldone
+        ld      hl, (IOSEAT + ioh_inpos - ioh_start)
+        ld      de, 03000h
+        call    IOSEAT + ioh_seek - ioh_start
+        in      a, (c)
+        cp      10
+        jr      nz, ioh_gldone
+        ld      hl, (IOSEAT + ioh_inpos - ioh_start)
+        inc     hl
+        ld      (IOSEAT + ioh_inpos - ioh_start), hl
+ioh_gldone:
+        ld      a, (IOSEAT + ioh_gllen - ioh_start)
+        ld      hl, (IOSEAT + ioh_glbuf - ioh_start)
+        ld      e, a
+        ld      d, 0
+        push    hl
+        add     hl, de
+        ld      (hl), 0
+        pop     hl
+        pop     de
+        pop     bc
+        ret
 ioh_seek:
         add     hl, de
         ld      de, (IOSEAT + ioh_base - ioh_start)
@@ -747,4 +827,8 @@ ioh_inpos:      dw      0
 ioh_base:       ds      3
 ioh_orig_co:    jp      0
 ioh_orig_ki:    jp      0
+ioh_orig_gl:    jp      0
+ioh_glbuf:      dw      0
+ioh_glmax:      db      0
+ioh_gllen:      db      0
 ioh_end:

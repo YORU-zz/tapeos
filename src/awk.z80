@@ -34,7 +34,7 @@
 ; (the tblib SCMCORE-loader pattern) when no live
 ; copy is resident, then uses its byte-stream gate.
 ; Script and input are read whole into RAM (script
-; 4 KB at 0xC000, input 5 KB at 0xD000) because CFIO
+; 2 KB at 0x7600, input 4 KB at 0x7E00) because CFIO
 ; is single-open; output then streams through CFIO
 ; (TOSD/FS1 writes stage up to 2048 bytes in CFIO).
 ; Without a CFIO file on the disk AWK refuses with
@@ -56,10 +56,13 @@ C_DREAD         equ     IOCS_BASE + 3 * 15
 C_MINFO         equ     IOCS_BASE + 3 * 31
 CFIO_BASE       equ     09000h
 DIRBUF          equ     08e00h
-SCRBUF          equ     0c000h
-SCRMAX          equ     0fffh
-INBUF           equ     0d000h
-INMAX           equ     13ffh
+; B17: buffers live below DIRBUF/CFIO, clear of the
+; TISH seat (0xC600-DF7F), CFIO buffers and EPOOL
+; (0xD000), so returning to TISH no longer degrades.
+SCRBUF          equ     07600h
+SCRMAX          equ     007ffh
+INBUF           equ     07e00h
+INMAX           equ     00fffh
 MAXVAR          equ     32
 VARSZ           equ     62              ; name8+value54
 VALSZ           equ     54              ; type+fp5+str48
