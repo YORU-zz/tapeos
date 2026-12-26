@@ -1154,7 +1154,44 @@ w_over:
         sbc     hl, de                  ; carry iff size < off+len
         ret
 
-; pass1: collect label targets.
+; collect_refs: insert the control-flow target
+; (d_tgt) and the data reference (d_ref) into the
+; label table when each lies inside the input range.
+; Out-of-range addresses stay numeric in the output.
+collect_refs:
+        ld      a, (d_tflg)
+        or      a
+        jr      z, cr_ref
+        ld      hl, (d_tgt)
+        call    lab_inrange
+cr_ref:
+        ld      a, (d_rflg)
+        or      a
+        ret     z
+        ld      hl, (d_ref)
+        jp      lab_inrange
+
+; lab_inrange: HL = address; label_insert it when
+; src_base <= HL < src_base + src_size.
+lab_inrange:
+        push    hl
+        ld      de, (src_base)
+        or      a
+        sbc     hl, de
+        pop     hl
+        ret     c                       ; below base
+        push    hl
+        ld      de, (src_base)
+        or      a
+        sbc     hl, de
+        ld      de, (src_size)
+        or      a
+        sbc     hl, de
+        pop     hl
+        ret     nc                      ; at/past end
+        jp      label_insert
+
+; pass1: collect label targets and data references.
 pass1:
         xor     a
         ld      (emit), a
@@ -1172,20 +1209,7 @@ p1_lp:
         ld      a, (d_kind)
         or      a
         jr      nz, p1_adv1
-        ld      a, (d_tflg)
-        or      a
-        jr      z, p1_adv
-        ld      hl, (d_tgt)
-        ld      de, (src_base)
-        or      a
-        sbc     hl, de
-        jr      c, p1_adv               ; target < base
-        ld      de, (src_size)
-        or      a
-        sbc     hl, de
-        jr      nc, p1_adv              ; target >= end
-        ld      hl, (d_tgt)
-        call    label_insert
+        call    collect_refs
 p1_adv:
         call    w_adv
         jr      p1_lp
@@ -1291,21 +1315,8 @@ p2_norst:
         call    w_adv
         jp      p2_lp
 p2_drybody:
-        ; collect an in-range target (as pass 1 does)
-        ld      a, (d_tflg)
-        or      a
-        jr      z, p2d_mark
-        ld      hl, (d_tgt)
-        ld      de, (src_base)
-        or      a
-        sbc     hl, de
-        jr      c, p2d_mark             ; target < base
-        ld      de, (src_size)
-        or      a
-        sbc     hl, de
-        jr      nc, p2d_mark            ; target >= end
-        ld      hl, (d_tgt)
-        call    label_insert
+        ; collect in-range targets/refs (as pass 1 does)
+        call    collect_refs
 p2d_mark:
         ; mark when a label sits in the interior
         ld      a, (d_len)
@@ -1708,8 +1719,8 @@ pr_tab:
 ; The decoder. decode examines the instruction at
 ; d_addr and fills d_len (total length including any
 ; prefix), d_kind (0 = canonical instruction,
-; 1 = data byte) and d_tgt / d_tflg (control-flow
-; target). With emit = 1 it also formats the
+; 1 = data byte), d_tgt / d_tflg (control-flow
+; target) and d_ref / d_rflg (nn data reference). With emit = 1 it also formats the
 ; instruction text via pc_*. Pass 2 calls decode
 ; with emit = 1 only for instructions a measure pass
 ; already found canonical, so a set_data path never
@@ -1828,6 +1839,24 @@ abs_set:
         ld      (d_tflg), a
         ret
 
+; ref_set / ref_set_ed: d_ref = the nn data-reference
+; operand (dw_op / ded_nn); sets d_rflg. HL = d_ref on
+; return, ready for pr_addr. Data references are
+; LD rp,nn, LD (nn),rp/A, LD rp/A,(nn) in the base map
+; and LD (nn),rp / LD rp,(nn) in the ED map (B24).
+; Immediate n, port n, RST vectors and (IX+d)
+; displacements are not addresses and never set this.
+ref_set:
+        call    dw_op
+        jr      ref_st
+ref_set_ed:
+        call    ded_nn
+ref_st:
+        ld      (d_ref), hl
+        ld      a, 1
+        ld      (d_rflg), a
+        ret
+
 ; pr_tgt: print d_tgt (label when one exists).
 pr_tgt:
         ld      hl, (d_tgt)
@@ -1838,6 +1867,7 @@ decode:
         xor     a
         ld      (d_pfx), a
         ld      (d_tflg), a
+        ld      (d_rflg), a
         ld      (d_plain), a
         ld      hl, (d_addr)
         ld      (d_opaddr), hl
@@ -1997,8 +2027,8 @@ d1l_ok:
         ld      a, (d_p)
         call    pr_rp
         call    pc_comma
-        call    dw_op
-        call    pr_hex16
+        call    ref_set
+        call    pr_addr
         ld      a, 3
         jp      fin
 dx0z2:
@@ -2032,7 +2062,7 @@ dx0z2_ldrr:                             ; LD rp,(nn)
         call    pc_comma
         ld      a, '('
         call    pc_ch
-        call    dw_op
+        call    ref_set
         call    pr_addr
         ld      a, ')'
         call    pc_ch
@@ -2047,7 +2077,7 @@ dx0z2_lda:                              ; LD A,(nn)
         call    pc_comma
         ld      a, '('
         call    pc_ch
-        call    dw_op
+        call    ref_set
         call    pr_addr
         ld      a, ')'
         call    pc_ch
@@ -2078,7 +2108,7 @@ dx0z2_strr:                             ; LD (nn),rp
         call    pc_str
         ld      a, '('
         call    pc_ch
-        call    dw_op
+        call    ref_set
         call    pr_addr
         ld      a, ')'
         call    pc_ch
@@ -2093,7 +2123,7 @@ dx0z2_sta:                              ; LD (nn),A
         call    pc_str
         ld      a, '('
         call    pc_ch
-        call    dw_op
+        call    ref_set
         call    pr_addr
         ld      a, ')'
         call    pc_ch
@@ -2552,9 +2582,11 @@ dx3z7_1:
         ld      hl, msg_rstdw
         call    pc_str
         call    dob2
-        ld      l, a
-        call    dob3
+        ld      (dw_lo), a              ; getb restores HL,
+        call    dob3                    ; so L cannot hold it
         ld      h, a
+        ld      a, (dw_lo)
+        ld      l, a
         call    pr_hex16
         ld      a, 4
         jp      fin
@@ -2766,7 +2798,7 @@ ded_z3:                                 ; LD (nn),rp / LD rp,(nn)
         call    pc_comma
         ld      a, '('
         call    pc_ch
-        call    ded_nn
+        call    ref_set_ed
         call    pr_addr
         ld      a, ')'
         call    pc_ch
@@ -2777,7 +2809,7 @@ ded_z3st:
         call    pc_str
         ld      a, '('
         call    pc_ch
-        call    ded_nn
+        call    ref_set_ed
         call    pr_addr
         ld      a, ')'
         call    pc_ch
@@ -3062,6 +3094,8 @@ d_rlen:         db      0
 d_kind:         db      0
 d_tgt:          dw      0
 d_tflg:         db      0
+d_ref:          dw      0
+d_rflg:         db      0
 d_plain:        db      0
 dw_lo:          db      0
 ud_v:           db      0
