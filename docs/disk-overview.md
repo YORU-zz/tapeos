@@ -20,17 +20,17 @@
 | [ep56.d88](#ep56-d88) | 二層リモートデバッガ盤 | FS0 | 可 | 17 | 991 レコード |
 | [fd.d88](#fd-d88) | FS2 システム・実証盤 | FS2 | 可 | 78 | 1 レコード |
 | [font.d88](#font-d88) | 漢字フォント盤 | FS0 | 可 | 7 | 921 レコード |
-| [man.d88](#man-d88) | man ページ盤 1/4 | FS2 | 可 | 56 | 64 レコード |
-| [man2.d88](#man2-d88) | man ページ盤 2/4 | FS2 | 可 | 56 | 64 レコード |
-| [man3.d88](#man3-d88) | man ページ盤 3/4 | FS2 | 可 | 56 | 64 レコード |
-| [man4.d88](#man4-d88) | man ページ盤 4/4 | FS2 | 可 | 57 | 63 レコード |
+| [man.d88](#man-d88) | man ページ盤 1/4 | FS2 | 可 | 56 | 63 レコード |
+| [man2.d88](#man2-d88) | man ページ盤 2/4 | FS2 | 可 | 56 | 63 レコード |
+| [man3.d88](#man3-d88) | man ページ盤 3/4 | FS2 | 可 | 56 | 63 レコード |
+| [man4.d88](#man4-d88) | man ページ盤 4/4 | FS2 | 可 | 57 | 62 レコード |
 | [mced.d88](#mced-d88) | MCED 専用盤 | FS0 | 可 | 5 | 1106 レコード |
 | [mdv.d88](#mdv-d88) | MDV／漢字エディタ盤 | FS0 | 可 | 20 | 525 レコード |
 | [pagebin.d88](#pagebin-d88) | ページングバイナリ盤 | FS2 | 可 | 23 | 584 レコード |
 | [prt.d88](#prt-d88) | PRT 専用盤 | FS0 | 可 | 7 | 1134 レコード |
 | [rdbg.d88](#rdbg-d88) | RDBG 専用盤 | FS0 | 可 | 5 | 1106 レコード |
-| [root.d88](#root-d88) | ルート盤 | FS2 | 可 | 57 | 40 レコード |
-| [shell.d88](#shell-d88) | 標準シェル盤 | FS2 | 可 | 69 | 0 レコード |
+| [root.d88](#root-d88) | ルート盤 | FS2 | 可 | 54 | 41 レコード |
+| [shell.d88](#shell-d88) | 標準シェル盤 | FS2 | 可 | 68 | 5 レコード |
 | [smallc.d88](#smallc-d88) | SmallC 盤 | FS0 | 可 | 51 | 273 レコード |
 | [tash.d88](#tash-d88) | TASH 専用盤 | FS2 | 可 | 19 | 669 レコード |
 | [tclas.d88](#tclas-d88) | Tiny 古典言語盤 | FS0 | 可 | 21 | 631 レコード |
@@ -43,7 +43,7 @@
 | [tjulia.d88](#tjulia-d88) | Tiny Julia 専用盤 | FS2 | 可 | 18 | 486 レコード |
 | [tlua.d88](#tlua-d88) | Tiny Lua 専用盤 | FS2 | 可 | 18 | 704 レコード |
 | [tlucid.d88](#tlucid-d88) | Tiny Lucid 専用盤 | FS0 | 可 | 17 | 832 レコード |
-| [tools.d88](#tools-d88) | ツール盤（データ盤） | FS2 | 不可（データ盤） | 53 | 3 レコード |
+| [tools.d88](#tools-d88) | ツール盤（データ盤） | FS2 | 不可（データ盤） | 52 | 6 レコード |
 | [tos.d88](#tos-d88) | TOS 標準セット盤 | FS1 | 可 | 38 | 456 レコード |
 | [toz.d88](#toz-d88) | Tiny Oz 専用盤 | FS0 | 可 | 26 | 727 レコード |
 | [tperl.d88](#tperl-d88) | Tiny Perl 専用盤 | FS2 | 可 | 15 | 582 レコード |
@@ -51,7 +51,7 @@
 | [tprolog.d88](#tprolog-d88) | Tiny Prolog 専用盤 | FS2 | 可 | 18 | 693 レコード |
 | [tpython.d88](#tpython-d88) | Tiny Python 専用盤 | FS0 | 可 | 17 | 848 レコード |
 | [trust.d88](#trust-d88) | Tiny Rust 専用盤 | FS0 | 可 | 28 | 651 レコード |
-| [uni.d88](#uni-d88) | Tiny UNI# DISK 1/3 | FS2 | 可 | 37 | 40 レコード |
+| [uni.d88](#uni-d88) | Tiny UNI# DISK 1/3 | FS2 | 可 | 36 | 42 レコード |
 | [uni2.d88](#uni2-d88) | Tiny UNI# DISK 2/3 | FS2 | 可 | 47 | 7 レコード |
 | [uni3.d88](#uni3-d88) | Tiny UNI# DISK 3/3 | FS2 | 可 | 71 | 2 レコード |
 | [yahbi.d88](#yahbi-d88) | YAHBI 単体パッケージ盤 | FS0 | 可（YAHBI 直行） | 11 | 1000 レコード |
@@ -686,7 +686,7 @@ DDMAP／PATHRUN／OVLMGR、ループデバイス一式と検証プログラム�
 
 MAN 本体、全トピック索引 MANINDEX と、個別文書から生成した man ページの一部を収めた起動盤です。
 
-- 形式：FS2／ファイル数：56／空き：64 レコード（16384 バイト）
+- 形式：FS2／ファイル数：56／空き：63 レコード（16128 バイト）
 
 ### 起動・システム要素
 
@@ -721,35 +721,36 @@ MAN 本体、全トピック索引 MANINDEX と、個別文書から生成した
 | `MAN/CWC.1` | 4920 | 0x0000 | man ページ |
 | `MAN/DATETIME.1` | 1985 | 0x0000 | man ページ |
 | `MAN/DELDIR.1` | 1336 | 0x0000 | man ページ |
+| `MAN/DIFF.1` | 3917 | 0x0000 | man ページ |
 | `MAN/ESCM-TSC.1` | 4135 | 0x0000 | man ページ |
+| `MAN/FALSE.1` | 3322 | 0x0000 | man ページ |
 | `MAN/FCOPY.1` | 6685 | 0x0000 | man ページ |
-| `MAN/FDIR.1` | 3518 | 0x0000 | man ページ |
-| `MAN/FNEW.1` | 3880 | 0x0000 | man ページ |
 | `MAN/GGDRV.1` | 5719 | 0x0000 | man ページ |
+| `MAN/GREP.1` | 3726 | 0x0000 | man ページ |
 | `MAN/GWTST.1` | 2351 | 0x0000 | man ページ |
 | `MAN/HEAD.1` | 3064 | 0x0000 | man ページ |
 | `MAN/HELP.1` | 2656 | 0x0000 | man ページ |
 | `MAN/INDEX.1` | 9277 | 0x0000 | man ページ |
-| `MAN/LINT.1` | 3789 | 0x0000 | man ページ |
 | `MAN/MAN.1` | 4342 | 0x0000 | man ページ |
 | `MAN/MANINDEX` | 8056 | 0x0000 | man 全トピック索引 |
+| `MAN/MATCH3.1` | 3587 | 0x0000 | man ページ |
 | `MAN/MCED.1` | 7720 | 0x0000 | man ページ |
-| `MAN/MKTOSD.1` | 3269 | 0x0000 | man ページ |
 | `MAN/MORE.1` | 6417 | 0x0000 | man ページ |
 | `MAN/NEWASM.1` | 11550 | 0x0000 | man ページ |
 | `MAN/OVLMGR.1` | 10597 | 0x0000 | man ページ |
+| `MAN/PATCH.1` | 3917 | 0x0000 | man ページ |
 | `MAN/PROF.1` | 2138 | 0x0000 | man ページ |
 | `MAN/RMM.1` | 4859 | 0x0000 | man ページ |
 | `MAN/SDBG.1` | 3002 | 0x0000 | man ページ |
 | `MAN/SETST.1` | 4954 | 0x0000 | man ページ |
 | `MAN/SHELL-A.1` | 1346 | 0x0000 | man ページ |
 | `MAN/SHELL-B.1` | 1214 | 0x0000 | man ページ |
-| `MAN/SHELL-R.1` | 3754 | 0x0000 | man ページ |
+| `MAN/SHELL-L.1` | 3165 | 0x0000 | man ページ |
 | `MAN/SHELL-T.1` | 1807 | 0x0000 | man ページ |
 | `MAN/SHELL-U.1` | 1066 | 0x0000 | man ページ |
-| `MAN/SORT.1` | 3203 | 0x0000 | man ページ |
 | `MAN/SOSCRN.1` | 5735 | 0x0000 | man ページ |
 | `MAN/SOSWRAP.1` | 2580 | 0x0000 | man ページ |
+| `MAN/STDIO.1` | 3763 | 0x0000 | man ページ |
 | `MAN/TFORT.1` | 1118 | 0x0000 | man ページ |
 | `MAN/TFORTH.1` | 610 | 0x0000 | man ページ |
 | `MAN/TIAD.1` | 6164 | 0x0000 | man ページ |
@@ -759,7 +760,6 @@ MAN 本体、全トピック索引 MANINDEX と、個別文書から生成した
 | `MAN/TPROLOG.1` | 2030 | 0x0000 | man ページ |
 | `MAN/TRUST.1` | 1223 | 0x0000 | man ページ |
 | `MAN/USE.1` | 7631 | 0x0000 | man ページ |
-| `MAN/USELOOP.1` | 4045 | 0x0000 | man ページ |
 | `MAN/WC.1` | 3493 | 0x0000 | man ページ |
 | `MAN/WICS-TOO.1` | 2298 | 0x0000 | man ページ |
 | `MAN/WICSC.1` | 3175 | 0x0000 | man ページ |
@@ -768,7 +768,7 @@ MAN 本体、全トピック索引 MANINDEX と、個別文書から生成した
 
 MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収めた起動盤です。
 
-- 形式：FS2／ファイル数：56／空き：64 レコード（16384 バイト）
+- 形式：FS2／ファイル数：56／空き：63 レコード（16128 バイト）
 
 ### 起動・システム要素
 
@@ -801,27 +801,26 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 | `MAN/CCAT.1` | 4920 | 0x0000 | man ページ |
 | `MAN/COBASE.1` | 9550 | 0x0000 | man ページ |
 | `MAN/COPY.1` | 11422 | 0x0000 | man ページ |
+| `MAN/CPMWRAP.1` | 3133 | 0x0000 | man ページ |
 | `MAN/CPP.1` | 7836 | 0x0000 | man ページ |
 | `MAN/CWD.1` | 1637 | 0x0000 | man ページ |
-| `MAN/DD.1` | 3241 | 0x0000 | man ページ |
 | `MAN/DEVCTRL.1` | 8853 | 0x0000 | man ページ |
+| `MAN/DIFFPATC.1` | 3917 | 0x0000 | man ページ |
 | `MAN/DIR.1` | 9062 | 0x0000 | man ページ |
 | `MAN/DISASM.1` | 5193 | 0x0000 | man ページ |
-| `MAN/DTERM.1` | 3758 | 0x0000 | man ページ |
 | `MAN/EXCALC.1` | 14985 | 0x0000 | man ページ |
 | `MAN/GGTST.1` | 5719 | 0x0000 | man ページ |
 | `MAN/GRAMOFF.1` | 2139 | 0x0000 | man ページ |
-| `MAN/GREP.1` | 3726 | 0x0000 | man ページ |
 | `MAN/HDDRV.1` | 6576 | 0x0000 | man ページ |
-| `MAN/IME.1` | 4041 | 0x0000 | man ページ |
+| `MAN/HOOKSV.1` | 3733 | 0x0000 | man ページ |
 | `MAN/JCONTST.1` | 5071 | 0x0000 | man ページ |
 | `MAN/KPROF.1` | 1017 | 0x0000 | man ページ |
 | `MAN/MANINDEX` | 8056 | 0x0000 | man 全トピック索引 |
-| `MAN/MATCH3.1` | 3587 | 0x0000 | man ページ |
 | `MAN/MKDIR.1` | 1586 | 0x0000 | man ページ |
+| `MAN/MKTAPE.1` | 3612 | 0x0000 | man ページ |
+| `MAN/MKTOSD.1` | 3269 | 0x0000 | man ページ |
 | `MAN/MMLTST.1` | 5151 | 0x0000 | man ページ |
 | `MAN/MON.1` | 1992 | 0x0000 | man ページ |
-| `MAN/NEWFILE.1` | 3259 | 0x0000 | man ページ |
 | `MAN/PAGER.1` | 6417 | 0x0000 | man ページ |
 | `MAN/PM.1` | 2701 | 0x0000 | man ページ |
 | `MAN/REBUILD.1` | 4248 | 0x0000 | man ページ |
@@ -831,7 +830,7 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 | `MAN/SHELL-I.1` | 6663 | 0x0000 | man ページ |
 | `MAN/SHELL-Q.1` | 792 | 0x0000 | man ページ |
 | `MAN/SHELL-W.1` | 2303 | 0x0000 | man ページ |
-| `MAN/STDIO.1` | 3763 | 0x0000 | man ページ |
+| `MAN/SHELL-X.1` | 3936 | 0x0000 | man ページ |
 | `MAN/SXFER.1` | 2392 | 0x0000 | man ページ |
 | `MAN/TAIL.1` | 3151 | 0x0000 | man ページ |
 | `MAN/TCLAS.1` | 1118 | 0x0000 | man ページ |
@@ -841,6 +840,7 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 | `MAN/TPYTHON.1` | 1487 | 0x0000 | man ページ |
 | `MAN/TSHELL.1` | 7926 | 0x0000 | man ページ |
 | `MAN/TUPL.1` | 3026 | 0x0000 | man ページ |
+| `MAN/TVI.1` | 3810 | 0x0000 | man ページ |
 | `MAN/WAVTAPE.1` | 6154 | 0x0000 | man ページ |
 | `MAN/WICS.1` | 2766 | 0x0000 | man ページ |
 | `MAN/WIDTH.1` | 3116 | 0x0000 | man ページ |
@@ -850,7 +850,7 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 
 MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収めた起動盤です。
 
-- 形式：FS2／ファイル数：56／空き：64 レコード（16384 バイト）
+- 形式：FS2／ファイル数：56／空き：63 レコード（16128 バイト）
 
 ### 起動・システム要素
 
@@ -880,35 +880,35 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 | `MAN/CAPABILI.1` | 2198 | 0x0000 | man ページ |
 | `MAN/CAPSUM.1` | 2198 | 0x0000 | man ページ |
 | `MAN/CGREP.1` | 4920 | 0x0000 | man ページ |
-| `MAN/CPMWRAP.1` | 3133 | 0x0000 | man ページ |
-| `MAN/ECHO.1` | 3249 | 0x0000 | man ページ |
+| `MAN/DD.1` | 3241 | 0x0000 | man ページ |
 | `MAN/EDIS.1` | 2687 | 0x0000 | man ページ |
+| `MAN/EP56TEST.1` | 3406 | 0x0000 | man ページ |
 | `MAN/FDDIAG.1` | 2439 | 0x0000 | man ページ |
+| `MAN/FDIR.1` | 3518 | 0x0000 | man ページ |
 | `MAN/FILER.1` | 6261 | 0x0000 | man ページ |
-| `MAN/FS1T.1` | 3650 | 0x0000 | man ページ |
+| `MAN/FNEW.1` | 3880 | 0x0000 | man ページ |
 | `MAN/FSUTIL.1` | 5981 | 0x0000 | man ページ |
 | `MAN/GFXDRV.1` | 7997 | 0x0000 | man ページ |
 | `MAN/GRAMON.1` | 2139 | 0x0000 | man ページ |
 | `MAN/GRAMSV.1` | 2879 | 0x0000 | man ページ |
 | `MAN/HDDTST.1` | 6576 | 0x0000 | man ページ |
-| `MAN/HOOKSV.1` | 3733 | 0x0000 | man ページ |
+| `MAN/HOOKTST.1` | 3733 | 0x0000 | man ページ |
 | `MAN/KANJI.1` | 2945 | 0x0000 | man ページ |
 | `MAN/KSCED.1` | 10979 | 0x0000 | man ページ |
 | `MAN/M4.1` | 8392 | 0x0000 | man ページ |
 | `MAN/MANINDEX` | 8056 | 0x0000 | man 全トピック索引 |
-| `MAN/MKTAPE.1` | 3612 | 0x0000 | man ページ |
 | `MAN/MMLDRV.1` | 5151 | 0x0000 | man ページ |
+| `MAN/MT.1` | 3761 | 0x0000 | man ページ |
+| `MAN/NEWFILE.1` | 3259 | 0x0000 | man ページ |
 | `MAN/OBASE.1` | 7078 | 0x0000 | man ページ |
 | `MAN/PAGEBIN.1` | 1917 | 0x0000 | man ページ |
-| `MAN/PATCH.1` | 3917 | 0x0000 | man ページ |
 | `MAN/PROCMGR.1` | 9050 | 0x0000 | man ページ |
 | `MAN/RCS.1` | 4781 | 0x0000 | man ページ |
-| `MAN/RESCTL.1` | 6276 | 0x0000 | man ページ |
+| `MAN/RESCTL.1` | 6339 | 0x0000 | man ページ |
 | `MAN/RGCS.1` | 2723 | 0x0000 | man ページ |
 | `MAN/RGEDIT.1` | 5191 | 0x0000 | man ページ |
 | `MAN/RREL.1` | 4214 | 0x0000 | man ページ |
 | `MAN/SCED.1` | 7468 | 0x0000 | man ページ |
-| `MAN/SED.1` | 3122 | 0x0000 | man ページ |
 | `MAN/SEDRV.1` | 4954 | 0x0000 | man ページ |
 | `MAN/SHELL-E.1` | 1447 | 0x0000 | man ページ |
 | `MAN/SHELL-G.1` | 4535 | 0x0000 | man ページ |
@@ -920,10 +920,10 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 | `MAN/TCOBOL.1` | 1118 | 0x0000 | man ページ |
 | `MAN/TINYBASI.1` | 12854 | 0x0000 | man ページ |
 | `MAN/TLUA.1` | 2017 | 0x0000 | man ページ |
-| `MAN/TOUCH.1` | 3249 | 0x0000 | man ページ |
+| `MAN/TOUCH.1` | 3322 | 0x0000 | man ページ |
 | `MAN/TOZ.1` | 1125 | 0x0000 | man ページ |
 | `MAN/TSCM.1` | 21665 | 0x0000 | man ページ |
-| `MAN/TVI.1` | 3810 | 0x0000 | man ページ |
+| `MAN/USELOOP.1` | 4045 | 0x0000 | man ページ |
 | `MAN/VSHOOT.1` | 10109 | 0x0000 | man ページ |
 | `MAN/WCAT.1` | 2298 | 0x0000 | man ページ |
 | `MAN/YAHBC.1` | 1375 | 0x0000 | man ページ |
@@ -932,7 +932,7 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 
 MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収めた起動盤です（2026-12-21 追加）。
 
-- 形式：FS2／ファイル数：57／空き：63 レコード（16128 バイト）
+- 形式：FS2／ファイル数：57／空き：62 レコード（15872 バイト）
 
 ### 起動・システム要素
 
@@ -965,22 +965,21 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 | `MAN/DDMAP.1` | 18384 | 0x0000 | man ページ |
 | `MAN/DEL.1` | 5857 | 0x0000 | man ページ |
 | `MAN/DIAGNOST.1` | 20268 | 0x0000 | man ページ |
-| `MAN/DIFF.1` | 3917 | 0x0000 | man ページ |
-| `MAN/DIFFPATC.1` | 3917 | 0x0000 | man ページ |
+| `MAN/DTERM.1` | 3758 | 0x0000 | man ページ |
+| `MAN/ECHO.1` | 3322 | 0x0000 | man ページ |
 | `MAN/EDAS.1` | 8963 | 0x0000 | man ページ |
 | `MAN/EMMDIAG.1` | 2721 | 0x0000 | man ページ |
-| `MAN/EP56TEST.1` | 3406 | 0x0000 | man ページ |
-| `MAN/FALSE.1` | 3249 | 0x0000 | man ページ |
 | `MAN/FMT.1` | 3362 | 0x0000 | man ページ |
+| `MAN/FS1T.1` | 3650 | 0x0000 | man ページ |
 | `MAN/GRMTST.1` | 2879 | 0x0000 | man ページ |
 | `MAN/GWDRV.1` | 2351 | 0x0000 | man ページ |
-| `MAN/HOOKTST.1` | 3733 | 0x0000 | man ページ |
+| `MAN/IME.1` | 4041 | 0x0000 | man ページ |
 | `MAN/INIT.1` | 4540 | 0x0000 | man ページ |
 | `MAN/JCON.1` | 5071 | 0x0000 | man ページ |
 | `MAN/LESS.1` | 6417 | 0x0000 | man ページ |
+| `MAN/LINT.1` | 3789 | 0x0000 | man ページ |
 | `MAN/MANINDEX` | 8056 | 0x0000 | man 全トピック索引 |
 | `MAN/MDV.1` | 12433 | 0x0000 | man ページ |
-| `MAN/MT.1` | 3761 | 0x0000 | man ページ |
 | `MAN/PIPE.1` | 2182 | 0x0000 | man ページ |
 | `MAN/PRT.1` | 3039 | 0x0000 | man ページ |
 | `MAN/PWD.1` | 1177 | 0x0000 | man ページ |
@@ -989,13 +988,14 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 | `MAN/RDGTST.1` | 1046 | 0x0000 | man ページ |
 | `MAN/SAR.1` | 5207 | 0x0000 | man ページ |
 | `MAN/SCALC.1` | 1916 | 0x0000 | man ページ |
+| `MAN/SED.1` | 3122 | 0x0000 | man ページ |
 | `MAN/SHELL-F.1` | 2606 | 0x0000 | man ページ |
 | `MAN/SHELL-K.1` | 1481 | 0x0000 | man ページ |
-| `MAN/SHELL-L.1` | 3165 | 0x0000 | man ページ |
 | `MAN/SHELL-M.1` | 1077 | 0x0000 | man ページ |
 | `MAN/SHELL-N.1` | 4579 | 0x0000 | man ページ |
+| `MAN/SHELL-R.1` | 3754 | 0x0000 | man ページ |
 | `MAN/SHELL-V.1` | 765 | 0x0000 | man ページ |
-| `MAN/SHELL-X.1` | 3936 | 0x0000 | man ページ |
+| `MAN/SORT.1` | 4151 | 0x0000 | man ページ |
 | `MAN/SOSFIL.1` | 6933 | 0x0000 | man ページ |
 | `MAN/TAR.1` | 6190 | 0x0000 | man ページ |
 | `MAN/TASH.1` | 4974 | 0x0000 | man ページ |
@@ -1006,7 +1006,7 @@ MAN 本体、全トピック索引 MANINDEX と、man ページの一部を収�
 | `MAN/TMAKE.1` | 10855 | 0x0000 | man ページ |
 | `MAN/TPASCAL.1` | 1118 | 0x0000 | man ページ |
 | `MAN/TPERL.1` | 1972 | 0x0000 | man ページ |
-| `MAN/TRUE.1` | 3249 | 0x0000 | man ページ |
+| `MAN/TRUE.1` | 3322 | 0x0000 | man ページ |
 | `MAN/TSCMSH.1` | 8682 | 0x0000 | man ページ |
 | `MAN/WGREP.1` | 2298 | 0x0000 | man ページ |
 | `MAN/YAHBI.1` | 9901 | 0x0000 | man ページ |
@@ -1175,7 +1175,7 @@ PAGEBIN と 80KB 超のデモ容器 PGDEMO を収めた FS2 起動盤です。64
 
 Minix root disk 的な1枚完結起動盤です。dd-mmap 環境、TISH 初期シェル、TSCM／SCED／TVI／RESCTL、ファイル操作とフィルター系を収めています。詳細は root-disk.md を参照してください。
 
-- 形式：FS2／ファイル数：57／空き：40 レコード（10240 バイト）
+- 形式：FS2／ファイル数：54／空き：41 レコード（10496 バイト）
 
 ### 起動・システム要素
 
@@ -1191,10 +1191,8 @@ Minix root disk 的な1枚完結起動盤です。dd-mmap 環境、TISH 初期�
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
 | `BIN/BLINK` | 3054 | 0x4000 | カーソル点滅の常駐モジュール（RMM 上） |
-| `BIN/CAL` | 1165 | 0x4000 | 日時・カレンダー（[個別文書](programs/datetime.md)） |
 | `BIN/CAT` | 1082 | 0x4000 | テキストファイル表示（[個別文書](programs/pager.md)） |
 | `BIN/COPY` | 9795 | 0x4000 | ファイルコピー／ディスク丸ごとコピー（[個別文書](programs/copy.md)） |
-| `BIN/DATE` | 794 | 0x4000 | 日時・カレンダー（[個別文書](programs/datetime.md)） |
 | `BIN/DD` | 3310 | 0x4000 | ブロックコピー（[個別文書](programs/dd.md)） |
 | `BIN/DDMAP` | 14318 | 0x4000 | デバイス直結 mmap（dd-mmap）（[個別文書](programs/ddmap.md)） |
 | `BIN/DEL` | 3898 | 0x4000 | ファイルの削除（[個別文書](programs/del.md)） |
@@ -1204,7 +1202,7 @@ Minix root disk 的な1枚完結起動盤です。dd-mmap 環境、TISH 初期�
 | `BIN/FDIR` | 10274 | 0x4000 | 外来形式ディスクの一覧（[個別文書](programs/fdir.md)） |
 | `BIN/FSUTIL` | 6676 | 0x4000 | FS2 ディレクトリ／リンク操作（[個別文書](programs/fsutil.md)） |
 | `BIN/GREP` | 2972 | 0x4000 | テキスト検索（[個別文書](programs/grep.md)） |
-| `BIN/HEAD` | 2716 | 0x4000 | 先頭行・先頭バイトの表示（[個別文書](programs/head.md)） |
+| `BIN/HEAD` | 2394 | 0x4000 | 先頭行・先頭バイトの表示（[個別文書](programs/head.md)） |
 | `BIN/LESS` | 2278 | 0x4000 | テキストファイル表示（[個別文書](programs/pager.md)） |
 | `BIN/MORE` | 1780 | 0x4000 | テキストファイル表示（[個別文書](programs/pager.md)） |
 | `BIN/OVLMGR` | 4166 | 0x4000 | OVLS オーバーレイ容器／OVLA 単一ファイルの差し替え・呼び出し（席は MM0: 高位ピン確保。本体実行は PATHRUN `-x` が本体のみ読込）（[個別文書](programs/ovlmgr.md)） |
@@ -1213,9 +1211,8 @@ Minix root disk 的な1枚完結起動盤です。dd-mmap 環境、TISH 初期�
 | `BIN/RMM` | 3016 | 0x4000 | 常駐モジュール基盤と BLINK／KEYMON（[個別文書](programs/rmm.md)） |
 | `BIN/SCED` | 9957 | 0x4000 | モーダル tiny-vim 風エディタ（[個別文書](programs/sced.md)） |
 | `BIN/SED` | 5370 | 0x4000 | ストリームエディタ（[個別文書](programs/sed.md)） |
-| `BIN/SORT` | 3751 | 0x4000 | 行の並べ替え（[個別文書](programs/sort.md)） |
-| `BIN/TAIL` | 2856 | 0x4000 | 末尾行・末尾バイトの表示（[個別文書](programs/tail.md)） |
-| `BIN/TIME` | 680 | 0x4000 | 日時・カレンダー（[個別文書](programs/datetime.md)） |
+| `BIN/SORT` | 7484 | 0x4000 | 行の並べ替え（[個別文書](programs/sort.md)） |
+| `BIN/TAIL` | 2534 | 0x4000 | 末尾行・末尾バイトの表示（[個別文書](programs/tail.md)） |
 | `BIN/TISH` | 6562 | 0x4000 | 小さいシェル（[個別文書](programs/tshell.md)） |
 | `BIN/TOUCH` | 3793 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/TRUE` | 136 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
@@ -1253,7 +1250,7 @@ Minix root disk 的な1枚完結起動盤です。dd-mmap 環境、TISH 初期�
 
 TMSH 標準シェルを中心に、TSCM／TSCMSH、フィルター系、外来形式モジュール等を収めた FS2 起動盤です。まず試す1枚として使えます。
 
-- 形式：FS2／ファイル数：69／空き：0 レコード（0 バイト）
+- 形式：FS2／ファイル数：68／空き：5 レコード（1280 バイト）
 
 ### 起動・システム要素
 
@@ -1308,14 +1305,13 @@ TMSH 標準シェルを中心に、TSCM／TSCMSH、フィルター系、外来�
 | `BIN/MKTAPE` | 3360 | 0x4000 | 起動可能テープの作成（[個別文書](programs/mktape.md)） |
 | `BIN/MKTOSD` | 3542 | 0x4000 | 起動可能FDの作成（[個別文書](programs/mktosd.md)） |
 | `BIN/MORE` | 1780 | 0x4000 | テキストファイル表示（[個別文書](programs/pager.md)） |
-| `BIN/RESCTL` | 4405 | 0x4000 | リソース管理（標準シェル i／n／z の外部コマンド版）（[個別文書](programs/resctl.md)） |
 | `BIN/RMM` | 3016 | 0x4000 | 常駐モジュール基盤と BLINK／KEYMON（[個別文書](programs/rmm.md)） |
 | `BIN/SED` | 5370 | 0x4000 | ストリームエディタ（[個別文書](programs/sed.md)） |
-| `BIN/SORT` | 3751 | 0x4000 | 行の並べ替え（[個別文書](programs/sort.md)） |
+| `BIN/SORT` | 7484 | 0x4000 | 行の並べ替え（[個別文書](programs/sort.md)） |
 | `BIN/SOSCRN` | 2042 | 0x4000 | S-OS画面・キーコールのTOS実装（[個別文書](programs/soscrn.md)） |
 | `BIN/SOSFIL` | 3428 | 0x4000 | S-OSファイルコールのTOS実装（[個別文書](programs/sosfil.md)） |
 | `BIN/SOSWRAP` | 4378 | 0x4000 | TapeOS用S-OSラッパー（互換レイヤ＋ローダー）（[個別文書](programs/soswrap.md)） |
-| `BIN/TAIL` | 2856 | 0x4000 | 末尾行・末尾バイトの表示（[個別文書](programs/tail.md)） |
+| `BIN/TAIL` | 2534 | 0x4000 | 末尾行・末尾バイトの表示（[個別文書](programs/tail.md)） |
 | `BIN/TISH` | 6562 | 0x4000 | 小さいシェル（[個別文書](programs/tshell.md)） |
 | `BIN/TSCM` | 15755 | 0x4000 | 単体版 Tiny Scheme（[個別文書](programs/tscm.md)） |
 | `BIN/TSCMSH` | 15757 | 0x4000 | 拡張シェル（TSCMSH＋.SHBODY）（[個別文書](programs/tscmsh.md)） |
@@ -1880,7 +1876,7 @@ TLUCID（Tiny Lucid、時系列ストリーム／fby・asa・upon・wvr 中心�
 
 FS2 標準ディレクトリ配置のデータ盤です。単体では起動しません。起動盤で立ち上げてから FD0: へ交換し、PATH 経由で使います。詳細は tools-disk.md を参照してください。
 
-- 形式：FS2／ファイル数：53／空き：3 レコード（768 バイト）
+- 形式：FS2／ファイル数：52／空き：6 レコード（1536 バイト）
 
 ### 起動・システム要素
 
@@ -1906,7 +1902,7 @@ FS2 標準ディレクトリ配置のデータ盤です。単体では起動し�
 | `BIN/DIR` | 7836 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `BIN/FSUTIL` | 6676 | 0x4000 | FS2 ディレクトリ／リンク操作（[個別文書](programs/fsutil.md)） |
 | `BIN/GREP` | 2972 | 0x4000 | テキスト検索（[個別文書](programs/grep.md)） |
-| `BIN/HEAD` | 2716 | 0x4000 | 先頭行・先頭バイトの表示（[個別文書](programs/head.md)） |
+| `BIN/HEAD` | 2394 | 0x4000 | 先頭行・先頭バイトの表示（[個別文書](programs/head.md)） |
 | `BIN/LESS` | 2278 | 0x4000 | テキストファイル表示（[個別文書](programs/pager.md)） |
 | `BIN/MT` | 2454 | 0x4000 | テープ操作（mt 相当）（[個別文書](programs/mt.md)） |
 | `BIN/PATCH` | 7560 | 0x4000 | 差分作成と適用（unified diff）（[個別文書](programs/diffpatch.md)） |
@@ -1914,13 +1910,12 @@ FS2 標準ディレクトリ配置のデータ盤です。単体では起動し�
 | `BIN/REN` | 11502 | 0x4000 | ファイル名変更（[個別文書](programs/ren.md)） |
 | `BIN/SAR` | 7528 | 0x4000 | オブジェクトアーカイブ（Small AR、TOSAR 1）（[個別文書](programs/sar.md)） |
 | `BIN/SED` | 5370 | 0x4000 | ストリームエディタ（[個別文書](programs/sed.md)） |
-| `BIN/SORT` | 3751 | 0x4000 | 行の並べ替え（[個別文書](programs/sort.md)） |
+| `BIN/SORT` | 7484 | 0x4000 | 行の並べ替え（[個別文書](programs/sort.md)） |
 | `BIN/SOSGST` | 207 | 0x8000 | SOSWRAP 検証用 S-OS ゲスト |
 | `BIN/SOSTST` | 36 | 0x8000 | SOSFIL 検証対象サンプル |
-| `BIN/TAIL` | 2856 | 0x4000 | 末尾行・末尾バイトの表示（[個別文書](programs/tail.md)） |
+| `BIN/TAIL` | 2534 | 0x4000 | 末尾行・末尾バイトの表示（[個別文書](programs/tail.md)） |
 | `BIN/TISH` | 6562 | 0x4000 | 小さいシェル（[個別文書](programs/tshell.md)） |
 | `BIN/TLINK` | 9908 | 0x4000 | 機上リンカー（TOSOBJ 1／TOSAR 1 アーカイブ）（[個別文書](programs/tlink.md)） |
-| `BIN/TOUCH` | 3793 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `BIN/TSCM` | 15755 | 0x4000 | 単体版 Tiny Scheme（[個別文書](programs/tscm.md)） |
 | `BIN/USE` | 4819 | 0x4000 | ドライバの組み込み／切り離し（[個別文書](programs/use.md)） |
 | `BIN/WC` | 2260 | 0x4000 | 行数・文字数・バイト数カウント（[個別文書](programs/wc.md)） |
@@ -2265,7 +2260,7 @@ TRUST（Tiny Rust、所有権・借用／let mut／match／Option・Result 中�
 
 全部入り3枚組の1枚目です。TSCMSH／TSCM／SCED、フィルター系、ファイル・メディア系、MDV、EDAS／NEWASM 等を収めています。詳細は uni-disk.md を参照してください。
 
-- 形式：FS2／ファイル数：37／空き：40 レコード（10240 バイト）
+- 形式：FS2／ファイル数：36／空き：42 レコード（10752 バイト）
 
 ### 起動・システム要素
 
@@ -2297,15 +2292,14 @@ TRUST（Tiny Rust、所有権・借用／let mut／match／Option・Result 中�
 | `BIN/FCOPY` | 12107 | 0x4000 | 外来形式⇔TOSD のファイル複写（[個別文書](programs/fcopy.md)） |
 | `BIN/FDIR` | 10274 | 0x4000 | 外来形式ディスクの一覧（[個別文書](programs/fdir.md)） |
 | `BIN/GREP` | 2972 | 0x4000 | テキスト検索（[個別文書](programs/grep.md)） |
-| `BIN/HEAD` | 2716 | 0x4000 | 先頭行・先頭バイトの表示（[個別文書](programs/head.md)） |
+| `BIN/HEAD` | 2394 | 0x4000 | 先頭行・先頭バイトの表示（[個別文書](programs/head.md)） |
 | `BIN/MDV` | 10230 | 0x4000 | Markdown ビューワー（[個別文書](programs/mdv.md)） |
-| `BIN/MKTOSD` | 3542 | 0x4000 | 起動可能FDの作成（[個別文書](programs/mktosd.md)） |
 | `BIN/NEWASM` | 11225 | 0x4000 | アセンブラ単体（[個別文書](programs/newasm.md)） |
 | `BIN/REN` | 11502 | 0x4000 | ファイル名変更（[個別文書](programs/ren.md)） |
 | `BIN/SCED` | 9957 | 0x4000 | モーダル tiny-vim 風エディタ（[個別文書](programs/sced.md)） |
 | `BIN/SED` | 5370 | 0x4000 | ストリームエディタ（[個別文書](programs/sed.md)） |
-| `BIN/SORT` | 3751 | 0x4000 | 行の並べ替え（[個別文書](programs/sort.md)） |
-| `BIN/TAIL` | 2856 | 0x4000 | 末尾行・末尾バイトの表示（[個別文書](programs/tail.md)） |
+| `BIN/SORT` | 7484 | 0x4000 | 行の並べ替え（[個別文書](programs/sort.md)） |
+| `BIN/TAIL` | 2534 | 0x4000 | 末尾行・末尾バイトの表示（[個別文書](programs/tail.md)） |
 | `BIN/TSCM` | 15755 | 0x4000 | 単体版 Tiny Scheme（[個別文書](programs/tscm.md)） |
 | `BIN/TSCMSH` | 15757 | 0x4000 | 拡張シェル（TSCMSH＋.SHBODY）（[個別文書](programs/tscmsh.md)） |
 

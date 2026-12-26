@@ -205,6 +205,7 @@ f2p_nocwd:
 f2p_ptr:        dw      0
 f2p_drv:        db      0
 
+        IF      NOT DEFINED F2_MINIMAL
 ; f2_resolve_dir: hl = directory path string ("" or
 ; "/" = root), a = drive -> hl = directory head block
 ; (0 = root convention), carry = not a directory /
@@ -307,3 +308,4 @@ f2p_lp:
         inc     hl
         djnz    f2p_lp
         ret
+        ENDIF

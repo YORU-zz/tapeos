@@ -90,7 +90,7 @@ tools-disk.md の既知の問題を参照）。
 | SED | SED（0x4000）＋.CFIO。サンプル FRUIT.TXT / FIX.SED | 同上 |
 | GREP | GREP（0x4000）＋.CFIO。サンプル FRUIT.TXT / VEG.TXT | 同上。入力ファイルが無い場合は無言で飛ばし終了コード2、残りを検索 |
 | WC | WC（0x4000）＋.CFIO。サンプル KANJI.TXT | 同上。入力ファイルが無い場合は無言で飛ばし終了コード1、残りを数える |
-| HEAD / TAIL / SORT | HEAD／TAIL／SORT（各0x4000、共通本体 src/filter.inc）＋.CFIO。サンプル FRUIT.TXT | 同上。入力ファイルが無い場合は無言で飛ばし終了コード1、残りを処理。保持・並べ替え容量は9,216バイト（HEAD遅延形・TAIL保持形の -o 時は5,120バイト） |
+| HEAD / TAIL / SORT | HEAD／TAIL／SORT（各0x4000、共通本体 src/filter.inc）＋.CFIO。サンプル FRUIT.TXT | 同上。入力ファイルが無い場合は無言で飛ばし終了コード1、残りを処理。保持容量は HEAD／TAIL 9,216バイト（HEAD遅延形・TAIL保持形の -o 時は5,120バイト）。SORT は小入力 RAM・大入力は中間ファイル `.SORTTMP0/1`（書込み可能な FD／RD ボリューム直下が必要）で外部マージ |
 | CAT | CAT（0x4000）＋.CFIO。サンプル PAGE.TXT / KANJI.TXT | .CFIO が無いと `NO CFIO` で戻る。入力ファイルが無い場合は無言で飛ばし終了コード1、残りを表示 |
 | MORE | MORE（0x4000）＋.CFIO。サンプル PAGE.TXT | 同上 |
 | LESS | LESS（0x4000）＋.CFIO。サンプル PAGE.TXT | 同上。15,872バイト／1,024行超は先頭のみ（`TRUNC` 表示） |
@@ -159,7 +159,7 @@ tools-disk.md の既知の問題を参照）。
 | HELP | HELP（0x4000）のみ | 付随ファイル依存なし |
 | KANJI | KANJI（0x4000）＋.MISAKI8（FD ドライブ0上） | フォントが無い／形式が違うと `<名前> FONT NOT FOUND ON DISK` で終了。RAMDISK 上の .MISAKI8 は読まない |
 | RMM / BLINK / KEYMON | RMM / BLINK / KEYMON（各 0x4000。KEYMON は fd.d88 のみ、RMM は shell.d88／fd.d88／uni3.d88、BLINK は fd.d88／uni3.d88（前面 PIN/UNPIN 成長で shell.d88 から移転））。プールは ENSURE 需要で自動伸長（事前初期化不要） | プールが伸長できない場合は `POOL CANNOT GROW`。RMM 未常駐で登録すると `NO RMM (INSTALL RMM FIRST)`。BLINK 未インストール時はカーソル点滅なし |
-| IME | IME（0x4000）。プールは ENSURE 需要で自動伸長（事前初期化不要）、HOOKSV 導入推奨（登録者として働く。無ければ旧方式フォールバック） | プールが伸長できない場合は `POOL CANNOT GROW`。EMMが無い場合は辞書のEMMコピーなしで変換のみ働く（`IME ON (NO EMM DICT)`）。JCON 併用は HOOKSV→JCON→IME→JCON 再導入の順。shell.d88／fd.d88 に収録（2026-12-17 に uni3.d88 から移動）（uni.d88からは3枚目へ移動） |
+| IME | IME（0x4000）。プールは ENSURE 需要で自動伸長（事前初期化不要）、HOOKSV 導入推奨（登録者として働く。無ければ旧方式フォールバック） | プールが伸長できない場合は `POOL CANNOT GROW`。EMMが無い場合は辞書のEMMコピーなしで変換のみ働く（`IME ON (NO EMM DICT)`）。JCON 併用は HOOKSV→JCON→IME→JCON 再導入の順。root.d88／uni3.d88 に収録（shell.d88 からは SORT 外部マージ成長の容量確保で2026-12-26に外しました）（uni.d88からは3枚目へ移動） |
 | PRT | PRT（0x4000）。サンプル PRTSMP.TXT / PRTSMP.BMP | 指定ファイルが無いと `NO FILE`。RAMDISK 上ファイルは読めない |
 | GRAMON / GRAMOFF | GRAMON / GRAMOFF（各 0x4000） | 付随ファイル依存なし。uni3.d88に収録（uni.d88からは移動）。無い場合はグラフィック面の表示切替ができない（デフォルト非表示のまま。K／MDV／KSCED の表示は各プログラムが自分で有効化する） |
 | RGCS | RGCS（0x4000） | 付随ファイル依存なし。外字フォント GAIJI8（0、任意。無ければ新規作成）の作成・編集。生ダンプ RGCS.PCG の書き出しは tools/mkgaiji の入力。uni3.d88／mdv.d88 に収録（shell.d88 は満杯で未収録） |

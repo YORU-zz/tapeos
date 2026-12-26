@@ -2127,7 +2127,6 @@ build/sort.bin /BIN/SORT 0x4000
 build/rmm.bin /BIN/RMM 0x4000
 build/ime.bin /BIN/IME 0x4000
 build/width.bin /BIN/WIDTH 0x4000
-build/resctl.bin /BIN/RESCTL 0x4000
 build/mktosd.bin /BIN/MKTOSD 0x4000
 build/mktape.bin /BIN/MKTAPE 0x4000
 build/soscrn.bin /BIN/SOSCRN 0x4000
@@ -2147,6 +2146,11 @@ build/cfio.bin /SHARE/.CFIO 0x9000
 build/tscmovl.bin /SHARE/.TSCMOVL 0
 src/INITRC /ETC/INITRC 0
 EOF
+# SORT external merge (2026-12-26) grew sort.bin by
+# 15 records: RESCTL came off shell.d88 (remains on
+# root/uni3), MKTOSD off uni.d88 (fd/shell/tos),
+# DATE/TIME/CAL off root.d88 (fd/uni3), TOUCH off
+# tools.d88 (fd/root/uni3).
 # WC + HEAD came off shell.d88 (B29 .SHBODY growth;
 # WC remains on root/tools, HEAD on uni/root/tools).
 # IMETEST came off fd.d88 (CFIO version 7
@@ -3633,7 +3637,6 @@ build/tail.bin /BIN/TAIL 0x4000
 build/sort.bin /BIN/SORT 0x4000
 build/fdir.bin /BIN/FDIR 0x4000
 build/fcopy.bin /BIN/FCOPY 0x4000
-build/mktosd.bin /BIN/MKTOSD 0x4000
 build/ren.bin /BIN/REN 0x4000
 build/mdv.bin /BIN/MDV 0x4000
 build/newasm.bin /BIN/NEWASM 0x4000
@@ -3982,9 +3985,6 @@ build/tshell.bin /BIN/TISH 0x4000
 build/rmm.bin /BIN/RMM 0x4000
 build/blink.bin /BIN/BLINK 0x4000
 build/width.bin /BIN/WIDTH 0x4000
-build/date.bin /BIN/DATE 0x4000
-build/time.bin /BIN/TIME 0x4000
-build/cal.bin /BIN/CAL 0x4000
 build/resctl.bin /BIN/RESCTL 0x4000
 build/tscm.bin /BIN/TSCM 0x4000
 build/tscmsh.bin /BIN/TSCMSH 0x4000
@@ -4129,7 +4129,6 @@ build/ren.bin /BIN/REN 0x4000
 build/del.bin /BIN/DEL 0x4000
 build/tlink.bin /BIN/TLINK 0x4000
 build/sar.bin /BIN/SAR 0x4000
-build/touch.bin /BIN/TOUCH 0x4000
 build/sostst.bin /BIN/SOSTST 0x8000
 build/sosgst.bin /BIN/SOSGST 0x8000
 build/tshell.bin /BIN/TISH 0x4000

@@ -5,7 +5,7 @@ TMAKE のレシピは外部プログラムしか実行できないため、TISH
 組み込みの `echo`／`true`／`false` ではレシピから使えません。
 その外部版と、ファイルの更新時刻を進める TOUCH を揃えました。
 TOUCH は `images/uni3.d88`（TMAKE と同じ3枚目）と
-`images/fd.d88` と tools.d88 の `/BIN` に、ECHO／TRUE／
+`images/fd.d88` と root.d88 の `/BIN` に（tools.d88 からは SORT 外部マージ成長の容量確保で2026-12-26に外しました）、ECHO／TRUE／
 FALSE は uni3.d88 と `images/cc2.d88` と tools.d88 の
 `/BIN` に収録しています（2026-12-19 に CFIO 版10 成長で
 ECHO／TRUE／FALSE は fd.d88 から再配分しました）。
