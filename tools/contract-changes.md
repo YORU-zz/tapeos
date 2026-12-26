@@ -214,3 +214,4 @@
 | 2026-12-26 02:09 JST | B | asa2yoru | 5 | B15 FS1 ver.1 residuals (queue q-20261219-051217-133): FSMVEN dispatch selects FS1/FS2 by PB-drive descriptor (cross-format second volume readable), DIR -- pattern, FDIR paging + RD0/RD1 foreign listing, RCS drive 2 + reader DE fix + FS1 basename limit, CC/CPP RD1:; HASH fdir/dir/rcs/fsmven/fsmven-test refreshed; SOSTST/SOSGST moved fd.d88 -> tools.d88 for FDIR growth; xmil verified, real-device unverified |
 | 2026-12-26 JST | B | Muse | 1 | B26 language file-layer FD-fixed residuals q-20261219-051217-741: shell L SCMCORE media search (RD0>RD1>FD) grows cmd_core; tapeos-4800 IOCS template offset 8215->8268, hash refresh. Real hardware unverified. |
 | 2026-12-26 13:58 JST | C | asa2yoru | 1 | B17: grep/sed/awk buffer relocation (awk caps 2K/4K), tar exit codes, TSCMSH GETLIN supply |
+| 2026-12-26 14:19 JST | B | muse | 1 | B19 machine info formal numbering, CAPSUM v2 EMM/CTC active probe |

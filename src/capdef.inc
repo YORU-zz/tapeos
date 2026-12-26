@@ -29,13 +29,17 @@
 ;
 ; Values are three-valued (spec section 10): unknown is
 ; never rounded down to no. Optional hardware whose
-; presence is not probed (EMM boards, analog palette,
-; family variants) answers CAP_UNK until roadmap 65/42
-; add active detection; the tables here are build-time
-; facts about the target machine only.
+; presence is not probed (analog palette, family
+; variants) answers CAP_UNK.  EMM and CTC are actively
+; probed on X1 builds (B19); other builds answer
+; CAP_UNK for them rather than guessing.
 ;
-; Machine codes are provisional driver-local values;
-; roadmap 65 owns the final numbering table.
+; Machine codes are the formal TOS numbering table
+; (B19, 2026-12-26): 0 unknown, 1 X1, 2 PC-8801,
+; 3 MZ-80B, 4 MZ-80K, 5 MZ-2000, 6 MZ-700.  Codes
+; are never reused; variants (X1turbo etc.) are
+; reported through capability IDs, not new codes,
+; until a build target of their own exists.
 
 CAP_NO          equ     0
 CAP_YES         equ     1
@@ -50,7 +54,9 @@ CAP_PSG         equ     4       ; PSG sound
 CAP_BEEP        equ     5       ; beeper (IOCS BEEP)
 CAP_FD          equ     6       ; floppy disk
 CAP_TAPE        equ     7       ; cassette tape
-CAP_SUM_N       equ     8
+CAP_EMM         equ     8       ; EMM board (active probe)
+CAP_CTC         equ     9       ; CTC timer (active probe)
+CAP_SUM_N       equ     10
 
 ; detail IDs (CAPDET, graphics-driver territory)
 CAPD_GRAM       equ     0       ; graphics RAM plane
@@ -63,8 +69,11 @@ CAPD_PCGREDEF   equ     6       ; PCG redefinition
 CAPD_TEXT80     equ     7       ; 80-column text
 CAP_DET_N       equ     8
 
-; provisional machine codes (roadmap 65 owns the table)
+; formal machine codes (B19)
+CAP_M_UNKNOWN   equ     0
 CAP_M_X1        equ     1
 CAP_M_PC88      equ     2
 CAP_M_MZ80B     equ     3
 CAP_M_MZ80K     equ     4
+CAP_M_MZ2000    equ     5
+CAP_M_MZ700     equ     6
