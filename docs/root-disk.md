@@ -77,11 +77,16 @@ RAMDISK／作業盤側に置く運用が前提です。
 interface-spec §3.7.2「ブート」・§3.7.6）。コマンドは
 `/BIN`、ドット名オーバーレイ（`.CFIO`／`.TSCMOVL` 等）は
 `/SHARE`、設定は `/ETC/INITRC`、文書は `/DOC`、サンプルは
-`/SAMPLE` に置き、ルートはブートストラップ例外
-（`.TOSBODY`／`.SHELL`／`.INIT`／`.EPOOL`／
-`.FSMVEN`／`.FS2MOD`／`.FS2UTL`／`.GTLEDIT`／
-`.HISTMOD`／`.DBGOVL`／`.SYSOVL`／`PATHRUN`／
-`.SHBODY`／`DDOVL`）のみです。FILER.SCM は
+`/SAMPLE` に置きます。ドット名モジュール
+（`.SHELL`／`.INIT`／`.EPOOL`／`.FSMVEN`／
+`.FS2MOD`／`.FS2WRT`／`.FS1MOD`／`.FS1WRT`／
+`.FS2UTL`／`.GTLEDIT`／`.HISTMOD`／`.DBGOVL`／
+`.SYSOVL`／`.SHBODY`）は 2026-12-26 にルートから
+`/SHARE` へ移しました（DIR でルートが見づらいため。
+ドット名探索はルート→`/SHARE`→`/LIB` の順で
+見つけます）。ルートに残るのは `.TOSBODY`
+（ブートスタブがルートを走査）／`PATHRUN`
+（自己再読込み）／`DDOVL` のみです。FILER.SCM は
 2026-12-25 に容量再配分で外しました
 （shell／tools／uni2 盤に残ります）。既定
 `PATH=FD0:/BIN;RD0:/BIN` でコマンドは裸の名前で引けます

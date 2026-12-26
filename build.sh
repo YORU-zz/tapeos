@@ -3924,8 +3924,11 @@ EOF
 # (2026-12-19: the bootstub scans the ver.1 root
 # and stays resident at 0100h as the bootstrap
 # reader, spec 3.7.2/3.7.6): /BIN commands, /SHARE
-# overlays, /ETC/INITRC, /DOC, /SAMPLE, root keeps
-# only the bootstrap exceptions.  MORE came off
+# overlays, /ETC/INITRC, /DOC, /SAMPLE.  Root dot
+# modules moved to /SHARE 2026-12-26 (user: DIR root
+# unreadable); dot-name search root->/SHARE->/LIB
+# finds them.  Root keeps only .TOSBODY (bootstub
+# root scan), PATHRUN (self-reload) and DDOVL.  MORE came off
 # root.d88 on 2026-12-22 (OVLA single-file support
 # grew PATHRUN +2 records and OVLMGR +2 on a disk
 # with 0 free; returned 2026-12-26, 53 free blocks
@@ -3955,22 +3958,22 @@ while read -r host dest load; do
         "$host" "$dest" --load="$load" >/dev/null
 done <<'EOF'
 build/tapeos-x1.tosr /.TOSBODY 0x2000
-build/shell-front.bin /.SHELL 0x4000
-build/init.bin /.INIT 0x4000
-build/epool.bin /.EPOOL 0xd000
-build/histmod.bin /.HISTMOD 0x9000
-build/gtledit-x1.bin /.GTLEDIT 0xe180
-build/dbgovl.bin /.DBGOVL 0xefa0
-build/sysovl.bin /.SYSOVL 0xefa0
-build/fsmven.bin /.FSMVEN 0xefa0
-build/fs2mod.bin /.FS2MOD 0xd000
-build/fs2wrt.bin /.FS2WRT 0xd000
-build/fs1mod.bin /.FS1MOD 0xd000
-build/fs1wrt.bin /.FS1WRT 0xd000
-build/fs2utl.bin /.FS2UTL 0xd000
+build/shell-front.bin /SHARE/.SHELL 0x4000
+build/init.bin /SHARE/.INIT 0x4000
+build/epool.bin /SHARE/.EPOOL 0xd000
+build/histmod.bin /SHARE/.HISTMOD 0x9000
+build/gtledit-x1.bin /SHARE/.GTLEDIT 0xe180
+build/dbgovl.bin /SHARE/.DBGOVL 0xefa0
+build/sysovl.bin /SHARE/.SYSOVL 0xefa0
+build/fsmven.bin /SHARE/.FSMVEN 0xefa0
+build/fs2mod.bin /SHARE/.FS2MOD 0xd000
+build/fs2wrt.bin /SHARE/.FS2WRT 0xd000
+build/fs1mod.bin /SHARE/.FS1MOD 0xd000
+build/fs1wrt.bin /SHARE/.FS1WRT 0xd000
+build/fs2utl.bin /SHARE/.FS2UTL 0xd000
 build/pathrun.bin /PATHRUN 0x4000
 build/ddovl.ovl /DDOVL 0
-build/shbody.scm /.SHBODY 0
+build/shbody.scm /SHARE/.SHBODY 0
 build/ddmap.bin /BIN/DDMAP 0x4000
 build/ovlmgr.bin /BIN/OVLMGR 0x4000
 build/useloop.bin /BIN/USELOOP 0x4000

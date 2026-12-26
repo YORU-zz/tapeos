@@ -1181,20 +1181,6 @@ Minix root disk 的な1枚完結起動盤です。dd-mmap 環境、TISH 初期�
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
-| `.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
-| `.FS1MOD` | 2292 | 0xD000 | FS1 主モジュール |
-| `.FS1WRT` | 3458 | 0xD000 | FS1 書込みモジュール |
-| `.FS2MOD` | 2689 | 0xD000 | FS2 主モジュール |
-| `.FS2UTL` | 3966 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
-| `.FS2WRT` | 3828 | 0xD000 | システム用モジュール（ドット名） |
-| `.FSMVEN` | 1750 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
-| `.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
-| `.HISTMOD` | 678 | 0x9000 | コマンドライン履歴モジュール |
-| `.INIT` | 1514 | 0x4000 | 外部 init（起動スクリプト INITRC の実行と初期シェル選択） |
-| `.SHBODY` | 9757 | 0x0000 | TSCMSH シェル本体（Scheme スクリプト） |
-| `.SHELL` | 9394 | 0x4000 | 標準シェル TMSH の CLI 前面 |
-| `.SYSOVL` | 1620 | 0xEFA0 | 核サービス用オーバーレイ（PCG ライタ等） |
 | `.TOSBODY` | 10384 | 0x2000 | TMSH 核（TapeOS Kernel）の TOSR イメージ |
 | `DDOVL` | 1280 | 0x0000 | dd-mmap 用オーバーレイ |
 | `ETC/INITRC` | 280 | 0x0000 | 起動スクリプト（常駐読み込み・初期シェル指定） |
@@ -1246,7 +1232,21 @@ Minix root disk 的な1枚完結起動盤です。dd-mmap 環境、TISH 初期�
 |---|---:|---|---|
 | `SHARE/.CFDDOVL` | 1866 | 0xC800 | CFIO の dd: ストリーム・オーバーレイ |
 | `SHARE/.CFIO` | 13312 | 0x9000 | 共通ファイル入出力モジュール |
+| `SHARE/.DBGOVL` | 1327 | 0xEFA0 | デバッグスタブ対話部オーバーレイ |
+| `SHARE/.EPOOL` | 3963 | 0xD000 | EMM プールドライバ（名前参照サービス含む） |
+| `SHARE/.FS1MOD` | 2292 | 0xD000 | FS1 主モジュール |
+| `SHARE/.FS1WRT` | 3458 | 0xD000 | FS1 書込みモジュール |
+| `SHARE/.FS2MOD` | 2689 | 0xD000 | FS2 主モジュール |
+| `SHARE/.FS2UTL` | 3966 | 0xD000 | FS2 ユーティリティ・オーバーレイ |
+| `SHARE/.FS2WRT` | 3828 | 0xD000 | システム用モジュール（ドット名） |
+| `SHARE/.FSMVEN` | 1750 | 0xEFA0 | FSMOD ベニア（外来形式モジュールの遅延ロード基盤） |
+| `SHARE/.GTLEDIT` | 352 | 0xE180 | 行内編集エンジン |
+| `SHARE/.HISTMOD` | 678 | 0x9000 | コマンドライン履歴モジュール |
+| `SHARE/.INIT` | 1514 | 0x4000 | 外部 init（起動スクリプト INITRC の実行と初期シェル選択） |
 | `SHARE/.SCMCORE` | 12072 | 0x9000 | Scheme エンジン ABI（SCMCORE） |
+| `SHARE/.SHBODY` | 9757 | 0x0000 | TSCMSH シェル本体（Scheme スクリプト） |
+| `SHARE/.SHELL` | 9394 | 0x4000 | 標準シェル TMSH の CLI 前面 |
+| `SHARE/.SYSOVL` | 1620 | 0xEFA0 | 核サービス用オーバーレイ（PCG ライタ等） |
 | `SHARE/.TSCMOVL` | 20992 | 0x0000 | TSCM オーバーレイ原始手続き群 |
 
 ## shell.d88
