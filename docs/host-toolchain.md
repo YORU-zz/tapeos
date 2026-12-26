@@ -5,6 +5,29 @@
 SmallC は `tools/hostscc`、Z80 アセンブリは pasmo、リンクは
 `tools/tlink.py`、盤への出し入れは `tools/tostools` が担います。
 
+## ホストビルド（make）
+
+全体ビルドは `make` が入口です（POSIX 互換 Makefile。GNU make／
+BSD make／Termux の make いずれも可）。実体は従来どおり
+`./build.sh` で、Makefile は `src/`・`tools/`・`config/`・
+`dict/`・`docs/programs/`・`build.sh`・`Makefile` の更新時刻を
+`build/.make-stamp` と比べ、変更が無ければ `build.sh` を
+再実行しません（G64 のような遅い環境で毎回全ビルドにならない
+ため）。
+
+```sh
+make          # build/ へ生成（差分。変更なしなら即終了）
+make images   # images/ へ配布イメージ（.d88/.img/.cmt/.wav/tos-ipl.bin）も生成
+make check    # CI と同じ検査一式（契約・ROM台帳・盤文書/fscompat鮮度・smoke・コメント）
+make clean    # build/ と images/ 生成物を削除（font.d88・persona-*.d88 は保持）
+```
+
+環境変数は `build.sh` へ素通しします（`PASMO=`／`GCC=`／
+`KCFG=`）。`KCFG=` 指定時は常に再ビルドして stamp を残しません
+（stamp は既定構成のもの）。`PASMO=`／`GCC=` を変えたら
+`make clean` してから回してください。`./build.sh` 直接実行も
+従来どおり可能ですが stamp は更新されません。
+
 ## 一巡（SmallC）
 
 ```sh
@@ -36,7 +59,7 @@ GETLIN／DREAD／RREAD／MINFO／SHLSVC／SVC_FS_WRITE）だけを
 640 バイト、どちらも xmil 実走の機上生成物と `cmp` 一致。
 実機未検証）。
 
-前提として一度 `./build.sh` を回し、`build/scc.bin` と
+前提として一度 `make`（実体は `./build.sh`。変更が無ければ再実行されません）を回し、`build/scc.bin` と
 `build/sccovl.bin` があることが必要です（本体と
 オーバーレイは同一ビルドの組でなければなりません。
 オーバーレイのマジック `SCCW` を検査し、SCI 用 `SCIW`

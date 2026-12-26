@@ -64,8 +64,9 @@ TapeOS というもの自体――何を再現し、どういう考え方で作�
 [`docs/about-tapeos.md`](docs/about-tapeos.md) にまとめています。
 まず全体像を掴みたい方はそちらからどうぞ。
 
-とにかく試したい方は、まず `./build.sh` でイメージを生成して
-ください（生成物 `images/*` は git 管理外です）。パッチ版 xmil コアと RetroArch で `build/shell.d88` を
+とにかく試したい方は、まず `make images` でイメージを生成して
+ください（生成物 `images/*` は git 管理外です。変更が無ければ
+再ビルドは走りません。詳細は[ビルド](#ビルド)）。パッチ版 xmil コアと RetroArch で `build/shell.d88` を
 起動する手順は[起動方法](#起動方法)にまとめています。
 root／uni／uni2／uni3／shell／fd／man／man2／man3／man4／cc／cc2／cc3 は
 FS2 階層ボリュームで、コマンドは `/BIN` にあります
@@ -218,16 +219,28 @@ TapeOS は「機械語モニタ＋α」（原作作中の自己評）――モ�
 
 ## ビルド
 
-必要なもの：Z80 クロスアセンブラ **pasmo**、python3、ホスト C コンパイラ **gcc**（CC の第一世代クロスビルド用。`GCC=/path/to/cc` で差し替え可）。
+必要なもの：Z80 クロスアセンブラ **pasmo**、python3、ホスト C コンパイラ **gcc**（CC の第一世代クロスビルド用。`GCC=/path/to/cc` で差し替え可）、make（POSIX 互換。GNU make／BSD make／Termux の make いずれも可）。
 
 ```sh
-./build.sh
+make          # build/ へ生成（変更が無ければ何もしない）
+make images   # build/ に加え images/ へ配布イメージを生成
+make check    # CI と同じ検査一式
+make clean    # build/ と images/ の生成物を削除
 ```
 
-`build/` にバイナリ（tapeos.bin、tapeos-shell.bin、edas.bin、
-newasm.bin、sced.bin、mced.bin など）とディスク／テープイメージが生成
-されます。pasmo の場所は `PASMO=/path/to/pasmo ./build.sh` で
-上書きできます。
+ビルドの実体は従来どおり `./build.sh` で、Makefile は差分判定
+（`src/`・`tools/`・`config/`・`dict/`・`docs/programs/`・
+`build.sh`・`Makefile` の更新時刻を `build/.make-stamp` と比較）
+だけを行います。変更が無ければ `build.sh` は再実行されません
+（G64／Termux のような遅い環境向け）。`build/` にバイナリ
+（tapeos.bin、tapeos-shell.bin、edas.bin、newasm.bin、sced.bin、
+mced.bin など）とディスク／テープイメージが生成されます。
+pasmo の場所は `PASMO=/path/to/pasmo make` で上書きできます
+（`GCC=`・`KCFG=` も同様に素通しします。`KCFG=` 指定時は常に
+再ビルドし、stamp は残しません。`PASMO=`／`GCC=` の変更は
+`make clean` してから反映してください）。`./build.sh` を直接
+回す従来の手順もそのまま使えます（その場合 stamp は更新され
+ないため、次回 `make` は一度再ビルドします）。
 
 アセンブラのバージョンは **Pasmo 0.5.3** に固定しています
 （CI では Ubuntu 24.04 のパッケージ `pasmo=0.5.3-7` を使用し、
@@ -238,8 +251,12 @@ newasm.bin、sced.bin、mced.bin など）とディスク／テープイメー�
 `d510ff3942203c010b6b299c7ba138480a55f16297a3bd2f9ee9ed3fb3f76ded`
 です。
 
-イメージは `./build.sh` が `build/` に生成します
-（`images/*` は生成物のため git 管理外で、同梱しません）。配布 `.d88` 全34枚の用途と収録物は
+イメージは `make`（実体 `./build.sh`）が `build/` に生成し、
+`make images` が `images/` へ配布形（`.d88`／`.img`／`.cmt`／
+`.wav`／`tos-ipl.bin`）を揃えます（`images/*` は生成物のため
+git 管理外で、同梱しません。追跡例外の `images/font.d88` と
+ペルソナ盤 `images/persona-*.d88` は `make images`／`make clean`
+のどちらでも触りません）。配布 `.d88` 全34枚の用途と収録物は
 [盤毎概要](docs/disk-overview.md)、コマンドやシステム要素から
 収録盤を引く場合は [逆引き目次](docs/disk-reverse-index.md) を
 参照してください（どちらも実イメージ走査で生成）。
