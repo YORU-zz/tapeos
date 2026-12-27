@@ -33,7 +33,7 @@ int collect_args(struct Src *s, char **args)
     while (1) {
         c = src_getc(s);
         if (c < 0) {
-            m4_error("unterminated");
+            m4_error("unterm");
             break;
         }
         if (!started && (c == ' ' || c == '\t' ||
@@ -72,7 +72,7 @@ int collect_args(struct Src *s, char **args)
                 args[nargs] = (char *)astart;
                 nargs++;
             } else
-                m4_error("too many");
+                m4_error("args");
             astart = b.len;
             started = 0;
             continue;
@@ -85,7 +85,7 @@ int collect_args(struct Src *s, char **args)
         args[nargs] = (char *)astart;
         nargs++;
     } else
-        m4_error("too many");
+        m4_error("args");
     /* All argument strings live in one heap
      * block (args[MAXARGS]..args[MAXARGS+1]);
      * offsets become pointers now that the

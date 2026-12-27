@@ -68,8 +68,8 @@ TEXT src/mdv.z80 jp      mdv_start
 # the same values the development tree's full manifest records for
 # the corresponding X1 deliverables.
 HASH e4bc1f2af48326fde97cb36fce6f1d602a3765a9c8540219f316f3901b900a7f build/tapeos.bin
-HASH 4201e615b3b2a075e73f1968e818ef571b5e51c190c24e616686f1a6a22eee9a build/edas.bin
-HASH 6315ffdaa7afdf330f2111662b92fc6c01dca7221f603d8cb489addf47fe2f33 build/newasm.bin
+HASH 97a64cb17237a9e48af20fe1d18d8507b9680e5bd0afb17f93c1c4a5ad032933 build/edas.bin
+HASH fc99437d689a458e937511f8bc28bcc5352e69bd0915d17df832cb25826aeeb0 build/newasm.bin
 HASH b2e016a7449ae1e2ec11a42cd5617098b2f1f33e8c20ab2b7f9535104a7f9874 build/sced.bin
 HASH c0b7d85a950150fa30a2d065e9c8f0dbaf295be626fb029d892f97d21afaa0ec build/del.bin
 HASH 844221f48101658806145bc0203719303ada2c71f568b231924e43db4109b2fc build/rebuild.bin

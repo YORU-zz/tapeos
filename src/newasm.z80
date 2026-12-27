@@ -90,11 +90,13 @@
 ; 39 characters (the 9216-byte frame is nearly full).
 ;
 ; Documented limitations (this implementation):
-;   - No IXH/IXL/IYH/IYL or undocumented opcodes, no
-;     macros or conditional assembly. * / % results are
-;     absolute, except label/256 (relocatable high byte).
-;   - (IX+d) displacements are numeric literals only
-;     (same as EDAS).
+;   - No IXH/IXL/IYH/IYL, no macros or conditional
+;     assembly (M4 is the front-end for those); the
+;     one undocumented opcode is SLL (B32, as in
+;     EDAS). * / % results are absolute, except
+;     label/256 (relocatable high byte).
+;   - (IX+d) displacements are full expressions
+;     (B32, as in EDAS), range-checked in pass 2.
 ;   - Source lines up to 159 characters; symbol names up
 ;     to 18 characters (the TLINK cap).
 ;
@@ -3246,33 +3248,31 @@ po_ind_iy:
         ld      a, 0fdh
         ld      (po_pfx), a
 po_ind_ixy:
-        ; optional signed numeric displacement
+        ; optional displacement expression
+        ; (B32: (IX+LABEL), (IX+N*2); the sign
+        ; is its unary operator, forward
+        ; references settle in pass 2, which
+        ; range-checks -128..127)
         ld      de, 0                   ; DE = displacement
         call    skipsp
         call    peekch
         cp      ')'
         jr      z, po_ixd_fill
         cp      '+'
-        jr      z, po_ixd_num
+        jr      z, po_ixd_expr
         cp      '-'
         jr      nz, po_syn
-        ; negative: parse number, negate
-        call    getch
-        call    parse_number            ; HL = magnitude
-        ld      a, l
-        cpl
-        ld      l, a
-        ld      a, h
-        cpl
-        ld      h, a
-        inc     hl
+po_ixd_expr:
+        call    eval_expr               ; HL = displacement
         ex      de, hl
-        jr      po_ixd_fill
-po_ixd_num:
-        call    getch                   ; consume '+'
-        call    skipsp
-        call    parse_number
-        ex      de, hl
+        ld      a, (ev_pass)
+        cp      2
+        jr      nz, po_ixd_fill
+        ld      a, e
+        add     a, 080h
+        ld      a, d
+        adc     a, 0
+        jp      nz, em_range
 po_ixd_fill:
         ld      hl, (po_desc)
         ld      a, OT_IXD
@@ -3582,6 +3582,9 @@ mntab:
         db      3, "SRL"
         dw      h_cbrot
         db      038h
+        db      3, "SLL"
+        dw      h_cbrot
+        db      030h
         db      3, "BIT"
         dw      h_bit
         db      040h

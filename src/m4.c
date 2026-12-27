@@ -51,10 +51,12 @@ struct Buf *cap_top;
 struct Src *main_src;
 char *main_name;
 int main_handle;
+int m4_exit_flag;
+int m4_exit_code;
 
 /* ---------- console / error ---------- */
 
-static void con_s(char *s)
+void con_s(char *s)
 {
     int i;
     for (i = 0; s[i]; i++)
@@ -242,7 +244,7 @@ void copy_until(struct Src *s, struct Buf *out,
         c = src_getc(s);
         if (c < 0) {
             if (kind)
-                m4_error("unterminated");
+                m4_error("unterm");
             return;
         }
         if (match_rest(s, close_pat, c)) {
@@ -284,10 +286,10 @@ static void process_src(struct Src *s)
     int bi;
     if (++depth > MAXDEPTH) {
         depth--;
-        m4_error("too deep");
+        m4_error("deep");
         return;
     }
-    while (1) {
+    while (!m4_exit_flag) {
         c = src_getc(s);
         if (c < 0)
             break;
@@ -400,7 +402,7 @@ static int process_file(char *name)
     }
     h = file_open(name, 'r');
     if (h == 0) {
-        m4_error("no input");
+        m4_error("input");
         return 0;
     }
     s->line = 0;
@@ -528,7 +530,7 @@ int main(int argc, char **argv)
                 return 2;
             }
             if (!have_ofile && !gram_claim()) {
-                m4_error("GRAM busy");
+                m4_error("GRAM");
                 return 1;
             }
             have_ofile = 1;
@@ -545,12 +547,18 @@ int main(int argc, char **argv)
          * first file (documented). */
         nfiles++;
         process_file(argv[i]);
+        if (m4_exit_flag)
+            break;
     }
     if (nfiles == 0)
         process_file("-");
-    /* flush diverted output in numeric order */
+    /* Flush diverted output in numeric
+     * order; m4exit skips the flush
+     * (immediate exit), but a -o file
+     * still gets what was produced. */
     cur_divert = 0;
-    for (i = 1; i < DIVN; i++) {
+    for (i = 1; !m4_exit_flag && i < DIVN;
+         i++) {
         if (divbuf[i].p) {
             out_n(divbuf[i].p, divbuf[i].len);
             buf_free(&divbuf[i]);
@@ -559,21 +567,23 @@ int main(int argc, char **argv)
     if (have_ofile) {
         h = file_open(ofile, 'w');
         if (h == 0) {
-            m4_error("no output");
+            m4_error("output");
             return 1;
         }
         if (out_len > 8192)
-            m4_error("too big");
+            m4_error("big");
         for (i = 0; i < out_len && i < 8192;
              i++) {
             if (file_putc(h,
                           __cc_gram_get(i)) < 0) {
-                m4_error("write fail");
+                m4_error("write");
                 break;
             }
         }
         if (file_close(h) != 0 && !m4_err)
-            m4_error("close fail");
+            m4_error("close");
     }
+    if (m4_exit_flag)
+        return m4_exit_code;
     return m4_err ? 1 : 0;
 }

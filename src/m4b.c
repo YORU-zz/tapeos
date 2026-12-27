@@ -349,7 +349,6 @@ void *realloc(void *p, int n)
     char *np;
     int i;
     int old;
-    int total;
     int need;
     if (p == 0)
         return malloc(n);
@@ -372,27 +371,13 @@ void *realloc(void *p, int n)
         }
         return p;
     }
-    if (b->next && !(b->next->size & 1) &&
-        (char *)b + (b->size & ~1) ==
-            (char *)b->next &&
-        old + 4 + b->next->size >= n + 4) {
-        /* grow into the free neighbour, splitting
-         * off any remainder (taking it whole
-         * would starve the heap) */
-        total = (b->size & ~1) + b->next->size;
-        need = (n + 4 + 1) & ~1;
-        if (total >= need + 8) {
-            nb = (struct Blk *)((char *)b + need);
-            nb->size = total - need;
-            nb->next = b->next->next;
-            b->next = nb;
-            b->size = need | 1;
-        } else {
-            b->size = total | 1;
-            b->next = b->next->next;
-        }
-        return p;
-    }
+    /* Growth always copies (B32, 2026-12-28:
+     * the grow-into-the-free-neighbour path
+     * was dropped to fund the new builtins
+     * under the CFIO seat cap; the peak heap
+     * use of a growing buffer is higher, the
+     * shrink split above still returns the
+     * tail). */
     np = (char *)malloc(n);
     if (np == 0)
         return 0;

@@ -1212,15 +1212,13 @@ ec_edit:
 ; blk_read: de = record/block, hl = buffer.
 ;   -> carry set on error. Register behaviour as IOCS.
 blk_read:
-        ld      a, (ed_drv)
-        or      a
+        call      drv_a
         jp      z, C_DREAD
         jp      C_RREAD
         IF      ED_FS2_F
 ; blk_write: de = record/block, hl = buffer.
 blk_write:
-        ld      a, (ed_drv)
-        or      a
+        call      drv_a
         jp      z, C_DWRITE
         jp      C_RWRITE
         ENDIF
@@ -1489,21 +1487,18 @@ svc_fn_ptrs:
 ; blk_read / blk_write: de = record/block, hl = buffer.
 ;   -> carry set on error. Register behaviour as IOCS.
 blk_read:
-        ld      a, (ed_drv)
-        or      a
+        call      drv_a
         jp      z, C_DREAD
         jp      C_RREAD
 blk_write:
-        ld      a, (ed_drv)
-        or      a
+        call      drv_a
         jp      z, C_DWRITE
         jp      C_RWRITE
 
 ; dir_load: EDIRBUF <- directory block of the current drive
 dir_load:
         ld      de, DIRREC
-        ld      a, (ed_drv)
-        or      a
+        call      drv_a
         jr      z, dl_1
         ld      de, 0
 dl_1:
@@ -1513,8 +1508,7 @@ dl_1:
 ; dir_save: EDIRBUF -> directory block of the current drive
 dir_save:
         ld      de, DIRREC
-        ld      a, (ed_drv)
-        or      a
+        call      drv_a
         jr      z, ds_1
         ld      de, 0
 ds_1:
@@ -1567,8 +1561,7 @@ di_lp:
         ld      a, 1
         ld      (EDIRBUF + 4), a        ; format version
         ld      hl, FDDATA0
-        ld      a, (ed_drv)
-        or      a
+        call      drv_a
         jr      z, di_st
         ld      hl, RDDATA0
 di_st:
@@ -1631,8 +1624,7 @@ ff_ok:
 ; RINIT query; a count
 ; of 0 (not initialised) leaves (e_cap) = 0.
 ed_setcap:
-        ld      a, (ed_drv)
-        or      a
+        call      drv_a
         jr      nz, esc_rd
         xor     a                       ; FD: MINFO is the
         ld      hl, EDIRBUF             ; capacity authority
@@ -1795,23 +1787,16 @@ wf_filled:
         ld      de, 10
         add     hl, de
         ld      de, (fw_start)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        inc     hl
+        call      st_de2
         ld      de, (wf_len)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        inc     hl
+        call      st_de2
         ld      de, (wf_load)
         ld      (hl), e
         inc     hl
         ld      (hl), d
         call    dir_save
         ret     c
-        ld      a, (ed_drv)
-        or      a
+        call      drv_a
         ret     nz                      ; RAMDISK: no flush
         ld      de, 0                   ; FD flush assist:
         ld      hl, EDIRBUF             ; read record 0 (other
@@ -1851,13 +1836,11 @@ wf_filled:
 ; blk_read / blk_write: de = record/block, hl = buffer.
 ;   -> carry set on error. Register behaviour as IOCS.
 blk_read:
-        ld      a, (ed_drv)
-        or      a
+        call      drv_a
         jp      z, C_DREAD
         jp      C_RREAD
 blk_write:
-        ld      a, (ed_drv)
-        or      a
+        call      drv_a
         jp      z, C_DWRITE
         jp      C_RWRITE
 
@@ -1867,8 +1850,7 @@ dir_rec:
         ld      a, (dirblk)
         ld      e, a
         ld      d, 0
-        ld      a, (ed_drv)
-        or      a
+        call      drv_a
         ret     nz
         ld      hl, DIRREC
         add     hl, de
@@ -1930,8 +1912,7 @@ fss_go:
         ld      (fs_idxrec), hl
         ld      a, (EDIRBUF + 5)
         ld      (fs_nblk), a
-        ld      a, (ed_drv)
-        or      a
+        call      drv_a
         ld      a, 8
         jr      z, fss_e1
         ld      a, 8                    ; RAMDISK 8 blocks (256)
@@ -1943,8 +1924,7 @@ fss_e1:
         ; generation 1: one directory block, legacy layout
         ld      a, 1
         ld      (fs_nblk), a
-        ld      a, (ed_drv)
-        or      a
+        call      drv_a
         jr      z, fss_leg              ; FD: MINFO fields stand
                                         ; (media total, 180)
 fss_g1r:
@@ -2155,10 +2135,7 @@ ffe_ins:
         pop     hl
 ffe_put:
         ld      de, (fw_start)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        inc     hl
+        call      st_de2
         push    hl
         ld      hl, (fw_rec)
         ld      de, (fw_start)
@@ -2274,8 +2251,7 @@ ff_ok:
 ; RAMDISK: RINIT query;
 ; a count of 0 (not initialised) leaves (e_cap) = 0.
 ed_setcap:
-        ld      a, (ed_drv)
-        or      a
+        call      drv_a
         jr      nz, esc_rd
         xor     a                       ; FD: MINFO is the
         ld      hl, EDIRBUF             ; capacity authority
@@ -2313,8 +2289,7 @@ dir_init:
         ldir
         ld      a, 2
         ld      (EDIRBUF + 4), a        ; descriptor generation
-        ld      a, (ed_drv)
-        or      a
+        call      drv_a
         jr      nz, di_rd
         ld      a, 8                    ; FD: 8 blocks,
         ld      (fs_nblk), a            ; 127 entries
@@ -2563,10 +2538,7 @@ wf_fit:
         add     hl, de                  ; new extent start
         pop     de                      ; extent pointer
         ex      de, hl                  ; hl = ptr, de = new start
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        inc     hl
+        call      st_de2
         push    hl
         ld      e, (hl)
         inc     hl
@@ -2657,23 +2629,16 @@ wf_filled:
         ld      de, 10
         add     hl, de
         ld      de, (fw_start)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        inc     hl
+        call      st_de2
         ld      de, (wf_len)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        inc     hl
+        call      st_de2
         ld      de, (wf_load)
         ld      (hl), e
         inc     hl
         ld      (hl), d
         call    dir_save_n
         ret     c
-        ld      a, (ed_drv)
-        or      a
+        call      drv_a
         ret     nz                      ; RAMDISK: no flush
         ld      de, 0                   ; FD flush assist:
         ld      hl, EDIRBUF             ; read record 0 (other
@@ -3025,8 +2990,7 @@ ec_files:
         ld      hl, msg_nofile
         jp      prt_ed
 ef_ok:
-        ld      a, (ed_drv)
-        or      a
+        call      drv_a
         jr      z, ef_list
         ld      hl, msg_rdtag
         call    prt
@@ -3112,8 +3076,7 @@ ec_usedrv:
         jr      nc, eu_bad
         ld      (ed_drv), a
 eu_show:
-        ld      a, (ed_drv)
-        or      a
+        call      drv_a
         jr      nz, eu_rd
         ld      hl, msg_drv0
         jp      prt_ed
@@ -3213,9 +3176,12 @@ asm_p1:
         ld      (attr_dirty), a
         call    asm_pass_run
         ret     c
-        ld      a, (ts_mode)
-        or      a
-        jr      z, asm_p2
+        ; B32: pass 1 repeats while symbol
+        ; values/attributes are still changing
+        ; (EQU chains, DS/ORG forward
+        ; references), RELOC or not, up to 8
+        ; scans; pass 2 then reports anything
+        ; still undefined.
         ld      a, (attr_dirty)
         or      a
         jr      z, asm_prep
@@ -3225,6 +3191,9 @@ asm_p1:
         cp      8
         jr      c, asm_p1
 asm_prep:
+        ld      a, (ts_mode)
+        or      a
+        jr      z, asm_p2
         call    ts_prep                 ; errors jp asm_fail
 asm_p2:
         ld      a, 2
@@ -3422,28 +3391,34 @@ sd_free:
         ld      de, 12
         add     hl, de
         ld      de, (sd_val)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        inc     hl
+        call      st_de2
         ld      a, 1
         ld      (hl), a                 ; defined flag at +14
         IF      DEFINED EDAS_TOSR
         inc     hl                      ; +15: reloc attribute
         ld      a, (def_attr)
         ld      (hl), a
-        or      a
-        jr      z, sdf_nodirty
-        ld      a, 1
-        ld      (attr_dirty), a
-sdf_nodirty:
-        ENDIF
+        ld      a, 1                    ; a new symbol can
+        ld      (attr_dirty), a         ; settle a forward
+        ENDIF                           ; reference (B32)
         pop     hl
         ret
 sd_set:
         ld      de, 12
         add     hl, de
         ld      de, (sd_val)
+        ld      a, e
+        cp      (hl)
+        jr      nz, sds_chg
+        inc     hl
+        ld      a, d
+        cp      (hl)
+        dec     hl
+        jr      z, sds_store
+sds_chg:
+        ld      a, 1                    ; value moved: another
+        ld      (attr_dirty), a         ; pass-1 scan (B32)
+sds_store:
         ld      (hl), e
         inc     hl
         ld      (hl), d
@@ -3465,6 +3440,24 @@ sds_nodirty:
 ; into tok_buf (0-terminated, at most 12 chars stored).
 
 ; skip_sp_p: advance (asm_ptr) past spaces and tabs
+; drv_a: a = (ed_drv), flags set (B32 golf).
+drv_a:
+        ld      a, (ed_drv)
+        or      a
+        ret
+; st_de2: (hl) = de, hl past it (B32 golf).
+st_de2:
+        ld      (hl), e
+        inc     hl
+        ld      (hl), d
+        inc     hl
+        ret
+; peek_sp: skip spaces, a = char at (asm_ptr).
+; (B32 size golf: 20 call pairs become one.)
+peek_sp:
+        call    skip_sp_p
+        ld      a, (hl)                 ; hl = asm_ptr
+        ret
 skip_sp_p:
         ld      hl, (asm_ptr)
 ssp_lp:
@@ -3610,15 +3603,46 @@ parse_number:
         jp      z, pn_hex0x
         dec     hl
 pn_collect:
-        ; collect [0-9A-Fa-f] into num_buf
+        ; collect [0-9A-Fa-f] into num_buf.
+        ; pd_cnt (print scratch, dead here) is
+        ; the still-binary flag: a B/b with all
+        ; previous digits 0/1 and a non-hex,
+        ; non-H next char is the binary suffix,
+        ; not hex digit 11 (B32: 1010B used to
+        ; collect the B as a digit and then fail
+        ; BAD NUMBER, contradicting the manual).
+        ld      a, 1
+        ld      (pd_cnt), a
         ld      de, num_buf
         ld      b, 0
 pnc_lp:
         ld      a, (hl)
         call    hexval_ed
         jr      c, pnc_done
+        cp      11
+        jr      nz, pnc_store
+        ld      a, (pd_cnt)
+        or      a
+        jr      z, pnc_bhex
+        inc     hl
+        ld      a, (hl)
+        dec     hl
+        call    upcase
+        cp      'H'
+        jr      z, pnc_bhex
+        call    hexval_ed
+        jr      nc, pnc_bhex
+        jr      pnc_done                ; B is the suffix
+pnc_bhex:
+        ld      a, 11
+pnc_store:
         inc     hl
         ld      c, a
+        cp      2
+        jr      c, pnc_binok
+        xor     a
+        ld      (pd_cnt), a
+pnc_binok:
         ld      a, b
         cp      10
         jr      nc, pnc_skip
@@ -3647,16 +3671,8 @@ pn_hexsuf:
         ld      (asm_ptr), hl
         jr      pn_hexconv
 pn_binsuf:
-        ; all collected digits must be 0/1
-        ld      hl, num_buf
-        ld      a, (num_len)
-        ld      b, a
-pnb_chk:
-        ld      a, (hl)
-        cp      2
-        jr      nc, pn_decimal          ; not binary: decimal
-        inc     hl
-        djnz    pnb_chk
+        ; collect stopped at the B only when
+        ; every digit was 0/1 (see pn_collect)
         ld      hl, (asm_ptr)
         inc     hl                      ; consume the B
         ld      (asm_ptr), hl
@@ -3783,8 +3799,7 @@ hv_ok:
 ; into an error at the end of the line, pass 1 tolerates it
 ; except where a handler checks the flag itself).
 eval_term:
-        call    skip_sp_p
-        call    peek_ch
+        call    peek_sp
         cp      '-'
         jr      z, evt_neg
         cp      '+'
@@ -3839,8 +3854,7 @@ evt_neg:
 evt_paren:
         call    adv_ptr
         call    eval_expr
-        call    skip_sp_p
-        call    peek_ch
+        call    peek_sp
         cp      ')'
         jr      nz, evt_syn
         call    adv_ptr
@@ -3879,23 +3893,168 @@ evt_pc:
         ENDIF
         ret
 
-; eval_expr: expr := term { ('+'|'-') term }
-;   -> de = value.
-eval_expr:
+; eval_mul: mul := term { ('*'|'/'|'%') term }
+;   -> de = value, ev_attr = attribute (B32:
+;   unsigned 16-bit multiply/divide/modulo,
+;   binding tighter than '+'/'-'; label/256
+;   keeps attribute 2, the relocatable high
+;   byte, as in NEWASM; every other product
+;   or quotient is absolute).  po_sign (the
+;   old displacement-sign cell) holds the
+;   operator; pd_cnt cannot, parse_number
+;   uses it as its still-binary flag.
+eval_mul:
         call    eval_term
         IF      DEFINED EDAS_TOSR
         ld      a, (term_attr)
         ld      (ev_attr), a
         ENDIF
+em_lp:
+        push    de                      ; left value
+        call    peek_sp
+        cp      '*'
+        jr      z, em_op
+        cp      '/'
+        jr      z, em_op
+        cp      '%'
+        jr      z, em_op
+        pop     de
+        ret
+em_op:
+        ld      (po_sign), a
+        call    adv_ptr
+        IF      DEFINED EDAS_TOSR
+        ld      a, (ev_attr)
+        push    af                      ; left attribute
+        ENDIF
+        call    eval_term               ; right value
+        IF      DEFINED EDAS_TOSR
+        pop     af
+        ld      b, a                    ; b = left attr
+        ENDIF
+        pop     hl                      ; hl = left
+        ex      de, hl                  ; de = left, hl = right
+        IF      DEFINED EDAS_TOSR
+        xor     a
+        ld      (ev_attr), a
+        ld      a, (po_sign)
+        cp      '/'
+        jr      nz, em_calc
+        ld      a, b
+        cp      1
+        jr      nz, em_calc
+        ld      a, h
+        cp      1
+        jr      nz, em_calc
+        ld      a, l
+        or      a
+        jr      nz, em_calc
+        ld      a, 2                    ; label/256
+        ld      (ev_attr), a
+        ENDIF
+em_calc:
+        ld      a, (po_sign)
+        cp      '*'
+        jr      nz, em_divmod
+        call    mul16                   ; hl = de * hl
+        ex      de, hl
+        jr      em_lp
+em_divmod:
+        ld      a, h
+        or      l
+        jr      nz, em_div
+        ld      a, (eval_undef)
+        or      a
+        jr      nz, em_zero             ; forward ref: pass 2
+        ld      hl, em_operand          ; decides /0
+        jp      asm_fail
+em_zero:
+        ld      de, 0
+        jr      em_lp
+em_div:
+        call    divmod16                ; hl = quot, de = rem
+        ld      a, (po_sign)
+        cp      '%'
+        jr      z, em_lp                ; de = remainder
+        ex      de, hl
+        jr      em_lp
+
+; mul16: hl = de * hl (unsigned 16-bit).
+mul16:
+        ld      b, h
+        ld      c, l
+        ld      hl, 0
+        ld      a, 16
+mul_lp:
+        add     hl, hl
+        sla     e
+        rl      d
+        jr      nc, mul_sk
+        add     hl, bc
+mul_sk:
+        dec     a
+        jr      nz, mul_lp
+        ret
+
+; divmod16: de / hl -> hl = quotient,
+; de = remainder.  Caller guarantees hl <> 0.
+divmod16:
+        ld      b, h
+        ld      c, l
+        ld      hl, 0
+        ld      a, 16
+div_lp:
+        sla     e
+        rl      d
+        adc     hl, hl
+        push    hl
+        or      a
+        sbc     hl, bc
+        jr      nc, div_ok
+        pop     hl
+        jr      div_nx
+div_ok:
+        inc     sp
+        inc     sp
+        inc     e
+div_nx:
+        dec     a
+        jr      nz, div_lp
+        ex      de, hl
+        ret
+
+; eval_expr: expr := mul { ('+'|'-') mul }
+;   -> de = value, ev_attr = attribute.
+;   Attribute 2 (label/256) plus/minus an
+;   absolute keeps 2 under the xor / and-not
+;   algebra below.
+eval_expr:
+        call    eval_mul
 ev_lp:
         push    de                      ; acc
-        call    skip_sp_p
-        call    peek_ch
+        call    peek_sp
         cp      '+'
         jr      z, ev_add
         cp      '-'
         jr      z, ev_sub
         pop     de
+        IF      DEFINED EDAS_TOSR
+        ; An attribute-2 value (label/256) is
+        ; marked by emit8v at the byte it
+        ; emits; em16_attr carries that here
+        ; (emit16 handlers overwrite it from
+        ; the operand attribute, and ts_mark
+        ; marks only the value 1, so a DW of
+        ; label/256 stays unmarked).  Cleared
+        ; at parse_line and by ts_mark.
+        ld      a, (ev_attr)
+        cp      2
+        ld      a, 0
+        jr      nz, ev_no8
+        inc     a
+ev_no8:
+        ld      (em16_attr), a
+        ENDIF
         ret
 ev_add:
         call    adv_ptr
@@ -3903,11 +4062,11 @@ ev_add:
         ld      a, (ev_attr)
         push    af                      ; running attribute
         ENDIF
-        call    eval_term
+        call    eval_mul
         IF      DEFINED EDAS_TOSR
         pop     af
         ld      b, a
-        ld      a, (term_attr)
+        ld      a, (ev_attr)
         xor     b                       ; attr: 1+0 = 0+1 = 1,
         ld      (ev_attr), a            ; 0+0 = 1+1 = 0
         ENDIF
@@ -3921,11 +4080,11 @@ ev_sub:
         ld      a, (ev_attr)
         push    af                      ; running attribute
         ENDIF
-        call    eval_term
+        call    eval_mul
         IF      DEFINED EDAS_TOSR
         pop     af
         ld      b, a
-        ld      a, (term_attr)
+        ld      a, (ev_attr)
         cpl
         and     b                       ; attr: 1-0 = 1, else 0
         ld      (ev_attr), a
@@ -3945,10 +4104,12 @@ ev_sub:
 parse_line:
         xor     a
         ld      (eval_undef), a
+        IF      DEFINED EDAS_TOSR
+        ld      (em16_attr), a
+        ENDIF
         ld      hl, asm_linebuf
         ld      (asm_ptr), hl
-        call    skip_sp_p
-        call    peek_ch
+        call    peek_sp
         or      a
         ret     z                       ; empty line
         cp      ';'
@@ -3956,8 +4117,7 @@ parse_line:
         call    read_ident
         jp      c, pl_syntax
         ; tok_buf = first token. Colon? -> label.
-        call    skip_sp_p
-        call    peek_ch
+        call    peek_sp
         cp      ':'
         jr      z, pl_label1
         ; save the pointer after token1 (+spaces) and try
@@ -4008,8 +4168,7 @@ pl_stmt1:
 pl_label1:
         call    adv_ptr                 ; consume ':'
         call    define_label            ; tok_buf = label name
-        call    skip_sp_p
-        call    peek_ch
+        call    peek_sp
         or      a
         ret     z
         cp      ';'
@@ -4060,8 +4219,7 @@ pl_exec:
         or      a
         ret     nz
 pl_trail:
-        call    skip_sp_p
-        call    peek_ch
+        call    peek_sp
         or      a
         ret     z
         cp      ';'
@@ -4176,6 +4334,9 @@ emit8v:
         cp      080h
         jr      c, e8v_bad              ; below -128
 e8v_go:
+        IF      DEFINED EDAS_TOSR
+        call    ts_mark                 ; label/256 byte
+        ENDIF
         ld      a, e
         jr      emit8
 e8v_bad:
@@ -4193,10 +4354,53 @@ ep_iy:
         ld      a, 0fdh
         jr      emit8
 
+; em16_op1/op2/co: emit16 the operand value
+; with its reloc attribute (B32 size golf:
+; the set-attr/load/jump sequence repeated
+; at every 16-bit operand site).
+        IF      DEFINED EDAS_TOSR
+em16_op2:
+        ld      de, (op2_val)
+        ld      a, (op2_reloc)
+        jr      em16_go
+em16_op1:
+        ld      de, (op1_val)
+        ld      a, (op1_reloc)
+        jr      em16_go
+em16_co:
+        ld      de, (co_val)
+        ld      a, (co_reloc)
+em16_go:
+        ld      (em16_attr), a
+        jr      emit16
+        ELSE
+em16_op2:
+        ld      de, (op2_val)
+        jr      emit16
+em16_op1:
+        ld      de, (op1_val)
+        jr      emit16
+em16_co:
+        ld      de, (co_val)
+        jr      emit16
+        ENDIF
+
+; chk_op1_a / chk_op2_a: the operand must
+; be A (register 7), else BAD OPERAND
+; (B32 size golf).
+chk_op1_a:
+        ld      a, (op1_val)
+        jr      chk_a
+chk_op2_a:
+        ld      a, (op2_val)
+chk_a:
+        cp      7
+        jp      nz, err_operand
+        ret
+
 ; expect_comma: consume a ',' at (asm_ptr) (after spaces)
 expect_comma:
-        call    skip_sp_p
-        call    peek_ch
+        call    peek_sp
         cp      ','
         jr      nz, exc_syn
         jp      adv_ptr
@@ -4342,8 +4546,7 @@ po_ind_expr:
         ld      (co_reloc), a
         ENDIF
         ld      (co_val), de
-        call    skip_sp_p
-        call    peek_ch
+        call    peek_sp
         cp      ')'
         jp      nz, exc_syn
         call    adv_ptr
@@ -4384,8 +4587,7 @@ po_piy:
         ld      a, 1
 po_pixy:
         ld      (co_ixy), a
-        call    skip_sp_p
-        call    peek_ch
+        call    peek_sp
         cp      ')'
         jr      z, po_ixd0
         cp      '+'
@@ -4399,21 +4601,27 @@ po_ixd0:
         ld      (co_aux), a
         jr      po_ixd_set
 po_ixdnum:
-        ld      (po_sign), a            ; '+' or '-'
-        call    adv_ptr
-        call    parse_number            ; de = magnitude
-        ld      a, (po_sign)
-        cp      '-'
+        ; B32: the displacement is a full
+        ; expression ((IX+LABEL), (IX+N*2));
+        ; the sign is its unary operator.
+        ; Forward references settle in pass 2
+        ; (the length never depends on it);
+        ; pass 2 range-checks -128..127,
+        ; where the old numeric form silently
+        ; truncated.
+        call    eval_expr
+        ld      a, (asm_pass)
+        cp      2
         jr      nz, po_ixdp
-        ld      hl, 0
-        or      a
-        sbc     hl, de
-        ex      de, hl
+        ld      a, e
+        add     a, 080h
+        ld      a, d
+        adc     a, 0
+        jp      nz, em_rg
 po_ixdp:
         ld      a, e
         ld      (co_aux), a
-        call    skip_sp_p
-        call    peek_ch
+        call    peek_sp
         cp      ')'
         jp      nz, exc_syn
         call    adv_ptr
@@ -4424,8 +4632,7 @@ po_ixd_set:
 
 ; po_expect_rp: consume ')' (after spaces)
 po_expect_rp:
-        call    skip_sp_p
-        call    peek_ch
+        call    peek_sp
         cp      ')'
         jp      nz, exc_syn
         jp      adv_ptr
@@ -4489,8 +4696,7 @@ try_cc_comma:
         call    cc_lookup
         jr      c, cc_no
         ld      (cc_code), a
-        call    skip_sp_p
-        call    peek_ch
+        call    peek_sp
         cp      ','
         jr      nz, cc_no
         call    adv_ptr
@@ -4514,8 +4720,7 @@ try_cc_eol:
         call    cc_lookup
         jr      c, cc_no
         ld      (cc_code), a
-        call    skip_sp_p
-        call    peek_ch
+        call    peek_sp
         or      a
         jr      z, cce_ok
         cp      ';'
@@ -4737,41 +4942,26 @@ ld_r8_ixd:
         ld      a, (op2_aux)
         jp      emit8
 ld_r8_ibc:
-        ld      a, (op1_val)
-        cp      7
-        jp      nz, err_operand
+        call    chk_op1_a
         ld      a, 00ah
         jp      emit8
 ld_r8_ide:
-        ld      a, (op1_val)
-        cp      7
-        jp      nz, err_operand
+        call    chk_op1_a
         ld      a, 01ah
         jp      emit8
 ld_r8_ind:
-        ld      a, (op1_val)
-        cp      7
-        jp      nz, err_operand
+        call    chk_op1_a
         ld      a, 03ah
         call    emit8
-        IF      DEFINED EDAS_TOSR
-        ld      a, (op2_reloc)
-        ld      (em16_attr), a
-        ENDIF
-        ld      de, (op2_val)
-        jp      emit16
+        jp      em16_op2
 ld_r8_i:
-        ld      a, (op1_val)
-        cp      7
-        jp      nz, err_operand
+        call    chk_op1_a
         ld      a, 0edh
         call    emit8
         ld      a, 057h
         jp      emit8
 ld_r8_r:
-        ld      a, (op1_val)
-        cp      7
-        jp      nz, err_operand
+        call    chk_op1_a
         ld      a, 0edh
         call    emit8
         ld      a, 05fh
@@ -4826,12 +5016,7 @@ ld_rr_imm:
         add     a, a
         add     a, 001h
         call    emit8
-        IF      DEFINED EDAS_TOSR
-        ld      a, (op2_reloc)
-        ld      (em16_attr), a
-        ENDIF
-        ld      de, (op2_val)
-        jp      emit16
+        jp      em16_op2
 ld_rr_ind:
         ld      a, (op1_val)
         cp      2
@@ -4845,21 +5030,11 @@ ld_rr_ind:
         add     a, a
         add     a, 04bh
         call    emit8
-        IF      DEFINED EDAS_TOSR
-        ld      a, (op2_reloc)
-        ld      (em16_attr), a
-        ENDIF
-        ld      de, (op2_val)
-        jp      emit16
+        jp      em16_op2
 ld_hl_ind:
         ld      a, 02ah
         call    emit8
-        IF      DEFINED EDAS_TOSR
-        ld      a, (op2_reloc)
-        ld      (em16_attr), a
-        ENDIF
-        ld      de, (op2_val)
-        jp      emit16
+        jp      em16_op2
 ld_rr_rr:
         ld      a, (op1_val)
         cp      3                       ; SP
@@ -4891,23 +5066,13 @@ ld_ix_imm:
         call    emit_pre
         ld      a, 021h
         call    emit8
-        IF      DEFINED EDAS_TOSR
-        ld      a, (op2_reloc)
-        ld      (em16_attr), a
-        ENDIF
-        ld      de, (op2_val)
-        jp      emit16
+        jp      em16_op2
 ld_ix_ind:
         ld      a, (op1_ixy)
         call    emit_pre
         ld      a, 02ah
         call    emit8
-        IF      DEFINED EDAS_TOSR
-        ld      a, (op2_reloc)
-        ld      (em16_attr), a
-        ENDIF
-        ld      de, (op2_val)
-        jp      emit16
+        jp      em16_op2
 
 ; op1 = (nn)
 ld_ind:
@@ -4920,17 +5085,10 @@ ld_ind:
         jr      z, ld_ind_ix
         jp      err_operand
 ld_ind_r8:
-        ld      a, (op2_val)
-        cp      7
-        jp      nz, err_operand
+        call    chk_op2_a
         ld      a, 032h
         call    emit8
-        IF      DEFINED EDAS_TOSR
-        ld      a, (op1_reloc)
-        ld      (em16_attr), a
-        ENDIF
-        ld      de, (op1_val)
-        jp      emit16
+        jp      em16_op1
 ld_ind_rr:
         ld      a, 0edh
         call    emit8
@@ -4941,41 +5099,27 @@ ld_ind_rr:
         add     a, a
         add     a, 043h
         call    emit8
-        IF      DEFINED EDAS_TOSR
-        ld      a, (op1_reloc)
-        ld      (em16_attr), a
-        ENDIF
-        ld      de, (op1_val)
-        jp      emit16
+        jp      em16_op1
 ld_ind_ix:
         ld      a, (op2_ixy)
         call    emit_pre
         ld      a, 022h
         call    emit8
-        IF      DEFINED EDAS_TOSR
-        ld      a, (op1_reloc)
-        ld      (em16_attr), a
-        ENDIF
-        ld      de, (op1_val)
-        jp      emit16
+        jp      em16_op1
 
 ; op1 = (BC) / (DE): only A as source
 ld_ibc:
         ld      a, (op2_type)
         cp      OT_R8
         jp      nz, err_operand
-        ld      a, (op2_val)
-        cp      7
-        jp      nz, err_operand
+        call    chk_op2_a
         ld      a, 002h
         jp      emit8
 ld_ide:
         ld      a, (op2_type)
         cp      OT_R8
         jp      nz, err_operand
-        ld      a, (op2_val)
-        cp      7
-        jp      nz, err_operand
+        call    chk_op2_a
         ld      a, 012h
         jp      emit8
 
@@ -4984,9 +5128,7 @@ ld_oi:
         ld      a, (op2_type)
         cp      OT_R8
         jp      nz, err_operand
-        ld      a, (op2_val)
-        cp      7
-        jp      nz, err_operand
+        call    chk_op2_a
         ld      a, 0edh
         call    emit8
         ld      a, 047h
@@ -4995,9 +5137,7 @@ ld_or:
         ld      a, (op2_type)
         cp      OT_R8
         jp      nz, err_operand
-        ld      a, (op2_val)
-        cp      7
-        jp      nz, err_operand
+        call    chk_op2_a
         ld      a, 0edh
         call    emit8
         ld      a, 04fh
@@ -5126,8 +5266,7 @@ alu_entry:
         ld      (alu_idx), a
         call    parse_op
         call    latch_op1
-        call    skip_sp_p
-        call    peek_ch
+        call    peek_sp
         cp      ','
         jr      z, alu_two
         call    op1_to_co               ; single operand (A implied)
@@ -5141,9 +5280,7 @@ alu_two:
         jr      z, alu16_ix
         cp      OT_R8
         jp      nz, err_operand
-        ld      a, (op1_val)
-        cp      7                       ; first operand must be A
-        jp      nz, err_operand
+        call    chk_op1_a
         call    parse_op
         call    latch_op2
         call    op2_to_co
@@ -5311,12 +5448,7 @@ jp_ix:
 jp_imm:
         ld      a, 0c3h
         call    emit8
-        IF      DEFINED EDAS_TOSR
-        ld      a, (co_reloc)
-        ld      (em16_attr), a
-        ENDIF
-        ld      de, (co_val)
-        jp      emit16
+        jp      em16_co
 
 h_call:
         call    try_cc_comma
@@ -5403,8 +5535,7 @@ er_bad:
         jp      asm_fail
 
 h_ret:
-        call    skip_sp_p
-        call    peek_ch
+        call    peek_sp
         or      a
         jr      z, ret_plain
         cp      ';'
@@ -5449,9 +5580,7 @@ in_ind:
         ld      a, (op1_type)
         cp      OT_R8
         jp      nz, err_operand
-        ld      a, (op1_val)
-        cp      7
-        jp      nz, err_operand
+        call    chk_op1_a
         ld      a, 0dbh
         call    emit8
         ld      de, (op2_val)
@@ -5485,9 +5614,7 @@ out_ind:
         ld      a, (op2_type)
         cp      OT_R8
         jp      nz, err_operand
-        ld      a, (op2_val)
-        cp      7
-        jp      nz, err_operand
+        call    chk_op2_a
         ld      a, 0d3h
         call    emit8
         ld      de, (op1_val)
@@ -5602,6 +5729,10 @@ h_sra:
         jr      cb_shift
 h_srl:
         ld      a, 038h
+        jr      cb_shift
+h_sll:
+        ld      a, 030h                 ; undocumented SLL
+        jr      cb_shift                ; (B32)
 cb_shift:
         ld      (cb_base), a
         call    parse_op
@@ -5687,12 +5818,16 @@ cbb_ixd:
 ; ---- Directives: ORG / END / DB / DW / DS ----
 h_org:
         call    eval_expr
-        ld      a, (asm_pass)
-        cp      1
-        jr      nz, org_set
         ld      a, (eval_undef)
         or      a
-        jr      nz, org_fwd
+        jr      z, org_set
+        ld      a, (asm_pass)
+        cp      1
+        jr      nz, org_set             ; pass 2: the line
+        ld      a, 1                    ; loop reports it
+        ld      (attr_dirty), a         ; forward ORG (B32):
+                                        ; provisional value,
+                                        ; next scan settles
 org_set:
         ld      (asm_pc), de
         ld      a, (org_seen)
@@ -5712,10 +5847,6 @@ org_set:
 org_nots:
         ENDIF
         ret
-org_fwd:
-        ld      hl, em_org
-        jp      asm_fail
-
 h_end:
         ld      a, 1
         ld      (asm_done), a
@@ -5723,8 +5854,7 @@ h_end:
 
 h_db:
 db_lp:
-        call    skip_sp_p
-        call    peek_ch
+        call    peek_sp
         cp      '"'
         jr      z, db_str
         cp      027h
@@ -5750,8 +5880,7 @@ db_slp:
 db_send:
         call    adv_ptr                 ; closing quote
 db_next:
-        call    skip_sp_p
-        call    peek_ch
+        call    peek_sp
         cp      ','
         ret     nz
         call    adv_ptr
@@ -5768,8 +5897,7 @@ dw_lp:
         ld      (em16_attr), a
         ENDIF
         call    emit16
-        call    skip_sp_p
-        call    peek_ch
+        call    peek_sp
         cp      ','
         ret     nz
         call    adv_ptr
@@ -5777,12 +5905,14 @@ dw_lp:
 
 h_ds:
         call    eval_expr               ; de = count
+        ld      a, (eval_undef)
+        or      a
+        jr      z, ds_go
         ld      a, (asm_pass)
         cp      1
         jr      nz, ds_go
-        ld      a, (eval_undef)
-        or      a
-        jr      nz, ds_fwd
+        ld      a, 1
+        ld      (attr_dirty), a         ; forward DS (B32)
 ds_go:
         ld      b, d
         ld      c, e
@@ -5794,9 +5924,6 @@ ds_lp:
         call    emit8
         dec     bc
         jr      ds_lp
-ds_fwd:
-        ld      hl, em_ds
-        jp      asm_fail
 
 ; ---------------------------------------------------------------
 ; TOSR (relocatable) output - EDAS_TOSR builds only.
@@ -5831,8 +5958,7 @@ h_reloc:
         ld      bc, TS_STUB_LEN
         add     hl, bc                  ; reserve the stub area
         ld      (asm_pc), hl
-        call    skip_sp_p
-        call    peek_ch
+        call    peek_sp
         or      a
         ret     z                       ; no operand: heap = 0
         cp      ';'
@@ -5873,17 +5999,19 @@ tsa_undef:
 ; in the bitmap when em16_attr says the operand value is
 ; module-internal. Consumes em16_attr. Preserves bc, de.
 ts_mark:
+        ld      a, (em16_attr)
+        push    af
+        xor     a
+        ld      (em16_attr), a          ; always consumed
+        pop     af
+        cp      1                       ; only a whole
+        ret     nz                      ; internal address
         ld      a, (asm_pass)
         cp      2
         ret     nz
         ld      a, (ts_mode)
         or      a
         ret     z
-        ld      a, (em16_attr)
-        or      a
-        ret     z
-        xor     a
-        ld      (em16_attr), a
         push    bc
         push    de
         ld      hl, (asm_pc)
@@ -6037,15 +6165,9 @@ tsf_flags:
         ld      (hl), a
         inc     hl
         ld      de, (ts_body)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        inc     hl
+        call      st_de2
         ld      de, (ts_bmsize)
-        ld      (hl), e
-        inc     hl
-        ld      (hl), d
-        inc     hl
+        call      st_de2
         ld      (hl), 0                 ; ext size = 0 (v1)
         inc     hl
         ld      (hl), 0
@@ -6232,6 +6354,8 @@ mntab:
         dw      h_sra
         db      "SRL", 0
         dw      h_srl
+        db      "SLL", 0
+        dw      h_sll
         db      "BIT", 0
         dw      h_bit
         db      "RES", 0
@@ -6287,9 +6411,9 @@ dir_magic:
 msg_banner:
         db      "TAPEOS EDAS - EDITOR/ASSEMBLER", 13, 10
         IF      DEFINED EDAS_MZ
-        db      "ALL I/O VIA IOCS 0C400H - H = HELP", 13, 10, 0
+        db      "IOCS 0C400H - H = HELP", 13, 10, 0
         ELSE
-        db      "ALL I/O VIA IOCS 0E400H - H = HELP", 13, 10, 0
+        db      "IOCS 0E400H - H = HELP", 13, 10, 0
         ENDIF
 msg_prompt:
         db      13, 10, "ED> ", 0
@@ -6348,21 +6472,17 @@ em_mnem:
 em_operand:
         db      "BAD OPERAND", 0
 em_expr:
-        db      "BAD EXPRESSION", 0
+        db      "BAD EXPR", 0
 em_number:
         db      "BAD NUMBER", 0
 em_undef:
-        db      "UNDEFINED SYMBOL", 0
+        db      "UNDEFINED", 0
 em_range:
-        db      "VALUE OUT OF RANGE", 0
+        db      "OUT OF RANGE", 0
 em_symfull:
         db      "SYMBOL TABLE FULL", 0
-em_org:
-        db      "ORG NEEDS DEFINED VALUE", 0
-em_ds:
-        db      "DS NEEDS DEFINED COUNT", 0
 em_string:
-        db      "UNTERMINATED STRING", 0
+        db      "UNTERM STRING", 0
 em_trail:
         db      "TRAILING TEXT", 0
         IF      DEFINED EDAS_TOSR

@@ -17,8 +17,13 @@
  * 4 ifdef 5 ifelse 6 include 7 sinclude 8 dnl
  * 9 divert 10 undivert 11 changequote
  * 12 changecom 13 eval 14 incr 15 decr 16 len
- * 17 substr 18 index */
-static char *bi_names = "define\0pushdef\0undefine\0popdef\0ifdef\0ifelse\0include\0sinclude\0dnl\0divert\0undivert\0changequote\0changecom\0eval\0incr\0decr\0len\0substr\0index\0";
+ * 17 substr 18 index 19 shift 20 translit
+ * 21 errprint 22 m4exit
+ * (19..22 landed B32, 2026-12-28; format,
+ * regexp, syscmd, defn, indir and
+ * __file__/__line__ stay out for image
+ * size: see docs/programs/m4.md) */
+static char *bi_names = "define\0pushdef\0undefine\0popdef\0ifdef\0ifelse\0include\0sinclude\0dnl\0divert\0undivert\0changequote\0changecom\0eval\0incr\0decr\0len\0substr\0index\0shift\0translit\0errprint\0m4exit\0";
 
 int is_builtin(char *name)
 {
@@ -99,7 +104,7 @@ void builtin(int bi, char **args, int nargs,
     }
     if (bi <= 2) {          /* define/pushdef */
         if (nargs < 1) {
-            m4_error("no name");
+            m4_error("name");
             return;
         }
         t = strip_quotes(args[0]);
@@ -108,7 +113,7 @@ void builtin(int bi, char **args, int nargs,
             return;
         }
         if (!valid_name(t)) {
-            m4_error("bad name");
+            m4_error("name");
             free(t);
             return;
         }
@@ -182,7 +187,7 @@ void builtin(int bi, char **args, int nargs,
         }
         v = arg_long(args, 0, &ok);
         if (!ok || v < -1 || v >= DIVN)
-            m4_error("bad divert");
+            m4_error("divert");
         else
             cur_divert = (int)v;
         return;
@@ -203,7 +208,7 @@ void builtin(int bi, char **args, int nargs,
         for (i = 0; i < nargs; i++) {
             v = arg_long(args, i, &ok);
             if (!ok || v < 1 || v >= DIVN) {
-                m4_error("bad divert");
+                m4_error("divert");
                 continue;
             }
             if ((int)v == cur_divert)
@@ -236,5 +241,5 @@ void builtin(int bi, char **args, int nargs,
                       bi == 12 ? "" : "\n");
         return;
     }
-    builtin2(bi, args, nargs);
+    builtin2(bi, args, nargs, src);
 }

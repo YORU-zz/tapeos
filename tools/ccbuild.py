@@ -658,11 +658,57 @@ crt_main_call:
     # ccrt_m4: cut the signal/exec/SCMCORE tail
     # (M4 needs the CFIO entries but none of
     # those, and its image must end below the
-    # 0x9000 CFIO pool seat).
+    # 0x9000 CFIO pool seat).  B32 (2026-12-28)
+    # also cuts the sections M4 never calls --
+    # bitfields, peek16/poke16, keyin, the
+    # SHLSVC/fs/blk services and the CFIO
+    # setup/select/flush entries (M4 is
+    # single-handle and never flushes) -- and
+    # moves the CFIO loader's directory buffer
+    # onto the pool seat itself: the scan
+    # extracts the .CFIO entry's start/size
+    # into registers before the load overwrites
+    # 0x9000, so the 256-byte buffer need not
+    # ride in the image.  Together these fund
+    # eval's bitwise/shift/** operators and
+    # the shift/translit/errprint/m4exit
+    # builtins under the seat cap.  cc_fail
+    # (in the cut fs section) is kept as a
+    # stub: the CFIO gate jumps to it.
     cut = next(i for i, l in enumerate(lines)
                if "signal: HOOKSV" in l)
-    open(f"{OUT}/ccrt_m4.z80", "w").write(
-        "".join(lines[:cut - 1]))
+    m4_lines = lines[:cut - 1]
+    def m4_cut(start, end):
+        nonlocal m4_lines
+        a = next(i for i, l in enumerate(m4_lines)
+                 if start in l)
+        b = next(i for i, l in enumerate(m4_lines)
+                 if end in l)
+        assert a < b, (start, end)
+        m4_lines = m4_lines[:a] + m4_lines[b:]
+    m4_cut("; ---- bitfields ----",
+           "; CC platform")
+    m4_cut("__cc_peek16:", "; ---- console ----")
+    m4_cut("__cc_keyin:", "; __cc_getlin")
+    m4_cut("; ---- shell services",
+           "; ---- CFIO loader")
+    m4_cut("; __cc_cfio_setup:", "__cc_cfio_getc:")
+    m4_cut("; __cc_cfio_flush:", "__cc_cfio_putc:")
+    i = next(i for i, l in enumerate(m4_lines)
+             if "; ---- CFIO loader" in l)
+    m4_lines = (m4_lines[:i] +
+                ["cc_fail:\n"
+                 "        ld      hl, 0ffffh\n"
+                 "        ret\n"] +
+                m4_lines[i:])
+    m4_text = "".join(m4_lines)
+    assert m4_text.count(
+        "cc_dirbuf:      ds      256\n") == 1
+    m4_text = m4_text.replace(
+        "cc_dirbuf:      ds      256\n",
+        "cc_dirbuf       equ     09000h"
+        "  ; pool seat (see above)\n")
+    open(f"{OUT}/ccrt_m4.z80", "w").write(m4_text)
     run([PASMO, f"{OUT}/ccrt_m4.z80",
          f"{OUT}/ccrt_m4.bin", f"{OUT}/ccrt_m4.lst"])
     mkobj(f"{OUT}/ccrt_m4.bin", f"{OUT}/ccrt_m4.lst",
@@ -1287,7 +1333,8 @@ crt_main_call:
                      os.path.join(OUT, "MATHLIB2.A")])
         tool_sizes[name] = os.path.getsize(
             f"{OUT}/{name}")
-        if tu in ("lint", "fmt", "prof", "sdbg"):
+        if tu in ("lint", "fmt", "prof", "sdbg",
+                  "m4"):
             # CFIO pool seat at 0x9000: the image
             # loaded at 0x4000 must end below it
             assert tool_sizes[name] < 0x5000, \
@@ -1369,7 +1416,8 @@ crt_main_call:
              os.path.join(OUT, "MATHLIB2.A")])
         tool_sizes[name] = os.path.getsize(
             f"{OUT}/{name}")
-        if tu in ("lint", "fmt", "prof", "sdbg"):
+        if tu in ("lint", "fmt", "prof", "sdbg",
+                  "m4"):
             # CFIO pool seat at 0x9000: the image
             # loaded at 0x4000 must end below it
             assert tool_sizes[name] < 0x5000, \
@@ -1403,7 +1451,8 @@ crt_main_call:
              os.path.join(OUT, "MATHLIB.A")])
         tool_sizes[name] = os.path.getsize(
             f"{OUT}/{name}")
-        if tu in ("lint", "fmt", "prof", "sdbg"):
+        if tu in ("lint", "fmt", "prof", "sdbg",
+                  "m4"):
             # CFIO pool seat at 0x9000: the image
             # loaded at 0x4000 must end below it
             assert tool_sizes[name] < 0x5000, \

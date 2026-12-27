@@ -36,7 +36,7 @@ int do_include(char *name, int silent)
     h = file_open(fn, 'r');
     if (h == 0) {
         if (!silent)
-            m4_error("no incl");
+            m4_error("incl");
     } else {
         while ((c = file_getc(h)) >= 0)
             buf_putc(&b, c);
@@ -46,7 +46,7 @@ int do_include(char *name, int silent)
     if (main_name) {
         h = file_open(main_name, 'r');
         if (h == 0) {
-            m4_error("reopen fail");
+            m4_error("reopen");
             buf_free(&b);
             return 0;
         }
