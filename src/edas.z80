@@ -201,7 +201,7 @@ K_FWLOAD_OFF    equ     13
         ELSE
 K_NAMEBUF       equ     0e358h
         IF      DEFINED EDAS_PC88
-K_FRONT         equ     0e46ch
+K_FRONT         equ     0e46fh
 K_FWLOAD_OFF    equ     13
         ELSE
 K_FRONT         equ     0e900h

@@ -435,7 +435,7 @@ i_argadr:
 ; stack use inside the dispatcher is the return address
 ; plus three pushes (8 bytes total, 6 beyond a plain
 ; CALL); the target's own consumption is unchanged.
-;   0x00-0x23: IOCS seats 0-35, entered through the
+;   0x00-0x24: IOCS seats 0-36, entered through the
 ;     IOCS_BASE jump table itself (the JP there executes),
 ;     so a hooked/replaced seat is honoured.
 ;   0x40-0x5F: shell services 0-31, taken straight from
@@ -473,7 +473,7 @@ syscall_entry:
         ld      (hl), d
         dec     hl
         ld      (hl), e                 ; stack return advanced
-        cp      024h
+        cp      025h
         jr      c, sys_iocs
         cp      040h
         jr      c, sys_unimpl
@@ -499,7 +499,7 @@ sys_unimpl:
 ; A = number to ask about -> A = 1 present / 2 unknown,
 ; carry clear, BC/DE/HL preserved).
 sys_cap_entry:
-        cp      024h
+        cp      025h
         jr      c, sys_cap_yes
         cp      040h
         jr      c, sys_cap_unk
