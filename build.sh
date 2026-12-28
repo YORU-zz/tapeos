@@ -1183,9 +1183,9 @@ def sym(name):
     m = re.search(rf"^{name}\s+EQU\s+([0-9A-F]+)H", lst, re.M)
     return int(m.group(1), 16)
 body = sym("inst_body_end") - sym("inst_body")
-if body > 3 * 256:
-    sys.exit(f"sedrv resident body {body} bytes exceeds 3 pool blocks (768)")
-print(f"sedrv resident body: {body} bytes (3 pool blocks)")
+if body > 5 * 256:
+    sys.exit(f"sedrv resident body {body} bytes exceeds 5 pool blocks (1280)")
+print(f"sedrv resident body: {body} bytes (5 pool blocks)")
 PYEOF
 # VSHOOT (vertical shooter, novel ep.21): the
 # second exhibit game, on GGDRV (src/ggdrv.inc)
@@ -1213,9 +1213,9 @@ def sym(name):
     m = re.search(rf"^{name}\s+EQU\s+([0-9A-F]+)H", lst, re.M)
     return int(m.group(1), 16)
 body = sym("inst_body_end") - sym("inst_body")
-if body + 3 * 256 > 12 * 256:
-    sys.exit(f"mmldrv resident body {body} bytes + buffers exceeds 12 pool blocks (3072)")
-print(f"mmldrv resident body: {body} bytes + 768 buffer (12 pool blocks)")
+if body + 3 * 256 > 13 * 256:
+    sys.exit(f"mmldrv resident body {body} bytes + buffers exceeds 13 pool blocks (3328)")
+print(f"mmldrv resident body: {body} bytes + 768 buffer (13 pool blocks)")
 PY
 # JCON / JCONTST (Japanese console driver): HOOKSV
 # registrant (CONOUT stage + GETLIN ownership +
@@ -3727,6 +3727,9 @@ EOF
 # /SHARE (30 records, 2026-12-26) overflowed disk 3,
 # so SOSFIL/SOSWRAP (32 records, still on shell.d88)
 # came off disk 3.
+# LESS search growth (+3 records, 2026-12-29 B34)
+# overflowed tools.d88, so TAIL (10 records, still
+# on shell/uni/root/tos) came off tools.d88.
 # B22 Single FP5 growth of .TSCMOVL (+13 records,
 # 2026-12-26) overflowed disk 2, so PIPE (6 records,
 # still on fd.d88) came off disk 2; the B22 fetch
@@ -4161,7 +4164,6 @@ build/fsutil.bin /BIN/FSUTIL 0x4000
 build/mt.bin /BIN/MT 0x4000
 build/cat.bin /BIN/CAT 0x4000
 build/grep.bin /BIN/GREP 0x4000
-build/tail.bin /BIN/TAIL 0x4000
 build/sort.bin /BIN/SORT 0x4000
 build/sed.bin /BIN/SED 0x4000
 build/awk.bin /BIN/AWK 0x4000

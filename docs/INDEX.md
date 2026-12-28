@@ -74,7 +74,7 @@ TapeOS の公開文書の一覧です。目的別に並べています。
 - [GFXDRV／GFXSET／GFXTST](programs/gfxdrv.md) ― フォント・
   グラフィック・テキストディスプレイドライバ（B20）と実証。
 - [SEDRV／SETST](programs/sedrv.md) ― 効果音ドライバ
-  （MMLとは別系統、後勝ち上書き、BGM共存）と実証。
+  （MMLとは別系統、3声多声・最古声奪取、BGM共存）と実証。
 - [VSHOOT](programs/vshoot.md) ― 縦スクロール
   シューティング（原作第21話、2本目の展示ゲーム）。
 - [MDV の使い方](programs/mdv.md) ― Markdown ビューワー。

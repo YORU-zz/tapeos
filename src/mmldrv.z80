@@ -30,7 +30,7 @@
 ; Assemble from the tapeos/ directory.
 
 IOCS_BASE       equ     0e400h
-INST_BLOCKS     equ     12              ; resident body blocks
+INST_BLOCKS     equ     13              ; resident body blocks
                                         ; (code + 3x256 MML buffers)
 
         org     04000h
@@ -197,14 +197,11 @@ msg_usage:      db      "USAGE: G 4000 [INFO|PLAY|STOP]", 13, 10, 0
 md_mode:        db      0
 
 ; Demo tune: three channels, same total length.
-demo_ch0:       db      "T132 L8 O5 V12 C E G >C <B G E C "
-                db      "D F A >D <C A F D E G B >E <D B G E "
-                db      "C2 R2", 0
-demo_ch1:       db      "T132 L4 O3 V10 C G A F C G A F "
-                db      "C G A F C2 R2", 0
-demo_ch2:       db      "T132 L16 O6 V7 C E G E C E G E "
-                db      "D F A F D F A F E G B G E G B G "
-                db      "C2 R2", 0
+demo_ch0:       db      "T132 L8 O5 V12 [C E G >C <B G E C]2 "
+                db      "D F A >D <C A F D C2 R2", 0
+demo_ch1:       db      "T132 L4 O3 V10 [C G A F]3 C2 R2", 0
+demo_ch2:       db      "T132 L16 O6 V7 [C E G E]2 [D F A F]2 "
+                db      "[E G B G]2 C2 R2", 0
 
 inst_patches:
         dw      mp0 + 1 - inst_body
@@ -309,6 +306,17 @@ inst_patches:
         dw      mp99 + 1 - inst_body
         dw      mp100 + 1 - inst_body
         dw      mp101 + 1 - inst_body
+        dw      mp102 + 1 - inst_body
+        dw      mp103 + 1 - inst_body
+        dw      mp104 + 1 - inst_body
+        dw      mp105 + 1 - inst_body
+        dw      mp106 + 1 - inst_body
+        dw      mp107 + 1 - inst_body
+        dw      mp108 + 1 - inst_body
+        dw      mp109 + 1 - inst_body
+        dw      mp110 + 1 - inst_body
+        dw      mp111 + 1 - inst_body
+        dw      mp112 + 1 - inst_body
         dw      0
 
 inst_name:      db      "MMLDRV    "
@@ -325,7 +333,7 @@ inst_magic:     db      "MML"
 ; ---------------------------------------------------------------
 inst_body:
 mm_body:
-        db      "MML", 2                ; magic + version
+        db      "MML", 3                ; magic + version
         db      0                       ; +4 mode
         db      0                       ; +5 playing mask
         db      0                       ; +6 CTC presence
@@ -342,10 +350,10 @@ mm_body:
 mm_iface_stub:
 mp0:    jp      mm_iface
         ds      29                      ; +35..63 reserved
-; Channel state (+64): 3 x 16 bytes.
+; Channel state (+64): 3 x 24 bytes.
 mm_chans:
-        ds      48
-; IM 2 vector slots (+112): 8 candidate words; the
+        ds      72
+; IM 2 vector slots (+136): 8 candidate words; the
 ; claim code picks the 8-aligned one at run time.
 mm_vecslots:
         ds      16
@@ -402,7 +410,7 @@ mm_ret:
         ret
 
 mm_fn_query:
-        ld      a, 2                    ; version
+        ld      a, 3                    ; version
         ld      b, (ix + 4)
         ld      c, (ix + 5)
         ld      d, (ix + 6)
@@ -418,8 +426,10 @@ mm_chan_ptr:
         ld      a, b
         add     a, a
         add     a, a
-        add     a, a
+        add     a, a                    ; ch * 8
+        ld      e, a
         add     a, a                    ; ch * 16
+        add     a, e                    ; ch * 24
         ld      e, a
         ld      d, 0
         add     hl, de
@@ -555,6 +565,7 @@ mm_play_ptr:
         ld      (iy + 10), a
         ld      (iy + 13), 0
         ld      (iy + 14), 0
+        ld      (iy + 15), 0            ; repeat depth
 mp4:    call    mm_advance
 mp5:    call    mm_mask
         ld      (ix + 7), 0
@@ -817,6 +828,10 @@ mp75:   jp      z, mm_cmd_tempo
 mp76:   jp      z, mm_cmd_vol
         cp      '&'
 mp77:   jp      z, mm_cmd_tie
+        cp      '['
+mp102:  jp      z, mm_cmd_repopen
+        cp      ']'
+mp103:  jp      z, mm_cmd_repclose
         cp      'R'
 mp78:   jp      z, mm_ev_rest
         cp      'X'
@@ -828,6 +843,9 @@ mp79:   jp      z, mm_ev_noise
 mp80:   jp      mm_ev_note
 
 mm_adv_end:
+        ld      a, (iy + 15)
+        or      a
+mp104:  jp      nz, mm_adv_err          ; unterminated '['
         ld      a, (iy + 10)
         and     2                       ; loop flag
         jr      z, mm_adv_stop
@@ -835,6 +853,7 @@ mm_adv_end:
         or      a
         jr      nz, mm_adv_stop         ; already restarted
         ld      (ix + 16), 1
+        ld      (iy + 15), 0            ; repeat depth reset
         ld      l, (iy + 11)
         ld      h, (iy + 12)
         jr      mm_adv_lp
@@ -911,6 +930,108 @@ mm_cmd_tie:
         or      4                        ; tie pending
         ld      (iy + 10), a
 mp89:   jp      mm_adv_lp
+
+; Repeat brackets (B34): [ ... ]n plays the bracket
+; body n times in total (n = 1..255, omitted = 2),
+; nesting to depth 4. State changes inside the body
+; (octave, volume, tempo, length) persist across
+; iterations, the usual MML rule. Only the remaining
+; count per level is stored (channel state +16..19,
+; 0FFh = not yet counted); the jump back rescans
+; the string backwards for the matching '[', so no
+; pointer stack is needed. ']' with no '[', a fifth
+; nested '[', a count of 0 or over 255, and an
+; unterminated '[' at the end of the string are
+; parse errors (error bit, channel stops). The
+; alternate |: :| notation and volta endings are
+; not supported: one canonical form.
+mm_cmd_repopen:
+        ld      a, (iy + 15)
+        cp      4
+mp105:  jp      nc, mm_adv_err          ; nesting too deep
+        add     a, 16
+        ld      e, a
+        ld      d, 0
+        push    hl
+        push    iy
+        pop     hl
+        add     hl, de
+        ld      (hl), 0ffh              ; count not yet set
+        pop     hl
+        ld      a, (iy + 15)
+        inc     a
+        ld      (iy + 15), a
+mp106:  jp      mm_adv_lp
+mm_cmd_repclose:
+        ld      a, (iy + 15)
+        or      a
+mp107:  jp      z, mm_adv_err           ; ']' with no '['
+        dec     hl                      ; hl = ']' position
+        ld      (ix + 24), l
+        ld      (ix + 25), h
+        inc     hl
+        ld      a, (hl)
+        cp      '0'
+        jr      c, mm_rep_default
+        cp      '9' + 1
+        jr      nc, mm_rep_default
+mp108:  call    mm_number               ; a = count
+mp109:  jp      c, mm_adv_err           ; over 255
+        or      a
+        jr      z, mm_rep_bad0
+        jr      mm_rep_have
+mm_rep_bad0:
+        dec     hl                      ; point near the count
+mp110:  jp      mm_adv_err              ; count 0 refused
+mm_rep_default:
+        ld      a, 2
+mm_rep_have:
+        ld      (ix + 26), a            ; total count
+        push    hl                      ; ptr past count
+        ld      a, (iy + 15)
+        dec     a
+        add     a, 16
+        ld      e, a
+        ld      d, 0
+        push    iy
+        pop     hl
+        add     hl, de                  ; hl = count slot
+        ld      a, (hl)
+        cp      0ffh
+        jr      nz, mm_rep_dec
+        ld      a, (ix + 26)
+        dec     a                       ; extra passes left
+        ld      (hl), a
+        jr      mm_rep_check
+mm_rep_dec:
+        dec     a
+        ld      (hl), a
+mm_rep_check:
+        or      a
+        pop     hl
+        jr      nz, mm_rep_back
+        ld      a, (iy + 15)            ; bracket finished
+        dec     a
+        ld      (iy + 15), a
+mp111:  jp      mm_adv_lp
+mm_rep_back:
+        ld      l, (ix + 24)            ; rescan from ']'
+        ld      h, (ix + 25)
+        ld      e, 1                    ; bracket depth
+mm_rep_scan:
+        dec     hl
+        ld      a, (hl)
+        cp      ']'
+        jr      nz, mm_rep_notclose
+        inc     e
+        jr      mm_rep_scan
+mm_rep_notclose:
+        cp      '['
+        jr      nz, mm_rep_scan
+        dec     e
+        jr      nz, mm_rep_scan
+        inc     hl                      ; past the '['
+mp112:  jp      mm_adv_lp
 
 ; mm_number: parse a decimal number at HL.
 ; -> A = value (0..255), HL past the digits, carry

@@ -2,45 +2,58 @@
 ; library for TOSD programs (interface-spec section
 ; 2.19). SEDRV is the module-side effect driver,
 ; separate from the MML music driver (section 2.18):
-; one effect voice on one PSG channel (default
-; channel 2), driven by consumer polling ticks from
-; the game loop, on top of the PSG core-service
-; layer (section 14.1, RST 08H 80H-82H). The
-; nucleus is not touched (kernel +/-0 bytes): the
-; driver body lives in the MM pool under the name
-; "SEDRV" (RMM shape, spec 2.9), installed by
-; running SEDRV once after N I.
+; three effect voices, one per PSG channel, driven
+; by consumer polling ticks from the game loop, on
+; top of the PSG core-service layer (section 14.1,
+; RST 08H 80H-82H). The nucleus is not touched
+; (kernel +/-0 bytes): the driver body lives in the
+; MM pool under the name "SEDRV" (RMM shape, spec
+; 2.9), installed by running SEDRV once after N I.
+;
+; Voice allocation (B34 multi-voice): a play request
+; takes a free voice in base, base+1, base+2 order
+; (mod 3; base default 2, function 6 sets it), so
+; the first effect lands on the base channel exactly
+; as the one-voice driver did, and further effects
+; fill the remaining channels. When all three voices
+; sound, the oldest voice is stolen: the
+; multi-voice form of the novel's last-wins rule.
+; There is no queue and no busy error. Play returns
+; the allocated channel in B. A bad request (range-
+; outside preset / parameter block) is refused and
+; leaves every sounding voice untouched.
 ;
 ; Arbitration with BGM (MMLDRV), the design point:
 ; the PSG service layer only executes requests in
 ; sequence, so the two drivers never corrupt each
 ; other's register writes; what needs a rule is
-; channel ownership. SEDRV steals its channel
-; (default 2): every SE tick re-asserts the
-; channel's period / noise period, mixer bits and
-; volume, so a BGM note event on the stolen
-; channel is overwritten again at the next SE tick
-; (at most a sub-tick blip). When the effect ends
-; SEDRV mutes only its channel; BGM channels 0/1
-; are never touched, and a BGM part on the stolen
-; channel returns by itself at its next note event
-; (a note still sustaining across the effect stays
-; muted until then, because the PSG service has no
-; register read-back to save/restore from). The
-; recommended composition is therefore 2-channel
-; BGM plus the SE channel, exactly the novel's
-; arrangement (ep.21). Noise effects write the
-; mixer register computed as "tone on for the other
-; channels, noise on for the SE channel" (the same
+; channel ownership. Each SE voice steals its
+; channel: every SE tick re-asserts the channel's
+; period / noise period, mixer bits and volume, so
+; a BGM note event on a stolen channel is
+; overwritten again at the next SE tick (at most a
+; sub-tick blip). When an effect ends SEDRV mutes
+; only its channel; BGM parts on other channels are
+; never touched, and a BGM part on a stolen channel
+; returns by itself at its next note event (a note
+; still sustaining across the effect stays muted
+; until then, because the PSG service has no
+; register read-back to save/restore from). With
+; one effect at a time the recommended composition
+; is the novel's 2-channel BGM plus the SE channel
+; (ep.21); three simultaneous effects steal the
+; whole PSG and BGM returns channel by channel as
+; effects end. The mixer register is computed over
+; all voices as "tone on where no noise voice
+; sounds, noise on for noise voices" (the same
 ; convention MMLDRV's mixer recompute uses); a BGM
-; noise part on another channel would gain its
-; tone bit until its next event - a documented
-; limitation, avoided by keeping BGM noise on the
-; SE channel or off.
-;
-; Last-wins overwrite (the novel's rule): a new
-; play request replaces the sounding effect at
-; once; there is no queue and no busy error.
+; noise part on a channel without an SE noise voice
+; would gain its tone bit until its next event - a
+; documented limitation, avoided by keeping BGM
+; noise on the base SE channel or off. Several
+; noise voices share the one noise-period register:
+; the voice asserted last in a tick (highest
+; channel) wins the period for that tick.
 ;
 ; Ticks are consumer polling (nominal 60 Hz, the
 ; game loop's frame pace). SE tick may be called
@@ -73,40 +86,48 @@
 ;   IOCS_BASE   IOCS table address (0xE400 / 0xC400)
 ; and includes src/nmlib.inc before this file.
 ;
-; Resident body layout (name "SEDRV", MM pool):
-;   +0..2   magic "SED", +3 version (1)
-;   +4      SE channel (0..2, default 2)
-;   +5      playing flag (0/1)
-;   +6      flags (bit0 noise)
-;   +7      current volume
-;   +8..9   remaining ticks (LE16)
-;   +10..11 period (LE16)
-;   +12..13 sweep (LE16 signed)
-;   +14..15 length ticks (LE16)
-;   +16     start volume
-;   +17     preset id (0FFh = parameter play)
+; Resident body layout (name "SEDRV", MM pool,
+; 5 blocks):
+;   +0..2   magic "SED", +3 version (2)
+;   +4      base channel (0..2, default 2)
+;   +5      playing mask (bit per channel)
+;   +6      most recent voice channel (0FFh none)
+;   +7      play sequence counter
 ;   +18..19 tick counter (LE16, wraps)
-;   +20..31 reserved / scratch
+;   +20..31 scratch
 ;   +32     interface entry
+;   +64     voice state, 3 x 16 bytes (voice i on
+;           PSG channel i): +0 playing, +1 flags
+;           (bit0 noise), +2 current volume,
+;           +3 preset id, +4 remaining ticks,
+;           +6 period, +8 sweep, +10 length
+;           ticks, +12 start volume, +13 play
+;           sequence, +14..15 reserved
 ;
 ; Interface entry (called at base + 32):
 ;   A = function
-;   0 query   -> A = version, B = channel,
-;                C = playing flag, D = preset id
-;   1 play    B = preset id 0..5 (last-wins)
-;   2 playp   HL = parameter block (last-wins)
-;   3 stop    mute the SE channel, end the effect
+;   0 query   -> A = version, B = base channel,
+;                C = playing mask, D = most recent
+;                preset id (0FFh none/parameter)
+;   1 play    B = preset id 0..5 -> B = channel
+;   2 playp   HL = parameter block -> B = channel
+;   3 stop    stop every voice, mute their channels
 ;   4 tick    advance one 1/60 s tick (polling)
-;   5 status  -> A = flags (bit0 playing,
-;                bit1 noise), B = current volume,
+;   5 status  -> A = flags (bit0 any playing,
+;                bit1 any noise), B = volume,
 ;                C = preset id, HL = remaining
-;   6 setchan B = channel 0..2 (stops any effect)
+;                (volume/preset/remaining of the
+;                most recent voice)
+;   6 setchan B = base channel 0..2 (stops all)
+;   7 stopvoice   B = channel: stop that voice
+;   8 statusvoice B = channel -> A/B/C/HL as
+;                function 5 for that voice
 ;   Errors: carry set, A = code: 1 no SEDRV
 ;   resident (library side), 2 bad argument,
 ;   5 unknown function. Success A = 0 (query /
-;   status excepted). The entry preserves IX/IY
-;   and destroys AF/BC/DE/HL except for the
-;   documented returns.
+;   status excepted; play returns B = channel).
+;   The entry preserves IX/IY and destroys
+;   AF/BC/DE/HL except for the documented returns.
 ;
 ; Library routines (errors carry set + A = code;
 ; with no SEDRV resident every call is the defined
@@ -114,12 +135,14 @@
 ; silence by ignoring carry):
 ;   se_base     -> HL = SEDRV body base
 ;   se_query    -> as function 0
-;   se_play     B = preset id
-;   se_playp    HL = parameter block
-;   se_stop
+;   se_play     B = preset id -> B = channel
+;   se_playp    HL = parameter block -> B = channel
+;   se_stop     stop every voice
 ;   se_tick
 ;   se_status   -> A/B/C/HL as function 5
-;   se_setchan  B = channel
+;   se_setchan  B = base channel
+;   se_stopvoice   B = channel
+;   se_statusvoice B = channel -> A/B/C/HL
 
 SE_IFACE_OFF    equ     32
 SE_SHOOT        equ     0
@@ -188,6 +211,12 @@ se_status:
         jr      se_call
 se_setchan:
         ld      a, 6
+        jr      se_call
+se_stopvoice:
+        ld      a, 7
+        jr      se_call
+se_statusvoice:
+        ld      a, 8
         jr      se_call
 
 se_fn:          db      0

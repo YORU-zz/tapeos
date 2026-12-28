@@ -12,14 +12,21 @@
 ; Run: R WAVTAPE, then
 ;   G 4000 [-v] rec OUT.WAV SECONDS
 ;          MT play + AUX block capture (cf_ctl 12)
-;          for SECONDS (1..8), MT stop, write a
+;          for SECONDS (1..180), MT stop, write a
 ;          canonical 44-byte-header WAV.  The file
-;          is the current drive's root, name up to
-;          10 chars, written by FS_ALLOC/COMMIT +
-;          sector writes (the CFIO TOSD staging
-;          cap of 2048 bytes cannot hold a WAV;
-;          the old FS interface caps the file at
-;          64KB, hence 8 seconds).  Capture chunks
+;          is the current drive's root, written by
+;          ALLOC/COMMIT + sector writes (the CFIO
+;          TOSD staging cap of 2048 bytes cannot
+;          hold a WAV).  On an FS2 current drive the
+;          FS2_ALLOC/COMMIT pair (32-bit size) is
+;          used, name up to 16 chars, so a 3-minute
+;          capture (1.44MB) fits where the medium
+;          holds it (HD0:/large RAMDISK; ALLOC
+;          refuses defined when it does not).  On a
+;          legacy-format drive the old FS interface
+;          caps the file at 64KB: 8 seconds, name up
+;          to 10 chars, longer refused with NEED
+;          FS2.  Capture chunks
 ;          flush to the extent between block
 ;          transfers, so the output drive should
 ;          be a RAMDISK (RD0:/RD1: current) for
@@ -47,7 +54,8 @@
 ;          validate and print sample/packed counts.
 ;   G 4000 [-v] play IN.WAV Y
 ;          MT rec + AUX block playback of a
-;          canonical 8000 Hz / 8-bit / mono WAV.
+;          canonical 8000 Hz / 8-bit / mono WAV
+;          (up to 180 seconds, the rec symmetry).
 ;          DESTRUCTIVE to the tape from the
 ;          current position: Y is required in
 ;          argument form (roadmap 82: argument
@@ -57,9 +65,11 @@
 ; summary, -V banner only); errors always print,
 ; exit code 0/1 in ARGBUF+63.  No arguments:
 ; interactive one-line form (play then asks SURE).
-; X1 only: AUX is the X1 8255 tape line; the MZ
-; deck wiring has no equivalent AUX overlay yet
-; (stated empty cell, spec 3.7.7).
+; X1 only: AUX is the X1 8255 tape line.  The MZ
+; form is a stated empty cell (spec 3.7.7): it
+; needs the CFIO + AUX overlay layer on MZ first
+; (CFIO is X1-only today), which is driver-layer
+; work, not a consumer variant.
 IOCS_BASE       equ     0e400h
 C_CONOUT        equ     IOCS_BASE + 3 * 2
 C_PRTMSG        equ     IOCS_BASE + 3 * 3
@@ -100,6 +110,7 @@ wt_main:
         ld      (wt_memout), a
         ld      (wt_mem), a
         ld      (wt_allocated), a
+        ld      (wt_fs2), a
         call    wt_args                 ; carry = interactive
         jr      c, wt_inter
         ld      hl, msg_banner
@@ -343,8 +354,8 @@ cmd_rec:
         ld      a, l
         or      a
         jp      z, wt_usage2
-        cp      9
-        jp      nc, wt_usage2           ; 1..8 seconds
+        cp      181
+        jp      nc, wt_usage2           ; 1..180 seconds
         ld      (wt_secs), a
         ; samples = secs * 8000 (32-bit in wt_left)
         ld      hl, 0
@@ -374,6 +385,33 @@ wtr_mul_nc:
         jp      c, err_open
         ld      a, l
         ld      (wt_haux), a
+        ld      hl, wt_left
+        ld      de, wt_samples
+        ld      bc, 4
+        ldir                            ; samples copy
+        ; FS2 current drive? (descriptor generation
+        ; 3 + flag bit1, the fs2cons claim test)
+        xor     a
+        ld      (wt_fs2), a
+        ld      a, (CUR_DRV)
+        ld      hl, DIRBUF
+        call    C_MINFO
+        jr      c, wtr_alloc
+        ld      a, (DIRBUF + 4)
+        cp      3
+        jr      nz, wtr_alloc
+        ld      a, (DIRBUF + 14)
+        and     2
+        jr      z, wtr_alloc
+        ld      a, 1
+        ld      (wt_fs2), a
+wtr_alloc:
+        ld      a, (wt_fs2)
+        or      a
+        jp      nz, wtr_alloc_fs2
+        ld      a, (wt_secs)
+        cp      9
+        jp      nc, err_needfs2_close   ; legacy: 8 s cap
         ; allocate the WAV extent on the current
         ; drive: sectors = ceil((44+samples)/256)
         ld      hl, filebuf
@@ -395,6 +433,85 @@ wtr_mul_nc:
         ld      (wt_recno), hl          ; start record
         ld      a, (CUR_DRV)
         ld      (wt_drv), a
+        jr      wtr_header
+wtr_alloc_fs2:
+        ; FS2_ALLOC (RST 08H 54H): PB at 0E9C0h,
+        ; root directory, no-reuse, size LE32 =
+        ; 44 + samples.  The PB pending state is
+        ; saved right after ALLOC and restored
+        ; before COMMIT: the CFIO tape transfer in
+        ; between uses the same PB for its own FS
+        ; work and would clobber the pending name /
+        ; directory (measured: extent written, no
+        ; directory entry).
+        ld      hl, 0e9c0h
+        ld      b, 64
+        xor     a
+wtr_pbclr:
+        ld      (hl), a
+        inc     hl
+        djnz    wtr_pbclr
+        ld      a, (CUR_DRV)
+        ld      (0e9c0h), a             ; PB drive
+        ld      a, 1
+        ld      (0e9c0h + 1), a         ; no-reuse
+        ; name: filebuf -> PB+2, 16 space-padded,
+        ; root only (no '/' or ':')
+        ld      hl, filebuf
+        ld      de, 0e9c0h + 2
+        ld      b, 16
+wtr_name_lp:
+        ld      a, (hl)
+        or      a
+        jr      z, wtr_name_pad
+        cp      '/'
+        jp      z, err_name_close
+        cp      ':'
+        jp      z, err_name_close
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    wtr_name_lp
+        ld      a, (hl)
+        or      a
+        jp      nz, err_name_close      ; over 16 chars
+        jr      wtr_name_done
+wtr_name_pad:
+        ld      a, b
+        cp      16
+        jp      z, err_name_close       ; empty name
+wtr_name_padlp:
+        ld      a, ' '
+        ld      (de), a
+        inc     de
+        djnz    wtr_name_padlp
+wtr_name_done:
+        ; PB size = samples + 44 (LE32)
+        ld      hl, (wt_samples)
+        ld      de, 44
+        add     hl, de
+        ld      (0e9c0h + 26), hl
+        ld      hl, (wt_samples + 2)
+        jr      nc, wtr_sz_nc
+        inc     hl
+wtr_sz_nc:
+        ld      (0e9c0h + 28), hl
+        rst     008h
+        db      054h                    ; FS2_ALLOC
+        jp      c, err_alloc_close
+        ld      hl, 0e9c0h              ; save pending PB
+        ld      de, wt_pbsave
+        ld      bc, 64
+        ldir
+        ld      hl, (0e9c0h + 24)       ; start high
+        ld      a, h
+        or      l
+        jp      nz, wtr_fail2           ; beyond 16-bit
+        ld      hl, (0e9c0h + 22)       ; start block
+        ld      (wt_recno), hl
+        ld      a, (CUR_DRV)
+        ld      (wt_drv), a
+wtr_header:
         ; WAV header into the stream buffer
         call    wav_header
         ld      hl, 44
@@ -504,6 +621,9 @@ wtr_tsec:
         jp      c, wtr_fail2
         jr      wtr_tsec
 wtr_commit:
+        ld      a, (wt_fs2)
+        or      a
+        jr      nz, wtr_commit_fs2
         ; total bytes = 44 + secs*8000 (<= 64044)
         ld      hl, (wt_total)
         ld      (FW_LEN), hl
@@ -512,6 +632,27 @@ wtr_commit:
         rst     008h
         db      052h                    ; FS_COMMIT
         jp      c, err_io_close
+        jr      wtr_committed
+wtr_commit_fs2:
+        ld      hl, wt_pbsave           ; restore pending PB
+        ld      de, 0e9c0h
+        ld      bc, 64
+        ldir
+        ld      hl, (wt_samples)
+        ld      de, 44
+        add     hl, de
+        ld      (0e9c0h + 26), hl       ; exact size LE32
+        ld      hl, (wt_samples + 2)
+        jr      nc, wtr_cm_nc
+        inc     hl
+wtr_cm_nc:
+        ld      (0e9c0h + 28), hl
+        ld      hl, 0
+        ld      (0e9c0h + 30), hl       ; load
+        rst     008h
+        db      055h                    ; FS2_COMMIT
+        jp      c, err_io_close
+wtr_committed:
         call    wt_close_aux
         ld      hl, msg_recdone
         call    prt_verb
@@ -521,12 +662,27 @@ wtr_fail:
         ld      a, 1
         call    C_TCTRL                 ; STOP
 wtr_fail2:
+        ld      a, (wt_fs2)
+        or      a
+        jr      nz, wtr_abandon_fs2
         ld      hl, 0                    ; abandon extent
         ld      (FW_LEN), hl
         ld      hl, 0
         ld      (FW_LOAD), hl
         rst     008h
         db      052h
+        jp      err_io_close
+wtr_abandon_fs2:
+        ld      hl, wt_pbsave
+        ld      de, 0e9c0h
+        ld      bc, 64
+        ldir
+        ld      hl, 0
+        ld      (0e9c0h + 26), hl
+        ld      (0e9c0h + 28), hl
+        ld      (0e9c0h + 30), hl
+        rst     008h
+        db      055h                    ; FS2_COMMIT size 0
         jp      err_io_close
 
 ; wt_write16: write BUF[0..4095] as 16 sectors.
@@ -753,7 +909,7 @@ wtrn_lp:
 
 ; wav_verify: BUF header is canonical 8000/8/mono
 ; PCM with a data chunk at +36.  Sets (wt_left) =
-; data size (refused over 240000 = 30 s).
+; data size (refused over 1440000 = 180 s).
 ; Carry = not our WAV shape.
 wav_verify:
         ld      hl, BUF
@@ -796,18 +952,18 @@ wav_verify:
         ld      de, wt_left
         ld      bc, 4
         ldir
-        ; left <= 240000 (0x03A980)?
+        ; left <= 1440000 (0x15F900, 180 s)?
         ld      a, (wt_left + 3)
         or      a
         jr      nz, wavv_bad
         ld      hl, (wt_left + 1)
-        ld      de, 03a9h
+        ld      de, 015f9h
         or      a
         sbc     hl, de
         jr      c, wavv_ok
         jr      nz, wavv_bad
         ld      a, (wt_left)
-        cp      081h
+        cp      001h
         jr      nc, wavv_bad
 wavv_ok:
         or      a
@@ -2052,6 +2208,10 @@ err_name_close:
         call    wt_close_aux
         ld      hl, msg_name
         jp      err_msg
+err_needfs2_close:
+        call    wt_close_aux
+        ld      hl, msg_needfs2
+        jp      err_msg
 err_alloc_close:
         call    wt_close_aux
         ld      hl, msg_alloc
@@ -2237,7 +2397,7 @@ cfe_cur:
         include "src/poolhdr.inc"
 
 msg_banner:     db      "WAVTAPE - TAPE AUDIO WAV", 13, 10, 0
-msg_usage:      db      "USAGE: WAVTAPE [-v] REC OUT.WAV SECONDS(1-8)", 13, 10
+msg_usage:      db      "USAGE: WAVTAPE [-v] REC OUT.WAV SECONDS(1-180)", 13, 10
                 db      "       WAVTAPE [-v] PLAY IN.WAV Y", 13, 10
                 db      "       WAVTAPE [-v] PACK IN.WAV OUT.T1B", 13, 10
                 db      "       WAVTAPE [-v] UNPACK IN.T1B OUT.WAV", 13, 10
@@ -2269,6 +2429,7 @@ msg_open:       db      "WAVTAPE: OPEN FAILED CFIO ", 0
 msg_ioerr:      db      "WAVTAPE: I/O ERROR", 13, 10, 0
 msg_name:       db      "WAVTAPE: NAME OVER 10 CHARS", 13, 10, 0
 msg_alloc:      db      "WAVTAPE: ALLOC FAILED (DISK FULL?)", 13, 10, 0
+msg_needfs2:    db      "WAVTAPE: OVER 8S NEEDS FS2 DRIVE", 13, 10, 0
 msg_wav:        db      "WAVTAPE: NOT 8000HZ 8BIT MONO WAV", 13, 10, 0
 msg_packdone:   db      "WAVTAPE PACK DONE", 13, 10, 0
 msg_unpackdone: db      "WAVTAPE UNPACK DONE", 13, 10, 0
@@ -2318,6 +2479,8 @@ wt_rem8:        db      0
 wt_memout:      db      0
 wt_mem:         db      0
 wt_allocated:   db      0
+wt_fs2:         db      0
+wt_pbsave:      ds      64
 wt_memleft:     dw      0
 wt_newbit:      db      0
 numbuf:         ds      11

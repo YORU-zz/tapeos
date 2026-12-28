@@ -95,7 +95,7 @@ SIZE build/tlink.bin 10240
 SIZE build/sar.bin 8192
 SIZE build/cat.bin 2048
 SIZE build/more.bin 2048
-SIZE build/less.bin 2304
+SIZE build/less.bin 3072
 SIZE build/tvi.bin 10240
 SIZE build/dir.bin 10240
 SIZE build/tshell.bin 6562
@@ -167,7 +167,7 @@ HASH a1b75aed9064dda1e5e5c6fa0e6f516a8ef373be8ef37a112dfcfd2d5943bac3 build/tlin
 HASH 73c986e22c269b8e49c8a5a14ab506f0f95d4455690d1c9d94063e1a8707dd37 build/sar.bin
 HASH 13db9cb17b9d3893d993d880dabb5ed33c404a259673a93787784b68a2b5a622 build/cat.bin
 HASH f7b2a8d402b618bcee2b9679778151a2319d769205fd9e6aac8fc1ce0128f597 build/more.bin
-HASH fd7ad45a8a594480a8751616b4462830e9be430b3b4ecc4469aff4c3575cae10 build/less.bin
+HASH e764e037bab6804607b18fa0c3913cff8d4c2679091b9babc5ac1271de6ce9b9 build/less.bin
 HASH abc2fb1dd90e8fd37a1d31bc8adcfd92cb671ea88b6ceaf9186a7a013e518da0 build/tvi.bin
 HASH 0d346ebb30279647ece437943d5370d4c86e97aab8c1080180001f7141342459 build/dir.bin
 HASH 049479b3e0518a73a306fa137a6567c92a7abff2dc4f3ffc1c49ca6b5be3d5af build/tshell.bin

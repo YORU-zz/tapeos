@@ -29,6 +29,10 @@
 ;      after the end with length + offset,
 ;      truncation and never-set / bad-argument
 ;      errors, long-string pointer form
+;   +14 repeat brackets: nested [ [C E]2 G ]2 tick
+;      count, omitted count = 2, and the error
+;      forms (']' alone, unterminated '[', count 0,
+;      fifth nested '[')
 ; +12 holds the auto-selected mode (0 poll, 1 CTC).
 ; +21 readback length, +22 offset low (group +13).
 ; Without MMLDRV resident every group fails cleanly
@@ -90,8 +94,13 @@ g4f:
         ld      (STATUS + 10), a
 g5f:
         call    t_ctc
-        jr      c, finish
+        jr      c, g6f
         ld      (STATUS + 11), a        ; 1 CTC, 2 fallback
+g6f:
+        call    t_repeat
+        jr      c, finish
+        ld      a, 1
+        ld      (STATUS + 14), a
 finish:
         ld      b, 6
         ld      hl, STATUS + 6
@@ -109,6 +118,11 @@ fin_next:
         jr      nz, fin_counted
         inc     c
 fin_counted:
+        ld      a, (STATUS + 14)
+        or      a
+        jr      nz, fin_counted2
+        inc     c
+fin_counted2:
         ld      a, c
         ld      (STATUS + 5), a
         or      a
@@ -143,7 +157,7 @@ stop_all:
 t_query:
         call    mml_query
         ret     c
-        cp      2                       ; version
+        cp      3                       ; version
         jp      nz, t_fail
         ld      b, MML_POLL
         call    mml_setmode
@@ -504,6 +518,71 @@ t_ctc_fallback:
         or      a
         ret
 
+; t_repeat: group +14, repeat brackets (B34).
+; T240 L16 note = 4 ticks (14400/(240*16) rounded).
+t_repeat:
+        ld      b, 0
+        ld      c, 0
+        ld      hl, mml_rep
+        call    mml_play
+        ret     c
+        ld      b, 39
+        call    tick_n                  ; 10 notes = 40
+        call    mml_query
+        ld      a, c
+        and     1
+        jp      z, t_fail               ; still playing
+        ld      b, 1
+        call    tick_n
+        call    mml_query
+        ld      a, c
+        or      a
+        jp      nz, t_fail              ; done at 40
+        ld      b, 0                    ; omitted count = 2
+        ld      c, 0
+        ld      hl, mml_rep2
+        call    mml_play
+        ret     c
+        ld      b, 16
+        call    tick_n                  ; 4 notes = 16
+        call    mml_query
+        ld      a, c
+        or      a
+        jp      nz, t_fail
+        ld      hl, mml_rep_bad1
+        call    t_rep_err
+        ret     c
+        ld      hl, mml_rep_bad2
+        call    t_rep_err
+        ret     c
+        ld      hl, mml_rep_bad3
+        call    t_rep_err
+        ret     c
+        ld      hl, mml_rep_bad4
+        call    t_rep_err
+        ret     c
+        or      a
+        ret
+; t_rep_err: HL = bad MML; play + ticks must stop
+; the channel with the error bit set.
+t_rep_err:
+        ld      b, 0
+        ld      c, 0
+        call    mml_play
+        ret     c
+        ld      b, 40
+        call    tick_n
+        ld      b, 0
+        call    mml_status
+        and     010h                    ; error bit
+        jp      z, t_fail
+        call    mml_query
+        ld      a, c
+        or      a
+        jp      nz, t_fail
+        or      a
+        ret
+
 msg_magic:      db      "MMLT"
 msg_pass:       db      "MMLTST PASS", 13, 10, 0
 msg_fail:       db      "MMLTST FAIL", 13, 10, 0
@@ -515,6 +594,12 @@ mml_seq:        db      "T120 L8 O4 V12 C C. R8 C4&C4", 0
 mml_fast:       db      "T240 L16 O5 V10 C", 0
 mml_fast4:      db      "T240 L16 O5 V10 C C C C", 0
 mml_bad:        db      "T120 L4 O4 C Z", 0
+mml_rep:        db      "T240 L16 O5 V10 [[C E]2 G]2", 0
+mml_rep2:       db      "T240 L16 O5 V10 [C E]", 0
+mml_rep_bad1:   db      "T240 L16 O5 C ]", 0
+mml_rep_bad2:   db      "T240 L16 O5 [C E", 0
+mml_rep_bad3:   db      "T240 L16 O5 [C]0", 0
+mml_rep_bad4:   db      "T240 L16 O5 [[[[[C]]]]]", 0
 t_src:          db      "T120 L8 O4 V12 C C. R8 C4&C4", 0
 ; Readback scratch buffers past the loaded image
 ; (BSS: written before read, not in the file).

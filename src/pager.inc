@@ -5,7 +5,8 @@
 ;   1 MORE  page forward (SPACE page, ENTER line,
 ;           q quit)
 ;   2 LESS  page both ways (SPACE/f, b, j/k one row,
-;           g/G top/bottom, q quit; no search in v1)
+;           g/G top/bottom, / ? pattern search with
+;           n/N repeat, q quit)
 ;
 ; Run: R CAT (etc.), then
 ;   G 4000 FILE...   argument form (roadmap 82)
@@ -74,10 +75,24 @@
 ; (CAT does none of this; see above.)
 ; MORE pages 23 rows at a time; the prompt line
 ; stays on screen (the console has no erase-line).
-; LESS buffers the file at 0x5000 (cap 15872 bytes;
+; LESS buffers the file at 0x5400 (cap 14848 bytes;
 ; longer files show the head with TRUNC in the
 ; status line) and indexes up to 1024 display rows
-; at 0x4800; rows past the index are not reachable.
+; at 0x4C00; rows past the index are not reachable.
+; (B34: the index/buffer seats moved up from
+; 0x4800/0x5000 to give the program room for the
+; search code; the buffer cap shrank by 1024 bytes,
+; a breaking change for files of 14849..15872
+; bytes, which now show TRUNC.) Search is a plain
+; case-sensitive substring over the buffered bytes:
+; / prompts forward, ? backward, n repeats in the
+; same direction, N in the opposite; the match row
+; becomes the top row, searches wrap around the
+; buffer ends (WRAP in the status line), and a
+; missing pattern shows NOT FOUND and stays put.
+; The pattern (up to 32 chars) is kept across files
+; in one run; an empty pattern at the prompt
+; repeats the previous one.
 ;
 ; No banner is printed; -V or --version as the first
 ; argument shows the banner instead.
@@ -94,9 +109,9 @@ C_DREAD         equ     IOCS_BASE + 3 * 15
 C_MINFO         equ     IOCS_BASE + 3 * 31
 CFIO_BASE       equ     09000h
 DIRBUF          equ     08e00h
-LBUF            equ     05000h
-LMAX            equ     03e00h          ; 15872 bytes
-RIDX            equ     04800h
+LBUF            equ     05400h
+LMAX            equ     03a00h          ; 14848 bytes
+RIDX            equ     04c00h
 RMAX            equ     1024            ; row index entries
 ; page_rows (below) = DISP_INFO rows - 2 (23 at 25
 ; rows; follows the font cell height, spec 13.6)
@@ -483,6 +498,14 @@ less_loop:
         jr      z, less_top_go
         cp      'G'
         jr      z, less_bot_go
+        cp      '/'
+        jp      z, less_search_fwd
+        cp      '?'
+        jp      z, less_search_bwd
+        cp      'n'
+        jp      z, less_search_next
+        cp      'N'
+        jp      z, less_search_prev
         jr      less_loop
 less_quit:
         call    C_CRLF
@@ -551,7 +574,347 @@ lc_want:
         ex      de, hl
 less_set:
         ld      (less_top), hl
+        xor     a
+        ld      (srch_msg), a
         jp      less_loop
+
+
+; ---------------------------------------------------------------
+; LESS search (B34): / forward, ? backward, n/N
+; repeat. Plain case-sensitive substring over the
+; buffered bytes; the row containing the match
+; becomes the top row. Forward starts at the row
+; below the top row (so a match inside the top row
+; is not refound by n), backward just before the
+; top row; both wrap (srch_msg 2 = WRAP, 1 = NOT
+; FOUND, 3 = NO PATTERN). The pattern survives
+; across files; an empty prompt entry repeats it.
+; ---------------------------------------------------------------
+less_search_fwd:
+        xor     a
+        ld      (srch_repeat), a
+        ld      a, 1
+        ld      (srch_dir), a
+        call    srch_prompt
+        jp      c, less_loop
+        ld      a, (srch_dir)
+        jr      srch_go
+less_search_bwd:
+        xor     a
+        ld      (srch_repeat), a
+        ld      (srch_dir), a
+        call    srch_prompt
+        jp      c, less_loop
+        ld      a, (srch_dir)
+        jr      srch_go
+less_search_next:
+        ld      a, 1
+        ld      (srch_repeat), a
+        ld      a, (pat_len)
+        or      a
+        jr      z, srch_nopat
+        ld      a, (srch_dir)
+        jr      srch_go
+less_search_prev:
+        ld      a, 1
+        ld      (srch_repeat), a
+        ld      a, (pat_len)
+        or      a
+        jr      z, srch_nopat
+        ld      a, (srch_dir)
+        xor     1                       ; opposite, not stored:
+        jr      srch_go                 ; n keeps its direction
+srch_nopat:
+        ld      a, 3
+        ld      (srch_msg), a
+        jp      less_loop
+srch_go:                                ; A = direction
+        ld      (srch_cur), a
+        xor     a
+        ld      (srch_msg), a
+        ld      a, (srch_cur)
+        or      a
+        jr      z, srch_bwd
+        ; forward: a fresh search starts just past
+        ; the top row's first byte; n/N start at the
+        ; row below the top row, so the match inside
+        ; the top row is not refound
+        ld      a, (srch_repeat)
+        or      a
+        jr      nz, srch_fwd_next
+        call    srch_top_off
+        inc     hl
+        ld      (srch_pos), hl
+        jr      srch_fwd_scan
+srch_fwd_next:
+        ld      hl, (less_top)
+        inc     hl
+        ld      de, (less_nrows)
+        or      a
+        sbc     hl, de
+        jr      nc, srch_fwd_wrap       ; top is the last row
+        ld      hl, (less_top)
+        inc     hl
+        add     hl, hl
+        ld      de, RIDX
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ld      (srch_pos), hl
+srch_fwd_scan:
+        call    srch_scan_fwd           ; carry = found
+        jr      c, srch_found
+srch_fwd_wrap:
+        ld      hl, 0                   ; wrap to the head
+        ld      (srch_pos), hl
+        call    srch_scan_fwd
+        jr      c, srch_wrap
+        jr      srch_notfound
+srch_bwd:
+        call    srch_top_off
+        ld      a, h
+        or      l
+        jr      z, srch_bwd_wrap
+        dec     hl
+        ld      (srch_pos), hl
+        call    srch_scan_bwd
+        jr      c, srch_found
+srch_bwd_wrap:
+        ld      hl, (less_len)
+        ld      a, h
+        or      l
+        jr      z, srch_notfound
+        dec     hl
+        ld      (srch_pos), hl
+        call    srch_scan_bwd
+        jr      c, srch_wrap
+        jr      srch_notfound
+srch_wrap:
+        ld      a, 2
+        ld      (srch_msg), a
+srch_found:
+        call    srch_row_of             ; (srch_pos) -> top
+        jp      less_loop
+srch_notfound:
+        ld      a, 1
+        ld      (srch_msg), a
+        jp      less_loop
+
+; srch_top_off: HL = byte offset of the top row.
+srch_top_off:
+        ld      hl, (less_top)
+        add     hl, hl
+        ld      de, RIDX
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ex      de, hl
+        ret
+
+; srch_match: does the pattern match at buffer
+; offset (srch_pos)? Carry set = match. The match
+; must fit inside the buffer.
+srch_match:
+        ld      hl, (srch_pos)
+        ld      a, (pat_len)
+        ld      e, a
+        ld      d, 0
+        add     hl, de                  ; end offset
+        ld      de, (less_len)
+        or      a
+        sbc     hl, de
+        jr      c, sm_fit
+        jr      nz, sm_no               ; end > length
+sm_fit:
+        ld      hl, LBUF
+        ld      de, (srch_pos)
+        add     hl, de
+        ld      de, patbuf
+        ld      a, (pat_len)
+        ld      b, a
+sm_lp:
+        ld      a, (de)
+        cp      (hl)
+        jr      nz, sm_no
+        inc     hl
+        inc     de
+        djnz    sm_lp
+        scf
+        ret
+sm_no:
+        or      a
+        ret
+
+; srch_scan_fwd: from (srch_pos) upward; carry =
+; found with (srch_pos) at the match.
+srch_scan_fwd:
+        ld      hl, (srch_pos)
+        ld      de, (less_len)
+        or      a
+        sbc     hl, de
+        jr      nc, ssf_no               ; pos >= length
+        call    srch_match
+        ret     c
+        ld      hl, (srch_pos)
+        inc     hl
+        ld      (srch_pos), hl
+        jr      srch_scan_fwd            ; iterative: a recursive
+                                        ; scan would eat 2 stack
+                                        ; bytes per byte scanned
+ssf_no:
+        or      a
+        ret
+
+; srch_scan_bwd: from (srch_pos) downward to 0.
+srch_scan_bwd:
+        call    srch_match
+        ret     c
+        ld      hl, (srch_pos)
+        ld      a, h
+        or      l
+        jr      z, ssf_no
+        dec     hl
+        ld      (srch_pos), hl
+        jr      srch_scan_bwd
+
+; srch_row_of: less_top = last row whose offset is
+; <= (srch_pos), clamped to the last page start
+; (keeping srch_msg, unlike less_set).
+srch_row_of:
+        ld      hl, 0
+        ld      (srch_row), hl
+        ld      hl, RIDX
+        ld      (srch_ptr), hl
+sro_lp:
+        ld      hl, (srch_row)
+        ld      de, (less_nrows)
+        or      a
+        sbc     hl, de
+        jr      nc, sro_done
+        ld      hl, (srch_ptr)
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)                  ; de = row offset
+        ld      hl, (srch_pos)
+        or      a
+        sbc     hl, de
+        jr      c, sro_done              ; offset > pos
+        ld      hl, (srch_row)
+        ld      (less_top), hl
+        inc     hl
+        ld      (srch_row), hl
+        ld      hl, (srch_ptr)
+        inc     hl
+        inc     hl
+        ld      (srch_ptr), hl
+        jr      sro_lp
+sro_done:
+        ld      hl, (less_top)
+        push    hl
+        ld      hl, (less_nrows)
+        ld      a, (page_rows)
+        ld      e, a
+        ld      d, 0
+        or      a
+        sbc     hl, de
+        jr      c, sro_zero
+        pop     de
+        push    hl
+        or      a
+        sbc     hl, de                  ; max - wanted
+        pop     hl
+        jr      nc, sro_want
+        ld      (less_top), hl          ; hl = max
+        ret
+sro_zero:
+        pop     hl
+        ld      hl, 0
+        ld      (less_top), hl
+        ret
+sro_want:
+        ex      de, hl
+        ld      (less_top), hl
+        ret
+
+; srch_prompt: read a pattern from the console
+; (con_keyin, never the pipe feed) after printing
+; the / or ? prompt. ENTER confirms, ESC cancels
+; (carry), BS/DEL erase. An empty entry keeps the
+; previous pattern; with none, it cancels.
+srch_prompt:
+        call    C_CRLF
+        ld      a, (srch_dir)
+        or      a
+        ld      a, '?'
+        jr      z, sp_pr
+        ld      a, '/'
+sp_pr:
+        call    C_CONOUT
+        xor     a
+        ld      (srch_inlen), a
+sp_lp:
+        call    con_keyin
+        cp      01bh
+        jr      z, sp_cancel
+        cp      00dh
+        jr      z, sp_done
+        cp      008h
+        jr      z, sp_bs
+        cp      07fh
+        jr      z, sp_bs
+        cp      020h
+        jr      c, sp_lp                 ; control: ignore
+        ld      b, a
+        ld      a, (srch_inlen)
+        cp      32
+        jr      nc, sp_lp                ; pattern full
+        ld      e, a
+        ld      d, 0
+        ld      hl, srch_inbuf
+        add     hl, de
+        ld      (hl), b
+        inc     a
+        ld      (srch_inlen), a
+        ld      a, b
+        call    C_CONOUT
+        jr      sp_lp
+sp_bs:
+        ld      a, (srch_inlen)
+        or      a
+        jr      z, sp_lp
+        dec     a
+        ld      (srch_inlen), a
+        ld      a, 008h
+        call    C_CONOUT
+        ld      a, ' '
+        call    C_CONOUT
+        ld      a, 008h
+        call    C_CONOUT
+        jr      sp_lp
+sp_done:
+        ld      a, (srch_inlen)
+        or      a
+        jr      z, sp_keep
+        ld      (pat_len), a
+        ld      hl, srch_inbuf
+        ld      de, patbuf
+        ld      c, a
+        ld      b, 0
+        ldir
+        or      a
+        ret
+sp_keep:
+        ld      a, (pat_len)
+        or      a
+        jr      z, sp_cancel
+        or      a
+        ret
+sp_cancel:
+        scf
+        ret
 
 ; less_index: scan the buffer with the same unit /
 ; width / wrap rules as the renderer and record the
@@ -763,6 +1126,19 @@ lr_num:
         ld      hl, msg_trunc
         call    print_str
 lr_keys:
+        ld      a, (srch_msg)
+        or      a
+        jr      z, lr_keys2
+        cp      1
+        ld      hl, msg_notfound
+        jr      z, lr_msg
+        cp      2
+        ld      hl, msg_wrap
+        jr      z, lr_msg
+        ld      hl, msg_nopat
+lr_msg:
+        call    print_str
+lr_keys2:
         ld      hl, msg_less2
         jp      print_str
         ENDIF
@@ -1209,6 +1585,12 @@ write_status:
         ld      (STATUS + 10), hl
         ld      a, (trunc_flag)
         ld      (STATUS + 12), a
+        IF      PAGER_MODE = 2
+        ld      a, (srch_msg)
+        ld      (STATUS + 13), a
+        ld      a, (pat_len)
+        ld      (STATUS + 14), a
+        ENDIF
         ret
 
 ; ---------------------------------------------------------------
@@ -1391,7 +1773,13 @@ msg_sig:
 msg_less1:
         db      "--LESS-- ", 0
 msg_less2:
-        db      " SPC/b/j/k/g/G/q", 0
+        db      " SPC/b/j/k/g/G//?nN/q", 0
+msg_notfound:
+        db      " NOT FOUND", 0
+msg_wrap:
+        db      " WRAP", 0
+msg_nopat:
+        db      " NO PATTERN", 0
 msg_trunc:
         db      " TRUNC", 0
         ENDIF
@@ -1476,5 +1864,27 @@ sin_end:
         dw      0
 sin_eol:
         db      0
+        IF      PAGER_MODE = 2
+srch_cur:       db      0
+srch_repeat:    db      0
+srch_dir:
+        db      1
+srch_msg:
+        db      0
+srch_pos:
+        dw      0
+srch_row:
+        dw      0
+srch_ptr:
+        dw      0
+srch_inlen:
+        db      0
+pat_len:
+        db      0
+patbuf:
+        ds      32
+srch_inbuf:
+        ds      32
+        ENDIF
 namebuf:
         ds      128                     ; CAT stdin line / FILE?

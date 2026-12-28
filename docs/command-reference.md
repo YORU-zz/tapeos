@@ -463,7 +463,7 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 
 ### WAVTAPE：テープ音声と WAV の往復
 
-- 音楽テープを WAV にし、WAV をテープへ録音します（原作に明示なし、再現側の味付け。interface-spec §3.7.7／§4.8、CFIO 版10）。X1 のテープ入力は 1 ビットデジタル信号のため、取り込めるのは 8000Hz・8 ビット・モノラルの矩形波（0／255）で、旋律とリズムは残り音色は残りません。引数形式は `g 4000 [-v] rec OUT.WAV 秒数（1〜8）`、`g 4000 [-v] play IN.WAV Y`（play はテープを消すため `Y` 必須）に加え、1 ビット圧縮形式 T1B1 の `pack IN.WAV OUT.T1B`／`unpack IN.T1B OUT.WAV`／`music IN.T1B`（PSG チャンネル A の 1 ビット音量 DAC で再生、ESC 停止）／`info IN.T1B`（検証と件数表示、常時表示）があります。引数なしは対話形式、成功時は無言（info を除く）、`-V` はバナーのみです。rec／pack／unpack の出力はカレントドライブのルート直下・10 文字以内で、RAMDISK 向けです。play／pack が受け付けるのは正規 44 バイトヘッダの 8000Hz／8 ビット／モノラル WAV のみです。uni2.d88 と tools.d88 `/BIN` に収録（`.CFAUOVL` は fd.d88／uni2.d88／tools.d88 `/SHARE`）。X1 専用。
+- 音楽テープを WAV にし、WAV をテープへ録音します（原作に明示なし、再現側の味付け。interface-spec §3.7.7／§4.8、CFIO 版10）。X1 のテープ入力は 1 ビットデジタル信号のため、取り込めるのは 8000Hz・8 ビット・モノラルの矩形波（0／255）で、旋律とリズムは残り音色は残りません。引数形式は `g 4000 [-v] rec OUT.WAV 秒数（1〜180。FS2ドライブで180秒まで、旧形式は8秒まで）`、`g 4000 [-v] play IN.WAV Y`（play はテープを消すため `Y` 必須）に加え、1 ビット圧縮形式 T1B1 の `pack IN.WAV OUT.T1B`／`unpack IN.T1B OUT.WAV`／`music IN.T1B`（PSG チャンネル A の 1 ビット音量 DAC で再生、ESC 停止）／`info IN.T1B`（検証と件数表示、常時表示）があります。引数なしは対話形式、成功時は無言（info を除く）、`-V` はバナーのみです。rec／pack／unpack の出力はカレントドライブのルート直下（rec は FS2 で16文字以内、それ以外10文字以内）で、RAMDISK 向けです。play／pack が受け付けるのは正規 44 バイトヘッダの 8000Hz／8 ビット／モノラル WAV のみです（play は180秒まで）。uni2.d88 に収録（`.CFAUOVL` は fd.d88／uni2.d88／tools.d88 `/SHARE`）。X1 専用。
 - 詳細：[programs/wavtape.md](programs/wavtape.md)
 
 ### USELOOP：ループデバイス LO0: の束縛
@@ -694,7 +694,7 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 | MATCH3 | Match 3 tiles Unlimited（マッチスリー、PCG／MML最初の消費者） | uni3.d88 | [programs/match3.md](programs/match3.md) |
 | GGTST | GGDRV ゲーム専用グラフィックライブラリ（PCGダブルバッファ）の実証 | fd.d88 | [programs/ggdrv.md](programs/ggdrv.md) |
 | GFXSET／GFXCTL／GFXTST | フォント・グラフィック・テキストディスプレイドライバ（.GFXDRV）の組み込み・設定（GFXCTL は DEVCTRL 委譲先）と実証 | ddmap.d88 | [programs/gfxdrv.md](programs/gfxdrv.md) |
-| SEDRV／SETST | 効果音ドライバ（MMLとは別系統、後勝ち上書き、BGM共存仲裁）と実証 | fd.d88 | [programs/sedrv.md](programs/sedrv.md) |
+| SEDRV／SETST | 効果音ドライバ（MMLとは別系統、3声多声・最古声奪取、BGM共存仲裁）と実証 | fd.d88 | [programs/sedrv.md](programs/sedrv.md) |
 | VSHOOT | 縦スクロールシューティング（原作第21話、GGDRV＋SEDRV消費者、2本目の展示ゲーム） | fd.d88 | [programs/vshoot.md](programs/vshoot.md) |
 | .CFIO／CFIOTST | 共通ファイルサービス（版3：上限指定可能な並行オープン）と実証 | fd.d88 ほか | [programs/cfiotst.md](programs/cfiotst.md) |
 | RDGTST | GRAM 合成 RAMDISK（`i g`）の境界ブロック実証 | tos.d88（GRAMSV／GWDRV 同梱） | [programs/rdgtst.md](programs/rdgtst.md) |
@@ -772,8 +772,8 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 
 ### CAT／MORE／LESS：テキストファイル表示
 
-- テキストファイルを「ただ表示する」3段です。CAT はフィルターで、`r cat` → `g 4000 FILE...` でファイルのバイト列をそのまま流します（見出し・表示変換・末尾改行追加なし）。`-` または引数なしは標準入力を GETLIN で1行ずつ読み（行内編集可、空行で終了）、TISH の `cat - > FILE.TXT` で小さいファイルが作れます。無いファイルは無言で飛ばし終了コード1です。`r more` は23行ずつ止まって SPACE（次画面）／ENTER（1行）／q（終了）、`r less` は SPACE／f・b・j／k・g／G・q で前後にページングします（検索はありません）。MORE／LESS も `-` または引数なしは標準入力です（2026-12-26、`FILE?` プロンプト廃止。破壊的変更。`dir -v sg0: | more` の形で、ページキーはコンソールから読みます）。複数ファイルでは MORE が `==> NAME <==` 見出しを出します。
-- MORE／LESS の表示規則：CRLF／LF／単独CRは1改行、TABは8桁展開、長い行は右端で折り返し、制御バイトは `^X`、0x80以上は1文字につき `?` 1つ（Shift_JISは `?` 1つ。日本語は MDV／KSCED で）。LESS は上限15,872バイト・1,024行まで読み込み、超えた分は `TRUNC` 表示で先頭のみです。
+- テキストファイルを「ただ表示する」3段です。CAT はフィルターで、`r cat` → `g 4000 FILE...` でファイルのバイト列をそのまま流します（見出し・表示変換・末尾改行追加なし）。`-` または引数なしは標準入力を GETLIN で1行ずつ読み（行内編集可、空行で終了）、TISH の `cat - > FILE.TXT` で小さいファイルが作れます。無いファイルは無言で飛ばし終了コード1です。`r more` は23行ずつ止まって SPACE（次画面）／ENTER（1行）／q（終了）、`r less` は SPACE／f・b・j／k・g／G・q で前後にページングし、`/`・`?`・n・N でパターン検索（大文字小文字区別、回り込み・NOT FOUND表示）もできます。MORE／LESS も `-` または引数なしは標準入力です（2026-12-26、`FILE?` プロンプト廃止。破壊的変更。`dir -v sg0: | more` の形で、ページキーはコンソールから読みます）。複数ファイルでは MORE が `==> NAME <==` 見出しを出します。
+- MORE／LESS の表示規則：CRLF／LF／単独CRは1改行、TABは8桁展開、長い行は右端で折り返し、制御バイトは `^X`、0x80以上は1文字につき `?` 1つ（Shift_JISは `?` 1つ。日本語は MDV／KSCED で）。LESS は上限14,848バイト・1,024行まで読み込み（2026-12-29 B34で検索追加のため15,872から縮小。破壊的変更）、超えた分は `TRUNC` 表示で先頭のみです。
 - ファイル入出力は CFIO 経由（各コマンドがディスク上の `.CFIO` を最初のファイル指定で読み込み、無ければ `NO CFIO` で戻ります。標準入力だけなら `.CFIO` 不要）。TOSD／FS1・CP/M・FAT12・Hu-BASIC が読めます。X1 のみです。
 - 詳細：[programs/pager.md](programs/pager.md)
 
@@ -917,8 +917,8 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 ### MMLDRV／MMLTST：MML音楽ドライバ
 
 - PSG 3チャンネルのMMLインタープリタ／スケジューラです（仕様 §2.18）。モジュール側常駐（RMM型）で核は不変、PSGアクセスはコアサービス層（§14.1）経由のみです。ティックは公称60Hzで、CTCが応答すればチャンネル0のIM 2割込み駆動、無ければ消費者がフレームペースで呼ぶポーリング駆動に落ちます（自動選択）。CTC確保中はチャンネル0とIM 2ベクタを排他所有し、`EI` は消費者の責任です。
-- `r mmldrv` → `g 4000` で導入、`g 4000 PLAY` でデモ曲、`g 4000 INFO` で照会、`g 4000 STOP` で全停止＋CTC解放です。消費者接口は `src/mmllib.inc`（play／stop／tick／status／setmode／getmml）です。playは255文字以下のMMLをドライバのチャンネル別バッファへコピー保持し（呼び出し側の保持不要）、getmmlで停止・終了後も読み戻せます。256文字以上はポインタ形式です。
-- `r mmltst` → `g 4000` で7群の実証が走り `MMLTST PASS` と表示します。
+- `r mmldrv` → `g 4000` で導入、`g 4000 PLAY` でデモ曲、`g 4000 INFO` で照会、`g 4000 STOP` で全停止＋CTC解放です。消費者接口は `src/mmllib.inc`（play／stop／tick／status／setmode／getmml）です。playは255文字以下のMMLをドライバのチャンネル別バッファへコピー保持し（呼び出し側の保持不要）、getmmlで停止・終了後も読み戻せます。256文字以上はポインタ形式です。文法には繰り返し括弧 `[ ... ]n`（合計n回、省略時2、入れ子深度4）があります。
+- `r mmltst` → `g 4000` で8群の実証が走り `MMLTST PASS` と表示します。
 - 詳細：[programs/mmldrv.md](programs/mmldrv.md)
 
 ### MATCH3：Match 3 tiles Unlimited
@@ -930,9 +930,9 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 
 ### SEDRV／SETST：効果音ドライバ
 
-- MML音楽ドライバとは別系統の効果音ドライバです（仕様 §2.19、原作第21話）。モジュール側常駐（RMM型）で核は不変、PSGアクセスはコアサービス層（§14.1）経由のみです。1チャンネル（既定2）を奪ってティックごとに再主張する仲裁で BGM と共存し（推奨は BGM 2チャンネル＋効果音1チャンネル）、効果音同士は後勝ち上書き（原作準拠）です。ティックはゲームループからの消費者ポーリングで、CTC駆動BGM中でも呼べます。
-- `r sedrv` / `g 4000` で導入、`g 4000 PLAY` で全プリセット再生、`g 4000 INFO` で照会、`g 4000 STOP` で停止です。消費者接口は `src/selib.inc`（play／playp／stop／tick／status／setchan）で、プリセット6種（SHOOT／EXPLODE／PICKUP／HIT／JUMP／BEEP）とパラメータ指定（周期／スイープ／長さ／音量／ノイズ）の両方があります。SEDRV 不在時は全呼出しが定義済み失敗になり無音へ縮退できます。
-- `r setst` → `g 4000` で6群の実証が走り `SETST PASS` と表示します（BGM共存・CTC群は MMLDRV 不在／CTC不在で証拠フラグ2の縮退）。fd.d88に収録（uni3.d88の空き1レコードに入らないため。.EPOOL も fd.d88 へ追加し、fd単独起動でも導入可能にしました）。
+- MML音楽ドライバとは別系統の効果音ドライバです（仕様 §2.19、原作第21話）。モジュール側常駐（RMM型）で核は不変、PSGアクセスはコアサービス層（§14.1）経由のみです。3声（チャンネルごとに1声）を持ち、基底チャンネル（既定2）から順に空き声へ割り当て、満杯なら最古の声を奪います（原作の後勝ちの多声形）。各声がチャンネルを奪ってティックごとに再主張する仲裁で BGM と共存します（効果音1声のときの推奨は BGM 2チャンネル＋効果音1チャンネル）。ティックはゲームループからの消費者ポーリングで、CTC駆動BGM中でも呼べます。
+- `r sedrv` / `g 4000` で導入、`g 4000 PLAY` で全プリセット再生、`g 4000 INFO` で照会、`g 4000 STOP` で停止です。消費者接口は `src/selib.inc`（play／playp／stop／tick／status／setchan／stopvoice／statusvoice。play は割当てチャンネルを返します）で、プリセット6種（SHOOT／EXPLODE／PICKUP／HIT／JUMP／BEEP）とパラメータ指定（周期／スイープ／長さ／音量／ノイズ）の両方があります。SEDRV 不在時は全呼出しが定義済み失敗になり無音へ縮退できます。
+- `r setst` → `g 4000` で7群の実証が走り `SETST PASS` と表示します（BGM共存・CTC群は MMLDRV 不在／CTC不在で証拠フラグ2の縮退）。fd.d88に収録（uni3.d88の空き1レコードに入らないため。.EPOOL も fd.d88 へ追加し、fd単独起動でも導入可能にしました）。
 - 詳細：[programs/sedrv.md](programs/sedrv.md)
 
 ### GGTST：GGDRV ゲーム専用グラフィックライブラリの実証
@@ -943,7 +943,7 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 
 ### VSHOOT：縦スクロールシューティング
 
-- 原作第21話の縦シューティングの再現で、MATCH3 に続く2本目の展示ゲームです。描画20fps（3フレームで1描画）、自機は2ドット単位移動＋専用描画、敵座標は固定小数点（整数11ビット＋小数5ビット、GRAMアドレス形式合わせ）、効果音は3フレーム毎にパターンを進める簡易PSGドライバ形（SEDRV ティックをロジック1回に1回、後勝ち上書き）です。面構成は第20話の320×200・左240×200ゲーム＋右80×200スコアで、GGDRV のダブルバッファ＋差分描画を使います。
+- 原作第21話の縦シューティングの再現で、MATCH3 に続く2本目の展示ゲームです。描画20fps（3フレームで1描画）、自機は2ドット単位移動＋専用描画、敵座標は固定小数点（整数11ビット＋小数5ビット、GRAMアドレス形式合わせ）、効果音は3フレーム毎にパターンを進める簡易PSGドライバ形（SEDRV ティックをロジック1回に1回、多声割当て）です。面構成は第20話の320×200・左240×200ゲーム＋右80×200スコアで、GGDRV のダブルバッファ＋差分描画を使います。
 - PCG字形は `PCG_DEF` で定義し、素のX1でもラスタ同期ライタでPCG表示になります（定義失敗時のみ内蔵グリフ＋色の代替表示）。SEDRV常駐時のみ効果音（発射／撃墜／被弾／レベルアップ）、無ければ無音です。敵3種・敵弾・残機3・スコア・レベル制は再現側の味付けです。
 - ツールデータ `VSDATA`（第25話、RGEDIT で編集、仕様§2.20）が FD0／RD0 にあれば読み込み、マップ背景スクロール・シナリオ出現（終了後は乱数出現へ復帰）・チップPCG定義試行・効果音パラメータ再生・MMLDRV常駐時のBGMループに使います。無ければ従来動作です。画面右に `DATA:`／`MML:` 状態を表示します。
 - `r vshoot` → `g 4000` で起動（SPACE開始、矢印／HJKL移動、SPACE発射、M消音、Q終了）、`g 4000 TEST` で自己検証11群（`VSHOOT TEST PASS`、証拠0xE680「VST1」）、`g 4000 AUTO` でスクリプト再生デモです。背景と弾はGRAM取得時にグラフィック描画、他所有者時はテキスト形式へ縮小します。fd.d88に収録（SEDRV／MMLDRV／VSDATA と同じ盤で、効果音も BGM も1枚完結）。

@@ -46,6 +46,12 @@
 ;   T<32..255>                          tempo (quarter/min)
 ;   V<0..15>                            volume
 ;   &                                   tie to next note
+;   [ ... ]n                            repeat the bracket
+;                                       body n times in total
+;                                       (n = 1..255, omitted
+;                                       = 2, nesting depth 4;
+;                                       state changes inside
+;                                       persist across passes)
 ; Length is the denominator (4 = quarter); an
 ; explicit length after a note overrides L. A dot
 ; adds half. Defaults: O4 L4 T120 V12. The string
@@ -63,7 +69,7 @@
 ; and includes src/nmlib.inc before this file.
 ;
 ; Resident body layout (name "MMLDRV", MM pool):
-;   +0..2   magic "MML", +3 version (2)
+;   +0..2   magic "MML", +3 version (3)
 ;   +4      drive mode (0 polling, 1 CTC)
 ;   +5      playing mask (bit per channel)
 ;   +6      CTC presence (0 unknown, 1 yes, 2 no)
@@ -74,7 +80,7 @@
 ;   +12     last error code
 ;   +13..31 reserved
 ;   +32     interface entry
-;   +64     channel state, 3 x 16 bytes:
+;   +64     channel state, 3 x 24 bytes:
 ;             +0 ptr, +2 remaining ticks,
 ;             +4 gate ticks, +6 octave, +7 deflen,
 ;             +8 volume, +9 tempo, +10 flags
@@ -82,9 +88,10 @@
 ;             bit3 noise, bit4 error, bit5 buffered
 ;             in the driver readback buffer),
 ;             +11 loop start ptr, +13 tie period,
-;             +15 reserved
+;             +15 repeat depth, +16..19 repeat
+;             counts per level, +20..23 reserved
 ;   past the code image, still inside the named
-;   pool area (12 blocks): 3 x 256-byte per-channel
+;   pool area (13 blocks): 3 x 256-byte per-channel
 ;   MML readback buffers, written by play before
 ;   any readback (not part of the file image).
 ;

@@ -4,11 +4,13 @@
 ; and the name service are X1-only, like MMLDRV).
 ; The effect driver is separate from the MML music
 ; driver (section 2.18, the novel's ep.21 split):
-; one effect voice stealing one PSG channel
-; (default 2), preset or parameterised effects with
-; linear volume decay and period sweep, last-wins
-; overwrite (a new effect replaces the sounding
-; one at once), consumer polling ticks from the
+; three effect voices, one per PSG channel,
+; allocated from a base channel (default 2),
+; preset or parameterised effects with linear
+; volume decay and period sweep, oldest-voice
+; steal when all three sound (the multi-voice
+; form of last-wins overwrite), consumer polling
+; ticks from the
 ; game loop. PSG access goes through the
 ; core-service layer (section 14.1) only; the
 ; nucleus is not touched (kernel +/-0 bytes); the
@@ -30,7 +32,7 @@
 ; Assemble from the tapeos/ directory.
 
 IOCS_BASE       equ     0e400h
-INST_BLOCKS     equ     3               ; resident body blocks
+INST_BLOCKS     equ     5               ; resident body blocks
 
         org     04000h
         jp      sd_main
@@ -169,7 +171,7 @@ word_play:      db      "PLAY", 0
 msg_title:      db      "SEDRV ", 0
 msg_chan:       db      "SE CHAN ", 0
 msg_chan2:      db      "SE CHAN ", 0
-msg_playing:    db      " PLAYING ", 0
+msg_playing:    db      " MASK ", 0
 msg_nodrv:      db      "NO SEDRV", 13, 10, 0
 msg_stopped:    db      "SEDRV STOPPED", 13, 10, 0
 msg_done:       db      "SE DONE", 13, 10, 0
@@ -186,14 +188,20 @@ inst_patches:
         dw      sp7 + 1 - inst_body
         dw      sp8 + 1 - inst_body
         dw      sp9 + 1 - inst_body
+        dw      sp56 + 1 - inst_body
+        dw      sp57 + 1 - inst_body
         dw      sp10 + 1 - inst_body
         dw      sp11 + 1 - inst_body
+        dw      sp58 + 1 - inst_body
         dw      sp12 + 1 - inst_body
         dw      sp13 + 1 - inst_body
         dw      sp14 + 1 - inst_body
+        dw      sp59 + 1 - inst_body
         dw      sp15 + 1 - inst_body
         dw      sp16 + 1 - inst_body
         dw      sp17 + 1 - inst_body
+        dw      sp60 + 1 - inst_body
+        dw      sp61 + 1 - inst_body
         dw      sp18 + 1 - inst_body
         dw      sp19 + 1 - inst_body
         dw      sp20 + 1 - inst_body
@@ -205,6 +213,33 @@ inst_patches:
         dw      sp26 + 1 - inst_body
         dw      sp27 + 1 - inst_body
         dw      sp28 + 1 - inst_body
+        dw      sp29 + 1 - inst_body
+        dw      sp30 + 1 - inst_body
+        dw      sp31 + 1 - inst_body
+        dw      sp32 + 1 - inst_body
+        dw      sp33 + 1 - inst_body
+        dw      sp34 + 1 - inst_body
+        dw      sp35 + 1 - inst_body
+        dw      sp36 + 1 - inst_body
+        dw      sp37 + 1 - inst_body
+        dw      sp38 + 1 - inst_body
+        dw      sp39 + 1 - inst_body
+        dw      sp40 + 1 - inst_body
+        dw      sp41 + 1 - inst_body
+        dw      sp42 + 1 - inst_body
+        dw      sp43 + 1 - inst_body
+        dw      sp44 + 1 - inst_body
+        dw      sp45 + 1 - inst_body
+        dw      sp46 + 1 - inst_body
+        dw      sp47 + 1 - inst_body
+        dw      sp48 + 1 - inst_body
+        dw      sp49 + 1 - inst_body
+        dw      sp50 + 1 - inst_body
+        dw      sp51 + 1 - inst_body
+        dw      sp52 + 1 - inst_body
+        dw      sp53 + 1 - inst_body
+        dw      sp54 + 1 - inst_body
+        dw      sp55 + 1 - inst_body
         dw      0
 
 inst_name:      db      "SEDRV     "
@@ -221,23 +256,26 @@ inst_magic:     db      "SED"
 ; ---------------------------------------------------------------
 inst_body:
 se_body:
-        db      "SED", 1                ; magic + version
-        db      2                       ; +4 channel (default 2)
-        db      0                       ; +5 playing
-        db      0                       ; +6 flags (bit0 noise)
-        db      0                       ; +7 current volume
-        dw      0                       ; +8 remaining ticks
-        dw      0                       ; +10 period
-        dw      0                       ; +12 sweep
-        dw      0                       ; +14 length ticks
-        db      0                       ; +16 start volume
-        db      0ffh                    ; +17 preset id
+        db      "SED", 2                ; magic + version
+        db      2                       ; +4 base channel
+        db      0                       ; +5 playing mask
+        db      0ffh                    ; +6 last voice chan
+        db      0                       ; +7 play sequence
+        ds      10                      ; +8..17 reserved
         dw      0                       ; +18 tick counter
-        ds      12                      ; +20..31 scratch/reserved
+        ds      12                      ; +20..31 scratch
 ; Interface entry (+32).
 se_iface_stub:
 sp0:    jp      se_iface
         ds      29                      ; +35..63 reserved
+; Voice state (+64): 3 voices x 16 bytes, voice i
+; bound to PSG channel i: +0 playing, +1 flags
+; (bit0 noise), +2 current volume, +3 preset id,
+; +4 remaining ticks, +6 period, +8 sweep,
+; +10 length ticks, +12 start volume, +13 play
+; sequence, +14..15 reserved.
+se_voices:
+        ds      48
 
 se_iface:
         push    ix
@@ -271,8 +309,12 @@ sp5:    jp      z, se_fn_tick
 sp6:    jp      z, se_fn_status
         cp      6
 sp7:    jp      z, se_fn_setchan
+        cp      7
+sp8:    jp      z, se_fn_stopvoice
+        cp      8
+sp9:    jp      z, se_fn_statusvoice
         ld      a, 5
-        jr      se_err
+sp56:   jp      se_err
 se_ok:
         xor     a
         pop     iy
@@ -283,7 +325,6 @@ se_err:
         pop     iy
         pop     ix
         ret
-; se_ret: return with registers as set, carry clear.
 se_ret:
         or      a
         pop     iy
@@ -291,73 +332,267 @@ se_ret:
         ret
 se_bad:
         ld      a, 2
-        jr      se_err
+sp57:   jp      se_err
+
+; se_voice_ptr: B = channel -> IY = voice state.
+; Destroys AF/DE/HL.
+se_voice_ptr:
+        push    ix
+        pop     hl
+        ld      de, 64
+        add     hl, de
+        ld      a, b
+        add     a, a
+        add     a, a
+        add     a, a
+        add     a, a                    ; chan * 16
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        push    hl
+        pop     iy
+        ret
+
+; se_mask: recompute the playing mask at +5.
+; Destroys AF/BC/DE/HL/IY.
+se_mask:
+        ld      b, 0
+        ld      c, 0
+        ld      d, 1
+se_mask_lp:
+        push    bc
+        push    de
+sp10:   call    se_voice_ptr
+        pop     de
+        pop     bc
+        ld      a, (iy + 0)
+        or      a
+        jr      z, se_mask_next
+        ld      a, c
+        or      d
+        ld      c, a
+se_mask_next:
+        sla     d
+        inc     b
+        ld      a, b
+        cp      3
+        jr      nz, se_mask_lp
+        ld      (ix + 5), c
+        ret
 
 se_fn_query:
-        ld      a, 1                    ; version
+        ld      a, 2                    ; version
         ld      b, (ix + 4)
         ld      c, (ix + 5)
-        ld      d, (ix + 17)
-        jr      se_ret
-
-se_fn_status:
-        ld      a, (ix + 5)             ; playing -> bit0
+        ld      d, 0ffh
+        ld      a, (ix + 6)
+        cp      3
+        jr      nc, se_q_done
+        push    bc
         ld      b, a
-        ld      a, (ix + 6)             ; noise -> bit1
+sp11:   call    se_voice_ptr
+        pop     bc
+        ld      d, (iy + 3)
+se_q_done:
+        ld      a, 2
+sp58:   jp      se_ret
+
+; se_status_voice: IY = voice -> A/B/C/HL shape.
+se_status_voice:
+        ld      a, (iy + 0)
+        and     1
+        ld      b, a
+        ld      a, (iy + 1)
         and     1
         add     a, a
         or      b
-        ld      b, (ix + 7)             ; current volume
-        ld      c, (ix + 17)            ; preset id
-        ld      l, (ix + 8)
-        ld      h, (ix + 9)             ; remaining ticks
-        jr      se_ret
-
-se_fn_stop:
-sp8:    call    se_stop_core
-        jr      se_ok
-
-; se_stop_core: end the effect, mute the channel
-; when it was playing. Destroys AF/DE.
-se_stop_core:
-        ld      a, (ix + 5)
-        or      a
-        jr      z, se_sc_clear
-sp9:    call    se_mute
-se_sc_clear:
-        ld      (ix + 5), 0
-        ld      (ix + 7), 0
-        ld      (ix + 8), 0
-        ld      (ix + 9), 0
+        ld      b, (iy + 2)
+        ld      c, (iy + 3)
+        ld      l, (iy + 4)
+        ld      h, (iy + 5)
         ret
 
-; se_mute: volume register of the SE channel = 0.
-; Destroys AF/DE.
-se_mute:
-        ld      a, (ix + 4)
+se_fn_statusvoice:
+        ld      a, b
+        cp      3
+sp12:   jp      nc, se_bad
+sp13:   call    se_voice_ptr
+sp14:   call    se_status_voice
+sp59:   jp      se_ret
+
+; Aggregate status: flags over all voices, volume /
+; preset / remaining of the most recent voice.
+se_fn_status:
+        ld      a, (ix + 6)
+        cp      3
+        jr      nc, se_st_none
+        ld      b, a
+sp15:   call    se_voice_ptr
+sp16:   call    se_status_voice
+        ld      (ix + 20), b
+        ld      (ix + 21), c
+        ld      (ix + 22), l
+        ld      (ix + 23), h
+        xor     a
+        ld      (ix + 24), a            ; aggregate flags
+        ld      a, (ix + 5)
+        or      a
+        jr      z, se_st_noise
+        ld      (ix + 24), 1
+se_st_noise:
+        ld      b, 0
+se_st_lp:
+        push    bc
+sp17:   call    se_voice_ptr
+        pop     bc
+        ld      a, (iy + 0)
+        or      a
+        jr      z, se_st_next
+        ld      a, (iy + 1)
+        and     1
+        jr      z, se_st_next
+        ld      a, (ix + 24)
+        or      2
+        ld      (ix + 24), a
+se_st_next:
+        inc     b
+        ld      a, b
+        cp      3
+        jr      nz, se_st_lp
+        ld      a, (ix + 24)
+        ld      b, (ix + 20)
+        ld      c, (ix + 21)
+        ld      l, (ix + 22)
+        ld      h, (ix + 23)
+sp60:   jp      se_ret
+se_st_none:
+        xor     a
+        ld      b, 0
+        ld      c, 0ffh
+        ld      hl, 0
+sp61:   jp      se_ret
+
+; se_mute_chan: mute channel (ix+20). Destroys AF/DE.
+se_mute_chan:
+        ld      a, (ix + 20)
         add     a, 8
         ld      e, 0
         rst     008h
         db      080h                    ; PSG_REG
         ret
 
+; se_stop_voice: B = channel. Destroys AF/DE/HL/IY.
+se_stop_voice:
+        ld      (ix + 20), b
+        push    bc
+sp18:   call    se_voice_ptr
+        pop     bc
+        ld      a, (iy + 0)
+        or      a
+        jr      z, se_sv_clear
+sp19:   call    se_mute_chan
+se_sv_clear:
+        ld      (iy + 0), 0
+        ld      (iy + 2), 0
+        ld      (iy + 4), 0
+        ld      (iy + 5), 0
+        ret
+
+se_fn_stopvoice:
+        ld      a, b
+        cp      3
+sp20:   jp      nc, se_bad
+sp21:   call    se_stop_voice
+sp22:   call    se_mask
+sp23:   jp      se_ok
+
+; se_stop_all: stop every voice. Destroys AF/BC/DE/
+; HL/IY.
+se_stop_all:
+        ld      b, 0
+se_sa_lp:
+        push    bc
+sp24:   call    se_stop_voice
+        pop     bc
+        inc     b
+        ld      a, b
+        cp      3
+        jr      nz, se_sa_lp
+sp25:   jp      se_mask
+
+se_fn_stop:
+sp26:   call    se_stop_all
+sp27:   jp      se_ok
+
 se_fn_setchan:
         ld      a, b
         cp      3
-sp10:   jp      nc, se_bad
-        push    bc
-sp11:   call    se_stop_core
-        pop     bc
+sp28:   jp      nc, se_bad
         ld      (ix + 4), b
-        jr      se_ok
+sp29:   call    se_stop_all
+sp30:   jp      se_ok
 
-; se_fn_play: B = preset id. Last-wins: the new
-; effect replaces any sounding one at once.
+; se_alloc: -> B = channel for a new effect. Free
+; voices are taken in base, base+1, base+2 order
+; (mod 3); when all three sound, the oldest voice
+; (largest play-sequence age) is stolen, the
+; multi-voice form of last-wins. Destroys AF/DE/HL/
+; IY; C preserved by the caller where needed.
+se_alloc:
+        xor     a
+        ld      (ix + 26), a            ; probe index
+se_al_lp:
+        ld      a, (ix + 4)
+        ld      e, a
+        ld      a, (ix + 26)
+        add     a, e
+        cp      3
+        jr      c, se_al_chan
+        sub     3
+se_al_chan:
+        ld      b, a
+        push    bc
+sp31:   call    se_voice_ptr
+        pop     bc
+        ld      a, (iy + 0)
+        or      a
+        ret     z                       ; free: B = channel
+        ld      a, (ix + 26)
+        inc     a
+        ld      (ix + 26), a
+        cp      3
+        jr      nz, se_al_lp
+        ; all busy: steal the oldest
+        ld      (ix + 27), 0            ; best channel
+        ld      (ix + 28), 0            ; best age
+        ld      b, 0
+se_al_old:
+        push    bc
+sp32:   call    se_voice_ptr
+        pop     bc
+        ld      a, (ix + 7)
+        sub     (iy + 13)               ; age (wrap-safe)
+        ld      e, a
+        ld      a, (ix + 28)
+        cp      e
+        jr      nc, se_al_next          ; best age >= this
+        ld      a, e
+        ld      (ix + 28), a
+        ld      a, b
+        ld      (ix + 27), a
+se_al_next:
+        inc     b
+        ld      a, b
+        cp      3
+        jr      nz, se_al_old
+        ld      b, (ix + 27)
+        ret
+
 se_fn_play:
         ld      a, b
         cp      6
-sp12:   jp      nc, se_bad
-        ld      (ix + 17), b
+sp33:   jp      nc, se_bad
+        ld      (ix + 29), b            ; preset id
         push    ix
         pop     hl
         ld      de, se_presets - se_body
@@ -368,18 +603,18 @@ sp12:   jp      nc, se_bad
         add     a, a                    ; id * 8
         ld      e, a
         ld      d, 0
-        add     hl, de                  ; hl = preset block
-sp13:   jp      se_load
+        add     hl, de
+sp34:   jp      se_load
 
-; se_fn_playp: HL = parameter block. Validated
-; before loading, so a bad block leaves the
-; sounding effect untouched.
+; se_fn_playp: HL = parameter block, validated
+; before allocation so a bad block leaves every
+; sounding voice untouched.
 se_fn_playp:
         ld      a, h
         or      l
-sp14:   jp      z, se_bad
-        ld      (ix + 22), l
-        ld      (ix + 23), h
+sp35:   jp      z, se_bad
+        ld      (ix + 24), l
+        ld      (ix + 25), h
         ld      e, (hl)
         inc     hl
         ld      d, (hl)                 ; de = period
@@ -389,232 +624,285 @@ sp14:   jp      z, se_bad
         ld      a, (hl)
         inc     hl
         or      (hl)                    ; length nonzero?
-sp15:   jp      z, se_bad
+sp36:   jp      z, se_bad
         inc     hl
         ld      a, (hl)                 ; start volume
         cp      16
-sp16:   jp      nc, se_bad
+sp37:   jp      nc, se_bad
         inc     hl
         ld      a, (hl)                 ; flags
         and     0feh
-sp17:   jp      nz, se_bad
+sp38:   jp      nz, se_bad
         ld      a, (hl)
         and     1
         jr      nz, se_pp_noise
         ld      a, d                     ; tone period 1..4095
         cp      010h
-sp18:   jp      nc, se_bad
+sp39:   jp      nc, se_bad
         ld      a, d
         or      e
-sp19:   jp      z, se_bad
+sp40:   jp      z, se_bad
         jr      se_pp_ok
 se_pp_noise:
         ld      a, d                     ; noise period 0..31
         or      a
-sp20:   jp      nz, se_bad
+sp41:   jp      nz, se_bad
         ld      a, e
         cp      32
-sp21:   jp      nc, se_bad
+sp42:   jp      nc, se_bad
 se_pp_ok:
-        ld      (ix + 17), 0ffh
-        ld      l, (ix + 22)
-        ld      h, (ix + 23)
+        ld      (ix + 29), 0ffh
+        ld      l, (ix + 24)
+        ld      h, (ix + 25)
         ; fall through to se_load
 
-; se_load: HL = 8-byte effect block (preset table
-; entry or validated parameter block). Copies it,
-; starts the effect and sounds it immediately.
+; se_load: HL = 8-byte effect block, (ix+29) =
+; preset id. Allocates a voice, copies the block,
+; sounds it at once. Returns A = 0, B = channel.
 se_load:
+        ld      (ix + 24), l
+        ld      (ix + 25), h
+sp43:   call    se_alloc                ; b = channel
+        ld      (ix + 20), b
+        ld      (ix + 6), b             ; last voice
+        push    bc
+sp44:   call    se_voice_ptr
+        pop     bc
+        ld      l, (ix + 24)
+        ld      h, (ix + 25)
         ld      a, (hl)
-        ld      (ix + 10), a
+        ld      (iy + 6), a
         inc     hl
         ld      a, (hl)
-        ld      (ix + 11), a
+        ld      (iy + 7), a
         inc     hl
         ld      a, (hl)
-        ld      (ix + 12), a
+        ld      (iy + 8), a
         inc     hl
         ld      a, (hl)
-        ld      (ix + 13), a
+        ld      (iy + 9), a
         inc     hl
         ld      a, (hl)
-        ld      (ix + 14), a
-        ld      (ix + 8), a
+        ld      (iy + 10), a
+        ld      (iy + 4), a
         inc     hl
         ld      a, (hl)
-        ld      (ix + 15), a
-        ld      (ix + 9), a
+        ld      (iy + 11), a
+        ld      (iy + 5), a
         inc     hl
         ld      a, (hl)
-        ld      (ix + 16), a            ; start volume
-        ld      (ix + 7), a             ; current volume
+        ld      (iy + 12), a            ; start volume
+        ld      (iy + 2), a             ; current volume
         inc     hl
         ld      a, (hl)
-        ld      (ix + 6), a             ; flags
-        ld      (ix + 5), 1             ; playing
-        ; fall through to se_sound, then se_ok
+        ld      (iy + 1), a             ; flags
+        ld      a, (ix + 29)
+        ld      (iy + 3), a             ; preset id
+        ld      a, (ix + 7)
+        inc     a
+        ld      (ix + 7), a
+        ld      (iy + 13), a            ; play sequence
+        ld      (iy + 0), 1             ; playing
+        push    iy
+sp45:   call    se_mask
+        pop     iy
+sp46:   call    se_sound
+        ld      b, (ix + 20)            ; allocated channel
+sp47:   jp      se_ok
 
-; se_sound: assert the SE channel (period / noise
-; period, mixer bits, volume) through the PSG
-; service. Re-asserted every tick, which is what
-; makes the channel steal hold against BGM note
-; events on the same channel. Destroys AF/BC/DE/HL.
+; se_sound: assert voice IY on channel (ix+20):
+; period / noise period, mixer bits computed over
+; all voices (tone on where no noise voice sounds,
+; noise on for noise voices; the MMLDRV recompute
+; convention), volume. Re-asserted every tick,
+; which is what makes the channel steal hold
+; against BGM note events. Several noise voices
+; share the one noise-period register: the voice
+; asserted last in the tick (highest channel)
+; wins the period. Destroys AF/BC/DE/HL; IY kept.
 se_sound:
-        ld      a, (ix + 6)
+        ld      a, (iy + 1)
         and     1
         jr      nz, se_snd_noise
-        ld      l, (ix + 10)
-        ld      h, (ix + 11)            ; hl = period
-        ld      e, (ix + 7)             ; volume
-        ld      a, (ix + 4)             ; channel
+        ld      l, (iy + 6)
+        ld      h, (iy + 7)             ; period
+        ld      e, (iy + 2)             ; volume
+        ld      a, (ix + 20)            ; channel
         rst     008h
-        db      081h                    ; PSG_TONE (mixer
-sp22:   jp      se_ok                   ; bits preserved)
+        db      081h                    ; PSG_TONE
+        jr      se_snd_mixer
 se_snd_noise:
         ld      a, 6
-        ld      e, (ix + 10)            ; noise period
+        ld      e, (iy + 6)             ; noise period
         rst     008h
         db      080h                    ; PSG_REG
-        ld      a, (ix + 4)
+        ld      a, (ix + 20)
         add     a, 8
-        ld      e, (ix + 7)             ; volume
+        ld      e, (iy + 2)             ; volume
         rst     008h
         db      080h
-        ; mixer: tone on for the other channels,
-        ; noise on for the SE channel (MMLDRV's
-        ; recompute convention; see selib.inc)
-        ld      b, (ix + 4)
-        ld      d, 1
-        inc     b
-se_mix_bit:
-        dec     b
-        jr      z, se_mix_have
-        sla     d
-        jr      se_mix_bit
-se_mix_have:                            ; d = 1 << channel
-        ld      a, 007h
-        xor     d                       ; other tone bits
-        ld      e, a
+se_snd_mixer:
+        push    iy
+        ld      (ix + 21), 03fh         ; all disabled
+        ld      b, 0
+        ld      d, 1                    ; tone bit
+se_mix_lp:
+        push    bc
+        push    de
+sp48:   call    se_voice_ptr
+        pop     de
+        pop     bc
+        ld      a, (iy + 0)
+        or      a
+        jr      z, se_mix_tone           ; idle: tone on
+        ld      a, (iy + 1)             ; (BGM may own it)
+        and     1
+        jr      z, se_mix_tone
         ld      a, d
         add     a, a
         add     a, a
         add     a, a                    ; noise bit
-        or      e                       ; bits to clear
+        jr      se_mix_clear
+se_mix_tone:
+        ld      a, d
+se_mix_clear:
         cpl
-        and     03fh
         ld      e, a
+        ld      a, (ix + 21)
+        and     e
+        ld      (ix + 21), a
+        sla     d
+        inc     b
+        ld      a, b
+        cp      3
+        jr      nz, se_mix_lp
+        pop     iy
         ld      a, 7
+        ld      e, (ix + 21)
         rst     008h
         db      080h                    ; PSG_REG mixer
-sp23:   jp      se_ok
+        ret
 
-; se_fn_tick: one polling tick. The tick counter
-; runs whether or not an effect is sounding.
 se_fn_tick:
         ld      l, (ix + 18)
         ld      h, (ix + 19)
         inc     hl
         ld      (ix + 18), l
         ld      (ix + 19), h
-        ld      a, (ix + 5)
+        ld      b, 0
+se_tick_lp:
+        push    bc
+        ld      (ix + 20), b
+sp49:   call    se_voice_ptr
+sp50:   call    se_tick_voice
+        pop     bc
+        inc     b
+        ld      a, b
+        cp      3
+        jr      nz, se_tick_lp
+sp51:   call    se_mask
+sp52:   jp      se_ok
+
+; se_tick_voice: IY = voice, (ix+20) = channel.
+se_tick_voice:
+        ld      a, (iy + 0)
         or      a
-sp24:   jp      z, se_ok
-        ld      l, (ix + 8)
-        ld      h, (ix + 9)
+        ret     z
+        ld      l, (iy + 4)
+        ld      h, (iy + 5)
         dec     hl
-        ld      (ix + 8), l
-        ld      (ix + 9), h
+        ld      (iy + 4), l
+        ld      (iy + 5), h
         ld      a, h
         or      l
-        jr      nz, se_tick_live
-        ld      (ix + 5), 0             ; effect ended:
-        ld      (ix + 7), 0             ; mute only the SE
-sp25:   call    se_mute                 ; channel; BGM
-sp26:   jp      se_ok
-se_tick_live:                           ; next note event
+        jr      nz, se_tv_live
+        ld      (iy + 0), 0             ; ended: mute only
+        ld      (iy + 2), 0             ; this channel
+sp53:   jp      se_mute_chan
+se_tv_live:
         ; period += sweep, clamped to the range
-        ld      l, (ix + 10)
-        ld      h, (ix + 11)
-        ld      e, (ix + 12)
-        ld      d, (ix + 13)
+        ld      l, (iy + 6)
+        ld      h, (iy + 7)
+        ld      e, (iy + 8)
+        ld      d, (iy + 9)
         add     hl, de
-        ld      a, (ix + 6)
+        ld      a, (iy + 1)
         and     1
-        jr      nz, se_tick_noise_clamp
+        jr      nz, se_tv_noise_clamp
         ld      a, h
         and     080h
-        jr      nz, se_tick_min         ; went negative
+        jr      nz, se_tv_min
         ld      a, h
         cp      010h
-        jr      c, se_tick_store
+        jr      c, se_tv_store
         ld      hl, 4095
-        jr      se_tick_store
-se_tick_min:
+        jr      se_tv_store
+se_tv_min:
         ld      hl, 1
-        jr      se_tick_store
-se_tick_noise_clamp:
+        jr      se_tv_store
+se_tv_noise_clamp:
         ld      a, h
         and     080h
-        jr      nz, se_tick_zero
+        jr      nz, se_tv_zero
         ld      a, h
         or      a
-        jr      nz, se_tick_max31
+        jr      nz, se_tv_max31
         ld      a, l
         cp      32
-        jr      c, se_tick_store
-se_tick_max31:
+        jr      c, se_tv_store
+se_tv_max31:
         ld      hl, 31
-        jr      se_tick_store
-se_tick_zero:
+        jr      se_tv_store
+se_tv_zero:
         ld      hl, 0
-se_tick_store:
-        ld      (ix + 10), l
-        ld      (ix + 11), h
+se_tv_store:
+        ld      (iy + 6), l
+        ld      (iy + 7), h
         ; volume = start * remaining / length
         ld      hl, 0
-        ld      a, (ix + 16)
+        ld      a, (iy + 12)
         or      a
-        jr      z, se_tick_vol0
+        jr      z, se_tv_vol0
         ld      b, a
-        ld      e, (ix + 8)
-        ld      d, (ix + 9)             ; de = remaining
-se_tick_mul:
+        ld      e, (iy + 4)
+        ld      d, (iy + 5)             ; remaining
+se_tv_mul:
         add     hl, de
-        djnz    se_tick_mul
-        ld      e, (ix + 14)
-        ld      d, (ix + 15)            ; de = length
-sp27:   call    se_div16                ; hl = volume
+        djnz    se_tv_mul
+        ld      e, (iy + 10)
+        ld      d, (iy + 11)            ; length
+sp54:   call    se_div16
         ld      a, l
-        jr      se_tick_vol
-se_tick_vol0:
+        jr      se_tv_vol
+se_tv_vol0:
         xor     a
-se_tick_vol:
-        ld      (ix + 7), a
-sp28:   jp      se_sound
+se_tv_vol:
+        ld      (iy + 2), a
+sp55:   jp      se_sound
 
 ; se_div16: HL / DE -> HL quotient. Destroys AF/BC;
-; remainder scratch at +20/+21 (as MMLDRV's).
+; remainder scratch at +22/+23 (as MMLDRV's).
 se_div16:
         ld      b, 16
         xor     a
-        ld      (ix + 20), a
-        ld      (ix + 21), a
+        ld      (ix + 22), a
+        ld      (ix + 23), a
 se_div_lp:
         add     hl, hl
-        ld      a, (ix + 20)
+        ld      a, (ix + 22)
         rla
-        ld      (ix + 20), a
-        ld      a, (ix + 21)
+        ld      (ix + 22), a
+        ld      a, (ix + 23)
         rla
-        ld      (ix + 21), a
+        ld      (ix + 23), a
         push    hl
-        ld      l, (ix + 20)
-        ld      h, (ix + 21)
+        ld      l, (ix + 22)
+        ld      h, (ix + 23)
         or      a
         sbc     hl, de
         jr      c, se_div_small
-        ld      (ix + 20), l
-        ld      (ix + 21), h
+        ld      (ix + 22), l
+        ld      (ix + 23), h
         pop     hl
         inc     l                       ; quotient bit
         jr      se_div_next

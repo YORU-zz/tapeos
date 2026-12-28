@@ -93,7 +93,7 @@ tools-disk.md の既知の問題を参照）。
 | HEAD / TAIL / SORT | HEAD／TAIL／SORT（各0x4000、共通本体 src/filter.inc）＋.CFIO。サンプル FRUIT.TXT | 同上。入力ファイルが無い場合は無言で飛ばし終了コード1、残りを処理。保持容量は HEAD／TAIL 9,216バイト（HEAD遅延形・TAIL保持形の -o 時は5,120バイト）。SORT は小入力 RAM・大入力は中間ファイル `.SORTTMP0/1`（書込み可能な FD／RD ボリューム直下が必要）で外部マージ |
 | CAT | CAT（0x4000）＋.CFIO。サンプル PAGE.TXT / KANJI.TXT | .CFIO が無いと `NO CFIO` で戻る。入力ファイルが無い場合は無言で飛ばし終了コード1、残りを表示 |
 | MORE | MORE（0x4000）＋.CFIO。サンプル PAGE.TXT | 同上 |
-| LESS | LESS（0x4000）＋.CFIO。サンプル PAGE.TXT | 同上。15,872バイト／1,024行超は先頭のみ（`TRUNC` 表示） |
+| LESS | LESS（0x4000）＋.CFIO。サンプル PAGE.TXT | 同上。14,848バイト／1,024行超は先頭のみ（`TRUNC` 表示） |
 | MAN | MAN（0x4000）＋.CFIO＋MANINDEX＋ページ実体 `<トピック先頭8文字>.1`（docs/programs から tools/mkmanpages で生成、別名コピー込み） | .CFIO が無いと `NO CFIO` で戻る。ページは専用 man 盤3枚組（images/man.d88／man2.d88／man3.d88、`/MAN` 配置。MAN 本体は `/BIN`、.CFIO は `/SHARE`）に分けて収録し、各盤に全索引が入るため無いページは所在盤を示す。日本語表示は JCON 環境で（無ければ半角グリフ化け）。手組み盤では MAN＋.CFIO＋MANINDEX＋必要なページだけでも動く |
 | TVI | TVI（0x4000）のみ。FS1 層内蔵、CFIO 不要 | 付随ファイル依存なし。ネイティブ形式（TOSD 旧形式／FS1／RAMDISK）のみ、12,288バイト超のファイルは開けない |
 | TISH | TISH（0x4000）のみ。付随ファイル不要 | 無い場合は標準シェル TMSH／TSCMSH で代替可。子が常駐席 0xC600–0xDF7F を上書きすると戻れない場合がある（通常経路は席退避で復元）。PATH 検索フォールバックには PATHRUN（0x4000）も置く |
@@ -115,7 +115,7 @@ tools-disk.md の既知の問題を参照）。
 | MKTAPE | MKTAPE（0x4000）。源ディスクの条件は MKTOSD と同じ | 同上。4800bps 版TMSHから書いたテープは IPL 起動不可 |
 | FS1T | FS1T（0x4000、fd.d88 のみ。shell.d88／UNI# セットは満杯） | テープ・ブロックデバイス（interface-spec §4.7）。単体で完結し、FS2 サービスに依存しない。put は実デッキ専用（エミュレータ不可） |
 | MT | MT（0x4000、fd.d88／uni2.d88＋tools.d88 `/BIN`。shell.d88 は満杯） | テープ操作（mt 相当、interface-spec §4.8）。単体で完結。wtest／rec はテープを消す操作（引数形式は Y 必須）。play／rec は /DEV/AUX の搬送担当 |
-| WAVTAPE | WAVTAPE（0x4000、uni2.d88。2026-12-24に tools.d88 から外れた）＋.CFIO（版10）＋.CFAUOVL（0xC600、fd.d88／uni2.d88／tools.d88 `/SHARE`） | テープ音声と WAV の往復（interface-spec §3.7.7／§4.8）。8000Hz 1ビット矩形波。rec 出力はカレントドライブのルート・10文字以内・8秒まで、play は Y 必須。X1 専用 |
+| WAVTAPE | WAVTAPE（0x4000、uni2.d88。2026-12-24に tools.d88 から外れた）＋.CFIO（版10）＋.CFAUOVL（0xC600、fd.d88／uni2.d88／tools.d88 `/SHARE`） | テープ音声と WAV の往復（interface-spec §3.7.7／§4.8）。8000Hz 1ビット矩形波。rec 出力はカレントドライブのルート（FS2で16文字以内・180秒まで、旧形式は10文字以内・8秒まで）、play は Y 必須。X1 専用 |
 | USELOOP / DD / LOTST | USELOOP（0x4000）＋DD（0x4000）＋LOTST（0x4000、検証）＋.CFIO（0x9000）＋.CFLOOVL（0xC600、CFIO LO ストリーム） | ループデバイス LO0:（interface-spec §3.7.7）。USELOOP で束縛した通常ファイルを生セクタデバイスとして扱い、DD でセクタコピーする。.CFLOOVL が無いと LO0: open／照会はエラー 1。ddmap.d88 に収録（.CFLOOVL のみ fd.d88／tools.d88 `/SHARE` にも。USELOOP／DD 本体は容量都合で ddmap.d88 のみ） |
 | TAR | TAR（0x4000）のみ。LZRC コーデック内蔵、CFIO 不要 | 付随ファイル依存なし。アーカイブと対象ファイルは同じドライブ（`-d1` で RAMDISK） |
 | COPY | COPY（0x4000）のみ。FS1 層内蔵、CFIO 不要 | 付随ファイル依存なし。コピー先は初期化済み TOSD 媒体が必要（RAMDISK は標準シェル `I` で初期化） |

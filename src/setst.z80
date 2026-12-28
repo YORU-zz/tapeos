@@ -14,9 +14,10 @@
 ;   +7 preset tone (SHOOT): period/volume registers,
 ;      sweep + volume decay per tick, ends muted
 ;      at the tick count
-;   +8 last-wins overwrite: EXPLODE (noise, mixer
-;      noise bit) replaced at once by BEEP (tone),
-;      status follows the new effect
+;   +8 polyphony: EXPLODE (noise, channel 2) and
+;      BEEP (tone, allocated channel 0) sound at
+;      once, mask and per-voice status follow,
+;      stopvoice ends one and leaves the other
 ;   +9 parameter play + errors: custom block sounds,
 ;      a bad block / preset / channel / function is
 ;      refused and leaves the effect sounding
@@ -29,6 +30,9 @@
 ;      when CTC answers, BGM advances by interrupt
 ;      while the game loop ticks the effect to its
 ;      end (flag 2 = polling fallback / no MMLDRV)
+;   +13 oldest-voice steal: three effects fill the
+;      voices in base order 2/0/1, a fourth steals
+;      the oldest voice (channel 2)
 ; +12 holds the MML auto-selected mode (0/1),
 ; +16..+20 register diagnostics from group +7.
 ; Without SEDRV resident every group fails cleanly
@@ -86,8 +90,13 @@ g4f:
         ld      (STATUS + 10), a        ; 1 ran, 2 no MMLDRV
 g5f:
         call    t_ctc
-        jr      c, finish
+        jr      c, g6f
         ld      (STATUS + 11), a        ; 1 CTC, 2 fallback
+g6f:
+        call    t_steal
+        jr      c, finish
+        ld      a, 1
+        ld      (STATUS + 13), a
 finish:
         call    se_stop                 ; silence (carry ok)
         ld      b, 6
@@ -101,6 +110,11 @@ fin_lp:
 fin_next:
         inc     hl
         djnz    fin_lp
+        ld      a, (STATUS + 13)
+        or      a
+        jr      nz, fin_counted
+        inc     c
+fin_counted:
         ld      a, c
         ld      (STATUS + 5), a
         or      a
@@ -134,7 +148,7 @@ t_fail:
 t_query:
         call    se_query
         ret     c
-        cp      1                       ; version
+        cp      2                       ; version
         jp      nz, t_fail
         ld      a, b
         cp      2                       ; default channel
@@ -211,6 +225,9 @@ t_lastwins:
         ld      b, SE_EXPLODE
         call    se_play
         ret     c
+        ld      a, b
+        cp      2                       ; base channel first
+        jp      nz, t_fail
         ld      a, 6
         call    psg_read                ; noise period
         cp      8
@@ -226,30 +243,111 @@ t_lastwins:
         jp      nz, t_fail
         ld      b, 3
         call    se_tick_n               ; mid-explosion...
-        ld      b, SE_BEEP              ; last wins
+        ld      b, SE_BEEP              ; second voice,
+        call    se_play                 ; not an overwrite
+        ret     c
+        ld      a, b
+        cp      0                       ; next free: channel 0
+        jp      nz, t_fail
+        call    se_query                ; c = playing mask
+        ld      a, c
+        cp      5                       ; channels 2 + 0
+        jp      nz, t_fail
+        call    se_status               ; aggregate follows
+        ld      a, c                    ; the newest voice
+        cp      SE_BEEP
+        jp      nz, t_fail
+        ld      a, 0
+        call    psg_read                ; BEEP period 239 on
+        cp      239                     ; channel 0
+        jp      nz, t_fail
+        ld      a, 8
+        call    psg_read                ; ch0 volume
+        cp      12
+        jp      nz, t_fail
+        ld      b, 2
+        call    se_statusvoice          ; explosion still
+        and     3                       ; playing + noise
+        cp      3
+        jp      nz, t_fail
+        ld      a, c
+        cp      SE_EXPLODE
+        jp      nz, t_fail
+        ld      b, 0
+        call    se_stopvoice            ; end BEEP only
+        ret     c
+        call    se_query
+        ld      a, c
+        cp      4                       ; explosion remains
+        jp      nz, t_fail
+        ld      a, 8
+        call    psg_read                ; ch0 muted
+        or      a
+        jp      nz, t_fail
+        ld      b, 27
+        call    se_tick_n               ; explosion ends
+        call    se_status
+        and     1
+        jp      nz, t_fail
+        or      a
+        ret
+
+; t_steal: group +13, oldest-voice steal (B34).
+t_steal:
+        call    se_stop
+        ld      b, SE_SHOOT
         call    se_play
         ret     c
-        call    se_status               ; c = preset id
+        ld      a, b
+        cp      2
+        jp      nz, t_fail
+        ld      b, SE_PICKUP
+        call    se_play
+        ret     c
+        ld      a, b
+        cp      0
+        jp      nz, t_fail
+        ld      b, SE_JUMP
+        call    se_play
+        ret     c
+        ld      a, b
+        cp      1
+        jp      nz, t_fail
+        call    se_query
+        ld      a, c
+        cp      7                       ; all voices busy
+        jp      nz, t_fail
+        ld      b, SE_BEEP              ; steals oldest
+        call    se_play
+        ret     c
+        ld      a, b
+        cp      2                       ; SHOOT's channel
+        jp      nz, t_fail
+        ld      b, 2
+        call    se_statusvoice
         ld      a, c
         cp      SE_BEEP
         jp      nz, t_fail
-        ld      a, 4
-        call    psg_read                ; BEEP period 239
-        cp      239
+        ld      b, 0
+        call    se_statusvoice          ; others untouched
+        ld      a, c
+        cp      SE_PICKUP
         jp      nz, t_fail
-        ld      a, 7
-        call    psg_read                ; tone back on,
-        and     024h                    ; noise off
-        cp      020h
+        ld      b, 1
+        call    se_statusvoice
+        ld      a, c
+        cp      SE_JUMP
         jp      nz, t_fail
-        ld      a, 10
-        call    psg_read
-        cp      12
-        jp      nz, t_fail
-        ld      b, 6
-        call    se_tick_n               ; BEEP ends on time,
-        call    se_status               ; explosion forgotten
-        and     1
+        ld      b, 3                     ; bad voice channel
+        call    se_stopvoice
+        jp      nc, t_fail
+        ld      b, 3
+        call    se_statusvoice
+        jp      nc, t_fail
+        call    se_stop
+        call    se_query
+        ld      a, c
+        or      a
         jp      nz, t_fail
         or      a
         ret
