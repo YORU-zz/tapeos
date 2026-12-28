@@ -230,7 +230,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | TOUCH／ECHO／TRUE／FALSE | UNIX 定番の外部コマンド（作成／mtime更新・表示・成否） | TOUCH は uni3.d88、fd.d88、tools.d88 `/BIN`。ECHO／TRUE／FALSE は uni3.d88、cc2.d88、tools.d88 `/BIN`（2026-12-19 に CFIO 版10 成長で fd.d88 から再配分） | [programs/touch.md](programs/touch.md) |
 | CPP | C プリプロセッサ（CC の前段） | cc.d88 | [programs/cpp.md](programs/cpp.md) |
 | CC | フル K&R C コンパイラ（常駐＋オーバーレイ13本） | cc.d88（相方盤 cc2.d88） | [programs/cc.md](programs/cc.md)、[lang-cc.md](lang-cc.md) |
-| SOSCRN | S-OS画面・キーコールのTOS実装（X1専用） | shell.d88 | [programs/soscrn.md](programs/soscrn.md) |
+| SOSCRN | S-OS画面・キーコールのTOS実装（X1専用） | tools.d88 | [programs/soscrn.md](programs/soscrn.md) |
 | SOSFIL | S-OSファイルコールのTOS実装（X1専用） | shell.d88 | [programs/sosfil.md](programs/sosfil.md) |
 | SOSWRAP | TapeOS用S-OSラッパー（互換レイヤ＋ローダー、X1専用） | shell.d88 | [programs/soswrap.md](programs/soswrap.md) |
 | CPMWRAP | TapeOS用CP/Mラッパー（互換レイヤ＋ローダー、X1専用） | shell.d88 | [programs/cpmwrap.md](programs/cpmwrap.md) |
@@ -503,12 +503,12 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 
 ### SOSFIL：S-OSファイルコールのTOS実装
 
-- 主人公が開発の息抜きに S-OS のゲームで遊ぶ為の改造の第二歩です。S-OS 本体は含まず、ファイル系システムコール（`#FILE`／`#ROPEN`／`#RDD`／`#WOPEN`／`#WRD`／`#DIR`／`#FCB` 等）を TOSD／FS1 上にコールレベル翻訳する自作モジュールです。物理フォーマット互換は行わず、名前変換規則で TOSD ファイルに対応付けます。`g 4000`／`g 4000 t` でサンプル（自作テストバイナリ SOSTST の名前指定ロード・実行、保存→読戻し往復、ディレクトリ取得）が走ります。入口 `0x4003` は SOSCRN 等が設置済みのテーブルへファイル系だけを差す差し込み形式です。X1専用。
+- 主人公が開発の息抜きに S-OS のゲームで遊ぶ為の改造の第二歩です。S-OS 本体は含まず、ファイル系システムコール（`#FILE`／`#ROPEN`／`#RDD`／`#WOPEN`／`#WRD`／`#DIR`／`#FCB`／`#SET`／`#RESET`／`#NAME`／`#KILL` 等）を TOSD 上にコールレベル翻訳する自作モジュールです。物理フォーマット互換は行わず、名前変換規則で TOSD ファイルに対応付けます。逐次アクセスは全体読み書きのチャンク形で対応します（棚卸し B33）。`g 4000`／`g 4000 t` でサンプル（自作テストバイナリ SOSTST の名前指定ロード・実行、保存→読戻し往復、ディレクトリ取得、保護・改名・削除）が走ります。入口 `0x4003` は SOSCRN 等が設置済みのテーブルへファイル系だけを差す差し込み形式です。X1専用。
 - 詳細：[programs/sosfil.md](programs/sosfil.md)
 
 ### SOSWRAP：TapeOS用S-OSラッパー（互換レイヤ＋ローダー）
 
-- 主人公が開発の息抜きに S-OS のゲームで遊ぶ為の改造の本編です。SOSCRN（画面・キー）と SOSFIL（ファイル）を同時常駐させ、ゲストを S-OS コールで名前指定ロードして実行し、戻ると標準シェルへ復帰します。`g 4000 [ゲスト名]`（省略時は自作検証ゲスト SOSGST）。Scheme 経由は `r tscm`／`g 4000 SOSLD.SCM`。S-OS 本体は含みません。X1専用。
+- 主人公が開発の息抜きに S-OS のゲームで遊ぶ為の改造の本編です。SOSCRN（画面・キー）と SOSFIL（ファイル）を同時常駐させ、ゲストを S-OS コールで名前指定ロードして実行し、戻ると標準シェルへ復帰します。削除・改名・保護・逐次チャンク読み書き対応（棚卸し B33）。生セクタ系は意図的未対応、環境切替は TOS 本体側の受け口待ちです。`g 4000 [ゲスト名]`（省略時は自作検証ゲスト SOSGST）。Scheme 経由は `r tscm`／`g 4000 SOSLD.SCM`。S-OS 本体は含みません。X1専用。
 - 詳細：[programs/soswrap.md](programs/soswrap.md)
 
 ### CPMWRAP：TapeOS用CP/Mラッパー（互換レイヤ＋ローダー）

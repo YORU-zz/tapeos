@@ -7,9 +7,11 @@
 ; exercises both wrapper halves in one session: screen
 ; output with katakana (#MPRNT/#PRINT/#LOC/#CSR/#SCRN),
 ; a file save/load round trip (SOSGST.DAT via
-; #FILE/#WOPEN/#WRD/#ROPEN/#RDD), #DIR, and returns to
-; the loader with RET.  Flags land at STATUS+8..:
-; SCREEN / SAVE / LOAD / DIR.
+; #FILE/#WOPEN/#WRD/#ROPEN/#RDD), #DIR, the B33 calls
+; (#SET/#RESET protect, #NAME rename, #KILL delete,
+; sequential chunk read/write), and returns to the
+; loader with RET.  Flags land at STATUS+8..:
+; SCREEN / SAVE / LOAD / DIR / B33FILE / B33SEQ.
 
         org     08000h
         jp      gst_start
@@ -85,8 +87,107 @@ gst_dir:
         call    02006h                  ; #DIR
         ld      a, 1
         ld      (0e68bh), a             ; DIR flag
+        ; B33: protect, rename, kill SOSGST.DAT
+        ld      a, 01h
+        ld      de, gst_dat
+        call    01fa3h                  ; #FILE
+        call    0200ch                  ; #SET
+        jp      c, gst_seq
+        call    02015h                  ; #KILL protected
+        jp      nc, gst_seq
+        cp      4
+        jp      nz, gst_seq
+        call    0200fh                  ; #RESET
+        jp      c, gst_seq
+        ld      de, gst_dat2
+        call    02012h                  ; #NAME -> SOSGS2.DAT
+        jp      c, gst_seq
+        ld      a, 01h
+        ld      de, gst_dat2
+        call    01fa3h
+        call    02015h                  ; #KILL
+        jp      c, gst_seq
+        call    02009h                  ; #ROPEN absent
+        jp      nc, gst_seq
+        cp      8
+        jp      nz, gst_seq
+        ld      a, 1
+        ld      (0e68ch), a             ; B33FILE flag
+gst_seq:
+        ; B33 sequential: write 64 bytes in 16-byte
+        ; chunks, read back in 16-byte chunks, kill
+        ld      a, 01h
+        ld      de, gst_dat
+        call    01fa3h
+        ld      hl, 64
+        ld      (01f72h), hl
+        ld      hl, 07000h
+        ld      (01f70h), hl
+        ld      (01f6eh), hl
+        call    01fafh                  ; #WOPEN
+        jp      c, gst_end
+        ld      hl, 07000h
+        ld      (gst_ptr), hl
+        ld      b, 4
+gst_seqwr:
+        push    bc
+        ld      hl, 16
+        ld      (01f72h), hl
+        ld      hl, (gst_ptr)
+        ld      (01f70h), hl
+        call    01fach                  ; #WRD chunk
+        pop     bc
+        jp      c, gst_end
+        ld      hl, (gst_ptr)
+        ld      de, 16
+        add     hl, de
+        ld      (gst_ptr), hl
+        djnz    gst_seqwr
+        ld      a, 01h
+        ld      de, gst_dat
+        call    01fa3h
+        call    02009h                  ; #ROPEN
+        jp      c, gst_end
+        ld      hl, 07800h
+        ld      (gst_ptr), hl
+        ld      b, 4
+gst_seqrd:
+        push    bc
+        ld      hl, 16
+        ld      (01f72h), hl
+        ld      hl, (gst_ptr)
+        ld      (01f70h), hl
+        call    01fa6h                  ; #RDD chunk
+        pop     bc
+        jp      c, gst_end
+        ld      hl, (gst_ptr)
+        ld      de, 16
+        add     hl, de
+        ld      (gst_ptr), hl
+        djnz    gst_seqrd
+        ld      hl, 07000h
+        ld      de, 07800h
+        ld      b, 64
+gst_seqcmp:
+        ld      a, (de)
+        cp      (hl)
+        jp      nz, gst_end
+        inc     hl
+        inc     de
+        djnz    gst_seqcmp
+        ld      a, 1
+        ld      (0e68dh), a             ; B33SEQ flag
+        ld      a, 01h
+        ld      de, gst_dat
+        call    01fa3h
+        call    02015h                  ; #KILL cleanup
+gst_end:
         call    01fe2h
         db      "SOSGST END", 00dh, 00ah, 0
         ret
 gst_dat:
         db      "SOSGST.DAT", 0
+gst_dat2:
+        db      "SOSGS2.DAT", 0
+gst_ptr:
+        dw      0

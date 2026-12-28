@@ -2144,11 +2144,9 @@ build/tail.bin /BIN/TAIL 0x4000
 build/sort.bin /BIN/SORT 0x4000
 build/rmm.bin /BIN/RMM 0x4000
 build/ime.bin /BIN/IME 0x4000
-build/soscrn.bin /BIN/SOSCRN 0x4000
 build/sosfil.bin /BIN/SOSFIL 0x4000
 build/soswrap.bin /BIN/SOSWRAP 0x4000
 build/cpmwrap.bin /BIN/CPMWRAP 0x4000
-build/cpmgst.bin /BIN/CPMGST 0x0100
 build/cat.bin /BIN/CAT 0x4000
 build/more.bin /BIN/MORE 0x4000
 build/less.bin /BIN/LESS 0x4000
@@ -3938,6 +3936,7 @@ build/scmnt-b.bin /SHARE/.SCMNTB 0xefa0
 build/scmnt-c.bin /SHARE/.SCMNTC 0xefa0
 build/scmcold.bin /SHARE/.SCMCOLD 0xefa0
 build/edis.bin /SHARE/.EDIS 0x9000
+build/cpmgst.bin /BIN/CPMGST 0x0100
 EOF
 # MATCH3 came off uni3.d88 on 2026-12-26 (B31:
 # COBASE grew 13427 -> 20295 bytes; the game
@@ -4177,6 +4176,7 @@ build/tlink.bin /BIN/TLINK 0x4000
 build/sar.bin /BIN/SAR 0x4000
 build/sostst.bin /BIN/SOSTST 0x8000
 build/sosgst.bin /BIN/SOSGST 0x8000
+build/soscrn.bin /BIN/SOSCRN 0x4000
 build/tshell.bin /BIN/TISH 0x4000
 build/cc/CLIB.A /LIB/CLIB.A 0
 src/stdio.h /LIB/STDIO.H 0
@@ -4201,6 +4201,15 @@ EOF
 # WAVTAPE came off tools.d88 on 2026-12-24 (TLINK
 # span expansion growth on a full disk; WAVTAPE
 # remains on uni2.d88).
+# SOSCRN moved shell.d88 -> tools.d88 on 2026-12-28
+# (B33: SOSFIL/SOSWRAP growth for #SET/#RESET/#NAME/
+# #KILL + sequential chunks + the directory iterator
+# overflowed shell.d88; SOSCRN is the standalone
+# screen/key demo, SOSWRAP on shell.d88 carries the
+# same routines, and the S-OS verification guests
+# already live here).  CPMGST likewise moved
+# shell.d88 -> uni3.d88 (the CPMWRAP proof guest;
+# SOSGST already lives off shell.d88 the same way).
 # MORE came off tools.d88 on 2026-12-26 (B16 FILER
 # window reading + dir-list window form growth on
 # a full disk; MORE remains on shell/UNI# disks,

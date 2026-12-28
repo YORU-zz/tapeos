@@ -11,24 +11,64 @@
 ; jump table at 0x1Fxx / 0x20xx, X1 version addresses
 ; from the published S-OS "SWORD" subroutine table,
 ; Oh!X 1989-02 reprint, tables 3 and 4) implemented as
-; call-level translation onto TOSD/FS1 through the shell
-; service table (SHLSVC registration, FS_BEGIN / FS_FIND
-; / FS_DIR / FS_PTRS / FS_WRITE) and the IOCS sector
+; call-level translation onto TOSD/FS1 through the FS
+; services (RST 08H FS_BEGIN / FS_FIND / FS_DIR /
+; FS_PTRS / FS_WRITE / FS_ALLOC / FS_COMMIT) and the
+; IOCS sector
 ; calls (DREAD / RREAD).  No physical-format compatibility
 ; is attempted: an S-OS program names a file, and the
 ; wrapper finds / reads / writes the TOSD file of the
-; converted name.  Sequential (OPEN/READ byte-stream)
-; access is out of scope, as the roadmap-53 brief states;
-; whole-file load/save and directory listing are the
-; main path (the game-loading procedure).
+; converted name.  Whole-file load/save and directory
+; listing are the main path (the game-loading
+; procedure); sequential access is the chunk form of
+; #RDD / #WRD below (B33).
+;
+; The FS services are called in RST 08H form, not
+; through a SHLSVC-registered table: the registered
+; FS_DIR / FS_PTRS pointers aim into the band this
+; layer overwrites (measured 1FF3h, B33), so the table
+; form breaks inside a session; the kernel dispatcher
+; survives the band overwrite.
 ;
 ; Implemented: #FILE, #ROPEN, #RDD, #WOPEN, #WRD, #DIR,
-; #FCB, #FSAME, #FPRNT, #RDVSW, #SDVSW, #ERROR.
-; Defined-failure stubs (carry set, A = 15): #SET,
-; #RESET, #NAME, #KILL, #DRDSB, #DWTSB.  The raw-sector
-; pair is stubbed on purpose: exposing TOSD sectors
-; would be physical-format access, which this layer
-; does not do.
+; #FCB, #FSAME, #FPRNT, #RDVSW, #SDVSW, #ERROR, and
+; (inventory B33) #SET / #RESET (session-local write
+; protect, see below), #NAME (rename; DE = new name
+; string, a wrapper-adopted parameter form - the
+; original parameter was not confirmed from the
+; published tables consulted), #KILL (delete).
+; #RDD / #WRD also take sequential chunk form: when
+; (#SIZE) at the call is smaller than the remaining
+; bytes, only that many bytes move and the position
+; advances, so repeated calls walk the file; the
+; whole-file form (the original main path) is the
+; single-chunk case and is unchanged.  Sequential
+; writes ride FS_ALLOC / FS_COMMIT streaming.
+; Defined-failure stubs (carry set, A = 15): #DRDSB,
+; #DWTSB.  The raw-sector pair is stubbed on purpose:
+; exposing TOSD sectors would be physical-format
+; access, which this layer does not do.
+;
+; Write protect (#SET / #RESET): TOSD entries carry
+; no attribute field, so the protect flag cannot be
+; stored on disk.  #SET records the #FILE name in a
+; session-local table (4 entries); while recorded,
+; #WOPEN / #WRD / #NAME / #KILL on that name fail
+; with A = 4 and reads stay allowed.  #RESET removes
+; the record (idempotent).  The table dies with the
+; session; it is not a disk attribute.  #SET on an
+; absent file fails with A = 8; a full table fails
+; with A = 9.
+;
+; Delete / rename dispatch: on a generation-3 TOSD
+; volume (FS1 / FS2) and on foreign volumes the
+; FSMOD DELETE / RENAME services (RST 08H 56h / 5Dh,
+; root directory) do the work, extent reclaim
+; included.  On an FS0 / legacy TOSD volume the
+; directory entry is cleared / rewritten in place
+; through the compat directory services; the freed
+; extent is reclaimed by REBUILD, not here (the
+; legacy append-only rule; DEL owns reclaim).
 ;
 ; Header mapping (S-OS file header <-> TOSD entry):
 ;   name      converted by the rule below
@@ -105,8 +145,9 @@ C_PRTMSG        equ     IOCS_BASE + 3 * 3
 C_CRLF          equ     IOCS_BASE + 3 * 4
 C_CLRSCR        equ     IOCS_BASE + 3 * 6
 C_DREAD         equ     IOCS_BASE + 3 * 15
+C_DWRITE        equ     IOCS_BASE + 3 * 16
 C_RREAD         equ     IOCS_BASE + 3 * 24
-C_SHLSVC        equ     IOCS_BASE + 3 * 33
+C_RWRITE        equ     IOCS_BASE + 3 * 25
 
 ; kernel shared cells / buffers (interface spec 2.2, 11)
 K_NAMEBUF       equ     0e358h          ; 10B name, space padded
@@ -122,6 +163,8 @@ SOS_LO          equ     01f5bh
 SOS_HI          equ     02036h
 SOS_LEN         equ     SOS_HI - SOS_LO ; 218 bytes
 STATUS          equ     0e680h
+K_DIRBUF        equ     0e500h          ; kernel directory sector
+K_FSMPB         equ     0e9c0h          ; FSMOD parameter block
 
 ; S-OS work cells used here
 W_MAXLN         equ     01f5bh
@@ -237,6 +280,13 @@ sos_install:
         call    patch_table
         xor     a
         ld      (open_state), a
+        ld      (wr_stream), a
+        ld      hl, prot_table
+        ld      b, 44
+si_protz:
+        ld      (hl), a
+        inc     hl
+        djnz    si_protz
         ld      (pr_col), a
         ld      (sos_xy), a
         ld      (sos_xy + 1), a
@@ -267,6 +317,7 @@ sos_plug:
 sp_done:
         xor     a
         ld      (open_state), a
+        ld      (wr_stream), a
         ret
 
 ; patch_table: hl = pairs (slot, routine), 0-terminated
@@ -315,6 +366,7 @@ fj_done:
         ret
 
 sos_restore:
+        call    sos_close_stream
         ld      hl, save_buf
         ld      de, SOS_LO
         ld      bc, SOS_LEN
@@ -359,10 +411,10 @@ file_table:
         dw      02003h, sos_unsupported ; #DWTSB (stub)
         dw      02006h, sos_dir         ; #DIR
         dw      02009h, sos_ropen       ; #ROPEN
-        dw      0200ch, sos_unsupported ; #SET (stub)
-        dw      0200fh, sos_unsupported ; #RESET (stub)
-        dw      02012h, sos_unsupported ; #NAME (stub)
-        dw      02015h, sos_unsupported ; #KILL (stub)
+        dw      0200ch, sos_set         ; #SET
+        dw      0200fh, sos_reset       ; #RESET
+        dw      02012h, sos_name        ; #NAME
+        dw      02015h, sos_kill        ; #KILL
         dw      02024h, sos_rdvsw       ; #RDVSW
         dw      02027h, sos_sdvsw       ; #SDVSW
         dw      02033h, sos_error       ; #ERROR
@@ -532,33 +584,8 @@ smp_done:
 ; points, the standard program form (spec 11).
 ; ---------------------------------------------------------------
 svc_ensure:
-        ld      a, (svc_ready)
-        or      a
-        ret     nz
-        push    bc
-        ld      hl, svc_table
-        ld      a, 4                    ; table version 4
-        ld      b, 19                   ; entry capacity
-        call    C_SHLSVC
-        pop     bc
-        ret     c
-        ld      hl, (svc_table + 3 + 3 * 2 + 1)
-        ld      (svc_begin), hl         ; 2 FS_BEGIN
-        ld      hl, (svc_table + 3 + 3 * 3 + 1)
-        ld      (svc_dir), hl           ; 3 FS_DIR
-        ld      hl, (svc_table + 3 + 3 * 4 + 1)
-        ld      (svc_write), hl         ; 4 FS_WRITE
-        ld      hl, (svc_table + 3 + 3 * 7 + 1)
-        ld      (svc_find), hl          ; 7 FS_FIND
-        ld      hl, (svc_table + 3 + 3 * 8 + 1)
-        ld      (svc_ptrs), hl          ; 8 FS_PTRS
-        ld      a, 1
-        ld      (svc_ready), a
         or      a
         ret
-
-svc_jp:
-        jp      (hl)
 
 ; dev_drive: a = device letter -> a = TOS drive,
 ; carry set if unsupported ('A' = FD, 'E' = RAMDISK)
@@ -612,6 +639,14 @@ upcase_a:
 ; ---------------------------------------------------------------
 sos_file:
         push    bc
+        push    de
+        push    af
+        xor     a
+        ld      (enum_active), a
+        call    sos_close_stream        ; #FILE closes a
+                                        ; sequential write
+        pop     af
+        pop     de
         ld      (file_attr), a
         ; skip leading spaces
 sf_sp:
@@ -811,15 +846,27 @@ btn_n10:
 sos_ropen:
         push    bc
         call    svc_ensure
-        jr      c, sro_disk
+        jp      c, sro_disk
         call    fs_setup_name
-        jr      c, sro_out              ; a = 14
-        ld      hl, (svc_begin)
-        call    svc_jp
-        jr      c, sro_disk
-        ld      hl, (svc_find)
-        call    svc_jp
-        jr      c, sro_notfound
+        jp      c, sro_out              ; a = 14
+        rst     008h
+        db      042h
+        jp      c, sro_disk
+        call    vol_capture
+        call    fs_setup_name           ; NAMEBUF again
+        call    vol_is_fs0
+        jr      c, sro_find
+        ; FS0 / legacy: FS_FIND's body sits in the
+        ; front image this layer overwrites, so scan
+        ; the directory directly (measured B33)
+        call    fs0_entry
+        jp      c, sro_notfound
+        jr      sro_entry
+sro_find:
+        rst     008h
+        db      047h
+        jp      c, sro_bin
+sro_entry:
         ; hl = TOSD entry: +10 start, +12 size, +14 load
         push    hl
         ld      de, 10
@@ -839,6 +886,7 @@ sos_ropen:
         ld      d, (hl)
         ld      (rd_load), de
         pop     hl
+sro_fill:
         ld      hl, (rd_size)
         ld      (W_SIZE), hl
         ld      (ib_buf + 18), hl
@@ -849,12 +897,64 @@ sos_ropen:
         ld      (ib_buf + 22), hl
         ld      a, (file_attr)
         ld      (ib_buf), a
+        ld      hl, 0
+        ld      (rd_done), hl
         ld      a, 1
         ld      (open_state), a
         pop     bc
         ld      a, 1
         or      a                       ; NZ, carry clear
         ret
+sro_bin:
+        ; /BIN fallback (B33): on a generation-3 volume
+        ; (FS1 / FS2) the standard layout puts programs
+        ; in /BIN, which the compat root find cannot
+        ; see; resolve BIN/<name> through the FSMOD
+        ; PATH service so a guest there loads by name
+        ; (the CP/M wrapper's guest lookup shape).
+        ; Writes, delete and rename stay root-only:
+        ; a guest's save files live in the root.
+        ld      a, (vol_gen)
+        cp      3
+        jp      nz, sro_notfound
+        ld      a, (vol_flags)
+        and     2
+        jp      z, sro_notfound
+        ; bin_path = "BIN/" + trimmed tos_name
+        ld      hl, bin_prefix
+        ld      de, bin_path
+        ld      bc, 4
+        ldir
+        ld      hl, tos_name
+        ld      b, 10
+sro_bin_cp:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, sro_bin_end
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    sro_bin_cp
+sro_bin_end:
+        xor     a
+        ld      (de), a
+        call    pb_fill                 ; PB drive/root
+        jp      c, sro_notfound
+        ld      hl, bin_path
+        ld      (K_FSMPB + 36), hl
+        rst     008h
+        db      059h                    ; FSMOD PATH
+        jp      c, sro_notfound
+        ld      a, (K_FSMPB + 1)
+        and     2                       ; directory?
+        jp      nz, sro_notfound
+        ld      hl, (K_FSMPB + 22)      ; start
+        ld      (rd_start), hl
+        ld      hl, (K_FSMPB + 26)      ; size
+        ld      (rd_size), hl
+        ld      hl, (K_FSMPB + 30)      ; load
+        ld      (rd_load), hl
+        jp      sro_fill
 sro_notfound:
         pop     bc
         ld      a, 8
@@ -871,59 +971,110 @@ sro_out:
         ret
 
 ; ---------------------------------------------------------------
-; #RDD (1FA6): read the whole #ROPEN file to (#DTADR),
-; (#SIZE) bytes (the caller may move #DTADR after
-; #ROPEN, as the published samples do).  Carry set,
-; a = 12, when no file is open for reading; a = 7 on
-; a disk error.  Destroys AF, DE, HL.
+; #RDD (1FA6): read from the #ROPEN file to (#DTADR).
+; Whole-file form: (#SIZE) is the file size (as
+; #ROPEN left it) and the whole file moves, closing
+; the file.  Sequential form (B33): set (#SIZE) below
+; the remaining bytes before the call and only that
+; many bytes move; the position advances and the file
+; stays open until exhausted.  (#SIZE) returns the
+; byte count moved.  The caller may move #DTADR
+; between calls, as the published samples do.
+; Carry set, a = 12, when no file is open for
+; reading; a = 7 on a disk error.  Destroys AF, DE, HL.
 ; ---------------------------------------------------------------
 sos_rdd:
         push    bc
         ld      a, (open_state)
         cp      1
-        jr      nz, srd_notopen
-        ld      hl, (W_DTADR)
-        ld      (rd_dest), hl
+        jp      nz, srd_notopen
+        ; remaining = rd_size - rd_done
         ld      hl, (rd_size)
-        ld      (rd_rem), hl
-        ld      hl, (rd_start)
-        ld      (rd_rec), hl
-srd_lp:
-        ld      hl, (rd_rem)
-        ld      a, h
-        or      l
-        jr      z, srd_done
-        ld      a, h
-        or      a
-        jr      nz, srd_full            ; >= 256 remain
-        ; final partial sector through sec_buf
-        call    srd_sector_buf
-        jr      c, srd_disk
-        ld      hl, sec_buf
-        ld      de, (rd_dest)
-        ld      bc, (rd_rem)
-        ldir
-        jr      srd_done
-srd_full:
-        ld      hl, (rd_dest)
-        call    srd_sector_hl
-        jr      c, srd_disk
-        ld      hl, (rd_dest)
-        ld      de, 256
-        add     hl, de
-        ld      (rd_dest), hl
-        ld      hl, (rd_rec)
-        inc     hl
-        ld      (rd_rec), hl
-        ld      hl, (rd_rem)
-        ld      de, 256
+        ld      de, (rd_done)
         or      a
         sbc     hl, de
-        ld      (rd_rem), hl
-        jr      srd_lp
+        ld      (rd_rem), hl            ; remaining
+        ; chunk = (#SIZE) if 0 < SIZE < remaining,
+        ; else remaining (whole-file form)
+        ld      de, (W_SIZE)
+        ld      a, d
+        or      e
+        jp      z, srd_chunk_rem
+        ld      hl, (rd_rem)
+        or      a
+        sbc     hl, de                  ; rem - SIZE
+        jp      c, srd_chunk_rem        ; SIZE > rem
+        jp      z, srd_chunk_rem        ; SIZE = rem
+        ex      de, hl                  ; hl = SIZE
+        jp      srd_chunk_set
+srd_chunk_rem:
+        ld      hl, (rd_rem)
+srd_chunk_set:
+        ld      (rd_chunk), hl
+        ld      (W_SIZE), hl            ; bytes this call
+        ld      hl, (W_DTADR)
+        ld      (rd_dest), hl
+srd_lp:
+        ld      hl, (rd_chunk)
+        ld      a, h
+        or      l
+        jp      z, srd_done
+        ; record = rd_start + rd_done / 256,
+        ; offset in sector = rd_done & 255
+        ld      hl, (rd_done)
+        ld      a, l
+        ld      (rd_off), a
+        ld      l, h
+        ld      h, 0
+        ld      de, (rd_start)
+        add     hl, de
+        ld      (rd_rec), hl
+        call    srd_sector_buf
+        jp      c, srd_disk
+        ; copy min(chunk, 256 - off) from sec_buf+off
+        ld      a, (rd_off)
+        ld      e, a
+        ld      d, 0
+        ld      hl, 256
+        or      a
+        sbc     hl, de                  ; room in sector
+        ld      de, (rd_chunk)
+        push    hl
+        or      a
+        sbc     hl, de                  ; room - chunk
+        pop     hl
+        jp      c, srd_copy_room        ; chunk > room
+        ld      hl, (rd_chunk)
+srd_copy_room:
+        ld      (rd_copy), hl
+        ld      hl, sec_buf
+        ld      a, (rd_off)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      de, (rd_dest)
+        ld      bc, (rd_copy)
+        ldir
+        ld      (rd_dest), de
+        ld      hl, (rd_done)
+        ld      de, (rd_copy)
+        add     hl, de
+        ld      (rd_done), hl
+        ld      hl, (rd_chunk)
+        ld      de, (rd_copy)
+        or      a
+        sbc     hl, de
+        ld      (rd_chunk), hl
+        jp      srd_lp
 srd_done:
+        ld      hl, (rd_done)
+        ld      de, (rd_size)
+        or      a
+        sbc     hl, de
+        jp      nz, srd_more
         xor     a
-        ld      (open_state), a
+        ld      (open_state), a         ; exhausted: closed
+srd_more:
         pop     bc
         or      a
         ret
@@ -960,19 +1111,31 @@ srd_sector_hl:
 ; ---------------------------------------------------------------
 sos_wopen:
         push    bc
+        call    prot_check
+        jp      c, swo_prot
         ld      a, (file_dev)
         call    dev_drive
-        jr      c, swo_bad
+        jp      c, swo_bad
         ld      hl, (W_SIZE)
         ld      (wr_size), hl
         ld      hl, (W_DTADR)
         ld      (wr_load), hl
         ld      hl, (W_EXADR)
         ld      (wr_exec), hl
+        ld      hl, 0
+        ld      (wr_done), hl
+        xor     a
+        ld      (wr_stream), a
+        ld      (wr_bufpos), a
         ld      a, 2
         ld      (open_state), a
         pop     bc
         or      a
+        ret
+swo_prot:
+        pop     bc
+        ld      a, 4
+        scf
         ret
 swo_bad:
         pop     bc
@@ -981,46 +1144,172 @@ swo_bad:
         ret
 
 ; ---------------------------------------------------------------
-; #WRD (1FAC): save (#SIZE captured at #WOPEN) bytes
-; from (#DTADR now) to the #FILE file.  The published
-; samples set #DTADR to the data address between
-; #WOPEN and #WRD; both forms work.  Carry set,
-; a = 12, when no file is open for writing; a = 9 on
-; a write failure (no space / read-only medium).
+; #WRD (1FAC): save to the #FILE file from (#DTADR
+; now).  Whole-file form: (#SIZE) still holds the
+; #WOPEN total and the whole file moves through
+; FS_WRITE, closing the file.  Sequential form (B33):
+; set (#SIZE) below the remaining bytes and only that
+; many bytes move (FS_ALLOC / sector buffering /
+; FS_COMMIT at the total); (#SIZE) returns the byte
+; count moved.  The published samples set #DTADR to
+; the data address between #WOPEN and #WRD; both
+; forms work.  Carry set, a = 12, when no file is
+; open for writing; a = 4 when write-protected
+; (#SET); a = 9 on a write failure (no space /
+; read-only medium).  Between the first sequential
+; chunk and completion no other file call may run
+; (the ALLOC..COMMIT rule); #FILE and session exit
+; commit the bytes written so far.
 ; ---------------------------------------------------------------
 sos_wrd:
         push    bc
         ld      a, (open_state)
         cp      2
-        jr      nz, swr_notopen
-        call    svc_ensure
-        jr      c, swr_fail
-        call    fs_setup_name
-        jr      c, swr_out              ; a = 14
-        ld      hl, (W_DTADR)
-        ld      (K_FWADDR), hl
+        jp      nz, swr_notopen
+        call    prot_check
+        jp      c, swr_prot
+        ; remaining = wr_size - wr_done
         ld      hl, (wr_size)
-        ld      (K_FWLEN), hl
-        ; sectors = ceil(len / 256), 0 allowed
-        ld      a, h
-        or      l
-        jr      z, swr_sec0
+        ld      de, (wr_done)
+        or      a
+        sbc     hl, de
+        ld      (wr_rem), hl
+        ; chunk = (#SIZE) if 0 < SIZE < remaining,
+        ; else remaining (whole-file form)
+        ld      de, (W_SIZE)
+        ld      a, d
+        or      e
+        jp      z, swr_chunk_rem
+        ld      hl, (wr_rem)
+        or      a
+        sbc     hl, de
+        jp      c, swr_chunk_rem
+        jp      z, swr_chunk_rem
+        ex      de, hl
+        jp      swr_chunk_set
+swr_chunk_rem:
+        ld      hl, (wr_rem)
+swr_chunk_set:
+        ld      (wr_chunk), hl
+        ld      (W_SIZE), hl            ; bytes this call
+        ld      a, (wr_stream)
+        or      a
+        jp      nz, swr_stream
+        ; first chunk always streams (ALLOC + sector
+        ; writes + COMMIT): the whole-file form is the
+        ; single-chunk case.  FS_WRITE's body sits in
+        ; the front image this layer overwrites, so it
+        ; cannot be used inside a session on FS0 /
+        ; legacy volumes (measured B33); the streaming
+        ; pair is nucleus/module resident.
+        jp      swr_start_stream
+swr_start_stream:
+        ; sequential form: reserve the whole extent
+        ; through FS_ALLOC (no-reuse when the file
+        ; already exists, the CP/M wrapper pattern),
+        ; then buffer chunks into sectors.  Between
+        ; ALLOC and COMMIT no other FS service may run
+        ; (spec 11 entry 17); the chunk path below
+        ; only writes sectors directly.
+        call    svc_ensure
+        jp      c, swr_fail
+        call    fs_setup_name
+        jp      c, swr_out
+        rst     008h
+        db      042h
+        jp      c, swr_fail
+        rst     008h
+        db      047h
+        ld      a, 0
+        jp      c, swr_alloc_form
+        ld      a, 1                     ; no-reuse
+swr_alloc_form:
+        ld      (wr_noreuse), a
+        call    fs_setup_name           ; NAMEBUF again
+        jp      c, swr_out
+        ld      hl, (wr_size)
         dec     hl
         ld      l, h
         ld      h, 0
-        inc     hl
-        jr      swr_sec
-swr_sec0:
-        ld      hl, 0
-swr_sec:
+        inc     hl                      ; sectors
         ld      (K_FWSEC), hl
         ld      hl, (wr_load)
         ld      (K_FWLOAD), hl
-        ld      hl, (svc_write)
-        call    svc_jp
-        jr      c, swr_fail
+        ld      a, (wr_noreuse)
+        rst     008h
+        db      051h                  ; hl = start rec
+        jp      c, swr_fail
+        ld      (wr_rec), hl
+        ld      a, 1
+        ld      (wr_stream), a
+        xor     a
+        ld      (wr_bufpos), a
+swr_stream:
+        ld      hl, (W_DTADR)
+        ld      (wr_src), hl
+swr_lp:
+        ld      hl, (wr_chunk)
+        ld      a, h
+        or      l
+        jp      z, swr_chunk_done
+        ; copy min(chunk, 256 - bufpos) into sec_buf
+        ld      a, (wr_bufpos)
+        ld      e, a
+        ld      d, 0
+        ld      hl, 256
+        or      a
+        sbc     hl, de                  ; room
+        ld      de, (wr_chunk)
+        push    hl
+        or      a
+        sbc     hl, de
+        pop     hl
+        jp      c, swr_copy_room
+        ld      hl, (wr_chunk)
+swr_copy_room:
+        ld      (wr_copy), hl
+        ld      hl, (wr_src)
+        ld      a, (wr_bufpos)
+        ld      e, a
+        ld      d, 0
+        push    hl
+        ld      hl, sec_buf
+        add     hl, de
+        ex      de, hl
+        pop     hl
+        ld      bc, (wr_copy)
+        ldir
+        ld      (wr_src), hl
+        ld      a, (wr_bufpos)
+        ld      hl, (wr_copy)
+        add     a, l                     ; bufpos+copy <= 256
+        ld      (wr_bufpos), a
+        ld      hl, (wr_done)
+        ld      de, (wr_copy)
+        add     hl, de
+        ld      (wr_done), hl
+        ld      hl, (wr_chunk)
+        ld      de, (wr_copy)
+        or      a
+        sbc     hl, de
+        ld      (wr_chunk), hl
+        ld      a, (wr_bufpos)
+        or      a
+        jp      nz, swr_lp               ; 256 wraps to 0
+        call    swr_flush_sector
+        jp      c, swr_fail
+        jp      swr_lp
+swr_chunk_done:
+        ld      hl, (wr_done)
+        ld      de, (wr_size)
+        or      a
+        sbc     hl, de
+        jp      nz, swr_more
+        call    sos_close_stream        ; flush + COMMIT
+        jp      c, swr_fail
         xor     a
         ld      (open_state), a
+swr_more:
         pop     bc
         or      a
         ret
@@ -1029,12 +1318,91 @@ swr_notopen:
         ld      a, 12
         scf
         ret
+swr_prot:
+        pop     bc
+        ld      a, 4
+        scf
+        ret
 swr_fail:
         pop     bc
         ld      a, 9
         scf
         ret
 swr_out:
+        pop     bc
+        scf
+        ret
+
+; swr_flush_sector: sec_buf -> record (wr_rec) of the
+; #FILE device, advance wr_rec, bufpos = 0.
+swr_flush_sector:
+        ld      hl, sec_buf
+        ld      de, (wr_rec)
+        ld      a, (K_CURDRV)
+        or      a
+        jp      z, swf_fd
+        call    C_RWRITE
+        jp      swf_done
+swf_fd:
+        call    C_DWRITE
+swf_done:
+        ret     c
+        ld      hl, (wr_rec)
+        inc     hl
+        ld      (wr_rec), hl
+        xor     a
+        ld      (wr_bufpos), a
+        ret
+
+; sos_close_stream: if a sequential write is open,
+; flush the partial sector (zero padded) and COMMIT
+; with the bytes written so far.  Called at stream
+; completion, on #FILE, and on session restore, so
+; an abandoned stream still lands as a whole file of
+; the written length instead of a dangling ALLOC
+; reservation.  Carry set on a write failure.
+; Preserves bc.
+sos_close_stream:
+        ld      a, (wr_stream)
+        or      a
+        ret     z
+        push    bc
+        ld      a, (wr_bufpos)
+        or      a
+        jp      z, scs_commit
+        ; zero pad sec_buf[bufpos..255]
+        ld      e, a
+        ld      d, 0
+        ld      hl, sec_buf
+        add     hl, de
+        ld      a, (wr_bufpos)
+        ld      c, a
+        ld      a, 0
+        sub     c                       ; 256 - bufpos
+        ld      b, a
+        xor     a
+scs_pad:
+        ld      (hl), a
+        inc     hl
+        djnz    scs_pad
+        call    swr_flush_sector
+        jp      c, scs_fail
+scs_commit:
+        ld      hl, (wr_done)
+        ld      (K_FWLEN), hl
+        ld      hl, (wr_load)
+        ld      (K_FWLOAD), hl
+        rst     008h
+        db      052h
+        jp      c, scs_fail
+        xor     a
+        ld      (wr_stream), a
+        pop     bc
+        or      a
+        ret
+scs_fail:
+        xor     a
+        ld      (wr_stream), a
         pop     bc
         scf
         ret
@@ -1229,8 +1597,8 @@ db_dev:
         ld      (K_CURDRV), a
         call    svc_ensure
         jr      c, db_disk
-        ld      hl, (svc_begin)
-        call    svc_jp
+        rst     008h
+        db      042h
         jr      c, db_disk
         or      a
         ret
@@ -1244,6 +1612,383 @@ db_disk:
         ret
 
 ; ---------------------------------------------------------------
+; Directory enumeration iterator (B33).  The compat
+; FS_DIR / FS_PTRS bodies live in the shell front at
+; an address inside the band this layer overwrites
+; (FS_DIR measured at 1FF3h), so calling them inside a
+; session executes the S-OS jump table instead.  This
+; iterator therefore enumerates without them:
+;   generation-3 volume (FS1 / FS2): FSMOD ENUM over
+;     the root, then over /BIN (the standard program
+;     placement; #ROPEN resolves the same fallback),
+;     skipping directories and dotfiles, converting
+;     each 32-byte entry to the compat 16-byte form;
+;   FS0 / legacy volume: directory blocks read
+;     directly through the IOCS sector calls.
+; enum_start: device from #DSK / default, as #DIR.
+; enum_next: hl = enum_entry (compat 16-byte entry),
+; carry clear; carry set with a = 8 at the end, a = 7
+; on a disk error.
+; ---------------------------------------------------------------
+enum_start:
+        ld      a, (W_DSK)
+        or      a
+        jr      nz, es_dev
+        ld      a, (default_dev)
+es_dev:
+        ld      (enum_dev), a
+        call    dir_begin
+        ret     c
+        call    vol_capture
+        xor     a
+        ld      (enum_phase), a
+        ld      (enum_pos), a
+        ld      (enum_cnt), a
+        ld      (dir_blk), a
+        ld      hl, 0
+        ld      (enum_index), hl
+        ld      (enum_dir), hl
+        ld      a, (vol_gen)
+        cp      3
+        jr      nz, es_sector
+        ld      a, (vol_flags)
+        and     2
+        jr      z, es_sector
+        ld      a, 1
+        ld      (enum_mode), a
+        or      a
+        ret
+es_sector:
+        xor     a
+        ld      (enum_mode), a
+        ret
+
+enum_next:
+        ld      a, (enum_mode)
+        or      a
+        jp      nz, en_gen3
+        ; sector form
+en_sec:
+        ld      a, (enum_pos)
+        ld      b, a
+        ld      a, (enum_cnt)
+        cp      b
+        jr      nz, en_sec_have
+        ; load next directory block
+        ld      a, (dir_blk)
+        ld      b, a
+        ld      a, (K_FSNBLK)
+        cp      b
+        jp      z, en_end
+        call    dir_read_blk
+        jp      c, en_disk
+        call    dir_ptrs
+        ld      a, b
+        ld      (enum_cnt), a
+        xor     a
+        ld      (enum_pos), a
+        ld      a, (dir_blk)
+        inc     a
+        ld      (dir_blk), a
+en_sec_have:
+        call    dir_ptrs                ; hl = first, b = n
+        ld      a, (enum_pos)
+        inc     a
+        ld      (enum_pos), a
+        dec     a
+        jr      z, en_sec_ent
+        ld      b, a
+        ld      de, 16
+en_sec_skip:
+        add     hl, de
+        djnz    en_sec_skip
+en_sec_ent:
+        ld      a, (hl)
+        or      a
+        jr      z, en_sec
+        ld      de, enum_entry
+        ld      bc, 16
+        ldir
+        ld      hl, enum_entry
+        or      a
+        ret
+
+en_gen3:
+        ld      a, (enum_pos)
+        ld      b, a
+        ld      a, (enum_cnt)
+        cp      b
+        jr      nz, en_g3_have
+        call    en_fetch
+        ret     c
+        jr      en_gen3
+en_g3_have:
+        ld      a, 1
+        ld      (enum_pos), a
+        ld      hl, enum_buf
+en_g3_ent:
+        ; skip directories and dotfiles
+        ld      a, (hl)
+        cp      '.'
+        jr      z, en_gen3
+        push    hl
+        ld      de, 16
+        add     hl, de
+        ld      a, (hl)
+        pop     hl
+        and     1
+        jr      nz, en_gen3
+        jp      en_convert
+
+; en_fetch: next ENUM entry of the current
+; phase; at a phase end move root -> /BIN -> done.
+; Carry set a = 8 when done, a = 7 on error.
+en_fetch:
+        ld      a, (enum_phase)
+        cp      2
+        jp      nc, en_end
+        call    pb_clear_dev
+        jp      c, en_disk
+        ld      a, (enum_phase)
+        or      a
+        jr      z, ef_root
+        ld      hl, (enum_dir)
+        ld      (K_FSMPB + 18), hl
+ef_root:
+        ld      hl, enum_buf
+        ld      (K_FSMPB + 36), hl
+        ld      hl, 1
+        ld      (K_FSMPB + 26), hl
+        ld      hl, (enum_index)
+        ld      (K_FSMPB + 22), hl
+        rst     008h
+        db      05ch                    ; FSMOD ENUM
+        jp      c, en_disk
+        ld      a, (K_FSMPB + 26)
+        ld      (enum_cnt), a
+        xor     a
+        ld      (enum_pos), a
+        ld      hl, (K_FSMPB + 22)
+        ld      (enum_index), hl
+        ld      a, (enum_cnt)
+        or      a
+        jr      nz, ef_ok
+        ; phase exhausted: root -> /BIN, /BIN -> done
+        ld      a, (enum_phase)
+        or      a
+        jp      nz, en_end
+        ld      a, 1
+        ld      (enum_phase), a
+        xor     a
+        ld      (enum_pos), a
+        ld      (enum_cnt), a
+        ld      hl, 0
+        ld      (enum_index), hl
+        call    pb_clear_dev
+        jp      c, en_disk
+        ld      hl, bin_dir_name
+        ld      (K_FSMPB + 36), hl
+        rst     008h
+        db      059h                    ; FSMOD PATH
+        jp      c, en_end
+        ld      a, (K_FSMPB + 1)
+        and     2
+        jp      z, en_end
+        ld      hl, (K_FSMPB + 22)
+        ld      (enum_dir), hl
+        jp      en_fetch
+ef_ok:
+        or      a
+        ret
+bin_dir_name:
+        db      "BIN", 0
+
+; pb_clear_dev: FSMPB cleared, drive from enum_dev.
+pb_clear_dev:
+        ld      a, (enum_dev)
+        call    dev_drive
+        ret     c
+        push    af
+        ld      hl, K_FSMPB
+        ld      b, 64
+        xor     a
+pcd_clr:
+        ld      (hl), a
+        inc     hl
+        djnz    pcd_clr
+        pop     af
+        ld      (K_FSMPB), a
+        or      a
+        ret
+
+; en_convert: hl = ENUM entry (32B) -> enum_entry
+; (compat 16B: name10 dotted 6.3, start, size, load).
+en_convert:
+        push    hl
+        ld      hl, enum_entry
+        ld      b, 16
+        ld      a, ' '
+ec_pad:
+        ld      (hl), a
+        inc     hl
+        djnz    ec_pad
+        pop     hl
+        push    hl
+        ; name part: until '.' or ' ', at most 6 when an
+        ; extension follows, else at most 10.  First
+        ; scan for a dot within the name field.
+        ld      b, 16
+        ld      c, 0ffh
+        ld      d, 0
+ec_scan:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, ec_scanned
+        cp      '.'
+        jr      nz, ec_next
+        ld      c, d
+ec_next:
+        inc     hl
+        inc     d
+        djnz    ec_scan
+ec_scanned:
+        pop     hl
+        push    hl
+        ld      a, c
+        cp      0ffh
+        jr      z, ec_noext
+        ; name chars = min(dot index, 6)
+        cp      6
+        jr      c, ec_n6
+        ld      a, 6
+ec_n6:
+        or      a
+        jr      z, ec_ext
+        ld      b, 0
+        ld      c, a
+        ld      de, enum_entry
+        ldir
+ec_ext:
+        pop     hl
+        push    hl
+        ld      b, 16
+ec_finddot:
+        ld      a, (hl)
+        cp      '.'
+        jr      z, ec_gotdot
+        inc     hl
+        djnz    ec_finddot
+        jr      ec_fields
+ec_gotdot:
+        ld      a, '.'
+        ld      (de), a
+        inc     de
+        inc     hl
+        ld      b, 3
+ec_extcp:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, ec_fields
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    ec_extcp
+        jr      ec_fields
+ec_noext:
+        ld      b, 10
+        ld      de, enum_entry
+ec_ncp:
+        ld      a, (hl)
+        cp      ' '
+        jr      z, ec_fields
+        ld      (de), a
+        inc     hl
+        inc     de
+        djnz    ec_ncp
+ec_fields:
+        pop     hl
+        push    hl
+        ld      de, 20
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (enum_entry + 10), de    ; start
+        pop     hl
+        push    hl
+        ld      de, 24
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (enum_entry + 12), de    ; size
+        pop     hl
+        ld      de, 18
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        ld      (enum_entry + 14), de    ; load
+        ld      hl, enum_entry
+        or      a
+        ret
+
+en_end:
+        ld      a, 8
+        scf
+        ret
+en_disk:
+        ld      a, 7
+        scf
+        ret
+
+; dir_read_blk: DIRBUF <- directory block (dir_blk)
+; of the enum_dev device, through the IOCS sector
+; calls (FD record 32 + blk, RAMDISK record blk).
+; Carry set on a disk error.  Preserves bc.
+dir_read_blk:
+        push    bc
+        ld      a, (enum_dev)
+        call    dev_drive
+        jr      c, drb_err
+        or      a
+        jr      nz, drb_rd
+        ld      a, (dir_blk)
+        add     a, 32
+        ld      e, a
+        ld      d, 0
+        ld      hl, K_DIRBUF
+        call    C_DREAD
+        jr      drb_out
+drb_rd:
+        ld      a, (dir_blk)
+        ld      e, a
+        ld      d, 0
+        ld      hl, K_DIRBUF
+        call    C_RREAD
+drb_out:
+        pop     bc
+        ret
+drb_err:
+        pop     bc
+        scf
+        ret
+
+; dir_ptrs: hl = first entry of DIRBUF block
+; (dir_blk), b = its entry count (the FS_PTRS shape).
+dir_ptrs:
+        ld      a, (dir_blk)
+        or      a
+        jr      nz, dp_2
+        ld      hl, K_DIRBUF + 16
+        ld      b, 15
+        ret
+dp_2:
+        ld      hl, K_DIRBUF
+        ld      b, 16
+        ret
+
+; ---------------------------------------------------------------
 ; #DIR (2006): display the whole directory of the
 ; #DSK device in S-OS form, one file per line:
 ;   NAME[.EXT] SIZE LOAD     (hex)
@@ -1251,24 +1996,14 @@ db_disk:
 ; form is #FCB.  Destroys AF, BC, DE, HL.
 ; ---------------------------------------------------------------
 sos_dir:
-        call    dir_begin
-        ret     c
         xor     a
-        ld      (dir_blk), a
-sdir_blk:
-        ld      a, (dir_blk)
-        ld      (K_DIRBLK), a
-        ld      hl, (svc_dir)
-        call    svc_jp
+        ld      (enum_active), a
+        call    enum_start
         ret     c
-        ld      hl, (svc_ptrs)
-        call    svc_jp                  ; hl = first, b = n
 sdir_lp:
-        ld      a, (hl)
-        or      a
-        jr      z, sdir_next
-        push    hl
-        push    bc
+        call    enum_next
+        jr      c, sdir_done
+        ld      hl, enum_entry
         call    entry_to_ib
         call    print_ib_name
         ld      a, ' '
@@ -1280,20 +2015,14 @@ sdir_lp:
         ld      hl, (ib_buf + 20)
         call    print_hex4
         call    sos_ltnl
-        pop     bc
-        pop     hl
-sdir_next:
-        ld      de, 16
-        add     hl, de
-        djnz    sdir_lp
-        ld      a, (dir_blk)
-        inc     a
-        ld      (dir_blk), a
-        ld      b, a
-        ld      a, (K_FSNBLK)
-        cp      b
-        jr      nz, sdir_blk
+        jr      sdir_lp
+sdir_done:
+        cp      8
+        jr      nz, sdir_err
         or      a
+        ret
+sdir_err:
+        scf
         ret
 
 ; ---------------------------------------------------------------
@@ -1307,61 +2036,61 @@ sdir_next:
 ; ---------------------------------------------------------------
 sos_fcb:
         push    bc
-        call    dir_begin
-        jr      c, sfc_out
-        xor     a
-        ld      (dir_blk), a
-        ld      (fcb_count), a
-sfc_blk:
-        ld      a, (dir_blk)
-        ld      (K_DIRBLK), a
-        ld      hl, (svc_dir)
-        call    svc_jp
-        jr      c, sfc_disk
-        ld      hl, (svc_ptrs)
-        call    svc_jp
-sfc_lp:
-        ld      a, (hl)
+        ; sequential walk cache: ENUM paging through
+        ; the utility overlay is slow to restart for
+        ; every entry, so a walk that continues at the
+        ; expected #DIRNO resumes the iterator.  Any
+        ; #FILE (and #DIR) invalidates the cache.
+        ld      a, (enum_active)
         or      a
-        jr      z, sfc_next
-        ld      a, (fcb_count)
-        ld      c, a
+        jr      z, sfc_restart
         ld      a, (W_DIRNO)
-        cp      c
-        jr      z, sfc_found
-        ld      a, c
-        inc     a
-        ld      (fcb_count), a
-sfc_next:
-        ld      de, 16
-        add     hl, de
-        djnz    sfc_lp
-        ld      a, (dir_blk)
-        inc     a
-        ld      (dir_blk), a
         ld      b, a
-        ld      a, (K_FSNBLK)
+        ld      a, (fcb_expect)
         cp      b
-        jr      nz, sfc_blk
-        xor     a
-        ld      (W_DIRNO), a
-        pop     bc
-        ld      a, 8
-        scf
-        ret
+        jr      nz, sfc_restart
+        call    enum_next
+        jr      c, sfc_end
+        jr      sfc_found
+sfc_restart:
+        call    enum_start
+        jr      c, sfc_out
+        ld      a, (W_DIRNO)
+        ld      (fcb_count), a
+sfc_lp:
+        call    enum_next
+        jr      c, sfc_end
+        ld      a, (fcb_count)
+        or      a
+        jr      z, sfc_found
+        dec     a
+        ld      (fcb_count), a
+        jr      sfc_lp
 sfc_found:
+        ld      hl, enum_entry
         call    entry_to_ib
         ld      a, (W_DIRNO)
         inc     a
         ld      (W_DIRNO), a
+        ld      (fcb_expect), a
+        ld      a, 1
+        ld      (enum_active), a
         pop     bc
         or      a
         ret
-sfc_disk:
-        pop     bc
+sfc_end:
+        ld      (fcb_count), a
+        xor     a
+        ld      (enum_active), a
+        ld      a, (fcb_count)
+        cp      8
+        jr      nz, sfc_out2
+        xor     a
+        ld      (W_DIRNO), a
+        ld      a, 8
+        jr      sfc_out
+sfc_out2:
         ld      a, 7
-        scf
-        ret
 sfc_out:
         pop     bc
         scf
@@ -1403,6 +2132,484 @@ sfs_diff:
 ; held; this form only displays.  Destroys AF, DE, HL.
 sos_fprnt:
         jp      print_ib_name
+
+
+; ---------------------------------------------------------------
+; #SET (200C) / #RESET (200F) / #NAME (2012) /
+; #KILL (2015), inventory B33.  All act on the #FILE
+; name (the IB-based form of the originals); #NAME
+; additionally takes DE = new name string (wrapper-
+; adopted parameter, see the header note).
+; ---------------------------------------------------------------
+
+; prot_find: carry clear + hl = slot when the #FILE
+; name is write-protected; carry set when not.
+; Preserves bc, de.
+prot_find:
+        push    bc
+        push    de
+        ld      hl, prot_table
+        ld      b, 4
+pf_lp:
+        ld      a, (hl)
+        or      a
+        jp      z, pf_next
+        ld      a, (file_dev)
+        cp      (hl)
+        jp      nz, pf_next
+        push    hl
+        push    bc
+        inc     hl
+        ld      de, tos_name
+        ld      b, 10
+pf_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jp      nz, pf_diff
+        inc     hl
+        inc     de
+        djnz    pf_cmp
+        pop     bc
+        pop     hl
+        pop     de
+        pop     bc
+        or      a
+        ret
+pf_diff:
+        pop     bc
+        pop     hl
+pf_next:
+        ld      de, 11
+        add     hl, de
+        djnz    pf_lp
+        pop     de
+        pop     bc
+        scf
+        ret
+
+; prot_check: carry set when the #FILE name is
+; write-protected.  Preserves bc, de, hl.
+prot_check:
+        push    hl
+        call    prot_find
+        pop     hl
+        ccf                     ; carry set = protected
+        ret
+
+; file_exists: carry clear when the #FILE file exists
+; on its device; carry set + a = 8 absent, 14 bad
+; device, 7 disk error.  Leaves the FS layer begun
+; (DIRBUF = descriptor) for the delete/rename
+; dispatch.  Preserves bc.
+file_exists:
+        push    bc
+        call    svc_ensure
+        jp      c, fe_disk
+        call    fs_setup_name
+        jp      c, fe_out               ; a = 14
+        rst     008h
+        db      042h
+        jp      c, fe_disk
+        call    vol_capture
+        call    fs_setup_name           ; NAMEBUF again
+        call    vol_is_fs0
+        jr      c, fe_find
+        call    fs0_entry
+        jp      c, fe_absent
+        pop     bc
+        or      a
+        ret
+fe_find:
+        rst     008h
+        db      047h
+        jp      c, fe_absent
+        pop     bc
+        or      a
+        ret
+fe_absent:
+        pop     bc
+        ld      a, 8
+        scf
+        ret
+fe_disk:
+        pop     bc
+        ld      a, 7
+        scf
+        ret
+fe_out:
+        pop     bc
+        scf
+        ret
+
+; pb_fill: FSMPB <- cleared, drive of the #FILE
+; device, root directory, name = tos_name widened
+; to 16.  Carry set + a = 14 on a bad device.
+pb_fill:
+        ld      a, (file_dev)
+        call    dev_drive
+        jp      c, pbf_bad
+        push    af
+        ld      hl, K_FSMPB
+        ld      b, 64
+        xor     a
+pbf_clr:
+        ld      (hl), a
+        inc     hl
+        djnz    pbf_clr
+        pop     af
+        ld      (K_FSMPB), a
+        ld      hl, tos_name
+        ld      de, K_FSMPB + 2
+        ld      bc, 10
+        ldir
+        ld      b, 6
+        ld      a, ' '
+pbf_pad:
+        ld      (de), a
+        inc     de
+        djnz    pbf_pad
+        or      a
+        ret
+pbf_bad:
+        ld      a, 14
+        scf
+        ret
+
+; vol_is_fs0: carry clear when DIRBUF (left by
+; FS_BEGIN in file_exists) is an FS0 / legacy TOSD
+; descriptor ("TOSD" magic, generation below 3);
+; carry set for FS1 / FS2 / foreign volumes, which
+; take the FSMOD dispatch.
+vol_capture:
+        ld      hl, K_DIRBUF
+        ld      de, vol_magic
+        ld      bc, 4
+        ldir
+        ld      a, (K_DIRBUF + 4)
+        ld      (vol_gen), a
+        ld      a, (K_DIRBUF + 14)
+        ld      (vol_flags), a
+        ret
+vol_is_fs0:
+        ld      hl, vol_magic
+        ld      de, tos_magic
+        ld      b, 4
+vif_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jp      nz, vif_no
+        inc     hl
+        inc     de
+        djnz    vif_cmp
+        ld      a, (vol_gen)
+        cp      3
+        jp      nc, vif_no
+        or      a
+        ret
+vif_no:
+        scf
+        ret
+tos_magic:
+        db      "TOSD"
+
+; fs0_entry: walk the compat directory of the #FILE
+; device; carry clear + hl = entry (in DIRBUF, block
+; in (dir_blk)) for tos_name; carry set + a = 8
+; absent, 7 disk error.  Preserves bc.
+fs0_entry:
+        push    bc
+        ld      a, (file_dev)
+        ld      (enum_dev), a
+        xor     a
+        ld      (dir_blk), a
+f0e_blk:
+        call    dir_read_blk
+        jp      c, f0e_disk
+        call    dir_ptrs                ; hl = first, b = n
+f0e_lp:
+        ld      a, (hl)
+        or      a
+        jp      z, f0e_next
+        push    hl
+        push    bc
+        ld      de, tos_name
+        ld      b, 10
+f0e_cmp:
+        ld      a, (de)
+        cp      (hl)
+        jp      nz, f0e_diff
+        inc     hl
+        inc     de
+        djnz    f0e_cmp
+        pop     bc
+        pop     hl
+        pop     bc
+        or      a
+        ret
+f0e_diff:
+        pop     bc
+        pop     hl
+f0e_next:
+        ld      de, 16
+        add     hl, de
+        djnz    f0e_lp
+        ld      a, (dir_blk)
+        inc     a
+        ld      (dir_blk), a
+        ld      b, a
+        ld      a, (K_FSNBLK)
+        cp      b
+        jp      nz, f0e_blk
+        pop     bc
+        ld      a, 8
+        scf
+        ret
+f0e_disk:
+        pop     bc
+        ld      a, 7
+        scf
+        ret
+
+; fs0_writeback: DIRBUF -> directory block (dir_blk)
+; of the #FILE device.  Carry set on a disk error.
+fs0_writeback:
+        ld      a, (dir_blk)
+        ld      e, a
+        ld      d, 0
+        ld      a, (K_CURDRV)
+        or      a
+        jp      nz, f0w_rd
+        ld      hl, 32                   ; FD DIRREC
+        add     hl, de
+        ex      de, hl
+        ld      hl, K_DIRBUF
+        jp      C_DWRITE
+f0w_rd:
+        ld      hl, K_DIRBUF
+        jp      C_RWRITE
+
+; #SET (200C): write-protect the #FILE file for this
+; session.  A = 8 absent, 9 protect table full,
+; 14 bad device, 7 disk error.  Destroys AF, DE, HL.
+sos_set:
+        push    bc
+        call    prot_find
+        jp      nc, sset_ok             ; already protected
+        call    file_exists
+        jp      c, sset_out
+        ld      hl, prot_table
+        ld      b, 4
+sset_lp:
+        ld      a, (hl)
+        or      a
+        jp      z, sset_fill
+        ld      de, 11
+        add     hl, de
+        djnz    sset_lp
+        pop     bc
+        ld      a, 9
+        scf
+        ret
+sset_fill:
+        ld      a, (file_dev)
+        ld      (hl), a
+        inc     hl
+        ex      de, hl
+        ld      hl, tos_name
+        ld      bc, 10
+        ldir
+sset_ok:
+        pop     bc
+        or      a
+        ret
+sset_out:
+        pop     bc
+        scf
+        ret
+
+; #RESET (200F): clear the #FILE file's session
+; write protect.  Idempotent: success whether or
+; not it was protected.  Destroys AF, DE, HL.
+sos_reset:
+        push    bc
+        call    prot_find
+        jp      c, srst_ok
+        xor     a
+        ld      (hl), a
+srst_ok:
+        pop     bc
+        or      a
+        ret
+
+; #KILL (2015): delete the #FILE file.  A = 4
+; write-protected, 8 absent, 14 bad device, 7 disk
+; error / module refusal.  Destroys AF, DE, HL.
+sos_kill:
+        push    bc
+        call    prot_check
+        jp      c, skil_prot
+        call    file_exists
+        jp      c, skil_out
+        call    vol_is_fs0
+        jp      c, skil_fsm
+        call    fs0_entry
+        jp      c, skil_out
+        ld      (hl), 0                 ; entry cleared;
+                                        ; extent via REBUILD
+        call    fs0_writeback
+        jp      c, skil_disk
+        jp      skil_ok
+skil_fsm:
+        call    pb_fill
+        jp      c, skil_out
+        rst     008h
+        db      056h                    ; FSMOD DELETE
+        jp      c, skil_disk
+skil_ok:
+        xor     a
+        ld      (open_state), a
+        pop     bc
+        or      a
+        ret
+skil_prot:
+        pop     bc
+        ld      a, 4
+        scf
+        ret
+skil_disk:
+        pop     bc
+        ld      a, 7
+        scf
+        ret
+skil_out:
+        pop     bc
+        scf
+        ret
+
+; #NAME (2012): rename the #FILE file to the name
+; string at DE (device prefix allowed only when it
+; names the same device).  A = 4 write-protected,
+; 8 absent, 14 bad / existing new name or device
+; mismatch, 7 disk error / module refusal.
+; Destroys AF, DE, HL.
+sos_name:
+        push    bc
+        push    de                      ; new name string
+        ; save the old name, parse the new one through
+        ; #FILE itself, then restore the old as current
+        ld      hl, tos_name
+        ld      de, old_name
+        ld      bc, 10
+        ldir
+        ld      a, (file_dev)
+        ld      (old_dev), a
+        ld      a, (file_attr)
+        pop     de
+        call    sos_file
+        jp      c, snam_restore_err
+        ld      hl, tos_name
+        ld      de, new_name
+        ld      bc, 10
+        ldir
+        ld      a, (file_dev)
+        ld      (new_dev), a
+        ld      hl, old_name
+        ld      de, tos_name
+        ld      bc, 10
+        ldir
+        ld      a, (old_dev)
+        ld      (file_dev), a
+        ld      a, (new_dev)
+        ld      c, a
+        ld      a, (old_dev)
+        cp      c
+        jp      nz, snam_bad
+        call    prot_check
+        jp      c, snam_prot
+        call    file_exists             ; old must exist
+        jp      c, snam_out
+        ; new must not exist: check with tos_name
+        ; temporarily swapped
+        ld      hl, new_name
+        ld      de, tos_name
+        ld      bc, 10
+        ldir
+        call    file_exists
+        push    af
+        ld      hl, old_name
+        ld      de, tos_name
+        ld      bc, 10
+        ldir
+        pop     af
+        jp      nc, snam_bad            ; new exists
+        cp      8
+        jp      nz, snam_out            ; real error in a
+        call    file_exists             ; re-begin for old
+        jp      c, snam_out
+        call    vol_is_fs0
+        jp      c, snam_fsm
+        call    fs0_entry
+        jp      c, snam_out
+        ex      de, hl
+        ld      hl, new_name
+        ld      bc, 10
+        ldir
+        call    fs0_writeback
+        jp      c, snam_disk
+        jp      snam_ok
+snam_fsm:
+        call    pb_fill                 ; old name in PB
+        jp      c, snam_out
+        ld      hl, new_name
+        ld      de, new_name16
+        ld      bc, 10
+        ldir
+        ld      b, 6
+        ld      a, ' '
+snam_pad:
+        ld      (de), a
+        inc     de
+        djnz    snam_pad
+        ld      hl, new_name16
+        ld      (K_FSMPB + 36), hl      ; PB pointer
+        rst     008h
+        db      05dh                    ; FSMOD RENAME
+        jp      c, snam_disk
+snam_ok:
+        pop     bc
+        or      a
+        ret
+snam_restore_err:
+        push    af
+        ld      hl, old_name
+        ld      de, tos_name
+        ld      bc, 10
+        ldir
+        ld      a, (old_dev)
+        ld      (file_dev), a
+        pop     af
+        pop     bc
+        scf
+        ret
+snam_prot:
+        pop     bc
+        ld      a, 4
+        scf
+        ret
+snam_bad:
+        pop     bc
+        ld      a, 14
+        scf
+        ret
+snam_disk:
+        pop     bc
+        ld      a, 7
+        scf
+        ret
+snam_out:
+        pop     bc
+        scf
+        ret
 
 ; #RDVSW (2024): a = default device letter.
 sos_rdvsw:
@@ -1512,13 +2719,19 @@ msg_err_unknown:
 ;   +12 #ROPEN of a missing file: carry, a = 8, #ERROR
 ;   +13 plug-in re-patch, file call still works
 ;   +14 set by SOSTST itself when executed
+;   +15 #SET blocks #WOPEN (a = 4), #RESET releases
+;   +16 #NAME SOSTMP.BIN -> SOSREN.BIN, old absent
+;   +17 #KILL SOSREN.BIN, then absent; #KILL absent a=8
+; Sequential chunk read/write is exercised by the
+; SOSGST guest through SOSWRAP (flags there), not by
+; this sample (size: shell.d88 is full, B33).
 ; SOSTST is the self-made substitute test binary (no
 ; rights-clean S-OS game was available to bundle).
 ; ---------------------------------------------------------------
 sos_sample:
         ld      hl, STATUS
         ld      de, STATUS + 1
-        ld      bc, 15
+        ld      bc, 20
         ld      (hl), 0
         ldir
         ld      hl, status_magic
@@ -1713,9 +2926,71 @@ ss_plug:
         ld      de, name_sostst
         call    01fa3h
         call    02009h                  ; #ROPEN again
-        jr      c, ss_end
+        jp      c, ss_end
         ld      a, 1
         ld      (STATUS + 13), a
+ss_b33:
+        ; #SET / #RESET on SOSTMP.BIN (saved above)
+        ld      a, 01h
+        ld      de, name_sostmp
+        call    01fa3h                  ; #FILE
+        call    0200ch                  ; #SET
+        jp      c, ss_name
+        ld      hl, 16
+        ld      (01f72h), hl            ; #SIZE
+        ld      hl, 07000h
+        ld      (01f70h), hl            ; #DTADR
+        call    01fafh                  ; #WOPEN (protected)
+        jp      nc, ss_name
+        cp      4
+        jp      nz, ss_name
+        call    02015h                  ; #KILL (protected)
+        jp      nc, ss_name
+        cp      4
+        jp      nz, ss_name
+        call    0200fh                  ; #RESET
+        jp      c, ss_name
+        call    0200fh                  ; #RESET again: idempotent
+        jp      c, ss_name
+        ld      a, 1
+        ld      (STATUS + 15), a
+ss_name:
+        ld      a, 01h
+        ld      de, name_sostmp
+        call    01fa3h                  ; #FILE old
+        ld      de, name_sosren
+        call    02012h                  ; #NAME
+        jp      c, ss_kill
+        ld      a, 01h
+        ld      de, name_sosren
+        call    01fa3h
+        call    02009h                  ; #ROPEN new
+        jp      c, ss_kill
+        ld      a, 01h
+        ld      de, name_sostmp
+        call    01fa3h
+        call    02009h                  ; #ROPEN old: absent
+        jp      nc, ss_kill
+        cp      8
+        jp      nz, ss_kill
+        ld      a, 1
+        ld      (STATUS + 16), a
+ss_kill:
+        ld      a, 01h
+        ld      de, name_sosren
+        call    01fa3h
+        call    02015h                  ; #KILL
+        jp      c, ss_end
+        call    02009h                  ; #ROPEN: absent now
+        jp      nc, ss_end
+        cp      8
+        jp      nz, ss_end
+        call    02015h                  ; #KILL absent
+        jp      nc, ss_end
+        cp      8
+        jp      nz, ss_end
+        ld      a, 1
+        ld      (STATUS + 17), a
 ss_end:
         call    01fe2h                  ; #MPRNT
         db      "SAMPLE END", 00dh, 00ah, 0
@@ -1736,6 +3011,8 @@ name_sostmp:
         db      "SOSTMP.BIN", 0
 name_nosuch:
         db      "NOSUCH99", 0
+name_sosren:
+        db      "SOSREN.BIN", 0
 sig_sostst:
         db      "SOSTST-SIG"
 sample_count:
@@ -1792,20 +3069,76 @@ wr_load:
         dw      0
 wr_exec:
         dw      0
-svc_ready:
+rd_done:
+        dw      0
+rd_chunk:
+        dw      0
+rd_copy:
+        dw      0
+rd_off:
         db      0
-svc_begin:
+wr_done:
         dw      0
-svc_dir:
+wr_rem:
         dw      0
-svc_write:
+wr_chunk:
         dw      0
-svc_find:
+wr_copy:
         dw      0
-svc_ptrs:
+wr_src:
         dw      0
-svc_table:
-        ds      60
+wr_rec:
+        dw      0
+wr_stream:
+        db      0
+wr_bufpos:
+        db      0
+wr_noreuse:
+        db      0
+old_name:
+        ds      10
+new_name:
+        ds      10
+new_name16:
+        ds      16
+old_dev:
+        db      0
+new_dev:
+        db      0
+prot_table:
+        ds      44
+bin_prefix:
+        db      "BIN/"
+bin_path:
+        ds      16
+vol_magic:
+        ds      4
+vol_gen:
+        db      0
+vol_flags:
+        db      0
+enum_dev:
+        db      'A'
+enum_mode:
+        db      0
+enum_phase:
+        db      0
+enum_pos:
+        db      0
+enum_cnt:
+        db      0
+enum_index:
+        dw      0
+enum_dir:
+        dw      0
+enum_entry:
+        ds      16
+enum_buf:
+        ds      32
+enum_active:
+        db      0
+fcb_expect:
+        db      0
 ib_buf:
         ds      32
 kb_buf:
