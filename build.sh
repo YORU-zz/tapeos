@@ -2741,6 +2741,10 @@ EOF
 # CLIB2.A grew by the rexec rx_gfx member and the
 # disk overflowed; the sample source remains in
 # src/).
+# MATHSMP2.C came off cc2.d88 on 2026-12-29 (B35:
+# CLIB2.A grew by the generic signal table in
+# stdlib and the disk overflowed; the sample
+# source remains in src/mathsample2.c).
 python3 tools/mkd88 build/bootstub.bin build/cc2.d88 0x2000 0x2000 full tp=1c
 SOURCE_DATE_EPOCH=1797433200 python3 tools/fs1v1 create build/cc2.d88 --label=CC2 --force
 for d in BIN LIB SHARE SAMPLE; do
@@ -2776,7 +2780,6 @@ src/scheme.h /LIB/SCHEME.H 0
 src/scmlib.h /LIB/SCMLIB.H 0
 src/rexec.h /LIB/REXEC.H 0
 build/scmcore.bin /SHARE/.SCMCORE 0x9000
-src/mathsample2.c /SAMPLE/MATHSMP2.C 0
 EOF
 # CC third disk (2026-12-18 clib full-set): the
 # second-half archives CLIB3.A and CLIB4.A plus

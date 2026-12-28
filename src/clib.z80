@@ -52,7 +52,12 @@
 ;  32 x_gets   33 x_fgets  34 x_fputs
 ;  35 x_signal 36 x_raise  (2026-12-21: struct/union
 ;   item; gets via GETLIN, signal via the HOOKSV
-;   KEYIN stage, SIGINT only, as in CC)
+;   KEYIN stage, SIGINT only.  CC registers and
+;   raises the other standard signals too (B35);
+;   here that code measured +138 bytes over the
+;   scc/sci image cap at the gtab table area, so
+;   the SCC/SCI form stays SIGINT-only with the
+;   reason recorded)
 ;  37 x_revargs (2026-12-24: reverse the caller's
 ;   argument slots into CC layout; in both builds)
 ;  38 x_fsave  39 x_floadfile  (2026-12-21: whole-image
@@ -1404,7 +1409,14 @@ xfp2_lp:
         jr      z, xfp2_done
         push    hl
         call    0900dh                  ; cf_putc (A = byte)
+        inc     h                       ; HL = -1 on write
+                                        ; failure (B35;
+                                        ; before, fputs
+                                        ; always returned
+                                        ; 0); pop keeps
+                                        ; the flags
         pop     hl
+        jr      z, xfp2_none
         inc     hl
         jr      xfp2_lp
 xfp2_done:

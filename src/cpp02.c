@@ -41,6 +41,54 @@ int if_primary(void)
         if_ptr++;
         return ~if_primary();
     }
+    if (*if_ptr == '+') {
+        if_ptr++;
+        return if_primary();
+    }
+    if (*if_ptr == '\'') {
+        /* character constant: 'a', '\n', '\x41',
+           '\101'; a multi-character constant keeps
+           the last character (implementation
+           defined in ISO C; documented in cpp.md) */
+        if_ptr++;
+        v = 0;
+        while (*if_ptr && *if_ptr != '\'') {
+            if (*if_ptr == '\\') {
+                if_ptr++;
+                if (*if_ptr == 'n') v = 10;
+                else if (*if_ptr == 't') v = 9;
+                else if (*if_ptr == 'r') v = 13;
+                else if (*if_ptr >= '0' &&
+                    *if_ptr <= '7') {
+                    v = *if_ptr - '0';
+                    while (if_ptr[1] >= '0' &&
+                        if_ptr[1] <= '7') {
+                        if_ptr++;
+                        v = v * 8 + *if_ptr - '0';
+                    }
+                }
+                else if (*if_ptr == 'x' ||
+                    *if_ptr == 'X') {
+                    v = 0;
+                    while (hex_val(if_ptr[1] & 255)
+                        >= 0) {
+                        if_ptr++;
+                        v = v * 16 +
+                            hex_val(*if_ptr & 255);
+                    }
+                } else
+                    v = *if_ptr & 255;
+                if (*if_ptr)
+                    if_ptr++;
+            } else {
+                v = *if_ptr & 255;
+                if_ptr++;
+            }
+        }
+        if (*if_ptr == '\'')
+            if_ptr++;
+        return v;
+    }
     if (is_digit(*if_ptr & 255)) {
         v = 0;
         if (if_ptr[0] == '0' && (if_ptr[1] == 'x' || if_ptr[1] == 'X')) {
@@ -118,7 +166,13 @@ int if_add(void)
     }
 }
 
-int if_cmp(void)
+/* shift level (B35): << and >> bind looser than
+   + and - and tighter than the comparisons, as in
+   C.  A shift count outside 0..15 yields 0 for <<
+   and the sign fill for >>, instead of the
+   undefined behaviour ISO C allows; the machine
+   int is 16 bits. */
+int if_shift(void)
 {
     int v;
     int r;
@@ -126,18 +180,45 @@ int if_cmp(void)
     while (1) {
         while (*if_ptr == 32)
             if_ptr++;
+        if (if_ptr[0] == '<' && if_ptr[1] == '<') {
+            if_ptr += 2;
+            r = if_add();
+            v = (r < 0 || r > 15) ? 0 : v << r;
+        } else if (if_ptr[0] == '>' &&
+            if_ptr[1] == '>') {
+            if_ptr += 2;
+            r = if_add();
+            if (r < 0)
+                v = 0;
+            else if (r > 15)
+                v = v < 0 ? -1 : 0;
+            else
+                v = v >> r;
+        } else
+            return v;
+    }
+}
+
+int if_cmp(void)
+{
+    int v;
+    int r;
+    v = if_shift();
+    while (1) {
+        while (*if_ptr == 32)
+            if_ptr++;
         if (if_ptr[0] == '<' && if_ptr[1] == '=') {
-            if_ptr += 2; r = if_add(); v = v <= r;
+            if_ptr += 2; r = if_shift(); v = v <= r;
         } else if (if_ptr[0] == '>' && if_ptr[1] == '=') {
-            if_ptr += 2; r = if_add(); v = v >= r;
+            if_ptr += 2; r = if_shift(); v = v >= r;
         } else if (if_ptr[0] == '=' && if_ptr[1] == '=') {
-            if_ptr += 2; r = if_add(); v = v == r;
+            if_ptr += 2; r = if_shift(); v = v == r;
         } else if (if_ptr[0] == '!' && if_ptr[1] == '=') {
-            if_ptr += 2; r = if_add(); v = v != r;
+            if_ptr += 2; r = if_shift(); v = v != r;
         } else if (*if_ptr == '<') {
-            if_ptr++; r = if_add(); v = v < r;
+            if_ptr++; r = if_shift(); v = v < r;
         } else if (*if_ptr == '>') {
-            if_ptr++; r = if_add(); v = v > r;
+            if_ptr++; r = if_shift(); v = v > r;
         } else
             return v;
     }

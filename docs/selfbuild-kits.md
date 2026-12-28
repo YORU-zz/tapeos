@@ -10,8 +10,8 @@
 | COBASE／LINT／PROF／SDBG／RGEDIT | `src/COBASE.LST` 等 | `CCRT.OBJ` |
 | TUPL／TPYTHON／TPJS／TFORTH／THSP／TIAD／TCOBOL／TFORT／TPASCAL | `src/TUPL.LST` 等 | `CCRTCC.OBJ`（切詰め＋自前スタック） |
 | TLUA | `src/TLUA.LST`＋`src/TL1.LST`〜`src/TL8.LST` | `CCRTTL.OBJ`＋`CCOSRT.OBJ`（常駐＋オーバーレイ） |
-| TERL | `src/TERL.LST`＋`src/TE1.LST`〜`src/TE7.LST` | `CCRTE.OBJ`＋`CCOSRT.OBJ`（常駐＋オーバーレイ、機上実証は未実施） |
-| TOZ | `src/TOZ.LST`＋`src/TO1.LST`〜`src/TO9.LST` | `CCROZ.OBJ`＋`CCOSRT.OBJ`（常駐＋オーバーレイ、機上実証は未実施） |
+| TERL | `src/TERL.LST`＋`src/TE1.LST`〜`src/TE7.LST` | `CCRTE.OBJ`＋`CCOSRT.OBJ`（常駐＋オーバーレイ、代表 TU 機上実証済み） |
+| TOZ | `src/TOZ.LST`＋`src/TO1.LST`〜`src/TO9.LST` | `CCROZ.OBJ`＋`CCOSRT.OBJ`（常駐＋オーバーレイ、代表 TU 機上実証済み） |
 | TGO | `src/TGO.LST`＋`src/TG1.LST`〜`src/TGB.LST` | `CCRTTG.OBJ`＋`CCOSRT.OBJ`（常駐＋オーバーレイ11群） |
 | TRUST | `src/TRUST.LST`＋`src/TR1.LST`〜`src/TRB.LST` | `CCRTR.OBJ`＋`CCOSRT.OBJ`（常駐＋オーバーレイ11群） |
 | TCASL／TLUCID | `src/TCASL.LST`／`src/TLUCID.LST` | `CCRTCC.OBJ`（平坦） |

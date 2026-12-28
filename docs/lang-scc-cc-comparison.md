@@ -32,7 +32,7 @@ SCC は仕様追加を重ねて struct／union・typedef・マクロ・
 | `const`／`volatile`／`register`／`auto` | 受理して強制しない | 同じ（最適化指示には使わない） |
 | ポインタ | 1段のみ（`int **` 不可。`argv` は `int *` で受ける） | 多段可（`char **`、関数ポインタ、関数ポインタの配列・戻り値・引数） |
 | 配列 | 1次元、サイズは定数 | 多次元可 |
-| struct／union | ○（詰め込み配置、パディングなし。値引数・値戻り値・ビットフィールドは ×） | ○（ビットフィールド可。値引数は ×、ポインタで渡す） |
+| struct／union | ○（詰め込み配置、パディングなし。値引数・値戻り値・ビットフィールドは ×） | ○（ビットフィールド可。値引数は510バイトまで、値戻り値は静的バッファ経由） |
 | 初期化子 | ×（代入文で入れる） | ○（大域初期化子、float リテラル含む） |
 | 文 | if／while／do／for／break／continue／return | 左に加え `switch`／`case`／`goto`・ラベル |
 | 関数定義 | ANSI 形式・K&R 形式・暗黙 int | 同じ＋可変長引数 `...` の宣言 |
@@ -60,7 +60,7 @@ SCC は仕様追加を重ねて struct／union・typedef・マクロ・
 | 文字列・ctype | **無い**（容量のため空きセル。ソース内で小さく書く） | `string.h`／`ctype.h` 一式 |
 | stdlib | 無い（`input()` 等の SmallC 流儀の組込み） | `malloc` 系／`atoi`・`itoa` 系／`qsort`／`exit`・`atexit`／`system`・`exec`（戻る形 `system2` も） |
 | math | 無い | `math.h` 一式（`MATHLIB2.A`） |
-| signal | `signal`／`raise`、SIGINT のみ、HOOKSV 必須 | 同じ意味論（加えて `raise(SIGABRT)`） |
+| signal | `signal`／`raise`、SIGINT のみ（HOOKSV 必須。他信号は本体容量上限のため -1） | 非同期配送は SIGINT のみ。他信号は登録と raise、既定 raise は 128+sig で終了 |
 | setjmp／time／locale／errno | 無い | ○（time は RTC 前提、locale は `"C"` のみ） |
 | 低レベル I/O | 無い | `open`／`read`／`write`／`lseek` 等（`dup`／`pipe` は ENOSYS） |
 | TapeOS 固有 | `peek`／`poke`／`rd`／`wr`／`fsave`／`fload`／`locate`／`cls`／`inkey`／`stick`／`vsync`、Scheme 呼び出し（整数のみ） | Scheme 呼び出し（整数＋統一 ABI＋scmlib ハンドル接口）、FEM |

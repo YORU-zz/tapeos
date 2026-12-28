@@ -93,6 +93,26 @@ struct Big {
     int x;
 };
 
+/* struct by value (B35): argument, return, odd
+   size, and a struct between scalar arguments */
+struct Pt {
+    int x;
+    int y;
+    char tag;
+};
+static int pt_sum(int a, struct Pt p, int b)
+{
+    return a + p.x + p.y + p.tag + b;
+}
+static struct Pt pt_make(int x, int y)
+{
+    struct Pt p;
+    p.x = x;
+    p.y = y;
+    p.tag = 3;
+    return p;
+}
+
 int main(void)
 {
     char dst[16];
@@ -163,6 +183,21 @@ int main(void)
         "gchar-sum");
     ck(grid[3][4] + grid[19][19] == 70 + 71,
         "grid");
+
+    /* struct by value (B35) */
+    {
+        struct Pt p;
+        struct Pt q;
+        p = pt_make(10, 20);
+        ck(p.x == 10 && p.y == 20 && p.tag == 3,
+            "struct-ret");
+        ck(pt_sum(1, p, 2) == 1 + 10 + 20 + 3 + 2,
+            "struct-arg");
+        q = pt_make(5, 6);
+        ck(pt_sum(0, q, 0) == 5 + 6 + 3,
+            "struct-arg2");
+        ck(p.x == 10, "struct-copy");
+    }
 
     printf("CCTST fails=%d\r\n", fails);
     if (fails == 0)

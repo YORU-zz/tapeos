@@ -9,6 +9,8 @@ void pool_copy(int off, char *dst);
 int ptr_type(int base);
 int array_type(int base, int count);
 int is_wide(int t);
+int is_struct(int t);
+int data_add(int b);
 int find_sym_scope(char *name, int scope);
 int add_sym(char *name, int type, int kind, int scope);
 void pop_scope_to(int save, int keep_labels);
@@ -28,6 +30,21 @@ int global_init(int t);
 void statement(void);
 void declare_local(int basetype, int is_static);
 
+/* Argument slot size: wide types 4, structs their
+   rounded-even size (B35, matching __pushstruct in
+   the caller), everything else 2. */
+static int param_slot(int t)
+{
+    int sz;
+    if (is_wide(t))
+        return 4;
+    if (is_struct(t)) {
+        sz = (ty_size[t] + 1) & -2;
+        return sz ? sz : 2;
+    }
+    return 2;
+}
+
 void function_def(int sym, int ret_type)
 {
     int frame_patch;
@@ -42,6 +59,21 @@ void function_def(int sym, int ret_type)
     loop_depth = 0;
     switch_depth = 0;
     cur_func_type = ret_type;
+    /* Struct return (B35): a per-function static
+       buffer in the data region; return copies the
+       struct there and HL points at it.  Recursive
+       or nested struct returns from the same
+       function overwrite it, so the caller must
+       copy the result out before the next call
+       (assignment, initialization and argument
+       passing all do). */
+    ret_buf_off = -1;
+    if (is_struct(ret_type)) {
+        int j;
+        ret_buf_off = data_len;
+        for (j = 0; j < ty_size[ret_type]; j++)
+            data_add(0);
+    }
     in_func = 1;
     ret_label = new_label();
     sym_off[sym] = code_len;
@@ -60,7 +92,7 @@ void function_def(int sym, int ret_type)
             param_sym[i] = add_sym(name, t, SY_PARAM, 1);
             sym_off[param_sym[i]] = off;
         }
-        off += is_wide(t) ? 4 : 2;
+        off += param_slot(t);
         i++;
     }
     /* K&R parameter declarations.  A function-pointer
@@ -111,10 +143,9 @@ void function_def(int sym, int ret_type)
     while (i < decl_nparam) {
         if (param_sym[i] >= 0) {
             sym_off[param_sym[i]] = off;
-            off += is_wide(sym_type[param_sym[i]]) ?
-                4 : 2;
+            off += param_slot(sym_type[param_sym[i]]);
         } else {
-            off += is_wide(decl_param_types[i]) ? 4 : 2;
+            off += param_slot(decl_param_types[i]);
         }
         i++;
     }

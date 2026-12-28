@@ -124,7 +124,12 @@ vt_src:
         dw      op0w, op1w, op2w, op3w
         dw      op4w, op5w, op6w, op7w
         dw      op8w, op9w, op10w, op11w
-        dw      op12w, op_stub, op_stub, op_stub
+        dw      op12w, op9w, op_stub, op_stub
+        ; op13 = op9 (source save, name in FRAGBUF):
+        ; TBI spells the save op13, SCI op9; aliasing
+        ; op13 here (B35) lets the shared FE1 front
+        ; end save on either host without asking
+        ; which one it is running on.
 
 ; rng_clear: every slot back to "no range".
 rng_clear:

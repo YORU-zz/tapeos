@@ -26,6 +26,8 @@ void emit_ld_hl_imm(int v);
 void emit_add_imm(int v);
 int convert_type(int from, int to);
 int is_float(int t);
+int is_struct(int t);
+void emit_reloc(int sym, int add);
 void gen_sym_addr(int s);
 void gen_rvalue(void);
 void parse_condition(int lab, int jump_if_zero);
@@ -303,7 +305,23 @@ void statement(void)
         if (tok != ';') {
             expr();
             gen_rvalue();
-            convert_type(e_type, cur_func_type);
+            if (is_struct(cur_func_type) &&
+                is_struct(e_type)) {
+                /* Struct return (B35): copy into the
+                   per-function static buffer (see
+                   cc31.c); HL ends pointing at it,
+                   which is what assignment,
+                   initialization and struct argument
+                   passing consume. */
+                emit(0xEB);     /* ex de,hl */
+                emit(0x21);     /* ld hl, ret_buf */
+                emit_reloc(-10000, ret_buf_off);
+                emit(0xEB);     /* ex de,hl */
+                emit(0x01);     /* ld bc, size */
+                emit16(ty_size[cur_func_type]);
+                emit_call_name("__memcpy");
+            } else
+                convert_type(e_type, cur_func_type);
         }
         expect(';', "expected ;");
         emit_jp_label(ret_label);

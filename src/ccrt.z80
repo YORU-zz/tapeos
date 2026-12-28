@@ -131,6 +131,30 @@ mc_done:
         pop     hl
         ret
 
+; __pushstruct: HL = struct address, B = size in
+; words (rounded even by the caller).  Copies the
+; struct onto the stack below the return address,
+; first byte lowest, for a struct argument by value
+; (B35).  The return address rides in IY during the
+; copy; generated code keeps its frame in IX and
+; does not hold a live value in IY across a call.
+__pushstruct:
+        pop     iy
+        ld      c, b
+        ld      b, 0
+        add     hl, bc
+        add     hl, bc          ; end of struct
+        ld      b, c
+ps_lp:
+        dec     hl
+        ld      d, (hl)
+        dec     hl
+        ld      e, (hl)
+        push    de
+        djnz    ps_lp
+        push    iy
+        ret
+
 ; __memset: DE = dst, L = byte, BC = count -> HL = dst
 __memset:
         push    de

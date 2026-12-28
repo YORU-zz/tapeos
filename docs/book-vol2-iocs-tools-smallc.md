@@ -335,7 +335,7 @@ g 8000
   `puts`、`putchar`、`getchar`（EOF 無し）、
   `gets`（バッファ81バイト必要）、`input`、
   `locate`、`cls`、`inkey`、`stick`、`vsync`、
-  `peek`/`poke`、`signal`/`raise`（SIGINT のみ。
+  `peek`/`poke`、`signal`/`raise`（SCC 版は SIGINT のみ。他信号は CC 版のみ。
   戻る前に `signal(SIGINT, SIG_DFL)` で解除）。
   SCC のみ `fsave`/`fload`（像全体の保存・
   ファイル全体の読込み）と `rd`/`wr`

@@ -27,14 +27,19 @@
  * the 0x9000 pool seat is taken by the launch stub
  * (CFIO/SCMCORE there are evicted).
  *
- * signal: only SIGINT, only while the program reads
- * keys.  The handler is a HOOKSV KEYIN-chain stage
+ * signal: SIGINT is delivered only while the program
+ * reads keys, through a HOOKSV KEYIN-chain stage
  * (id 'C', priority 150): ESC or Ctrl-C seen by KEYIN
  * calls handler(SIGINT); if it returns, the key is
  * delivered to the reader as usual.  SIG_IGN consumes
- * ESC/Ctrl-C keys.  There is no asynchronous delivery
- * (BREAK is a poll flag), and if HOOKSV is not
- * resident signal fails with SIG_ERR.  Unregister
+ * ESC/Ctrl-C keys.  The other standard signals
+ * (SIGILL/SIGABRT/SIGFPE/SIGSEGV/SIGTERM) have no
+ * asynchronous source, but signal()/raise() work:
+ * a handler runs on raise(), SIG_IGN makes raise()
+ * a no-op, and the default action terminates with
+ * 128+sig (SIGABRT via abort(), 134).  If HOOKSV is
+ * not resident, signal(SIGINT, ...) fails with
+ * SIG_ERR.  Unregister
  * with signal(SIGINT, SIG_DFL) or exit before
  * returning from main, or KEYIN would point into the
  * dead program image.

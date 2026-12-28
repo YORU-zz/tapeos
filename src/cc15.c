@@ -14,6 +14,7 @@ int is_wide(int t);
 int find_sym(char *name);
 int add_sym(char *name, int type, int kind, int scope);
 void emit(int b);
+void emit16(int v);
 void emit_reloc(int sym, int add);
 void emit_call_name(char *name);
 int data_add(int b);
@@ -217,7 +218,27 @@ int call_args(void)
         }
         gen_rvalue();
         if (is_struct(e_type)) {
-            error("struct argument not supported");
+            /* Struct by value (B35): HL holds the
+               struct address (an lvalue, an
+               assignment result, or a struct-return
+               buffer).  __pushstruct copies the
+               rounded-even size onto the stack so
+               the first byte sits lowest in the
+               argument slot, matching the callee's
+               parameter offsets in cc31.c.  The pad
+               byte of an odd-sized struct is copied
+               from the byte after it and never read
+               by the callee. */
+            int sz;
+            sz = (ty_size[e_type] + 1) & -2;
+            if (sz == 0)
+                sz = 2;
+            if (sz > 510)
+                error("struct argument too large");
+            emit(0x06);         /* ld b, sz / 2 */
+            emit(sz / 2);
+            emit_call_name("__pushstruct");
+            argbytes += sz;
         } else if (is_wide(e_type)) {
             emit(0xD5);
             emit(0xE5);

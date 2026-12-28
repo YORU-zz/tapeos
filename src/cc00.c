@@ -44,6 +44,7 @@ int break_label;
 int cont_label;
 int ret_label;
 int cur_func_type;
+int ret_buf_off;    /* struct return buffer (B35) */
 int in_func;
 char mod_name[32];
 int gen_off;

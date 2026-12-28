@@ -1,10 +1,15 @@
 /* signal.h - CC library: signals (see stdlib.h).
  *
- * Only SIGINT is deliverable (HOOKSV KEYIN chain,
- * while reading keys) and raise(SIGABRT) aborts;
- * the other numbers exist so portable code compiles,
- * and signal()/raise() on them fail honestly
- * (SIG_ERR / -1).  There is no asynchronous delivery.
+ * SIGINT is deliverable at key input (HOOKSV KEYIN
+ * chain).  SIGILL/SIGABRT/SIGFPE/SIGSEGV/SIGTERM
+ * have no asynchronous source, but signal() and
+ * raise() work for all of them: a registered
+ * handler runs on raise(), SIG_IGN makes raise() a
+ * successful no-op, and the default action
+ * terminates with exit code 128+sig (SIGABRT via
+ * abort(), 134).  Unknown numbers fail honestly
+ * (SIG_ERR / -1).  There is no asynchronous
+ * delivery beyond the SIGINT key path.
  */
 #ifndef SIGNAL_H
 #define SIGNAL_H

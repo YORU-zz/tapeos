@@ -6,6 +6,10 @@
 #   - SCC signal()/raise() with no HOOKSV resident
 #     fail honestly (-1), the handler is not called,
 #     and raise() under SIG_DFL returns -1.  The
+#     other standard signals stay -1 in SCC/SCI
+#     (B35, 2026-12-29: the generic code measured
+#     +138 bytes over the scc/sci image cap; CC
+#     registers and raises them).  The
 #     resident KEYIN delivery (ESC at gets(), SIG_IGN
 #     consumption, unregister, raise under SIG_IGN
 #     returning 0) is proven on xmil with the SIG.C
@@ -61,6 +65,9 @@ int main() {
   if (got != 0) bad = bad + 4;
   if (signal(3, handler) != -1) bad = bad + 8;
   if (raise(3) != -1) bad = bad + 16;
+  if (signal(15, handler) != -1) bad = bad + 32;
+  if (raise(15) != -1) bad = bad + 64;
+  if (raise(6) != -1) bad = bad + 128;
   printf("SIG bad=%d got=%d\\n", bad, got);
   return 0;
 }

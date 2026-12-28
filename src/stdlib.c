@@ -43,35 +43,63 @@ int abs(int n)
     return n < 0 ? -n : n;
 }
 
-/* ---- signal (SIGINT through HOOKSV, stdlib.h) -- */
-static sighandler_t sig_prev;
-static int sig_installed;
+/* ---- signal (stdlib.h) ----
+   SIGINT is delivered at key input through the
+   HOOKSV KEYIN chain.  The other standard signals
+   (SIGILL/SIGABRT/SIGFPE/SIGSEGV/SIGTERM) have no
+   asynchronous source on TapeOS, but registration
+   and raise() work for all of them (B35): a
+   registered handler runs on raise(), SIG_IGN
+   makes raise() a successful no-op, and the
+   default action terminates the program with exit
+   code 128+sig (SIGABRT through abort(), 134).
+   Unknown signal numbers fail honestly. */
+static sighandler_t sig_table[6];
+static int sig_installed;       /* SIGINT KEYIN stage */
+
+/* Index into sig_table, or -1 for an unknown
+   signal.  A 6-entry table, not 16: M4 links this
+   member and sits within a few bytes of the CFIO
+   pool seat. */
+static int sig_index(int sig)
+{
+    if (sig == SIGINT) return 0;
+    if (sig == 4) return 1;     /* SIGILL */
+    if (sig == 6) return 2;     /* SIGABRT */
+    if (sig == 8) return 3;     /* SIGFPE */
+    if (sig == 11) return 4;    /* SIGSEGV */
+    if (sig == SIGTERM) return 5;
+    return -1;
+}
 
 sighandler_t signal(int sig, sighandler_t handler)
 {
     sighandler_t prev;
-    if (sig != SIGINT) {
+    int idx;
+    idx = sig_index(sig);
+    if (idx < 0) {
         errno = 4;
         return SIG_ERR;
     }
-    prev = sig_installed ? sig_prev : SIG_DFL;
-    if (handler == SIG_DFL) {
-        if (sig_installed &&
-            __cc_sig_remove() != 0) {
-            errno = 1;
-            return SIG_ERR;
+    prev = sig_table[idx];
+    if (sig == SIGINT) {
+        if (handler == SIG_DFL) {
+            if (sig_installed &&
+                __cc_sig_remove() != 0) {
+                errno = 1;
+                return SIG_ERR;
+            }
+            sig_installed = 0;
+        } else {
+            if (__cc_sig_install((int)handler,
+                    handler == SIG_IGN) != 0) {
+                errno = 1;  /* HOOKSV not resident */
+                return SIG_ERR;
+            }
+            sig_installed = 1;
         }
-        sig_installed = 0;
-        sig_prev = SIG_DFL;
-        return prev;
     }
-    if (__cc_sig_install((int)handler,
-                            handler == SIG_IGN) != 0) {
-        errno = 1;      /* HOOKSV not resident */
-        return SIG_ERR;
-    }
-    sig_installed = 1;
-    sig_prev = handler;
+    sig_table[idx] = handler;
     return prev;
 }
 
@@ -90,42 +118,52 @@ int atexit(void (*fn)(void))
     return 0;
 }
 
-void abort(void)
+/* Terminate with code: no atexit handlers; open
+   files are closed so staged writes survive (see
+   stdlib.h), and the SIGINT KEYIN stage is
+   unregistered.  Shared by abort() and the default
+   signal action, which also keeps this member
+   small enough for M4's pool-seat limit. */
+static void sig_terminate(int code)
 {
-    /* No atexit handlers; open files are closed so
-       staged writes survive (see stdlib.h). */
     if (__stdio_close_fn)
         __stdio_close_fn();
     if (sig_installed) {
         __cc_sig_remove();
         sig_installed = 0;
     }
-    __exit(134);
+    __exit(code);
     for (;;)
         ;
 }
 
+void abort(void)
+{
+    sig_terminate(134);
+}
+
 int raise(int sig)
 {
-    if (sig == 6) {             /* SIGABRT */
-        abort();
+    sighandler_t handler;
+    int idx;
+    idx = sig_index(sig);
+    if (idx < 0) {
+        errno = 4;
+        return -1;
+    }
+    handler = sig_table[idx];
+    if (handler == SIG_IGN)
+        return 0;               /* ignored: no-op */
+    if (handler != SIG_DFL) {
+        handler(sig);
         return 0;
     }
-    if (sig == SIGINT && sig_installed &&
-        sig_prev == SIG_IGN) {
-        /* Ignored: a successful no-op, matching the
-           SCC clib raise (2026-12-24 alignment, so a
-           source behaves the same whichever library
-           wins the name). */
-        return 0;
-    }
-    if (sig == SIGINT && sig_installed &&
-        sig_prev != SIG_DFL) {
-        sig_prev(SIGINT);
-        return 0;
-    }
-    errno = 10;                 /* ENOSYS */
-    return -1;
+    /* Default action: terminate with 128+sig
+       (SIGABRT: 134, the historical abort() code).
+       Before B35 raise() of a default signal other
+       than SIGABRT returned -1. */
+    sig_terminate(128 + sig);
+    return 0;
 }
 
 long labs(long n)
@@ -140,8 +178,13 @@ void exit(int code)
         fn = atexit_fns[--atexit_n];
         fn();
     }
-    if (__stdio_close_fn)
-        __stdio_close_fn();
+    /* A staged write that fails at close must not
+       exit as success (B35): promote a zero code
+       to 1.  A nonzero code already says failure
+       and is kept. */
+    if (__stdio_close_fn &&
+        __stdio_close_fn() != 0 && code == 0)
+        code = 1;
     if (sig_installed) {
         __cc_sig_remove();
         sig_installed = 0;

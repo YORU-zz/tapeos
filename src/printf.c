@@ -23,18 +23,29 @@ int __ftoa(unsigned long bits, char *buf, int prec,
 static int pf_mode;
 static FILE *pf_file;
 static char *pf_buf;
-static int pf_count;
+static int pf_count;    /* <0: write failure (B35) */
 
 int (*pf_putc_fn)(int c, FILE *f);
 
 static void pf_out(int c)
 {
+    if (pf_count < 0)
+        return;         /* stop at the first failure */
     if (pf_mode == 1)
         pf_buf[pf_count] = c;
     else if (pf_putc_fn != NULL &&
-             pf_file != stdout && pf_file != stderr)
-        pf_putc_fn(c, pf_file);
-    else
+             pf_file != stdout && pf_file != stderr) {
+        /* A file write failure must not look like
+           success: record it so pf_core returns -1
+           (B35; before, fprintf returned the full
+           character count on a full disk).  The
+           stream error indicator is set by the
+           file half, so ferror() agrees. */
+        if (pf_putc_fn(c, pf_file) < 0) {
+            pf_count = -1;
+            return;
+        }
+    } else
         putchar(c);
     pf_count++;
 }

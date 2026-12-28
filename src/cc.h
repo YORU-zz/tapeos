@@ -181,6 +181,7 @@ extern int break_label;
 extern int cont_label;
 extern int ret_label;
 extern int cur_func_type;
+extern int ret_buf_off;
 extern int in_func;
 extern char mod_name[32];
 extern int gen_off;

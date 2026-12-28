@@ -49,7 +49,7 @@ cc2.d88 にあります。`MATHLIB2.A`（`math.h` の
 数学関数）、`SCHEME.A`（`printf %f` 追加で
 `CLIB.A` から分離。scheme を使うリンクには追加が
 必要です）、`MATH.H`、自己検査サンプル
-`MATHSAMP.C`／`MATHSMP2.C`、`SCHEME.H`／`SCMLIB.H`／
+`MATHSAMP.C`、`SCHEME.H`／`SCMLIB.H`／
 `SCMSAMP.C` と SCMCORE（ゲートv9。数値塔`.SCMCORE2`／`.SCMNTA/B/C`は収録していません）、
 C版ツール [CCAT／CWC／CGREP](c-tools.md)
 （実行ファイルのみ）、TLINK／SAR／TMAKE／
@@ -419,8 +419,10 @@ PATHRUN `-x -r` が正規経路です（空きセル）。
   （リンカ定義の `__end`）から 0x9000 まで、像が
   プール席を占める場合は 0xC600 までです。`system`／`exec` は成功すると戻りません
   （子プログラムが呼び出し側を上書きし、終了コードは
-  標準シェルへ直接渡ります）。`signal` は SIGINT のみで、
-  HOOKSV が常駐している場合だけ使えます。
+  標準シェルへ直接渡ります。戻る形は `system2`／
+  `exec2` です）。`signal` の非同期配送は SIGINT のみ
+  （HOOKSV 常駐時）で、他信号は登録と `raise` が
+  効きます。
 - FEM（`CLIB4.A` FEM.OBJ／FEMASM.OBJ、`FEM.H` は
   cc3.d88、2026-12-24）：主メモリ外の大容量
   バイト領域 `fem_alloc`／`fem_read`／
@@ -432,8 +434,8 @@ PATHRUN `-x -r` が正規経路です（空きセル）。
   ライブラリ呼び出しに下ろします。`math.h` の
   数学関数（三角・exp／log／pow・`atof` 等）は
   cc2.d88 の `MATHLIB2.A` です。自己検査は
-  `MATHSAMP.C`（`MATH OK`）と `MATHSMP2.C`
-  （`MATH2 OK`）で、詳細は
+  `MATHSAMP.C`（`MATH OK`）と `src/mathsample2.c`
+  （`MATH2 OK`、盤外）で、詳細は
   [../lang-cc.md](../lang-cc.md) の「math」を
   参照してください。
 
@@ -499,12 +501,17 @@ OBJ はシンボル表からの導出とアセンブルに機上ツールが
   `FOPEN_MAX`（4）本まで同時に開けます（ライブラリが
   文脈作業領域を持つため、stdio をリンクしたプログラムは
   約8.3KB大きくなります）。旧版 CFIO では1本に縮退します。
-- `system`／`exec` は成功時に戻りません。戻る `system()`
-  は呼び出し側の保存・復元設計が要るため未実装です。
-- `signal` は SIGINT のみ、キー入力時にだけ配送されます
-  （非同期配送はありません）。HOOKSV が無ければ
-  `SIG_ERR` です。HOOKSV は cc2.d88 収録です
-  （CPP 収録のため cc.d88 から移りました）。
+- `system`／`exec` は成功時に戻りません。戻る形は
+  `system2`／`exec2`／`rexec_run`（EMM へ呼び出し側像を
+  退避して実行し、子の終了コードを返します）。
+  `system` 自体を戻る形にしないのは、EMM 退避コードを
+  `system` 利用者全員へ引き込ませないためです。
+- `signal` の非同期配送は SIGINT のみ、キー入力時に
+  だけ配送されます。HOOKSV が無ければ
+  `signal(SIGINT, ...)` は `SIG_ERR` です。他の標準信号は
+  登録と `raise` が効き、既定 `raise` は終了コード
+  `128+sig` で終了します（2026-12-29、B35）。HOOKSV は
+  cc2.d88 収録です（CPP 収録のため cc.d88 から移りました）。
 - `float`／`double` は単精度のみで、倍精度は
   ありません（[../lang-cc.md](../lang-cc.md) 参照）。
   `malloc`（`CLIB2.A`）と数学関数、scheme の

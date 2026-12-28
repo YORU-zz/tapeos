@@ -64,8 +64,13 @@ CC（`images/cc.d88` 収録、[programs/cc.md](programs/cc.md)）
   `switch`・ビットフィールドはエラーです。
   大域初期化子は float／整数リテラル（符号・キャスト
   付き可）に対応し、非定数式は拒否します。
-- 構造体そのものを引数で渡すことはできません
-  （ポインタで渡してください）。
+- 構造体そのものを引数で渡せます（2026-12-29、B35）。
+  偶数へ切り上げたサイズがスタックへコピーされ、
+  510バイトまでです。構造体の戻り値も使えますが、
+  関数ごとの静的バッファ経由のため、同じ関数の
+  再帰・入れ子呼び出しで上書きされます。呼び出し側は
+  次の呼び出し前にコピーしてください（代入・初期化・
+  引数渡しはその場でコピーします）。
 
 ## 文と式
 
@@ -199,8 +204,7 @@ CPP が扱う範囲は次のとおりです。
   必要です。cc2.d88 収録。
 
 浮動小数点対応で CC 一式が1枚に収まらなくなったため、
-`MATHLIB2.A`／`SCHEME.A`／`MATHSAMP.C`／
-`MATHSMP2.C`／`SCHEME.H`／`SCMLIB.H`／`SCMSAMP.C`／`SCMSAMP`／`.SCMCORE`／
+`MATHLIB2.A`／`SCHEME.A`／`MATHSAMP.C`／`SCHEME.H`／`SCMLIB.H`／`SCMSAMP.C`／`SCMSAMP`／`.SCMCORE`／
 C版ツール（CCAT／CWC／CGREP）は相方盤
 `images/cc2.d88`（標準シェル起動可能、TLINK／SAR／
 TMAKE／COPY／DIR 併録）に移しました。数学関数を
@@ -382,9 +386,10 @@ TMAKE／COPY／DIR 併録）に移しました。数学関数を
   保持しません。
 - 自己検査サンプルは cc2.d88 の `MATHSAMP.C`
   （リテラル・四則・比較・変換・`printf %f`・
-  math.c 関数、`MATH OK` 表示）と `MATHSMP2.C`
-  （三角・exp／log／pow／atof、`MATH2 OK` 表示）
-  です。1本にまとめるとプログラム席
+  math.c 関数、`MATH OK` 表示）と、`src/` の
+  `mathsample2.c`（三角・exp／log／pow／atof、
+  `MATH2 OK` 表示。2026-12-29 に cc2.d88 の容量
+  不足で盤から外れました）です。1本にまとめるとプログラム席
   （0x4000〜0xDFFF）を超えるため2本に分かれて
   います。リンクには `CLIB.A`／`MATHLIB.A`／
   `MATHLIB2.A` が要ります。
@@ -452,10 +457,10 @@ TMAKE／COPY／DIR 併録）に移しました。数学関数を
   CPP に `__FILE__`／`__LINE__` が無いため、失敗時は
   式だけを表示して `abort` します。
 - `SIGNAL.H`：`signal`／`raise` と信号番号。
-  配送できるのは `SIGINT`（キー入力時のみ）と
-  `raise(SIGABRT)` のみで、他は正直に失敗します。
-  `raise(SIGINT)` は `SIG_IGN` 登録時は何もせず 0 を
-  返します（SCC clib 版と同意味論、2026-12-24）。
+  非同期配送は `SIGINT`（キー入力時のみ）だけです。
+  他の標準信号は登録と `raise` が効き、`SIG_IGN` は
+  何もせず 0、既定は終了コード `128+sig` で終了
+  します（2026-12-29、B35）。
 - `SETJMP.H`：`setjmp`／`longjmp`（CCRT.OBJ 内蔵）。
   戻りアドレス・SP・IX・IY を保存します。
 - `TIME.H`（CLIB4.A）：`time`／`clock`／`difftime`／
@@ -493,7 +498,7 @@ K&R 第1版付録＋当時の標準ライブラリ（ANSI C の
 | math | fabs/floor/ceil/fmod/frexp/ldexp/modf/sqrt、sin/cos/tan/asin/acos/atan/atan2、sinh/cosh/tanh、exp/log/log10/pow（＋trunc/hypot） | ○ |
 | 低レベル I/O | open/creat/close/read/write/lseek、isatty/access/unlink | △（O_RDWR/O_APPEND 不可） |
 | 低レベル例外 | dup/dup2/pipe | ×（ENOSYS） |
-| signal | signal/raise | △（SIGINT と SIGABRT のみ） |
+| signal | signal/raise | △（非同期配送は SIGINT のみ。他信号は登録と raise、既定は 128+sig で終了） |
 | setjmp | setjmp/longjmp | ○ |
 | time | time/clock/difftime/localtime/gmtime/mktime/asctime/ctime/strftime | △（TZ 無し、clock は壁時計） |
 | locale | setlocale/localeconv | △（"C" のみ） |
@@ -557,7 +562,15 @@ K&R 第1版付録＋当時の標準ライブラリ（ANSI C の
 - `exit(code)`：atexit ハンドラを逆順に実行し、
   開いているファイルを閉じ、シグナルハンドラを
   解除し、終了コードを書いて標準シェルへ戻ります。
-  `main` から戻る場合は atexit も後始末も走りません。
+  閉じる際の書込確定が失敗し、コードが 0 の場合は
+  1 へ昇格します（2026-12-29、B35。書込失敗を
+  成功と区別するためです）。
+  `main` から戻る場合は atexit も後始末も走りません
+  （開いたままのファイルの書込は確定しません）。
+- `fprintf` 系はファイルへの書込が失敗すると
+  その時点で出力を止め、-1 を返します（2026-12-29、
+  B35。以前は満杯でも書いた文字数を返していました）。
+  `ferror` でも確認できます。
 - `system(cmd)`／`exec(name, args)`：TOSD ルートの
   プログラムを読み込んで起動します。**成功すると
   戻りません。** TapeOS のプログラムは 0x4000 に
@@ -619,16 +632,25 @@ K&R 第1版付録＋当時の標準ライブラリ（ANSI C の
   extent と使用者スロットが再起動／回収まで
   残ります）。HD0: 裏付け・65,536バイト超・
   名前付き永続領域は空きセルです。
-- `signal(sig, handler)`：**SIGINT のみ**です。HOOKSV の
-  KEYIN チェーン段として登録され、キー入力時に ESC／
-  Ctrl-C を見たらハンドラを呼びます。ハンドラから戻ると
-  そのキーは通常どおり配送されます。`SIG_IGN` はその
-  キーを消費します。非同期配送はありません（BREAK は
-  ポーリング用フラグのため）。HOOKSV が常駐していない
-  場合と SIGINT 以外は `SIG_ERR` です。解除は
-  `signal(SIGINT, SIG_DFL)` か `exit` で行ってください。
-  登録したまま `main` から戻ると、KEYIN が消えた
-  プログラム像を指し続けます。
+- `signal(sig, handler)`／`raise(sig)`（2026-12-29、
+  B35 で全信号へ拡張）：`SIGINT` は HOOKSV の KEYIN
+  チェーン段として登録され、キー入力時に ESC／
+  Ctrl-C を見たらハンドラを呼びます。ハンドラから
+  戻るとそのキーは通常どおり配送され、`SIG_IGN` は
+  そのキーを消費します。HOOKSV が常駐していない場合の
+  `signal(SIGINT, ...)` は `SIG_ERR` です。解除は
+  `signal(SIGINT, SIG_DFL)` か `exit` で行ってください
+  （登録したまま `main` から戻ると、KEYIN が消えた
+  プログラム像を指し続けます）。
+  `SIGILL`／`SIGABRT`／`SIGFPE`／`SIGSEGV`／`SIGTERM`
+  には非同期の発生源がありませんが、登録と `raise` は
+  効きます。ハンドラがあれば `raise` で呼び、`SIG_IGN`
+  なら何もせず 0 を返し、既定（`SIG_DFL`）なら
+  終了コード `128+sig` で終了します（`SIGABRT` は
+  134。以前は `SIGABRT` 以外の既定 `raise` が -1 を
+  返していました）。未知の信号番号は `SIG_ERR`／-1
+  です。非同期配送は SIGINT のキー経路だけです
+  （BREAK はポーリング用フラグのため）。
 
 ## 制限のまとめ
 
@@ -645,16 +667,24 @@ K&R 第1版付録＋当時の標準ライブラリ（ANSI C の
   後置増減添字（`buf[len++]`）も同日に修正済みです。
   回帰確認は cc3.d88 収録の `CCTST.C` です。
 
-- `float`／`double` はどちらも単精度です（倍精度は
-  ありません）。非リテラルの定数式による大域
+- `float`／`double` はどちらも単精度です（真の
+  倍精度はありません。8バイト値は DE:HL の4バイト
+  受け渡し規約に乗らず、隠しポインタ化は引数
+  オフセット・`va_list`・オーバーレイスタブ・SCC
+  統一規約まで波及するため、空きセルとして理由を
+  明記して残します）。非リテラルの定数式による大域
   float 初期化（`float x = 1.5 + 2.5;`）は拒否します。
   32ビットを超える整数リテラルからの float 初期化は
   `long` と同様に wrap します。
 - ファイルは同時に `FOPEN_MAX`（4）本まで（.CFIO 版3以降。旧版では1本）。
 - `system`／`exec` は成功時に戻らない（戻る形は
   `system2`／`exec2`／`rexec_run`、EMM 前提）。
-- `signal` は SIGINT のみ、キー入力時のみ、HOOKSV 必須。
-- 構造体引数は不可。
+- `signal` の非同期配送は SIGINT のみ（キー入力時、
+  HOOKSV 必須）。他信号は登録と `raise` のみで、
+  既定 `raise` は `128+sig` で終了します。
+- 構造体引数は510バイトまで。構造体戻り値は
+  関数ごとの静的バッファ経由（再帰・入れ子で
+  上書き）。
 - コンパイラ側の表の上限（シンボル320、型256、構造体40、
   フィールド160）に達するとエラーになります。マクロの
   上限（96個）は CPP 側の制限です。
