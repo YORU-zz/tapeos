@@ -166,22 +166,22 @@ static void define_func(void)
         nfunc++;
         s_ncpy(fname[i], name, NAMELEN);
     }
-    /* params */
-    j = 0;
+    /* params: pointer into the source text
+       (call_body stops at ')') */
+    fparams[i] = "";
     if (eat("(")) {
-        while (*ep && *ep != ')' && j < 62) {
-            fparams[i][j] = *ep;
-            j++;
+        fparams[i] = ep;
+        while (*ep && *ep != ')')
             ep++;
-        }
         eat(")");
     }
-    fparams[i][j] = 0;
     skip_ws();
     fbody[i] = ep;
     skip_block();
 }
-Val *call_user(int fi, Val *args, int nargs)
+Val *call_body(char *params, char *body,
+               Val *args, int nargs,
+               Val *thisval)
 {
     char *save_ep;
     int save_frame;
@@ -191,7 +191,7 @@ Val *call_user(int fi, Val *args, int nargs)
     int i;
     int j;
     Val *r;
-    if (depth >= 24) {
+    if (depth >= 12) {
         seterr("recursion too deep");
         return mkundef();
     }
@@ -201,10 +201,12 @@ Val *call_user(int fi, Val *args, int nargs)
     nextframe++;
     curframe = nextframe;
     depth++;
+    if (thisval)
+        set_var("this", thisval);
     /* bind params */
-    p = fparams[fi];
+    p = params;
     i = 0;
-    while (*p) {
+    while (*p && *p != ')') {
         while (*p == ' ' || *p == ',')
             p++;
         if (!*p)
@@ -226,7 +228,7 @@ Val *call_user(int fi, Val *args, int nargs)
         }
         i++;
     }
-    ep = fbody[fi];
+    ep = body;
     flow = 0;
     retval = *mkundef();
     exec_block();
@@ -258,6 +260,104 @@ Val *call_user(int fi, Val *args, int nargs)
     curframe = save_frame;
     ep = save_ep;
     return r;
+}
+Val *call_user(int fi, Val *args, int nargs)
+{
+    return call_body(fparams[fi], fbody[fi],
+                     args, nargs, 0);
+}
+static void define_class(void)
+{
+    char name[NAMELEN];
+    int ci;
+    eat("class");
+    read_name(name);
+    ci = find_class(name);
+    if (ci < 0) {
+        if (nclass >= MAXCLASS) {
+            seterr("too many classes");
+            skip_block();
+            return;
+        }
+        ci = nclass;
+        nclass++;
+        s_ncpy(cname[ci], name, NAMELEN);
+        cparams[ci] = "";
+        cbody[ci] = 0;
+        cparent[ci] = -1;
+    }
+    if (peek_tok("extends")) {
+        char pname[NAMELEN];
+        eat("extends");
+        read_name(pname);
+        cparent[ci] = find_class(pname);
+    }
+    skip_ws();
+    if (*ep != '{') {
+        seterr("class body expected");
+        return;
+    }
+    ep++;
+    for (;;) {
+        char mname2[NAMELEN];
+        skip_ws();
+        if (*ep == '}' || *ep == 0) {
+            if (*ep == '}')
+                ep++;
+            break;
+        }
+        if (*ep == ';') {
+            ep++;
+            continue;
+        }
+        read_name(mname2);
+        skip_ws();
+        if (s_eq(mname2, "constructor")) {
+            cparams[ci] = "";
+            if (eat("(")) {
+                cparams[ci] = ep;
+                while (*ep && *ep != ')')
+                    ep++;
+                eat(")");
+            }
+            skip_ws();
+            cbody[ci] = ep;
+            skip_block();
+        } else if (mname2[0]) {
+            int mi;
+            int j;
+            mi = -1;
+            {
+                int i;
+                for (i = 0; i < nmethod; i++)
+                    if (mclass[i] == ci &&
+                        s_eq(mname[i], mname2))
+                        mi = i;
+            }
+            if (mi < 0 && nmethod < MAXMETHOD) {
+                mi = nmethod;
+                nmethod++;
+                mclass[mi] = ci;
+                s_ncpy(mname[mi], mname2,
+                       NAMELEN);
+            }
+            if (mi >= 0)
+                mparams[mi] = "";
+            if (eat("(")) {
+                if (mi >= 0)
+                    mparams[mi] = ep;
+                while (*ep && *ep != ')')
+                    ep++;
+                eat(")");
+            }
+            if (mi >= 0) {
+                skip_ws();
+                mbody[mi] = ep;
+            }
+            skip_block();
+        } else
+            ep++;
+    }
 }
 static void exec_if(void)
 {
@@ -334,6 +434,44 @@ static void exec_for(void)
     skip_ws();
     if (is_name_start(*ep & 255)) {
         read_name(name);
+        if (peek_tok("in")) {
+            Val *obj;
+            char *body;
+            int oi;
+            int i;
+            eat("in");
+            obj = parse_assign();
+            eat(")");
+            body = ep;
+            if (obj->t == T_OBJ) {
+                oi = obj->n;
+                for (i = 0; i < onprop[oi];
+                     i++) {
+                    Val v;
+                    v = *mk(T_STR, 0,
+                            pool_str(
+                              okey[oi][i],
+                              s_len(
+                                okey[oi][i])));
+                    set_var(name, &v);
+                    ep = body;
+                    exec_body_or_stmt();
+                    if (flow == 1) {
+                        flow = 0;
+                        break;
+                    }
+                    if (flow == 2) {
+                        flow = 0;
+                        continue;
+                    }
+                    if (flow)
+                        return;
+                }
+            }
+            ep = body;
+            skip_stmt();
+            return;
+        }
         if (peek_tok("of")) {
             Val *arr;
             int i;
@@ -489,6 +627,10 @@ void exec_stmt(void)
     }
     if (peek_tok("function")) {
         define_func();
+        return;
+    }
+    if (peek_tok("class")) {
+        define_class();
         return;
     }
     if (peek_tok("if")) {

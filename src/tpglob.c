@@ -70,3 +70,8 @@ char *begin_bodies[8];
 int nbegin;
 char *end_bodies[8];
 int nend;
+
+/* B37 system/exec snapshot extent, set by
+   ovl_init in tpovl.c (the TASH shape) */
+int tp_exec_ok;
+char tp_exec_base[3];

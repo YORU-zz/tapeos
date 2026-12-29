@@ -20,7 +20,7 @@ g 4000 HELLO.PAS
   出力のみ（フィルター原則）。エラーは
   `TCOBOL: error line N: メッセージ` 形式＋終了コード1。
 - スクリプトはルートのファイルのみ（名前1〜10文字、
-  FD0:/RD0:接頭辞可）。上限3,840バイト。
+  FD0:/RD0:接頭辞可）。上限2,560バイト。
 - 収録は専用盤 `images/tclas.d88`。言語仕様は
   `docs/lang-tinyclassical.md`。
 

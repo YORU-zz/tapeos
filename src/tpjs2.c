@@ -1,6 +1,5 @@
 /* tpjs2.c - Tiny PocketJS expressions */
 #include "tpjs.h"
-static char catbuf[120];
 
 void skip_ws(void)
 {
@@ -62,7 +61,7 @@ void read_name(char *name)
     name[i] = 0;
 }
 static Val *parse_ternary(void);
-static Val *parse_unary(void);
+Val *parse_unary(void);
 
 int parse_args(Val *args, int maxa)
 {
@@ -78,7 +77,7 @@ int parse_args(Val *args, int maxa)
         if (n < maxa) {
             args[n] = *v;
             n++;
-            if (argsp < 120)
+            if (argsp < 56)
                 argsp++;
         }
         if (eat(","))
@@ -121,13 +120,120 @@ static Val *parse_atom(void)
     int ai;
     Val *v;
     skip_ws();
-    if (*ep >= '0' && *ep <= '9') {
+    if ((*ep >= '0' && *ep <= '9') ||
+        (*ep == '.' && ep[1] >= '0' &&
+         ep[1] <= '9')) {
+        int frac;
+        int digits;
         n = 0;
         while (*ep >= '0' && *ep <= '9') {
             n = n * 10 + *ep - '0';
             ep++;
         }
+        if (*ep == '.' && ep[1] >= '0' &&
+            ep[1] <= '9') {
+            ep++;
+            frac = 0;
+            digits = 0;
+            while (*ep >= '0' && *ep <= '9' &&
+                   digits < 3) {
+                frac = frac * 10 + *ep - '0';
+                digits++;
+                ep++;
+            }
+            while (*ep >= '0' && *ep <= '9')
+                ep++;
+            while (digits < 3) {
+                frac = frac * 10;
+                digits++;
+            }
+            return mkfloat(n * 1000 + frac);
+        }
         return mkint(n);
+    }
+    if (*ep == '{') {
+        int oi;
+        ep++;
+        oi = new_obj();
+        skip_ws();
+        if (!eat("}")) {
+            for (;;) {
+                char key[NAMELEN];
+                skip_ws();
+                if (*ep == '"' || *ep == '\'') {
+                    char kb[32];
+                    int q;
+                    int j;
+                    q = *ep;
+                    ep++;
+                    j = 0;
+                    while (*ep && *ep != q &&
+                           j < NAMELEN - 1) {
+                        kb[j] = *ep;
+                        j++;
+                        ep++;
+                    }
+                    kb[j] = 0;
+                    if (*ep == q)
+                        ep++;
+                    s_ncpy(key, kb, NAMELEN);
+                } else
+                    read_name(key);
+                skip_ws();
+                if (eat(":")) {
+                    v = parse_assign();
+                    obj_set(oi, key, v);
+                } else {
+                    /* shorthand {x} */
+                    v = get_var(key);
+                    obj_set(oi, key, v);
+                }
+                if (eat(","))
+                    continue;
+                eat("}");
+                break;
+            }
+        }
+        return mk(T_OBJ, oi, "");
+    }
+    if (peek_tok("new")) {
+        int ci;
+        int oi;
+        Val *args;
+        int base;
+        int nn;
+        eat("new");
+        read_name(name);
+        ci = find_class(name);
+        if (ci < 0) {
+            seterr("unknown class");
+            return mkundef();
+        }
+        oi = new_obj();
+        oclass[oi] = ci;
+        base = argsp;
+        args = &argstack[base];
+        nn = 0;
+        skip_ws();
+        if (*ep == '(') {
+            nn = parse_args(args, 16);
+            argsp = base + nn;
+        }
+        {
+            int cc;
+            cc = ci;
+            while (cc >= 0 && !cbody[cc])
+                cc = cparent[cc];
+            if (cc >= 0) {
+                Val thisv;
+                thisv = *mk(T_OBJ, oi, "");
+                call_body(cparams[cc],
+                          cbody[cc], args, nn,
+                          &thisv);
+            }
+        }
+        argsp = base;
+        return mk(T_OBJ, oi, "");
     }
     if (*ep == '"' || *ep == '\'') {
         int q;
@@ -198,6 +304,10 @@ static Val *parse_atom(void)
             return mk(T_STR, 0, "\1console");
         if (s_eq(name, "Math"))
             return mk(T_STR, 0, "\1Math");
+        if (s_eq(name, "Object"))
+            return mk(T_STR, 0, "\1Object");
+        if (s_eq(name, "JSON"))
+            return mk(T_STR, 0, "\1JSON");
         return get_var(name);
     }
     seterr("bad expression");
@@ -231,6 +341,14 @@ static Val *parse_postfix(void)
                            aitems[v->n][i].s);
                 else
                     v = mkundef();
+            } else if (v->t == T_OBJ) {
+                if (idx->t == T_STR)
+                    v = obj_get(v->n, idx->s);
+                else {
+                    char kb[16];
+                    val_str(idx, kb, 16);
+                    v = obj_get(v->n, kb);
+                }
             } else if (v->t == T_STR) {
                 int i;
                 char b[2];
@@ -265,6 +383,8 @@ static Val *parse_postfix(void)
                     r = mkundef();
                 }
                 v = r;
+            } else if (v->t == T_OBJ) {
+                v = obj_get(v->n, name);
             } else if (s_eq(name, "length")) {
                 if (v->t == T_ARR)
                     v = mkint(alen[v->n]);
@@ -287,7 +407,7 @@ static Val *parse_postfix(void)
             return v;
     }
 }
-static Val *parse_unary(void)
+Val *parse_unary(void)
 {
     Val *v;
     char name[NAMELEN];
@@ -309,7 +429,7 @@ static Val *parse_unary(void)
     if (peek_tok("typeof")) {
         eat("typeof");
         v = parse_unary();
-        if (v->t == T_INT)
+        if (v->t == T_INT || v->t == T_FLOAT)
             return mk(T_STR, 0, "number");
         if (v->t == T_STR)
             return mk(T_STR, 0, "string");
@@ -349,110 +469,4 @@ static Val *parse_unary(void)
         ep = save;
     }
     return parse_postfix();
-}
-Val *arith(Val *a, Val *b, int op)
-{
-    int x;
-    int y;
-    static char ba[64];
-    static char bb[64];
-    x = to_int(a);
-    y = to_int(b);
-    if (op == '+' &&
-        (a->t == T_STR || b->t == T_STR)) {
-        val_str(a, ba, 64);
-        val_str(b, bb, 64);
-        s_cpy(catbuf, ba);
-        s_ncpy(&catbuf[s_len(catbuf)], bb,
-               120 - s_len(catbuf));
-        return mk(T_STR, 0,
-                  pool_str(catbuf, s_len(catbuf)));
-    }
-    if (op == '+')
-        return mkint(x + y);
-    if (op == '-')
-        return mkint(x - y);
-    if (op == '*')
-        return mkint(x * y);
-    if (op == '/') {
-        if (y == 0) {
-            seterr("division by zero");
-            return mkint(0);
-        }
-        return mkint(x / y);
-    }
-    if (op == '%') {
-        if (y == 0) {
-            seterr("division by zero");
-            return mkint(0);
-        }
-        return mkint(x % y);
-    }
-    return mkint(0);
-}
-static Val *parse_mul(void)
-{
-    Val *a;
-    Val *b;
-    int op;
-    a = parse_unary();
-    for (;;) {
-        skip_ws();
-        if ((ep[0] == '/' && ep[1] == '*') ||
-            (ep[0] == '/' && ep[1] == '/'))
-            return a;
-        if (*ep == '*' || *ep == '/' ||
-            *ep == '%') {
-            op = *ep;
-            ep++;
-            {
-                Val ac;
-                ac = *a;
-                b = parse_unary();
-                a = arith(&ac, b, op);
-            }
-        } else
-            return a;
-    }
-}
-Val *parse_add(void)
-{
-    Val *a;
-    Val *b;
-    int op;
-    a = parse_mul();
-    for (;;) {
-        skip_ws();
-        if ((*ep == '+' && ep[1] != '+' &&
-             ep[1] != '=') ||
-            (*ep == '-' && ep[1] != '-' &&
-             ep[1] != '=')) {
-            op = *ep;
-            ep++;
-            {
-                Val ac;
-                ac = *a;
-                b = parse_mul();
-                a = arith(&ac, b, op);
-            }
-        } else
-            return a;
-    }
-}
-int val_eq(Val *a, Val *b, int strict)
-{
-    if (strict && a->t != b->t) {
-        if ((a->t == T_INT && b->t == T_BOOL) ||
-            (a->t == T_BOOL && b->t == T_INT))
-            return to_int(a) == to_int(b);
-        return 0;
-    }
-    if (a->t == T_STR && b->t == T_STR)
-        return s_eq(a->s, b->s);
-    if (a->t == T_ARR && b->t == T_ARR)
-        return a->n == b->n;
-    if ((a->t == T_UNDEF || a->t == T_NULL) &&
-        (b->t == T_UNDEF || b->t == T_NULL))
-        return strict ? a->t == b->t : 1;
-    return to_int(a) == to_int(b);
 }

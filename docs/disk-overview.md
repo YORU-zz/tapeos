@@ -33,7 +33,7 @@
 | [shell.d88](#shell-d88) | 標準シェル盤 | FS2 | 可 | 66 | 1 レコード |
 | [smallc.d88](#smallc-d88) | SmallC 盤 | FS0 | 可 | 54 | 240 レコード |
 | [tash.d88](#tash-d88) | TASH 専用盤 | FS2 | 可 | 19 | 668 レコード |
-| [tclas.d88](#tclas-d88) | Tiny 古典言語盤 | FS0 | 可 | 21 | 629 レコード |
+| [tclas.d88](#tclas-d88) | Tiny 古典言語盤 | FS0 | 可 | 21 | 541 レコード |
 | [terl.d88](#terl-d88) | Tiny Erlang 専用盤 | FS0 | 可 | 24 | 727 レコード |
 | [tforth.d88](#tforth-d88) | Tiny Forth 専用盤 | FS0 | 可 | 17 | 840 レコード |
 | [tgo.d88](#tgo-d88) | Tiny Go 専用盤 | FS0 | 可 | 28 | 663 レコード |
@@ -46,10 +46,10 @@
 | [tools.d88](#tools-d88) | ツール盤（データ盤） | FS2 | 不可（データ盤） | 50 | 6 レコード |
 | [tos.d88](#tos-d88) | TOS 標準セット盤 | FS1 | 可 | 38 | 454 レコード |
 | [toz.d88](#toz-d88) | Tiny Oz 専用盤 | FS0 | 可 | 26 | 726 レコード |
-| [tperl.d88](#tperl-d88) | Tiny Perl 専用盤 | FS2 | 可 | 15 | 581 レコード |
-| [tpjs.d88](#tpjs-d88) | Tiny PocketJS 専用盤 | FS0 | 可 | 17 | 847 レコード |
+| [tperl.d88](#tperl-d88) | Tiny Perl 専用盤 | FS2 | 可 | 15 | 568 レコード |
+| [tpjs.d88](#tpjs-d88) | Tiny PocketJS 専用盤 | FS0 | 可 | 17 | 833 レコード |
 | [tprolog.d88](#tprolog-d88) | Tiny Prolog 専用盤 | FS2 | 可 | 18 | 692 レコード |
-| [tpython.d88](#tpython-d88) | Tiny Python 専用盤 | FS0 | 可 | 17 | 847 レコード |
+| [tpython.d88](#tpython-d88) | Tiny Python 専用盤 | FS0 | 可 | 17 | 833 レコード |
 | [trust.d88](#trust-d88) | Tiny Rust 専用盤 | FS0 | 可 | 28 | 649 レコード |
 | [uni.d88](#uni-d88) | Tiny UNI# DISK 1/3 | FS2 | 可 | 36 | 27 レコード |
 | [uni2.d88](#uni2-d88) | Tiny UNI# DISK 2/3 | FS2 | 可 | 45 | 23 レコード |
@@ -1458,7 +1458,7 @@ Tiny ash（POSIX sh サブセット）とオーバーレイ、HELLO.SH サンプ
 
 TCOBOL／TFORT／TPASCAL と HELLO サンプルを収めた起動盤です。
 
-- 形式：FS0／ファイル数：21／空き：629 レコード（161024 バイト）
+- 形式：FS0／ファイル数：21／空き：541 レコード（138496 バイト）
 
 ### 起動・システム要素
 
@@ -1483,9 +1483,9 @@ TCOBOL／TFORT／TPASCAL と HELLO サンプルを収めた起動盤です。
 | `DIR` | 7863 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `TCOBOL` | 29187 | 0x4000 | Tiny古典言語（[個別文書](programs/tclas.md)） |
-| `TFORT` | 30013 | 0x4000 | Tiny古典言語（[個別文書](programs/tclas.md)） |
-| `TPASCAL` | 31579 | 0x4000 | Tiny古典言語（[個別文書](programs/tclas.md)） |
+| `TCOBOL` | 37369 | 0x4000 | Tiny古典言語（[個別文書](programs/tclas.md)） |
+| `TFORT` | 36388 | 0x4000 | Tiny古典言語（[個別文書](programs/tclas.md)） |
+| `TPASCAL` | 39760 | 0x4000 | Tiny古典言語（[個別文書](programs/tclas.md)） |
 | `TRUE` | 136 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 
 ### サンプル・文書・設定
@@ -2058,7 +2058,7 @@ TOZ（Tiny Oz、データフロー変数／thread／ポート・ストリーム�
 
 TPERL とオーバーレイ一式、サンプルを収めた起動盤です。
 
-- 形式：FS2／ファイル数：15／空き：581 レコード（148736 バイト）
+- 形式：FS2／ファイル数：15／空き：568 レコード（145408 バイト）
 
 ### 起動・システム要素
 
@@ -2081,7 +2081,7 @@ TPERL とオーバーレイ一式、サンプルを収めた起動盤です。
 
 | パス | サイズ | ロード | 説明 |
 |---|---:|---|---|
-| `BIN/TPERL` | 107520 | 0x4000 | Tiny Perl（正規表現・モジュール機構付き）（[個別文書](programs/tperl.md)） |
+| `BIN/TPERL` | 110848 | 0x4000 | Tiny Perl（正規表現・モジュール機構付き）（[個別文書](programs/tperl.md)） |
 
 ### サンプル・文書・設定
 
@@ -2094,7 +2094,7 @@ TPERL とオーバーレイ一式、サンプルを収めた起動盤です。
 
 TPJS と HELLO.JS サンプルを収めた起動盤です。
 
-- 形式：FS0／ファイル数：17／空き：847 レコード（216832 バイト）
+- 形式：FS0／ファイル数：17／空き：833 レコード（213248 バイト）
 
 ### 起動・システム要素
 
@@ -2119,7 +2119,7 @@ TPJS と HELLO.JS サンプルを収めた起動盤です。
 | `DIR` | 7863 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `TPJS` | 36097 | 0x4000 | Tiny PocketJS（関数・配列・console.log）（[個別文書](programs/tpjs.md)） |
+| `TPJS` | 39813 | 0x4000 | Tiny PocketJS（関数・配列・console.log）（[個別文書](programs/tpjs.md)） |
 | `TRUE` | 136 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 
 ### サンプル・文書・設定
@@ -2171,7 +2171,7 @@ TPROLOG と FAMILY.PRO サンプルを収めた起動盤です。
 
 TPYTHON と HELLO.PY サンプルを収めた起動盤です。
 
-- 形式：FS0／ファイル数：17／空き：847 レコード（216832 バイト）
+- 形式：FS0／ファイル数：17／空き：833 レコード（213248 バイト）
 
 ### 起動・システム要素
 
@@ -2196,7 +2196,7 @@ TPYTHON と HELLO.PY サンプルを収めた起動盤です。
 | `DIR` | 7863 | 0x4000 | TOSD ディスクの一覧（[個別文書](programs/dir.md)） |
 | `ECHO` | 247 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 | `FALSE` | 138 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
-| `TPYTHON` | 36556 | 0x4000 | Tiny Python（関数・リスト・インデントブロック）（[個別文書](programs/tpython.md)） |
+| `TPYTHON` | 39958 | 0x4000 | Tiny Python（関数・リスト・インデントブロック）（[個別文書](programs/tpython.md)） |
 | `TRUE` | 136 | 0x4000 | UNIX 定番の外部コマンド（[個別文書](programs/touch.md)） |
 
 ### サンプル・文書・設定

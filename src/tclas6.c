@@ -68,8 +68,75 @@ static int parse_atom(void)
         }
         return v;
     }
+    if (*ep == '[' && mode == MODE_PASCAL) {
+        /* set literal [1, 3..5] as a bitmask */
+        int mask;
+        ep++;
+        mask = 0;
+        skip_ws();
+        if (*ep != ']')
+            for (;;) {
+                int lo;
+                int hi;
+                int k;
+                lo = parse_cmp();
+                hi = lo;
+                skip_ws();
+                if (ep[0] == '.' &&
+                    ep[1] == '.') {
+                    ep += 2;
+                    hi = parse_cmp();
+                }
+                for (k = lo; k <= hi; k++)
+                    if (k >= 0 && k < 15)
+                        mask = mask | (1 << k);
+                skip_ws();
+                if (*ep == ',') {
+                    ep++;
+                    continue;
+                }
+                break;
+            }
+        skip_ws();
+        if (*ep == ']')
+            ep++;
+        return mask;
+    }
     if (name_start(*ep)) {
         read_name(name);
+        /* Pascal record field name.field and
+           pointer dereference name^ */
+        if (mode == MODE_PASCAL) {
+            skip_ws();
+            if (*ep == '.' && ep[1] != '.' &&
+                name_start(ep[1])) {
+                char fld[NAMELEN];
+                int j;
+                int k;
+                ep++;
+                read_name(fld);
+                j = s_len(name);
+                if (j < NAMELEN - 2) {
+                    name[j] = '.';
+                    j++;
+                    k = 0;
+                    while (fld[k] &&
+                           j < NAMELEN - 1) {
+                        name[j] = fld[k];
+                        j++;
+                        k++;
+                    }
+                    name[j] = 0;
+                }
+            } else if (*ep == '^') {
+                ep++;
+                if (tclas_deref_hook)
+                    return (*tclas_deref_hook)(
+                        name);
+                seterr("pointer not supported");
+                return 0;
+            }
+        }
         if (s_eq(name, "TRUE"))
             return 1;
         if (s_eq(name, "FALSE"))
@@ -228,7 +295,11 @@ int parse_cmp(void)
     v = parse_add();
     for (;;) {
         skip_ws();
-        if (kw(".AND.") || kw("AND")) {
+        if (mode == MODE_PASCAL && kw("IN")) {
+            r = parse_add();
+            v = (v >= 0 && v < 31 &&
+                 (r & (1 << v))) ? 1 : 0;
+        } else if (kw(".AND.") || kw("AND")) {
             r = parse_add();
             v = (v && r) ? 1 : 0;
         } else if (kw(".OR.") || kw("OR")) {
@@ -320,6 +391,29 @@ void print_expr_list(int sep_space)
             save = ep;
             read_name(name);
             skip_ws();
+            if (mode == MODE_PASCAL &&
+                *ep == '.' && ep[1] != '.' &&
+                name_start(ep[1])) {
+                char fld[NAMELEN];
+                int j;
+                int k;
+                ep++;
+                read_name(fld);
+                j = s_len(name);
+                if (j < NAMELEN - 2) {
+                    name[j] = '.';
+                    j++;
+                    k = 0;
+                    while (fld[k] &&
+                           j < NAMELEN - 1) {
+                        name[j] = fld[k];
+                        j++;
+                        k++;
+                    }
+                    name[j] = 0;
+                }
+                skip_ws();
+            }
             if (name[0] && *ep != '(' &&
                 *ep != '[' && *ep != '+' &&
                 *ep != '-' && *ep != '*' &&

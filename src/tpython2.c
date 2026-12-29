@@ -240,6 +240,13 @@ Val *parse_postfix(void)
                 continue;
             }
             if (*ep != '(') {
+                if (v.t == T_FILE &&
+                    s_eq(name, "closed")) {
+                    v = *mk(T_BOOL,
+                            pyf_closed(v.n),
+                            NULL);
+                    continue;
+                }
                 seterr("attribute not supported");
                 continue;
             }
@@ -252,7 +259,114 @@ Val *parse_postfix(void)
                 args = &argstack[argsp];
                 argsp += 8;
                 nargs = parse_args(args, 8);
-                if (v.t == T_MOD &&
+                if (v.t == T_FILE) {
+                    static char fbuf[512];
+                    int r;
+                    if (s_eq(name, "read")) {
+                        r = pyf_read(
+                            v.n, fbuf, 512,
+                            nargs ? to_int(
+                                        &args[0])
+                                  : -1);
+                        if (r < 0) {
+                            seterr("read failed");
+                            v = *mknone();
+                        } else
+                            v = *mk(T_STR, 0,
+                                pool_str(fbuf,
+                                         r));
+                    } else if (s_eq(name,
+                                    "readline")) {
+                        r = pyf_readline(
+                            v.n, fbuf, 512);
+                        if (r < 0) {
+                            seterr("read failed");
+                            v = *mknone();
+                        } else
+                            v = *mk(T_STR, 0,
+                                pool_str(fbuf,
+                                         r));
+                    } else if (s_eq(name,
+                                    "readlines")) {
+                        int li;
+                        li = new_list();
+                        for (;;) {
+                            r = pyf_readline(
+                                v.n, fbuf, 512);
+                            if (r <= 0)
+                                break;
+                            if (llen[li] <
+                                MAXITEM)
+                                litems[li]
+                                  [llen[li]++] =
+                                  *mk(T_STR, 0,
+                                    pool_str(
+                                      fbuf, r));
+                        }
+                        v = *mk(T_LIST, li,
+                                NULL);
+                    } else if (s_eq(name,
+                                    "write")) {
+                        char wbuf[120];
+                        if (nargs < 1) {
+                            seterr("write() args");
+                            v = *mknone();
+                        } else {
+                            val_str(&args[0],
+                                    wbuf, 120, 0);
+                            r = pyf_write(v.n,
+                                          wbuf);
+                            if (r < 0)
+                                seterr(
+                                  "write failed");
+                            v = *mkint(r);
+                        }
+                    } else if (s_eq(name,
+                                    "writelines")) {
+                        int li;
+                        int k;
+                        r = 0;
+                        if (nargs >= 1 &&
+                            args[0].t ==
+                                T_LIST) {
+                            li = args[0].n;
+                            for (k = 0;
+                                 k < llen[li];
+                                 k++) {
+                                char wbuf[120];
+                                val_str(
+                                  &litems[li][k],
+                                  wbuf, 120, 0);
+                                r += pyf_write(
+                                    v.n, wbuf);
+                            }
+                        }
+                        v = *mkint(r);
+                    } else if (s_eq(name,
+                                    "close")) {
+                        if (pyf_close(v.n) < 0)
+                            seterr(
+                              "close failed");
+                        v = *mknone();
+                    } else if (s_eq(name,
+                                    "tell")) {
+                        v = *mkint(
+                            pyf_tell(v.n));
+                    } else if (s_eq(name,
+                                    "seek")) {
+                        v = *mkint(pyf_seek(
+                            v.n,
+                            nargs ? to_int(
+                                        &args[0])
+                                  : 0));
+                    } else if (s_eq(name,
+                                    "flush")) {
+                        v = *mknone();
+                    } else {
+                        seterr("no such method");
+                        v = *mknone();
+                    }
+                } else if (v.t == T_MOD &&
                     s_eq(name, "exit")) {
                     exitcode = nargs ?
                         to_int(&args[0]) : 0;

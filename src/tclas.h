@@ -17,12 +17,12 @@ int __cc_peek16(int addr);
 int __cc_fs_begin(void);
 int __cc_fs_find(void);
 int __cc_blk_read(int drv, int rec, char *buf);
-#define SRCSZ 3840
-#define MAXLINE 160
-#define MAXVAR 48
+#define SRCSZ 2560
+#define MAXLINE 128
+#define MAXVAR 44
 #define NAMELEN 17
-#define STRLEN 40
-#define MAXARR 32
+#define STRLEN 32
+#define MAXARR 24
 #define MODE_COBOL 1
 #define MODE_FORT 2
 #define MODE_PASCAL 3
@@ -75,6 +75,24 @@ void print_expr_list(int sep_space);
 int next_arg_int(int *ok);
 int next_arg_str(char *buf, int cap);
 int load_script(char *file);
+/* B37 shared text-file layer (tclas7.c): one
+   file open at a time, whole-file buffer of
+   TFILE_CAP bytes over the common file
+   specification (fs2spec load/write).  Read
+   is sequential lines; write accumulates and
+   flushes on tf_close.  COBOL SELECT/OPEN/
+   READ/WRITE, FORTRAN OPEN/READ/WRITE unit
+   and Pascal assign/reset/rewrite share it. */
+#define TFILE_CAP 1024
+int tf_open(char *name, int write, int append);
+int tf_readline(char *buf, int cap);
+int tf_write(char *s);
+int tf_close(void);
+int tf_isopen(void);
+int tf_eof(void);
+/* load a COPY copybook into the file buffer
+   and return its text (0 on failure) */
+char *tf_load_text(char *name, int *len);
 void split_lines(void);
 void normalize(void);
 /* Each entry links only its own front end
@@ -88,6 +106,11 @@ void normalize(void);
    registered by run_pascal. */
 extern int (*tclas_call_hook)(char *name,
                               int *handled);
+/* B37 Pascal: p^ dereference and the WITH
+   record prefix, reached from the shared
+   expression parser / variable lookup */
+extern int (*tclas_deref_hook)(char *name);
+extern char tclas_with_prefix[NAMELEN];
 int pascal_call(char *name, int *handled);
 int run_cobol(void);
 int run_fort(void);

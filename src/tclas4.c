@@ -6,429 +6,119 @@
  * while/do, repeat/until, for/to/downto/do,
  * case/of (integer labels, else), write/
  * writeln, readln/read (from argv), div/mod,
- * and/or/not.  Integers and short strings
- * only; no records, sets, pointers, files,
- * or real numbers. */
+ * and/or/not.  B37: records (flattened to
+ * name.field variables, WITH), sets
+ * (bitmask, literals, ranges, IN, union /
+ * difference / intersection), pointers to
+ * integer cells (NEW/DISPOSE/NIL, p^),
+ * VAR parameters with write-back, local
+ * declarations, and REAL as milli fixed
+ * point (write x:w:d).  TEXT files stay an
+ * empty cell: the TPASCAL image has no seat
+ * room for the shared file layer next to
+ * records/sets/pointers (receiver: a later
+ * OVLA migration of the Tiny languages).
+ * Pointer-to-record fields and set subset
+ * comparisons also stay empty cells
+ * (documented). */
 #include "tclas.h"
+/* shared with tclasa.c / tclasb.c (B37
+   split for CC's per-file caps) */
 #define MAXPROC 12
-static char procname[MAXPROC][NAMELEN];
-static char procparams[MAXPROC][64];
-static char *procbody[MAXPROC];
-static int procisfunc[MAXPROC];
-static int nproc;
-static int depth;
-static int flow; /* 1 break-ish exit proc */
-static void skip_sep(void)
-{
-    for (;;) {
-        while (*ep == ' ' || *ep == '\t' ||
-               *ep == '\n' || *ep == '\r')
-            ep++;
-        if (*ep == '{') {
-            while (*ep && *ep != '}')
-                ep++;
-            if (*ep == '}')
-                ep++;
-            continue;
-        }
-        if (ep[0] == '(' && ep[1] == '*') {
-            ep += 2;
-            while (*ep && !(ep[0] == '*' &&
-                            ep[1] == ')'))
-                ep++;
-            if (*ep)
-                ep += 2;
-            continue;
-        }
-        break;
-    }
-}
-static int pkw(char *w)
-{
-    skip_sep();
-    return kw(w);
-}
-static int ppeek(char *w)
-{
-    skip_sep();
-    return peek_kw(w);
-}
-static void exec_stmt(void);
-static void skip_block(void);
-static void skip_stmt(void)
-{
-    int nest;
-    skip_sep();
-    if (pkw("BEGIN")) {
-        skip_block();
-        return;
-    }
-    nest = 0;
-    while (*ep) {
-        skip_sep();
-        if (ppeek("BEGIN")) {
-            pkw("BEGIN");
-            nest++;
-            continue;
-        }
-        if (ppeek("END")) {
-            if (nest == 0)
-                break;
-            pkw("END");
-            nest--;
-            continue;
-        }
-        if (nest == 0 && (*ep == ';' ||
-            ppeek("ELSE") || ppeek("UNTIL")))
-            break;
-        if (*ep == '(' || *ep == '[')
-            nest++;
-        else if (*ep == ')' || *ep == ']')
-            nest--;
-        else if (is_str_start()) {
-            char buf[STRLEN];
-            parse_str(buf, STRLEN);
-            continue;
-        }
-        ep++;
-    }
-}
-
-static void exec_block(void)
-{
-    /* BEGIN already consumed */
-    for (;;) {
-        skip_sep();
-        if (*ep == 0 || ppeek("END"))
-            break;
-        if (*ep == ';') {
-            ep++;
-            continue;
-        }
-        exec_stmt();
-        if (eerr || flow)
-            break;
-        skip_sep();
-        if (*ep == ';')
-            ep++;
-    }
-    pkw("END");
-}
-static void skip_block(void)
-{
-    int nest;
-    nest = 0;
-    for (;;) {
-        skip_sep();
-        if (*ep == 0)
-            return;
-        if (ppeek("BEGIN")) {
-            pkw("BEGIN");
-            nest++;
-        } else if (ppeek("END")) {
-            pkw("END");
-            nest--;
-            if (nest <= 0)
-                return;
-        } else if (is_str_start()) {
-            char buf[STRLEN];
-            parse_str(buf, STRLEN);
-        } else
-            ep++;
-    }
-}
-static void parse_var_decl(void)
-{
-    char name[NAMELEN];
-    static char names[8][NAMELEN];
-    for (;;) {
-        int nn;
-        int i;
-        int type;
-        int dim;
-        nn = 0;
-        for (;;) {
-            skip_sep();
-            read_name(name);
-            if (!name[0])
-                break;
-            if (nn < 8)
-                s_ncpy(names[nn++], name,
-                       NAMELEN);
-            skip_sep();
-            if (*ep == ',') {
-                ep++;
-                continue;
-            }
-            break;
-        }
-        skip_sep();
-        if (*ep == ':')
-            ep++;
-        type = 0;
-        dim = 0;
-        skip_sep();
-        if (pkw("ARRAY")) {
-            int lo;
-            int hi;
-            skip_sep();
-            if (*ep == '[')
-                ep++;
-            lo = parse_expr();
-            skip_sep();
-            if (ep[0] == '.' && ep[1] == '.')
-                ep += 2;
-            hi = parse_expr();
-            dim = hi + 1;
-            if (dim > MAXARR)
-                dim = MAXARR;
-            skip_sep();
-            if (*ep == ']')
-                ep++;
-            pkw("OF");
-            pkw("INTEGER");
-            (void)lo;
-        } else if (pkw("STRING") || pkw("CHAR"))
-            type = 1;
-        else {
-            /* INTEGER / BOOLEAN / REAL(trunc) */
-            skip_sep();
-            read_name(name);
-        }
-        for (i = 0; i < nn; i++)
-            make_var(names[i], type, dim);
-        skip_sep();
-        if (*ep == ';')
-            ep++;
-        skip_sep();
-        if (ppeek("BEGIN") || ppeek("PROCEDURE") ||
-            ppeek("FUNCTION") || ppeek("VAR") ||
-            ppeek("CONST") || *ep == 0)
-            break;
-    }
-}
-static void parse_const_decl(void)
-{
-    char name[NAMELEN];
-    char buf[STRLEN];
-    for (;;) {
-        skip_sep();
-        read_name(name);
-        if (!name[0])
-            break;
-        skip_sep();
-        if (*ep == '=')
-            ep++;
-        skip_sep();
-        if (is_str_start()) {
-            parse_str(buf, STRLEN);
-            make_var(name, 1, 0);
-            set_sval(name, buf);
-        } else {
-            int v;
-            v = parse_expr();
-            make_var(name, 0, 0);
-            set_ival(name, -1, v);
-        }
-        skip_sep();
-        if (*ep == ';')
-            ep++;
-        skip_sep();
-        if (ppeek("BEGIN") || ppeek("PROCEDURE") ||
-            ppeek("FUNCTION") || ppeek("VAR") ||
-            ppeek("CONST") || *ep == 0)
-            break;
-    }
-}
-static int find_proc(char *name)
-{
-    int i;
-    for (i = 0; i < nproc; i++)
-        if (s_eq(procname[i], name))
-            return i;
-    return -1;
-}
-static int call_proc(int pi, int *args, int nargs)
-{
-    int saved_frame;
-    int saved_flow;
-    int saved_nvar;
-    char *save;
-    int rv;
-    saved_nvar = nvar;
-    saved_frame = curframe;
-    curframe = saved_frame + 1;
-    {
-        /* static: used only during parameter
-           setup, before the body runs, so a
-           recursive call may reuse it (B40 stack) */
-        static char pname[NAMELEN];
-        int i;
-        save = ep;
-        ep = procparams[pi];
-        i = 0;
-        for (;;) {
-            skip_sep();
-            if (ppeek("VAR"))
-                pkw("VAR");
-            read_name(pname);
-            if (!pname[0])
-                break;
-            skip_sep();
-            if (*ep == ':') {
-                ep++;
-                skip_sep();
-                read_name(pname + 0); /* type,
-                    overwrites: re-read below */
-            }
-            i++;
-            skip_sep();
-            if (*ep == ';' || *ep == ',') {
-                ep++;
-                continue;
-            }
-            break;
-        }
-        ep = save;
-        /* second pass with correct names */
-        ep = procparams[pi];
-        i = 0;
-        for (;;) {
-            static char tn[NAMELEN];
-            skip_sep();
-            if (ppeek("VAR"))
-                pkw("VAR");
-            read_name(pname);
-            if (!pname[0])
-                break;
-            make_var(pname, 0, 0);
-            set_ival(pname, -1,
-                     i < nargs ? args[i] : 0);
-            i++;
-            skip_sep();
-            if (*ep == ':') {
-                ep++;
-                skip_sep();
-                read_name(tn);
-            }
-            skip_sep();
-            if (*ep == ';' || *ep == ',') {
-                ep++;
-                continue;
-            }
-            break;
-        }
-        ep = save;
-    }
-    if (procisfunc[pi]) {
-        make_var(procname[pi], 0, 0);
-        set_ival(procname[pi], -1, 0);
-    }
-    save = ep;
-    ep = procbody[pi];
-    saved_flow = flow;
-    flow = 0;
-    depth++;
-    if (depth > 8)
-        seterr("call too deep");
-    else if (pkw("BEGIN"))
-        exec_block();
-    else
-        exec_stmt();
-    depth--;
-    rv = procisfunc[pi] ?
-         get_ival(procname[pi], -1) : 0;
-    flow = saved_flow;
-    ep = save;
-    curframe = saved_frame;
-    nvar = saved_nvar;
-    return rv;
-}
-int pascal_call(char *name, int *handled)
-{
-    int args[8];
-    int nargs;
-    int pi;
-    pi = find_proc(name);
-    if (pi < 0) {
-        *handled = 0;
-        return 0;
-    }
-    *handled = 1;
-    nargs = 0;
-    skip_sep();
-    if (*ep == '(') {
-        ep++;
-        skip_sep();
-        if (*ep != ')')
-            for (;;) {
-                if (nargs < 8)
-                    args[nargs++] = parse_expr();
-                else
-                    parse_expr();
-                skip_sep();
-                if (*ep == ',') {
-                    ep++;
-                    continue;
-                }
-                break;
-            }
-        skip_sep();
-        if (*ep == ')')
-            ep++;
-    }
-    return call_proc(pi, args, nargs);
-}
-static void exec_stmt(void)
+#define MAXTYPE 8
+#define MAXFIELD 8
+#define TK_RECORD 0
+#define TK_SET 1
+#define TK_PTR 2
+#define TK_REAL 3
+#define TK_TEXT 4
+#define TK_INT 5
+#define TK_STR 6
+#define HEAPN 64
+extern char procname[MAXPROC][NAMELEN];
+extern char procparams[MAXPROC][64];
+extern char *procbody[MAXPROC];
+extern char *proclocal[MAXPROC];
+extern int procisfunc[MAXPROC];
+extern int nproc;
+extern char tname[MAXTYPE][NAMELEN];
+extern int tkind[MAXTYPE];
+extern char tfield[MAXTYPE][MAXFIELD][NAMELEN];
+extern int tfieldtype[MAXTYPE][MAXFIELD];
+extern int tnfield[MAXTYPE];
+extern int ntype;
+extern int heap[HEAPN];
+extern int heapused[HEAPN];
+int pas_find_type(char *name);
+int pas_deref(char *name);
+void pas_skip_sep(void);
+int pas_pkw(char *w);
+int pas_ppeek(char *w);
+void pas_skip_stmt(void);
+void pas_exec_block(void);
+void pas_skip_block(void);
+void pas_parse_type_decl(void);
+void pas_parse_var_decl(void);
+void pas_parse_const_decl(void);
+int pas_parse_real_expr(void);
+void pas_out_real(int milli, int w, int d);
+int pas_parse_set_expr(void);
+void pas_out_set(int mask);
+void pas_exec_stmt(void);
+extern int pas_flow;
+extern int pas_depth;
+int pas_exec_io(void);
+void pas_parse_decls(void);
+void pas_exec_stmt(void)
 {
     char name[NAMELEN];
     static char buf[STRLEN];
     int v;
-    skip_sep();
-    if (*ep == 0 || ppeek("END") || ppeek("ELSE") ||
-        ppeek("UNTIL"))
+    pas_skip_sep();
+    if (*ep == 0 || pas_ppeek("END") || pas_ppeek("ELSE") ||
+        pas_ppeek("UNTIL"))
         return;
-    if (pkw("BEGIN")) {
-        exec_block();
+    if (pas_pkw("BEGIN")) {
+        pas_exec_block();
         return;
     }
-    if (pkw("IF")) {
+    if (pas_pkw("IF")) {
         int cond;
         cond = parse_expr();
-        pkw("THEN");
+        pas_pkw("THEN");
         if (cond) {
-            exec_stmt();
-            skip_sep();
+            pas_exec_stmt();
+            pas_skip_sep();
             if (*ep == ';') {
                 /* lookahead for ELSE */
                 char *save;
                 save = ep;
                 ep++;
-                skip_sep();
-                if (ppeek("ELSE")) {
-                    pkw("ELSE");
+                pas_skip_sep();
+                if (pas_ppeek("ELSE")) {
+                    pas_pkw("ELSE");
                     /* skip else stmt */
                     {
                         char *s2;
                         s2 = ep;
                         /* execute into void by
                            skipping a block/stmt:
-                           use depth guard */
+                           use pas_depth guard */
                         (void)s2;
                         /* simplest: parse and
                            discard via skip */
-                        skip_stmt();
+                        pas_skip_stmt();
                     }
                 } else
                     ep = save;
-            } else if (ppeek("ELSE")) {
-                pkw("ELSE");
-                skip_stmt();
+            } else if (pas_ppeek("ELSE")) {
+                pas_pkw("ELSE");
+                pas_skip_stmt();
             }
         } else {
             /* skip then-stmt */
-            if (pkw("BEGIN"))
-                skip_block();
+            if (pas_pkw("BEGIN"))
+                pas_skip_block();
             else {
                 int nest;
                 nest = 0;
@@ -441,30 +131,30 @@ static void exec_stmt(void)
                     else if (*ep == ';' &&
                              nest == 0)
                         break;
-                    else if (ppeek("END") &&
+                    else if (pas_ppeek("END") &&
                              nest == 0)
                         break;
-                    else if (ppeek("ELSE") &&
+                    else if (pas_ppeek("ELSE") &&
                              nest == 0)
                         break;
                     ep++;
                 }
             }
-            skip_sep();
+            pas_skip_sep();
             if (*ep == ';') {
                 char *save;
                 save = ep;
                 ep++;
-                skip_sep();
-                if (!ppeek("ELSE"))
+                pas_skip_sep();
+                if (!pas_ppeek("ELSE"))
                     ep = save;
             }
-            if (pkw("ELSE"))
-                exec_stmt();
+            if (pas_pkw("ELSE"))
+                pas_exec_stmt();
         }
         return;
     }
-    if (pkw("WHILE")) {
+    if (pas_pkw("WHILE")) {
         char *condp;
         char *bodyp;
         char *after;
@@ -478,60 +168,60 @@ static void exec_stmt(void)
                     nest++;
                 else if (*ep == ')')
                     nest--;
-                else if (nest == 0 && ppeek("DO"))
+                else if (nest == 0 && pas_ppeek("DO"))
                     break;
                 ep++;
             }
-            pkw("DO");
+            pas_pkw("DO");
         }
         bodyp = ep;
-        depth++;
+        pas_depth++;
         for (;;) {
             ep = condp;
             if (!parse_expr() || eerr)
                 break;
-            pkw("DO");
-            exec_stmt();
-            if (eerr || flow)
+            pas_pkw("DO");
+            pas_exec_stmt();
+            if (eerr || pas_flow)
                 break;
         }
-        depth--;
+        pas_depth--;
         /* skip body once to land after it */
         ep = bodyp;
-        skip_stmt();
+        pas_skip_stmt();
         after = ep;
         ep = after;
         return;
     }
-    if (pkw("REPEAT")) {
+    if (pas_pkw("REPEAT")) {
         char *bodyp;
         bodyp = ep;
-        depth++;
+        pas_depth++;
         for (;;) {
             ep = bodyp;
             for (;;) {
-                skip_sep();
-                if (ppeek("UNTIL") || *ep == 0)
+                pas_skip_sep();
+                if (pas_ppeek("UNTIL") || *ep == 0)
                     break;
                 if (*ep == ';') {
                     ep++;
                     continue;
                 }
-                exec_stmt();
-                if (eerr || flow)
+                pas_exec_stmt();
+                if (eerr || pas_flow)
                     break;
-                skip_sep();
+                pas_skip_sep();
                 if (*ep == ';')
                     ep++;
             }
-            pkw("UNTIL");
-            if (parse_expr() || eerr || flow)
+            pas_pkw("UNTIL");
+            if (parse_expr() || eerr || pas_flow)
                 break;
         }
-        depth--;
+        pas_depth--;
         return;
     }
-    if (pkw("FOR")) {
+    if (pas_pkw("FOR")) {
         int from;
         int to;
         int down;
@@ -539,55 +229,55 @@ static void exec_stmt(void)
         char varname[NAMELEN];
         read_name(name);
         s_cpy(varname, name);
-        skip_sep();
+        pas_skip_sep();
         if (ep[0] == ':' && ep[1] == '=')
             ep += 2;
         from = parse_expr();
         down = 0;
-        if (pkw("DOWNTO"))
+        if (pas_pkw("DOWNTO"))
             down = 1;
         else
-            pkw("TO");
+            pas_pkw("TO");
         to = parse_expr();
-        pkw("DO");
+        pas_pkw("DO");
         bodyp = ep;
         set_ival(varname, -1, from);
-        depth++;
+        pas_depth++;
         for (;;) {
             v = get_ival(varname, -1);
             if (down ? v < to : v > to)
                 break;
             ep = bodyp;
-            exec_stmt();
-            if (eerr || flow)
+            pas_exec_stmt();
+            if (eerr || pas_flow)
                 break;
             set_ival(varname, -1,
                      get_ival(varname, -1) +
                      (down ? -1 : 1));
         }
-        depth--;
+        pas_depth--;
         ep = bodyp;
-        skip_stmt();
+        pas_skip_stmt();
         return;
     }
-    if (pkw("CASE")) {
+    if (pas_pkw("CASE")) {
         int sel;
         int done;
         sel = parse_expr();
-        pkw("OF");
+        pas_pkw("OF");
         done = 0;
         for (;;) {
-            skip_sep();
-            if (ppeek("END")) {
-                pkw("END");
+            pas_skip_sep();
+            if (pas_ppeek("END")) {
+                pas_pkw("END");
                 break;
             }
-            if (pkw("ELSE")) {
+            if (pas_pkw("ELSE")) {
                 if (!done)
-                    exec_stmt();
+                    pas_exec_stmt();
                 else
-                    skip_stmt();
-                skip_sep();
+                    pas_skip_stmt();
+                pas_skip_sep();
                 if (*ep == ';')
                     ep++;
                 continue;
@@ -597,21 +287,21 @@ static void exec_stmt(void)
                 int match;
                 lab = parse_expr();
                 match = lab == sel;
-                skip_sep();
+                pas_skip_sep();
                 while (*ep == ',') {
                     ep++;
                     lab = parse_expr();
                     if (lab == sel)
                         match = 1;
-                    skip_sep();
+                    pas_skip_sep();
                 }
                 if (*ep == ':')
                     ep++;
                 if (match && !done) {
-                    exec_stmt();
+                    pas_exec_stmt();
                     done = 1;
-                } else if (pkw("BEGIN"))
-                    skip_block();
+                } else if (pas_pkw("BEGIN"))
+                    pas_skip_block();
                 else {
                     int nest;
                     nest = 0;
@@ -625,78 +315,78 @@ static void exec_stmt(void)
                         else if (*ep == ';' &&
                                  nest == 0)
                             break;
-                        else if (ppeek("END") &&
+                        else if (pas_ppeek("END") &&
                                  nest == 0)
                             break;
                         ep++;
                     }
                 }
-                skip_sep();
+                pas_skip_sep();
                 if (*ep == ';')
                     ep++;
             }
         }
         return;
     }
-    if (ppeek("WRITELN") || ppeek("WRITE")) {
-        int nl;
-        nl = ppeek("WRITELN");
-        if (nl)
-            pkw("WRITELN");
-        else
-            pkw("WRITE");
-        skip_sep();
-        if (*ep == '(') {
-            ep++;
-            print_expr_list(0);
-            skip_sep();
-            if (*ep == ')')
-                ep++;
-        }
-        if (nl)
-            out_s("\r\n");
+    if (pas_exec_io())
+        return;
+    if (pas_pkw("EXIT")) {
+        pas_flow = 1;
         return;
     }
-    if (ppeek("READLN") || ppeek("READ")) {
-        if (ppeek("READLN"))
-            pkw("READLN");
+    if (pas_pkw("WITH")) {
+        char saved_prefix[NAMELEN];
+        read_name(name);
+        pas_pkw("DO");
+        s_ncpy(saved_prefix,
+               tclas_with_prefix, NAMELEN);
+        s_ncpy(tclas_with_prefix, name,
+               NAMELEN);
+        pas_exec_stmt();
+        s_ncpy(tclas_with_prefix,
+               saved_prefix, NAMELEN);
+        return;
+    }
+    if (pas_ppeek("NEW") || pas_ppeek("DISPOSE")) {
+        int isnew;
+        isnew = pas_ppeek("NEW");
+        if (isnew)
+            pas_pkw("NEW");
         else
-            pkw("READ");
-        int ok;
-        skip_sep();
-        if (*ep == '(') {
+            pas_pkw("DISPOSE");
+        pas_skip_sep();
+        if (*ep == '(')
             ep++;
-            for (;;) {
-                read_name(name);
-                if (!name[0])
+        read_name(name);
+        pas_skip_sep();
+        if (*ep == ')')
+            ep++;
+        if (isnew) {
+            int i;
+            for (i = 0; i < HEAPN; i++)
+                if (!heapused[i])
                     break;
-                v = next_arg_int(&ok);
-                if (!ok)
-                    seterr("READLN needs an "
-                           "argument");
-                else
-                    set_ival(name, -1, v);
-                skip_sep();
-                if (*ep == ',') {
-                    ep++;
-                    continue;
-                }
-                break;
+            if (i >= HEAPN) {
+                seterr("heap full");
+                return;
             }
-            skip_sep();
-            if (*ep == ')')
-                ep++;
+            heapused[i] = 1;
+            heap[i] = 0;
+            set_ival(name, -1, i + 1);
+        } else {
+            int ptr;
+            ptr = get_ival(name, -1);
+            if (ptr >= 1 && ptr <= HEAPN)
+                heapused[ptr - 1] = 0;
+            set_ival(name, -1, 0);
         }
-        return;
-    }
-    if (pkw("EXIT")) {
-        flow = 1;
         return;
     }
     /* assignment or procedure call */
     {
         char *save;
         int idx;
+        int deref;
         save = ep;
         read_name(name);
         if (!name[0]) {
@@ -706,21 +396,123 @@ static void exec_stmt(void)
             return;
         }
         idx = -1;
-        skip_sep();
+        deref = 0;
+        pas_skip_sep();
+        if (*ep == '.' && ep[1] != '.') {
+            char fld[NAMELEN];
+            int j;
+            int k;
+            ep++;
+            read_name(fld);
+            j = s_len(name);
+            if (j < NAMELEN - 2) {
+                name[j] = '.';
+                j++;
+                k = 0;
+                while (fld[k] &&
+                       j < NAMELEN - 1) {
+                    name[j] = fld[k];
+                    j++;
+                    k++;
+                }
+                name[j] = 0;
+            }
+            pas_skip_sep();
+        }
+        if (*ep == '^') {
+            ep++;
+            deref = 1;
+            pas_skip_sep();
+        }
         if (*ep == '[') {
             ep++;
             idx = parse_expr();
-            skip_sep();
+            pas_skip_sep();
             if (*ep == ']')
                 ep++;
-            skip_sep();
+            pas_skip_sep();
         }
         if (ep[0] == ':' && ep[1] == '=') {
+            int ti;
             ep += 2;
-            skip_sep();
+            pas_skip_sep();
+            ti = find_var(name);
+            if (deref) {
+                int ptr;
+                v = parse_expr();
+                ptr = get_ival(name, -1);
+                if (ptr < 1 || ptr > HEAPN)
+                    seterr("nil pointer "
+                           "dereference");
+                else
+                    heap[ptr - 1] = v;
+                return;
+            }
+            if (ti >= 0 && vtype[ti] == 4) {
+                /* record copy: fields by
+                   suffix */
+                char src[NAMELEN];
+                int i;
+                read_name(src);
+                for (i = 0; i < nvar; i++) {
+                    int j;
+                    int sl;
+                    sl = s_len(src);
+                    if (vname[i][sl] != '.')
+                        continue;
+                    for (j = 0; j < sl; j++)
+                        if (vname[i][j] !=
+                            src[j])
+                            break;
+                    if (j < sl)
+                        continue;
+                    {
+                        char dst[NAMELEN];
+                        int k;
+                        k = 0;
+                        while (name[k] &&
+                               k < NAMELEN - 2) {
+                            dst[k] = name[k];
+                            k++;
+                        }
+                        {
+                            int m;
+                            m = sl;
+                            while (vname[i][m] &&
+                                   k < NAMELEN - 1) {
+                                dst[k] =
+                                    vname[i][m];
+                                k++;
+                                m++;
+                            }
+                            dst[k] = 0;
+                        }
+                        if (vtype[i] == 1)
+                            set_sval(dst,
+                                     vsval[i]);
+                        else
+                            set_ival(dst, -1,
+                                     vival[i]);
+                    }
+                }
+                return;
+            }
+            if (ti >= 0 && vtype[ti] == 2) {
+                v = pas_parse_set_expr();
+                set_ival(name, -1, v);
+                return;
+            }
+            if (ti >= 0 && vtype[ti] == 3) {
+                v = pas_parse_real_expr();
+                set_ival(name, -1, v);
+                return;
+            }
             if (is_str_start()) {
                 parse_str(buf, STRLEN);
                 set_sval(name, buf);
+            } else if (pas_ppeek("NIL")) {
+                pas_pkw("NIL");
+                set_ival(name, -1, 0);
             } else {
                 v = parse_expr();
                 set_ival(name, idx, v);
@@ -738,33 +530,37 @@ static void exec_stmt(void)
         }
     }
 }
-static void parse_decls(void)
+void pas_parse_decls(void)
 {
     for (;;) {
-        skip_sep();
-        if (pkw("CONST")) {
-            parse_const_decl();
+        pas_skip_sep();
+        if (pas_pkw("CONST")) {
+            pas_parse_const_decl();
             continue;
         }
-        if (pkw("VAR")) {
-            parse_var_decl();
+        if (pas_pkw("TYPE")) {
+            pas_parse_type_decl();
             continue;
         }
-        if (ppeek("PROCEDURE") ||
-            ppeek("FUNCTION")) {
+        if (pas_pkw("VAR")) {
+            pas_parse_var_decl();
+            continue;
+        }
+        if (pas_ppeek("PROCEDURE") ||
+            pas_ppeek("FUNCTION")) {
             int isfunc;
-            isfunc = ppeek("FUNCTION");
+            isfunc = pas_ppeek("FUNCTION");
             if (isfunc)
-                pkw("FUNCTION");
+                pas_pkw("FUNCTION");
             else
-                pkw("PROCEDURE");
+                pas_pkw("PROCEDURE");
             if (nproc >= MAXPROC) {
                 seterr("too many procedures");
                 return;
             }
             read_name(procname[nproc]);
             procparams[nproc][0] = 0;
-            skip_sep();
+            pas_skip_sep();
             if (*ep == '(') {
                 int j;
                 ep++;
@@ -779,29 +575,58 @@ static void parse_decls(void)
                 if (*ep == ')')
                     ep++;
             }
-            skip_sep();
+            pas_skip_sep();
             if (*ep == ':') {
                 char tn[NAMELEN];
                 ep++;
-                skip_sep();
+                pas_skip_sep();
                 read_name(tn);
             }
-            skip_sep();
+            pas_skip_sep();
             if (*ep == ';')
                 ep++;
-            /* local decls are not supported
-               inside procedures except the
-               frame variables themselves */
-            skip_sep();
-            if (pkw("VAR"))
-                parse_var_decl();
-            skip_sep();
+            /* local declarations: record the
+               text, parse it in the call
+               frame each call; scan to the
+               body BEGIN (record..end in a
+               local type does not count) */
+            pas_skip_sep();
+            proclocal[nproc] = ep;
+            {
+                int rdepth;
+                rdepth = 0;
+                for (;;) {
+                    pas_skip_sep();
+                    if (*ep == 0)
+                        break;
+                    if (rdepth == 0 &&
+                        pas_ppeek("BEGIN"))
+                        break;
+                    if (pas_ppeek("RECORD")) {
+                        pas_pkw("RECORD");
+                        rdepth++;
+                        continue;
+                    }
+                    if (rdepth > 0 &&
+                        pas_ppeek("END")) {
+                        pas_pkw("END");
+                        rdepth--;
+                        continue;
+                    }
+                    if (is_str_start()) {
+                        char tmp[STRLEN];
+                        parse_str(tmp, STRLEN);
+                        continue;
+                    }
+                    ep++;
+                }
+            }
             procbody[nproc] = ep;
             procisfunc[nproc] = isfunc;
             nproc++;
-            if (pkw("BEGIN"))
-                skip_block();
-            skip_sep();
+            if (pas_pkw("BEGIN"))
+                pas_skip_block();
+            pas_skip_sep();
             if (*ep == ';')
                 ep++;
             continue;
@@ -812,22 +637,30 @@ static void parse_decls(void)
 int run_pascal(void)
 {
     tclas_call_hook = pascal_call;
+    tclas_deref_hook = pas_deref;
+    tclas_with_prefix[0] = 0;
+    ntype = 0;
+    {
+        int i;
+        for (i = 0; i < HEAPN; i++)
+            heapused[i] = 0;
+    }
     nproc = 0;
-    depth = 0;
-    flow = 0;
+    pas_depth = 0;
+    pas_flow = 0;
     ep = srcbuf;
-    skip_sep();
-    if (pkw("PROGRAM")) {
+    pas_skip_sep();
+    if (pas_pkw("PROGRAM")) {
         char name[NAMELEN];
         read_name(name);
-        skip_sep();
+        pas_skip_sep();
         if (*ep == ';')
             ep++;
     }
-    parse_decls();
-    skip_sep();
-    if (pkw("BEGIN"))
-        exec_block();
+    pas_parse_decls();
+    pas_skip_sep();
+    if (pas_pkw("BEGIN"))
+        pas_exec_block();
     else
         seterr("BEGIN expected");
     return eerr ? 1 : 0;

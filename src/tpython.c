@@ -11,7 +11,10 @@
  * min/max/sum/sorted/chr/ord/type, string
  * and list methods (append/pop/upper/lower/
  * strip/split/join), indexing and slicing,
- * augmented assignment.  Integers only: /
+ * augmented assignment.  B37: open() file
+ * objects (read/readline/readlines/write/
+ * writelines/close/seek/tell, with-block,
+ * for-line iteration).  Integers only: /
  * is floor division, like //.  No classes,
  * dicts, tuples, float, exceptions or
  * comprehensions.
@@ -197,6 +200,8 @@ int truthy(Val *v)
         return v->s[0] != 0;
     if (v->t == T_LIST)
         return llen[v->n] > 0;
+    if (v->t == T_FILE)
+        return !pyf_closed(v->n);
     return v->n != 0;
 }
 int to_int(Val *v)
@@ -263,6 +268,8 @@ void val_str(Val *v, char *buf, int cap,
                cap - s_len(buf));
     } else if (v->t == T_MOD)
         s_ncpy(buf, "<module sys>", cap);
+    else if (v->t == T_FILE)
+        s_ncpy(buf, "<file>", cap);
     else {
         /* int */
         {

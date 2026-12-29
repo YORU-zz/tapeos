@@ -7,20 +7,23 @@ int __cc_peek16(int addr);
 int __cc_fs_begin(void);
 int __cc_fs_find(void);
 int __cc_blk_read(int drv, int rec, char *buf);
-#define MAXLINE 128
-#define SRCSZ 2560
-#define MAXVAR 40
-#define MAXFUNC 12
-#define MAXLIST 10
-#define MAXITEM 24
+#define MAXLINE 80
+#define SRCSZ 1536
+#define MAXVAR 32
+#define MAXFUNC 10
+#define MAXLIST 8
+#define MAXITEM 16
 #define NAMELEN 13
-#define STRPOOL 512
+#define STRPOOL 384
 #define T_NONE 0
 #define T_INT 1
 #define T_STR 2
 #define T_LIST 3
 #define T_BOOL 4
 #define T_MOD 5
+#define T_FILE 6
+#define PYFILE_CAP 512
+#define PYFILE_MAX 1
 typedef struct Val { int t; int n; char *s; } Val;
 extern char srcbuf[SRCSZ];
 extern char *ltext[MAXLINE];
@@ -106,3 +109,18 @@ int contains(Val *cont, Val *item);
 int next_indent(int start, int end);
 void do_assign(char *lhs, char *op);
 void exec_simple(char *text);
+/* B37 file objects (tpython7.c) */
+extern char pyf_buf[PYFILE_MAX][PYFILE_CAP];
+extern int pyf_len[PYFILE_MAX];
+extern int pyf_pos[PYFILE_MAX];
+extern int pyf_mode[PYFILE_MAX];
+int pyf_flush(int idx);
+int pyf_open(char *name, char *mode);
+int pyf_read(int idx, char *buf, int cap,
+             int count);
+int pyf_readline(int idx, char *buf, int cap);
+int pyf_write(int idx, char *data);
+int pyf_close(int idx);
+int pyf_closed(int idx);
+int pyf_tell(int idx);
+int pyf_seek(int idx, int pos);

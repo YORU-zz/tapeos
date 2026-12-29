@@ -157,6 +157,7 @@ Val *builtin(char *name, Val *args, int n,
             else if (args[0].t == T_STR) tn = "str";
             else if (args[0].t == T_LIST) tn = "list";
             else if (args[0].t == T_BOOL) tn = "bool";
+            else if (args[0].t == T_FILE) tn = "file";
         }
         return mk(T_STR, 0, pool_str(tn, s_len(tn)));
     }
@@ -174,6 +175,23 @@ Val *builtin(char *name, Val *args, int n,
                 litems[li][llen[li]++] = *mk(T_STR, 0, pool_str(buf, 1));
             }
         return mk(T_LIST, li, NULL);
+    }
+    if (s_eq(name, "open")) {
+        int idx;
+        if (n < 1 || args[0].t != T_STR) {
+            seterr("open() needs a path");
+            return mknone();
+        }
+        idx = pyf_open(args[0].s,
+                       n > 1 &&
+                       args[1].t == T_STR
+                           ? args[1].s
+                           : "r");
+        if (idx < 0) {
+            seterr("open() failed");
+            return mknone();
+        }
+        return mk(T_FILE, idx, NULL);
     }
     *handled = 0;
     return mknone();

@@ -9,22 +9,22 @@ static Val *parse_rel(void)
     for (;;) {
         if (eat("<=")) {
             b = parse_add();
-            r = to_int(a) <= to_int(b);
+            r = to_milli(a) <= to_milli(b);
         } else if (eat(">=")) {
             b = parse_add();
-            r = to_int(a) >= to_int(b);
+            r = to_milli(a) >= to_milli(b);
         } else if (eat("<")) {
             b = parse_add();
             if (a->t == T_STR && b->t == T_STR)
                 r = strcmp_(a->s, b->s) < 0;
             else
-                r = to_int(a) < to_int(b);
+                r = to_milli(a) < to_milli(b);
         } else if (eat(">")) {
             b = parse_add();
             if (a->t == T_STR && b->t == T_STR)
                 r = strcmp_(a->s, b->s) > 0;
             else
-                r = to_int(a) > to_int(b);
+                r = to_milli(a) > to_milli(b);
         } else
             return a;
         a = mk(T_BOOL, r, "");
@@ -49,6 +49,24 @@ static Val *parse_eq(void)
         } else if (eat("!=")) {
             b = parse_rel();
             r = !val_eq(a, b, 0);
+        } else if (peek_tok("instanceof")) {
+            char cname2[NAMELEN];
+            int ci;
+            int oc;
+            eat("instanceof");
+            read_name(cname2);
+            ci = find_class(cname2);
+            r = 0;
+            if (a->t == T_OBJ && ci >= 0) {
+                oc = oclass[a->n];
+                while (oc >= 0) {
+                    if (oc == ci) {
+                        r = 1;
+                        break;
+                    }
+                    oc = cparent[oc];
+                }
+            }
         } else
             return a;
         a = mk(T_BOOL, r, "");
@@ -126,7 +144,18 @@ Val *parse_assign(void)
                         eat("=");
                     cur = get_var(name);
                     v = parse_assign();
-                    if (cur->t == T_ARR) {
+                    if (cur->t == T_OBJ &&
+                        idx->t == T_STR) {
+                        if (op) {
+                            Val old;
+                            old = *obj_get(
+                                cur->n, idx->s);
+                            v = arith(&old, v,
+                                      op);
+                        }
+                        obj_set(cur->n, idx->s,
+                                v);
+                    } else if (cur->t == T_ARR) {
                         int i;
                         i = to_int(idx);
                         if (i >= 0 &&
@@ -144,6 +173,36 @@ Val *parse_assign(void)
                 }
             }
             ep = save;
+        } else if (*ep == '.') {
+            char prop[NAMELEN];
+            ep++;
+            read_name(prop);
+            skip_ws();
+            if ((*ep == '=' && ep[1] != '=') ||
+                peek_tok("+=") ||
+                peek_tok("-=")) {
+                op = 0;
+                if (eat("+="))
+                    op = '+';
+                else if (eat("-="))
+                    op = '-';
+                else
+                    eat("=");
+                cur = get_var(name);
+                v = parse_assign();
+                if (cur->t == T_OBJ) {
+                    if (op) {
+                        Val old;
+                        old = *obj_get(cur->n,
+                                       prop);
+                        v = arith(&old, v, op);
+                    }
+                    obj_set(cur->n, prop, v);
+                }
+                return mk(v->t, v->n, v->s);
+            }
+            ep = save;
+            return parse_ternary();
         } else if ((*ep == '=' && ep[1] != '=') ||
                    peek_tok("+=") || peek_tok("-=") ||
                    peek_tok("*=") || peek_tok("/=") ||

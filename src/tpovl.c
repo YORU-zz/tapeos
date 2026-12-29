@@ -3,7 +3,13 @@
    drive TPERL was launched from and caches start
    record/size in the asm manager tables; later
    loads are pure sector reads (or EMM cache
-   copies).  Adapted from src/ccovl.c. */
+   copies).  Adapted from src/ccovl.c.
+   B37: the overlay-cache extent also carries
+   the system/exec snapshot area (12 extra EMM
+   pages after the cache, same shape and same
+   one-extent rule as TASH in src/tashovl.c);
+   without it system/exec refuse with -1 and
+   TPERL itself is unaffected. */
 extern int __ovl_rec[];
 extern int __ovl_size[];
 extern int __ovl_drv;
@@ -25,6 +31,8 @@ int tp_main(int argc, char **argv);
 #define K_NAMEBUF 0xE358
 #define K_CURDRV 0xE904
 int __ovl_try_ovla(int drv);
+extern int tp_exec_ok;
+extern char tp_exec_base[3];
 static void ovl_puts(char *s)
 {
     int i;
@@ -52,9 +60,19 @@ static void ovl_emm_preload(void)
         off &= 4095;
         id++;
     }
-    head = __ovl_emm_alloc(pages);
-    if (head < 0)
-        return;
+    head = __ovl_emm_alloc(pages + 12);
+    if (head >= 0) {
+        int ehead;
+        ehead = head + pages;
+        tp_exec_base[0] = 16;
+        tp_exec_base[1] = (ehead & 15) << 4;
+        tp_exec_base[2] = ehead >> 4;
+        tp_exec_ok = 1;
+    } else {
+        head = __ovl_emm_alloc(pages);
+        if (head < 0)
+            return;
+    }
     page = head;
     off = 16;
     id = 1;

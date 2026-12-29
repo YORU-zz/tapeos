@@ -344,3 +344,5 @@ char *libpath_str(void);
 char *path_str(void);
 void init_inc_env(void);
 int tp_main(int argc, char **argv);
+extern int tp_exec_ok;
+extern char tp_exec_base[3];

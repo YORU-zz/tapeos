@@ -1,9 +1,12 @@
 #include "tperl.h"
+int tp_rx_strip_x(char *pat, int len,
+                  int xmode);
 Val *regex_op(Val *lhs, int negate, int ctx)
 {
     int kind = 'm';     /* m s t */
     int close, len, icase = 0, global = 0;
     int eflag = 0;
+    int xflag = 0;
     int tr_del = 0, tr_sq = 0, tr_comp = 0;
     char *pat_raw, *repl_raw = 0;
     int repl_len = 0;
@@ -53,8 +56,10 @@ Val *regex_op(Val *lhs, int negate, int ctx)
         else if (*p == 's' && kind == 't')
             tr_sq = 1;
         else if (*p == 'c') tr_comp = 1;
-        /* m s x o flags accepted, ignored
-         * (x: no whitespace skipping) */
+        else if (*p == 'x' && kind != 't')
+            xflag = 1;
+        /* m s o flags accepted, ignored;
+         * x strips whitespace (B37) */
         p++;
     }
     if (!lhs) lhs = vstr("");
@@ -154,6 +159,8 @@ Val *regex_op(Val *lhs, int negate, int ctx)
     interp_mode = 1;
     patv = interp(pat_raw, len);
     interp_mode = 0;
+    patv->len = tp_rx_strip_x(patv->s,
+                           patv->len, xflag);
     hfree(pat_raw);
     if (kind == 'm') {
         if (global && ctx) {

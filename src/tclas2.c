@@ -1,19 +1,56 @@
 /* tclas2.c - Tiny COBOL front end.
  * Subset: divisions, WORKING-STORAGE with
- * PIC 9/X, OCCURS, VALUE; MOVE, COMPUTE,
- * ADD/SUBTRACT/MULTIPLY/DIVIDE (TO/FROM/
- * BY/INTO and GIVING), DISPLAY, ACCEPT
- * (from argv), IF/ELSE/END-IF, PERFORM
- * paragraph / n TIMES / UNTIL / VARYING,
- * GO TO, STOP RUN.  Integers and short
- * strings only; no files, no COPY, no
- * EVALUATE, no decimal PIC scaling. */
+ * PIC 9/X, OCCURS, VALUE, group items;
+ * MOVE, COMPUTE, ADD/SUBTRACT/MULTIPLY/
+ * DIVIDE (TO/FROM/BY/INTO and GIVING),
+ * DISPLAY, ACCEPT (from argv), IF/ELSE/
+ * END-IF, PERFORM paragraph / n TIMES /
+ * UNTIL / VARYING, GO TO, STOP RUN.
+ * B37: EVALUATE/WHEN/WHEN OTHER, COPY
+ * copybook inclusion (DATA and PROCEDURE),
+ * and sequential file IO (SELECT ASSIGN,
+ * FD, OPEN INPUT/OUTPUT/EXTEND, READ
+ * [INTO] [AT END], WRITE/REWRITE [FROM],
+ * CLOSE, FILE STATUS) over the shared
+ * tclas7 text-file layer (one file, line
+ * records).  Integers and short strings
+ * only; no decimal PIC scaling (the core
+ * expression layer is integer; documented
+ * empty cell). */
 #include "tclas.h"
-static int proc_start;
-static int flow; /* 1 goto 2 stop */
+int cob_flow; /* 1 goto 2 stop */
 static int goto_pc;
 static int depth;
-static char *trim(char *p)
+/* shared with tclas8.c (B37 split for CC's
+   per-file relocation cap) */
+#define MAXFILE 4
+#define MAXGROUP 8
+#define MAXFIELD 8
+extern char fname_[MAXFILE][NAMELEN];
+extern char fpath[MAXFILE][48];
+extern char frec[MAXFILE][NAMELEN];
+extern char fstatus[MAXFILE][NAMELEN];
+extern int nfile;
+extern int fopen_idx;
+extern char gname_[MAXGROUP][NAMELEN];
+extern char gfield[MAXGROUP][MAXFIELD][NAMELEN];
+extern int gnfield[MAXGROUP];
+extern int ngroup;
+extern int proc_start;
+int find_file(char *name);
+void set_status(int fi, char *code);
+int find_group(char *name);
+int copy_load(char *name);
+void copy_restore(void);
+void read_copy_name(char *buf, int cap);
+void parse_data(void);
+int cob_eval_cond(void);
+int cob_find_block_end(int start, int end,
+                       char *endkw, int *else_pc);
+int cob_exec_range(int start, int end);
+int cob_exec_ext(int *pc, int end);
+char *cob_trim(char *p);
+char *cob_trim(char *p)
 {
     int len;
     while (*p == ' ' || *p == '\t')
@@ -28,7 +65,7 @@ static char *trim(char *p)
 static int is_para(char *p, char *name)
 {
     int len;
-    p = trim(p);
+    p = cob_trim(p);
     len = s_len(p);
     if (len < 2 || p[len - 1] != '.')
         return 0;
@@ -47,7 +84,7 @@ static int find_para(char *name)
             return i;
     return -1;
 }
-static int eval_cond(void)
+int cob_eval_cond(void)
 {
     char name[NAMELEN];
     char buf[STRLEN];
@@ -100,8 +137,8 @@ static void assign_target(char *name, int isstr,
     else
         set_ival(name, idx, ival);
 }
-static int exec_range(int start, int end);
-static int find_block_end(int start, int end,
+int cob_exec_range(int start, int end);
+int cob_find_block_end(int start, int end,
                           char *endkw, int *else_pc)
 {
     int i;
@@ -110,9 +147,10 @@ static int find_block_end(int start, int end,
     *else_pc = -1;
     for (i = start; i < end; i++) {
         char *p;
-        p = trim(ltext[i]);
+        p = cob_trim(ltext[i]);
         ep = p;
-        if (peek_kw("IF") || peek_kw("PERFORM"))
+        if (peek_kw("IF") || peek_kw("PERFORM") ||
+            peek_kw("EVALUATE"))
             nest++;
         else if (peek_kw(endkw)) {
             if (nest == 0)
@@ -123,7 +161,10 @@ static int find_block_end(int start, int end,
     }
     return end;
 }
-static void exec_stmt(char *p, int *pc, int end)
+
+void cob_exec_stmt(char *p, int *pc, int end);
+int cob_exec_range(int start, int end);
+void cob_exec_stmt(char *p, int *pc, int end)
 {
     char name[NAMELEN];
     char name2[NAMELEN];
@@ -152,6 +193,45 @@ static void exec_stmt(char *p, int *pc, int end)
     }
     if (kw("MOVE")) {
         int isstr;
+        {
+            char *save;
+            char gsrc[NAMELEN];
+            save = ep;
+            read_name(gsrc);
+            skip_ws();
+            if (gsrc[0] && peek_kw("TO") &&
+                find_group(gsrc) >= 0) {
+                int gi;
+                int gj;
+                int k;
+                gi = find_group(gsrc);
+                kw("TO");
+                read_name(name);
+                gj = find_group(name);
+                if (gj < 0) {
+                    seterr("MOVE group target");
+                    return;
+                }
+                for (k = 0; k < gnfield[gi] &&
+                            k < gnfield[gj]; k++) {
+                    int si;
+                    si = find_var(
+                        gfield[gi][k]);
+                    if (si >= 0 &&
+                        vtype[si] == 1)
+                        set_sval(gfield[gj][k],
+                                 vsval[si]);
+                    else
+                        set_ival(gfield[gj][k],
+                                 -1,
+                                 get_ival(
+                                   gfield[gi][k],
+                                   -1));
+                }
+                return;
+            }
+            ep = save;
+        }
         skip_ws();
         isstr = is_str_start();
         if (isstr)
@@ -247,23 +327,23 @@ static void exec_stmt(char *p, int *pc, int end)
         int cond;
         int else_pc;
         int end_pc;
-        cond = eval_cond();
+        cond = cob_eval_cond();
         skip_ws();
         if (*ep) {
             /* single-line IF: rest is a stmt,
                optional ELSE part is not split */
             if (cond)
-                exec_stmt(ep, pc, end);
+                cob_exec_stmt(ep, pc, end);
             return;
         }
-        end_pc = find_block_end(*pc + 1, end,
+        end_pc = cob_find_block_end(*pc + 1, end,
                                 "END-IF", &else_pc);
         if (cond)
-            exec_range(*pc + 1,
+            cob_exec_range(*pc + 1,
                        else_pc >= 0 ? else_pc
                                     : end_pc);
         else if (else_pc >= 0)
-            exec_range(else_pc + 1, end_pc);
+            cob_exec_range(else_pc + 1, end_pc);
         *pc = end_pc;
         return;
     }
@@ -272,17 +352,17 @@ static void exec_stmt(char *p, int *pc, int end)
         int end_pc;
         skip_ws();
         if (kw("UNTIL")) {
-            end_pc = find_block_end(*pc + 1, end,
+            end_pc = cob_find_block_end(*pc + 1, end,
                                     "END-PERFORM",
                                     &else_pc);
             depth++;
-            while (!eerr && !flow) {
+            while (!eerr && !cob_flow) {
                 char *save;
                 save = ep;
-                if (eval_cond())
+                if (cob_eval_cond())
                     break;
                 ep = save;
-                exec_range(*pc + 1, end_pc);
+                cob_exec_range(*pc + 1, end_pc);
             }
             depth--;
             *pc = end_pc;
@@ -302,16 +382,16 @@ static void exec_stmt(char *p, int *pc, int end)
                 by = parse_expr();
             kw("UNTIL");
             condp = ep;
-            end_pc = find_block_end(*pc + 1, end,
+            end_pc = cob_find_block_end(*pc + 1, end,
                                     "END-PERFORM",
                                     &else_pc);
             set_ival(varname, -1, from);
             depth++;
-            while (!eerr && !flow) {
+            while (!eerr && !cob_flow) {
                 ep = condp;
-                if (eval_cond())
+                if (cob_eval_cond())
                     break;
-                exec_range(*pc + 1, end_pc);
+                cob_exec_range(*pc + 1, end_pc);
                 set_ival(varname, -1,
                          get_ival(varname, -1) + by);
             }
@@ -328,13 +408,13 @@ static void exec_stmt(char *p, int *pc, int end)
                 int n;
                 int i;
                 n = get_ival(name, -1);
-                end_pc = find_block_end(
+                end_pc = cob_find_block_end(
                     *pc + 1, end, "END-PERFORM",
                     &else_pc);
                 depth++;
                 for (i = 0; i < n && !eerr &&
-                            !flow; i++)
-                    exec_range(*pc + 1, end_pc);
+                            !cob_flow; i++)
+                    cob_exec_range(*pc + 1, end_pc);
                 depth--;
                 *pc = end_pc;
                 return;
@@ -345,13 +425,13 @@ static void exec_stmt(char *p, int *pc, int end)
                 int i;
                 n = parse_expr();
                 kw("TIMES");
-                end_pc = find_block_end(
+                end_pc = cob_find_block_end(
                     *pc + 1, end, "END-PERFORM",
                     &else_pc);
                 depth++;
                 for (i = 0; i < n && !eerr &&
-                            !flow; i++)
-                    exec_range(*pc + 1, end_pc);
+                            !cob_flow; i++)
+                    cob_exec_range(*pc + 1, end_pc);
                 depth--;
                 *pc = end_pc;
                 return;
@@ -380,12 +460,15 @@ static void exec_stmt(char *p, int *pc, int end)
                 if (depth > 24)
                     seterr("PERFORM too deep");
                 else
-                    exec_range(target + 1, tend);
+                    cob_exec_range(target + 1, tend);
                 depth--;
             }
         }
         return;
     }
+
+    if (cob_exec_ext(pc, end))
+        return;
     if (kw("GO")) {
         kw("TO");
         read_name(name);
@@ -393,35 +476,36 @@ static void exec_stmt(char *p, int *pc, int end)
         if (goto_pc < 0)
             seterr("unknown paragraph");
         else
-            flow = 1;
+            cob_flow = 1;
         return;
     }
     if (kw("STOP")) {
-        flow = 2;
+        cob_flow = 2;
         stopped = 1;
         return;
     }
     if (kw("EXIT")) {
-        flow = 2;
+        cob_flow = 2;
         stopped = 1;
         return;
     }
     if (kw("CONTINUE"))
         return;
     if (kw("ELSE") || kw("END-IF") ||
-        kw("END-PERFORM"))
+        kw("END-PERFORM") ||
+        kw("END-EVALUATE") || kw("WHEN"))
         return;
     seterr("unknown COBOL statement");
 }
-static int exec_range(int start, int end)
+int cob_exec_range(int start, int end)
 {
     int pc;
     char nm[NAMELEN];
     pc = start;
-    while (pc < end && !eerr && !flow) {
+    while (pc < end && !eerr && !cob_flow) {
         char *p;
         curline = pc + 1;
-        p = trim(ltext[pc]);
+        p = cob_trim(ltext[pc]);
         if (p[0] == 0 || p[0] == '*') {
             pc++;
             continue;
@@ -439,111 +523,32 @@ static int exec_range(int start, int end)
                   p[len - 2] <= '9'))
                 p[len - 1] = 0;
         }
-        exec_stmt(p, &pc, end);
+        cob_exec_stmt(p, &pc, end);
         pc++;
     }
     return pc;
 }
-static void parse_data(void)
-{
-    int i;
-    int in_data;
-    char name[NAMELEN];
-    char buf[STRLEN];
-    in_data = 0;
-    proc_start = nlines;
-    for (i = 0; i < nlines; i++) {
-        char *p;
-        p = trim(ltext[i]);
-        ep = p;
-        if (peek_kw("DATA")) {
-            in_data = 1;
-            continue;
-        }
-        if (peek_kw("PROCEDURE")) {
-            proc_start = i + 1;
-            in_data = 0;
-            break;
-        }
-        if (!in_data)
-            continue;
-        /* level name PIC ... [OCCURS n]
-           [VALUE v] */
-        skip_ws();
-        if (*ep < '0' || *ep > '9')
-            continue;
-        while (*ep >= '0' && *ep <= '9')
-            ep++;
-        read_name(name);
-        if (!name[0] || s_eq(name, "FILLER"))
-            continue;
-        {
-            int type;
-            int dim;
-            int hasval;
-            int val;
-            type = 0;
-            dim = 0;
-            hasval = 0;
-            val = 0;
-            buf[0] = 0;
-            while (*ep) {
-                if (kw("PIC") || kw("PICTURE")) {
-                    skip_ws();
-                    if (*ep == 'X' || *ep == 'A')
-                        type = 1;
-                    while (*ep && *ep != ' ' &&
-                           *ep != '\t')
-                        ep++;
-                } else if (kw("OCCURS")) {
-                    dim = parse_expr();
-                } else if (kw("VALUE")) {
-                    skip_ws();
-                    if (is_str_start()) {
-                        parse_str(buf, STRLEN);
-                        type = 1;
-                    } else
-                        val = parse_expr();
-                    hasval = 1;
-                } else if (*ep == '.')
-                    break;
-                else {
-                    /* skip a word */
-                    while (*ep && *ep != ' ' &&
-                           *ep != '\t')
-                        ep++;
-                }
-                skip_ws();
-            }
-            make_var(name, type, dim);
-            if (hasval) {
-                if (type)
-                    set_sval(name, buf);
-                else
-                    set_ival(name, -1, val);
-            }
-        }
-    }
-    if (proc_start >= nlines)
-        proc_start = 0;
-}
 int run_cobol(void)
 {
-    flow = 0;
+    cob_flow = 0;
     depth = 0;
+    nfile = 0;
+    ngroup = 0;
+    fopen_idx = -1;
     parse_data();
     for (;;) {
-        exec_range(proc_start, nlines);
-        if (flow == 1 && !eerr) {
+        cob_exec_range(proc_start, nlines);
+        if (cob_flow == 1 && !eerr) {
             int target;
             target = goto_pc;
-            flow = 0;
-            exec_range(target + 1, nlines);
-            if (flow == 1)
+            cob_flow = 0;
+            cob_exec_range(target + 1, nlines);
+            if (cob_flow == 1)
                 continue;
         }
         break;
     }
+    if (tf_isopen())
+        tf_close();
     return eerr ? 1 : 0;
 }
-

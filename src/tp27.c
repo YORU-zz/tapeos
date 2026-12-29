@@ -1,4 +1,23 @@
 #include "tperl.h"
+int tp_system_args(Val **args, int n);
+
+/* B37 system/exec.  On TapeOS the child runs
+ * through PATHRUN -x (PATH/LIBPATH search,
+ * #! dispatch, flat/TOSR/RREL images) with
+ * the whole 0x4000-0xDFFF span snapshotted
+ * to the EMM extent ovl_init reserved, the
+ * TASH external-exec shape (src/tash20.c +
+ * src/tashexec.z80).  system returns the
+ * child's exit code shifted left 8, Perl
+ * style ($? >> 8), or -1 when refused (no
+ * EMM extent, no PATHRUN, command line past
+ * the ARGBUF cap of 8 tokens / 46 bytes).
+ * A single string argument is split on
+ * spaces (no shell: no pipes, redirection
+ * or quoting).  exec runs the child the
+ * same way and then exits with its code;
+ * the process image is not replaced, so
+ * END blocks do not run (documented). */
 Val *builtin3_c(char *name, int ctx)
 {
     Val *args[MAXARG];
@@ -17,18 +36,34 @@ Val *builtin3_c(char *name, int ctx)
         }
     }
     if (scmp(name, "system") == 0 ||
-        scmp(name, "exec") == 0 ||
-        scmp(name, "time") == 0 ||
+        scmp(name, "exec") == 0) {
+        int isexec;
+        int rc;
+        isexec = name[0] == 'e';
+        n = parse_args(args, MAXARG);
+        rc = tp_system_args(args, n);
+        free_args(args, n);
+        if (isexec) {
+            if (rc < 0) {
+                die_msg("exec failed");
+                return 0;
+            }
+            exitcode = rc;
+            nend = 0;
+            flow = 5;
+            return vnum(0);
+        }
+        if (rc < 0)
+            return vnum(-1);
+        return vnum(rc << 8);
+    }
+    if (scmp(name, "time") == 0 ||
         scmp(name, "localtime") == 0 ||
         scmp(name, "gmtime") == 0 ||
         scmp(name, "caller") == 0 ||
         scmp(name, "pos") == 0) {
         n = parse_args(args, MAXARG);
         free_args(args, n);
-        if (name[0] == 's' || name[0] == 'e') {
-            die_msg("system/exec not supported");
-            return 0;
-        }
         if (ctx) { set_list(args, 0); return 0; }
         return vnum(0);
     }

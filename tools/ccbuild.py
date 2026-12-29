@@ -353,7 +353,8 @@ def main():
                "tpython",
                "tpython2", "tpython3",
                "tpython4", "tpython5",
-               "tpython6", "tpython7", "tforth", "tforth2",
+               "tpython6", "tpython7", "tpython8",
+               "tforth", "tforth2",
                "tforth3", "tforth4", "tforth5",
                "tforth6", "tforth7",
                "thsp", "thsp2", "thsp3",
@@ -393,7 +394,8 @@ def main():
                "tash22", "tash23", "tash24",
                "tashglob", "tashovl",
                "tpjs2", "tpjs3", "tpjs4",
-               "tpjs5", "tpjs6", "tlua", "tlua2",
+               "tpjs5", "tpjs6", "tpjs7", "tpjs8",
+               "tlua", "tlua2",
                "tlua3", "tlua4", "tlua5",
                "tlua6", "tlua7", "tlua8",
                "tlua9", "tlua10", "tlua11", "tlua12",
@@ -422,6 +424,9 @@ def main():
                "trust19", "trust20", "trust21", "trustovl",
                "tclas", "tclas2",
                "tclas3", "tclas4", "tclas5", "tclas6", "tclas7",
+               "tclas8", "tclas9", "tclas10",
+               "tclasa", "tclasb", "tclasc", "tclasd",
+               "tclas11",
                "tcobol", "tfort", "tpascal",
                "lint", "lint2", "fmt", "prof", "prof2", "toolio",
                "kprof",
@@ -446,6 +451,12 @@ def main():
                    or tu.startswith("trust")
                    or tu == "devctrl"
                    or tu == "dterm"
+                   or (tu.startswith("tpython")
+                       and tu != "tpython2")
+                   or tu.startswith("tpjs")
+                   or (tu.startswith("tclas")
+                       and tu not in ("tclas3",
+                                      "tclas8"))
                    else None)
     # ccrt full (library) and truncated (CC resident:
     # cut the CFIO/signal/exec tail, library-only)
@@ -1254,7 +1265,7 @@ crt_main_call:
             if tu == "rgedit" else \
             [f"{OBJ}/m4{c}.obj" for c in "bcdefgh"] \
             if tu == "m4" else \
-            [f"{OBJ}/tpython{c}.obj" for c in "234567"] \
+            [f"{OBJ}/tpython{c}.obj" for c in "2345678"] \
             if tu == "tpython" else \
             [f"{OBJ}/tforth{c}.obj" for c in "234567"] \
             if tu == "tforth" else \
@@ -1273,13 +1284,17 @@ crt_main_call:
             [f"{OBJ}/trust{i}.obj"
              for i in range(2, 20)] \
             if tu == "trust" else \
-            [f"{OBJ}/tpjs{c}.obj" for c in "23456"] \
+            [f"{OBJ}/tpjs{c}.obj" for c in "2345678"] \
             if tu == "tpjs" else \
             [f"{OBJ}/tclas{c}.obj"
-             for c in ["", {"tcobol": "2",
-                            "tfort": "3",
-                            "tpascal": "4"}[tu],
-                       "5", "6", "7"]] \
+             for c in [""] +
+                      {"tcobol": ["2", "8", "7"],
+                       "tfort": ["3", "9", "10",
+                                 "11"],
+                       "tpascal": ["4", "a", "b",
+                                   "c", "d",
+                                   "11"]}[tu] +
+                      ["5", "6"]] \
             if tu in ("tcobol", "tfort",
                       "tpascal") else \
             [f"{OBJ}/tiad2.obj", f"{OBJ}/tiad3.obj",
@@ -1494,9 +1509,22 @@ crt_main_call:
     # call locality (seed = largest remaining TU, then
     # the TU with most references to/from the group
     # that still fits the seat cap).
-    tp_tus = ["tp%02d" % i for i in range(35)]
+    tp_tus = ["tp%02d" % i for i in range(37)] + \
+        ["tashexec"]
     for tu in tp_tus + ["tpglob", "tpres", "tpovl"]:
+        if tu == "tashexec":
+            continue
         compile_tu(f"{SRC}/{tu}.c", f"{OBJ}/{tu}.obj")
+    # B37: tashexec (system/exec snapshot +
+    # trampoline) joins the TPERL overlays the
+    # same way it joins TASH below; it is
+    # assembled here because the TPERL section
+    # runs before the TASH one.
+    run([PASMO, f"{SRC}/tashexec.z80",
+         f"{OUT}/tashexec.bin", f"{OUT}/tashexec.lst"])
+    mkobj(f"{OUT}/tashexec.bin", f"{OUT}/tashexec.lst",
+          f"{OBJ}/tashexec.obj", "tashexec",
+          srcpath=f"{SRC}/tashexec.z80")
     tp_objs = {tu: parse_obj(f"{OBJ}/{tu}.obj")
                for tu in tp_tus + ["tpglob", "tpres",
                                    "tpovl",
@@ -1539,6 +1567,13 @@ crt_main_call:
             tp_remaining.remove(best)
             gsize += tp_objs[best][0]
         tp_groups.append(grp)
+    # tashexec relocation is page-granular:
+    # pin it first in its group (TASH rule)
+    for grp in tp_groups:
+        if "tashexec" in grp:
+            grp.remove("tashexec")
+            grp.insert(0, "tashexec")
+    print("tperl groups:", tp_groups)
     tp_group_of = {}
     for gi, grp in enumerate(tp_groups, 1):
         for tu in grp:
@@ -1705,6 +1740,8 @@ crt_main_call:
                 os.path.join(OUT, "TPMGR.OBJ"))
     shutil.copy(f"{OBJ}/tpstubs.obj",
                 os.path.join(OUT, "TPSTUB.OBJ"))
+    shutil.copy(f"{OBJ}/tashexec.obj",
+                os.path.join(OUT, "TPEXEC.OBJ"))
     for gi in range(1, len(tp_groups) + 1):
         tag = str(gi) if gi < 10 else chr(ord('A') + gi - 10)
         shutil.copy(f"{OBJ}/tpabs{gi}.obj",

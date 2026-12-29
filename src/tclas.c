@@ -109,6 +109,8 @@ void seterr(char *m)
         emsg = m;
     }
 }
+char tclas_with_prefix[NAMELEN];
+int (*tclas_deref_hook)(char *name);
 int find_var(char *name)
 {
     int i;
@@ -120,6 +122,37 @@ int find_var(char *name)
     for (i = 0; i < nvar; i++)
         if (vframe[i] == 0 && s_eq(vname[i], name))
             return i;
+    /* Pascal WITH: bare field name resolves
+       to prefix.field when it exists */
+    if (tclas_with_prefix[0]) {
+        char full[NAMELEN];
+        int j;
+        int k;
+        j = 0;
+        while (tclas_with_prefix[j] &&
+               j < NAMELEN - 2) {
+            full[j] = tclas_with_prefix[j];
+            j++;
+        }
+        full[j] = '.';
+        j++;
+        k = 0;
+        while (name[k] && j < NAMELEN - 1) {
+            full[j] = name[k];
+            j++;
+            k++;
+        }
+        full[j] = 0;
+        if (curframe > 0)
+            for (i = 0; i < nvar; i++)
+                if (vframe[i] == curframe &&
+                    s_eq(vname[i], full))
+                    return i;
+        for (i = 0; i < nvar; i++)
+            if (vframe[i] == 0 &&
+                s_eq(vname[i], full))
+                return i;
+    }
     return -1;
 }
 int make_var(char *name, int type, int dim)

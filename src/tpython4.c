@@ -114,6 +114,22 @@ int exec_stmt(int i, int end, int indent)
         }
         return j;
     }
+    if (starts_kw(p, "with")) {
+        char name[NAMELEN];
+        Val fv;
+        ep = p + 4;
+        fv = *parse_expr();
+        name[0] = 0;
+        if (match("as"))
+            read_name(name);
+        if (name[0])
+            set_var(name, &fv);
+        exec_range(i + 1, bend,
+                   next_indent(i + 1, bend));
+        if (fv.t == T_FILE)
+            pyf_close(fv.n);
+        return bend;
+    }
     if (starts_kw(p, "while")) {
         int guard;
         guard = 0;
@@ -150,6 +166,29 @@ int exec_stmt(int i, int end, int indent)
             return bend;
         }
         it = *parse_expr();
+        if (it.t == T_FILE) {
+            static char lbuf[512];
+            int r;
+            while (!eerr && flow == 0) {
+                r = pyf_readline(it.n, lbuf,
+                                 512);
+                if (r <= 0)
+                    break;
+                { Val tv; tv = *mk(T_STR, 0,
+                           pool_str(lbuf, r));
+                  set_var(name, &tv); }
+                exec_range(i + 1, bend,
+                           next_indent(i + 1,
+                                       bend));
+                if (flow == 1) {
+                    flow = 0;
+                    break;
+                }
+                if (flow == 2)
+                    flow = 0;
+            }
+            return bend;
+        }
         cnt = 0;
         if (it.t == T_LIST)
             cnt = llen[it.n];
