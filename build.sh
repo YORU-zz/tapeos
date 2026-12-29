@@ -1861,6 +1861,13 @@ printf 'STANDALONE equ 0\n        include "src/yahbi.z80"\n' > build/yahbi-tosd.
 "$PASMO" -I src build/yahbi-tosd.z80 build/yahbi.bin build/yahbi.lst
 printf 'STANDALONE equ 1\n        include "src/yahbi.z80"\n' > build/yahbi-sa.z80
 "$PASMO" -I src build/yahbi-sa.z80 build/yahbi_sa.bin
+python3 - <<'PYEOF'
+import os, sys
+n = os.path.getsize("build/yahbi.bin")
+if n > 0x5000:
+    sys.exit(f"yahbi.bin {n} bytes crosses the 0x9000 SCMCORE seat")
+print(f"yahbi.bin: {n} bytes (below the 0x9000 SCMCORE seat)")
+PYEOF
 # The package's front variant (roadmap 185): the separated
 # form -- the standard nucleus (TOSBODY) plus this front
 # variant as .SHELL, whose boot entry queues the YAHBI

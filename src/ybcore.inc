@@ -273,9 +273,9 @@ stmt_table:
         dw err_syntax, err_syntax, err_syntax
         dw err_syntax, err_syntax, err_syntax
         dw err_syntax, err_syntax
-        ; 0xb6..0xbf unused
-        dw err_syntax, err_syntax, err_syntax, err_syntax
-        dw err_syntax, err_syntax, err_syntax, err_syntax
+        ; 0xb5..0xbb graphics / music (B36), rest unused
+        dw st_pset, st_line, st_circle, st_screen
+        dw st_play, st_play, st_paint, err_syntax
         dw err_syntax, err_syntax
         ; function tokens in statement position:
         dw err_syntax, err_syntax, err_syntax, err_syntax
@@ -1569,6 +1569,7 @@ func_table:
                                       ; PRINT-only
         dw fn_seval, fn_scall, fn_inputs, fn_scmerr
         dw fn_sevals, fn_scalls
+        dw fn_point, fn_argc, fn_args
 ; fn_arg1: '(' expr ')' then pop_num -> FAC
 fn_arg1:
         ld      a, '('

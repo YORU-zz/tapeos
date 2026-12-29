@@ -718,7 +718,7 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 
 ### YAHBI（Yet Another Hu-BASIC Interpreter）
 
-- Hu-BASIC 互換の行番号 BASIC インタープリタです。プロンプトは `Ready` です。JIT はなく、トークン列を毎回読み直す逐次解釈です。受入は 17/17 PASS で、yahbi.d88 として公開済みです。引数対応はロードマップ166で実施済みです（TOSD 形態で `g 4000 NAME` とすると、その BASIC プログラムを読み込んで直ちに実行します。プログラム側へ引数を渡す関数はありません——Hu-BASIC 互換の言語面に無い関数は発明しないという判断です）。
+- Hu-BASIC 互換の行番号 BASIC インタープリタです。プロンプトは `Ready` です。JIT はなく、トークン列を毎回読み直す逐次解釈です。受入は 17/17 PASS で、yahbi.d88 として公開済みです。引数対応はロードマップ166で実施済みです（TOSD 形態で `g 4000 NAME` とすると、その BASIC プログラムを読み込んで直ちに実行します。プログラム側への引数は TapeOS 拡張の `ARGC`／`ARG$(n)` で読めます（2026-12-29、B36。Hu-BASIC の言語面には無い追加と明記）。グラフィック（SCREEN／PSET／LINE／CIRCLE／POINT、LINE 等は GFXDRV 常駐が前提）と PLAY／MUSIC（MMLDRV 常駐が前提、無ければ FC エラー）も同日追加しました。PAINT は裏付けが無く FC エラーの空きセルです）。
 - 詳細：[programs/yahbi.md](programs/yahbi.md)
 
 ### OBASE：OUROBase 小さいデータベース
@@ -882,8 +882,8 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 - 原作第14話で主人公が X1 へ移植する WICS の互換サブセットです。行番号・16ビット整数のみ・`DIM`／`DIM8` ポインタ配列・REPEAT-UNTIL・PRMODE・USR 関数を持ち、WHILE-WEND は味付け追加です。詳細構文は再現側の再構成として言語仕様に明記しています。
 - `r wics` → `g 4000` で対話形式（行番号編集、RUN／LIST／NEW／VLIST／LOAD／SAVE／BYE）、`g 4000 SAMPLE.WIC` でソースファイルを実行して戻ります（引数形式、バナーなし、終了コードつき）。`g 4000 -t` は自己検証です。
 - 実行中は RST 28H 面（C＝機能番号 0〜27 → IOCS、§1.4）を X1 側に新設して設置し、終了時に旧ベクタへ復帰します。
-- `r wicsc` → `g 4000 SAMPLE.WIC SAMPLE` でランタイム込み単体実行ファイルを生成します（文と1対1コード生成、最適化なし、同一ソース2回コンパイルでバイト一致）。`ASM` 文で機械語バイト列を埋め込めます。引数形式は無言で終了コードつき、`g 4000 -t` は自己検証です。セルフコンパイル段3は後置です。
-- WICS版ツール（CAT／WC／GREPのWICSソース変換、引数接口 ARGC／ARGCH／FOPENA／EXIT を追加）は WGREP.WIC を uni3.d88 に収録しています（WCAT.WIC／WWC.WIC は容量確保で外し、ソースは src/ に残存）。詳細：[programs/wics-tools.md](programs/wics-tools.md)
+- `r wicsc` → `g 4000 SAMPLE.WIC SAMPLE` でランタイム込み単体実行ファイルを生成します（文と1対1コード生成、最適化なし、同一ソース2回コンパイルでバイト一致）。`ASM` 文で機械語バイト列を埋め込めます。引数形式は無言で終了コードつき、`g 4000 -t` は自己検証です。ファイル入出力は並行オープン上限2（FUSE／FFLUSH 追加、2026-12-29 B36）。セルフコンパイル段3は WICS ソースのサブセットコンパイラ `src/WICSC3.WIC` として着手済みで、完全な自己再生成は空きセルです。
+- WICS版ツール（CAT／WC／GREPのWICSソース変換、引数接口 ARGC／ARGCH／FOPENA／EXIT を追加）はソースが src/ にあります（WCAT.WIC／WWC.WIC／WGREP.WIC とも容量確保で盤からは外れています）。詳細：[programs/wics-tools.md](programs/wics-tools.md)
 - 詳細：[programs/wics.md](programs/wics.md)、[programs/wicsc.md](programs/wicsc.md)、言語仕様は [lang-wics.md](lang-wics.md)
 
 ### GRAMSV／GRMTST：GRAM リソース管理層

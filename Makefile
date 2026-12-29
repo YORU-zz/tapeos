@@ -209,7 +209,8 @@ INCS = src/arglib.inc src/awkfp.inc src/bf16.inc src/boot_x1.inc \
 	src/tscm-ovl-init.inc src/tscm-ovl-misc.inc src/tscm-ovl-mod.inc src/tscm-ovl-rdrprt.inc \
 	src/tscm-ovl-res.inc src/tscm-ovl-sched.inc src/tscm-ovl-seg.inc src/tscm-ovl-stream.inc \
 	src/tscore.inc src/veropt.inc src/vram_x1.inc src/ybcore.inc \
-	src/ybfile.inc src/ybfp.inc src/ybfp2.inc src/ybstmt.inc
+	src/ybfile.inc src/ybfp.inc src/ybfp2.inc src/ybgfx.inc \
+	src/ybstmt.inc
 
 build/%.bin: src/%.z80 $(INCS)
 	mkdir -p build

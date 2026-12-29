@@ -108,8 +108,10 @@ wics_main:
         ld      (exit_code), a
         ld      (arg_base), a
         ld      (prmode), a
-        ld      (file_open), a
+        ld      (file_mask), a
         ld      (prt_open), a
+        ld      (cur_handle), a
+        ld      (cap_state), a
         call    C_BREAK                 ; discard stale flag
         call    get_argc
         or      a
@@ -182,18 +184,140 @@ wics_exit:
         ret
 
 close_all_files:
-        ld      a, (file_open)
-        or      a
-        jr      nz, caf_close
         ld      a, (prt_open)
         or      a
-        ret     z
-caf_close:
+        jr      z, caf_user
+        call    cf_select_a
+        call    cf_flush_close           ; close PRT.TXT
+caf_user:
+        ld      a, (file_mask)
+        or      a
+        jr      z, caf_done
+        bit     0, a
+        jr      z, caf_h2
+        ld      a, 1
+        call    cf_select_a
+        call    cf_flush_close
+        ld      a, (file_mask)
+caf_h2:
+        bit     1, a
+        jr      z, caf_done
+        ld      a, 2
+        call    cf_select_a
+        call    cf_flush_close
+caf_done:
         xor     a
-        ld      (file_open), a
+        ld      (file_mask), a
         ld      (prt_open), a
         ld      (prmode), a
+        ld      (cur_handle), a
+        ret
+
+; cf_select_a: A = handle -> make it current in CFIO.
+; Preserves BC, DE, HL.
+cf_select_a:
+        push    bc
+        push    de
+        push    hl
+        ld      e, a
+        ld      d, 0
+        xor     a                       ; cf_ctl select
+        call    CFIO_BASE + 22
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+
+; cf_flush_close: flush then close the current handle.
+; A plain CFIO close does not commit a staged FS2
+; write (found in B36: single-open FCLOSE lost the
+; directory entry; FFLUSH before it committed), so
+; every WICS close flushes first (read: no-op).
+cf_flush_close:
+        ld      a, 4                    ; cf_ctl flush
+        call    CFIO_BASE + 22
         jp      CFIO_BASE + 7           ; close
+
+; cf_cap2_setup: before the first open of a run, raise
+; CFIO to parallel-open cap 2 (B36).  The context-slot
+; workspace (one slot, size from cf_ctl query) is taken
+; from the DIM heap; ws_base/ws_end remember it so a
+; direct-mode line does not hand the same heap to DIM.
+; Any failure leaves cap_state = 1 (single open).
+; Preserves BC, DE, HL.
+cf_cap2_setup:
+        push    bc
+        push    de
+        push    hl
+        ld      a, (cap_state)
+        or      a
+        jr      nz, ccs_done
+        ld      a, 1
+        ld      (cap_state), a
+        ld      a, (CFIO_BASE + 2)
+        cp      3
+        jr      c, ccs_done
+        ld      a, 2                    ; cf_ctl query
+        call    CFIO_BASE + 22          ; DE = slot size
+        ld      hl, (heap_ptr)
+        push    hl
+        add     hl, de
+        jr      c, ccs_pop
+        ld      de, HEAPTOP + 1
+        or      a
+        sbc     hl, de
+        jr      nc, ccs_pop
+        add     hl, de
+        ld      (heap_ptr), hl
+        ld      (ws_end), hl
+        pop     hl
+        ld      (ws_base), hl
+        ld      de, 2
+        ld      a, 1                    ; cf_ctl set cap/ws
+        call    CFIO_BASE + 22
+        jr      c, ccs_done
+        ld      a, 2
+        ld      (cap_state), a
+        jr      ccs_done
+ccs_pop:
+        pop     hl
+ccs_done:
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+
+; file_open_common: HL = name, A = mode -> HL = handle
+; (1/2) or 0.  The new file becomes current.
+file_open_common:
+        ld      (arg_name), hl
+        ld      (modebuf), a
+        call    cfio_ensure
+        jr      c, foc_fail
+        call    cf_cap2_setup
+        ld      hl, (arg_name)
+        ld      a, (modebuf)
+        call    CFIO_BASE + 4           ; open -> HL handle
+        jr      c, foc_fail
+        ld      a, l
+        ld      (cur_handle), a
+        dec     a
+        jr      z, foc_bit1
+        ld      a, 2
+        jr      foc_mask
+foc_bit1:
+        ld      a, 1
+foc_mask:
+        ld      hl, file_mask
+        or      (hl)
+        ld      (hl), a
+        ld      a, (cur_handle)
+        ld      l, a
+        ld      h, 0
+        ret
+foc_fail:
+        ld      hl, 0
+        ret
 
 ; ---------------------------------------------------------------
 ; RST 28H face: C = function 0-27 -> IOCS dispatch.
@@ -332,6 +456,9 @@ cmd_help:
         ld      hl, msg_help
         jp      print_str_crlf
 cmd_load:
+        call    close_all_files
+        xor     a
+        ld      (cap_state), a
         call    parse_filename          ; fnamebuf, carry = bad
         jr      c, cmd_badname
         ld      hl, fnamebuf
@@ -340,6 +467,9 @@ cmd_load:
         ld      hl, msg_loaded
         jp      print_str_crlf
 cmd_save:
+        call    close_all_files
+        xor     a
+        ld      (cap_state), a
         call    parse_filename
         jr      c, cmd_badname
         call    save_source
@@ -735,7 +865,7 @@ ss_fail_pop2:
         scf
         ret
 ss_done:
-        call    CFIO_BASE + 7
+        call    cf_flush_close
         ret                             ; carry from close
 
 ; ---------------------------------------------------------------
@@ -744,6 +874,9 @@ ss_done:
 ; run_program: run SRCBUF from the first line.
 ; Carry = error (already reported).
 run_program:
+        call    close_all_files
+        xor     a
+        ld      (cap_state), a
         call    vars_clear
         call    ctrl_clear
         ld      hl, (src_end)
@@ -774,6 +907,27 @@ exec_immediate:
         call    ctrl_clear
         ld      hl, (src_end)
         ld      (heap_ptr), hl
+        ld      a, (cap_state)
+        cp      2
+        jr      nz, ei_done
+        ld      hl, (ws_base)
+        ld      de, (src_end)
+        or      a
+        sbc     hl, de
+        jr      nc, ei_floor
+        call    close_all_files         ; source grew over ws
+        xor     a
+        ld      (cap_state), a
+        jr      ei_done
+ei_floor:
+        ld      hl, (ws_end)
+        ld      de, (heap_ptr)
+        or      a
+        sbc     hl, de
+        jr      c, ei_done
+        ld      hl, (ws_end)
+        ld      (heap_ptr), hl
+ei_done:
         ld      (run_sp), sp
         jp      exec_loop
 
@@ -1777,32 +1931,38 @@ st_prmode:
         ld      a, l
         or      a
         jr      z, spm_off
-        ; printer: PRINT goes to PRT.TXT for the PRT
-        ; program (reconstruction mapping, spec study)
         ld      a, (prt_open)
         or      a
         jr      nz, spm_done
-        ld      a, (file_open)
-        or      a
-        jr      nz, spm_busy
         call    cfio_ensure
         jr      c, spm_busy
+        call    cf_cap2_setup
         ld      hl, msg_prtfile
         ld      a, 'w'
-        call    CFIO_BASE + 4
+        call    CFIO_BASE + 4           ; open -> HL handle
         jr      c, spm_busy
-        ld      a, 1
+        ld      a, l
         ld      (prt_open), a
+        ld      a, 1
         ld      (prmode), a
+        ld      a, (cur_handle)
+        or      a
+        jr      z, spm_done
+        call    cf_select_a
         jr      spm_done
 spm_off:
         ld      a, (prt_open)
         or      a
         jr      z, spm_done
+        call    cf_select_a
+        call    cf_flush_close
         xor     a
         ld      (prt_open), a
         ld      (prmode), a
-        call    CFIO_BASE + 7
+        ld      a, (cur_handle)
+        or      a
+        jr      z, spm_done
+        call    cf_select_a
 spm_done:
         jp      exec_loop
 spm_busy:
@@ -2516,6 +2676,12 @@ pp_name:
         ld      hl, fn_exit
         call    name_is
         jp      c, pf_exit
+        ld      hl, fn_fuse
+        call    name_is
+        jp      c, pf_fuse
+        ld      hl, fn_fflush
+        call    name_is
+        jp      c, pf_fflush
         ; variable or array element
         call    find_slot               ; HL = slot
         ld      (for_slot), hl
@@ -2699,31 +2865,101 @@ opt_empty_parens:
         jp      getch
 pf_fclose:
         call    opt_empty_parens
-        ld      a, (file_open)
+        ld      a, (cur_handle)
         or      a
         ld      hl, 0
         ret     z
+        ld      (fuse_req), a
+        call    cf_select_a
+        call    cf_flush_close
+        ld      a, (fuse_req)
+        dec     a
+        jr      z, pfc_bit1
+        ld      a, 0fdh
+        jr      pfc_mask
+pfc_bit1:
+        ld      a, 0feh
+pfc_mask:
+        ld      hl, file_mask
+        and     (hl)
+        ld      (hl), a
         xor     a
-        ld      (file_open), a
-        call    CFIO_BASE + 7
-        ld      hl, 0
+        ld      (cur_handle), a
+        ld      hl, 1
         ret
 pf_fget:
         call    opt_empty_parens
-        ld      a, (file_open)
+        ld      a, (cur_handle)
         or      a
         ld      hl, 0ffffh
         ret     z
+        call    cf_select_a
         jp      CFIO_BASE + 10          ; HL = byte / -1
 pf_fput:
         call    fn_arg1
-        ld      e, l                    ; save byte before
-        ld      a, (file_open)          ; HL is overwritten
-        or      a                       ; by the fail value
-        ld      hl, 0ffffh
+        ld      e, l
+        ld      a, (cur_handle)
+        or      a
+        ld      hl, 0
         ret     z
+        call    cf_select_a
         ld      a, e
-        jp      CFIO_BASE + 13
+        call    CFIO_BASE + 13          ; putc -> byte / -1
+        ld      a, h
+        cp      0ffh
+        ld      hl, 0
+        ret     z
+        ld      hl, 1
+        ret
+pf_fuse:
+        call    fn_arg1
+        ld      a, h
+        or      a
+        jr      nz, pfu_fail
+        ld      a, l
+        or      a
+        jr      nz, pfu_sel
+        ld      a, (cur_handle)
+        ld      l, a
+        ld      h, 0
+        ret
+pfu_sel:
+        cp      3
+        jr      nc, pfu_fail
+        ld      (fuse_req), a
+        dec     a
+        jr      z, pfu_bit1
+        ld      a, 2
+        jr      pfu_mask
+pfu_bit1:
+        ld      a, 1
+pfu_mask:
+        ld      hl, file_mask
+        and     (hl)
+        jr      z, pfu_fail
+        ld      a, (fuse_req)
+        ld      (cur_handle), a
+        call    cf_select_a
+        ld      a, (cur_handle)
+        ld      l, a
+        ld      h, 0
+        ret
+pfu_fail:
+        ld      hl, 0
+        ret
+pf_fflush:
+        call    opt_empty_parens
+        ld      a, (cur_handle)
+        or      a
+        ld      hl, 0
+        ret     z
+        call    cf_select_a
+        ld      a, 4                    ; cf_ctl flush
+        call    CFIO_BASE + 22
+        ld      hl, 0
+        ret     c
+        ld      hl, 1
+        ret
 pf_argc:
         call    opt_empty_parens
         call    get_argc                ; HL = argc
@@ -2809,23 +3045,8 @@ pf_fopena:
         ld      a, h
         or      l
         jr      z, pfo_fail
-        ld      (arg_name), hl
-        ld      a, (file_open)
-        or      a
-        jr      nz, pfo_fail
-        ld      a, (prt_open)
-        or      a
-        jr      nz, pfo_fail
-        call    cfio_ensure
-        jr      c, pfo_fail
-        ld      hl, (arg_name)
         ld      a, (modebuf)
-        call    CFIO_BASE + 4
-        jr      c, pfo_fail
-        ld      a, 1
-        ld      (file_open), a
-        ld      hl, 1
-        ret
+        jp      file_open_common
 pf_exit:
         call    fn_arg1
         ld      a, l
@@ -2843,22 +3064,9 @@ pf_fopen:
         cp      ')'
         jp      nz, pp_err
         call    getch
-        ld      a, (file_open)
-        or      a
-        jr      nz, pfo_fail
-        ld      a, (prt_open)
-        or      a
-        jr      nz, pfo_fail
-        call    cfio_ensure
-        jr      c, pfo_fail
         ld      hl, fnamebuf
         ld      a, (modebuf)
-        call    CFIO_BASE + 4
-        jr      c, pfo_fail
-        ld      a, 1
-        ld      (file_open), a
-        ld      hl, 1
-        ret
+        jp      file_open_common
 pfo_fail:
         ld      hl, 0
         ret
@@ -2934,6 +3142,10 @@ fn_fopena:
         db      "FOPENA", 0
 fn_exit:
         db      "EXIT", 0
+fn_fuse:
+        db      "FUSE", 0
+fn_fflush:
+        db      "FFLUSH", 0
 
 ; name_is: HL = NUL-terminated name; carry if namebuf
 ; equals it (namebuf is zero padded to 12).
@@ -3450,8 +3662,14 @@ out_char:                               ; A, honours PRMODE
         ld      a, (prmode)
         or      a
         jr      z, oc_screen
+        ld      a, (prt_open)
+        call    cf_select_a
         ld      a, b
         call    CFIO_BASE + 13
+        ld      a, (cur_handle)
+        or      a
+        jr      z, oc_done
+        call    cf_select_a
         jr      oc_done
 oc_screen:
         ld      a, b
@@ -3826,8 +4044,18 @@ err_code:
         db      0
 prmode:
         db      0
-file_open:
+file_mask:
         db      0
+cur_handle:
+        db      0
+cap_state:
+        db      0
+fuse_req:
+        db      0
+ws_base:
+        dw      0
+ws_end:
+        dw      0
 prt_open:
         db      0
 prev_cr:

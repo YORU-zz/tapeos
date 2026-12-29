@@ -36,6 +36,25 @@ C_BREAK         equ     IOCS_BASE + 3 * 23
 ; C_CONOUT/C_PRTMSG/C_CRLF/C_GETLIN/C_HEX16/C_DREAD/
 ; C_DWRITE/C_RREAD/C_RWRITE/C_MINFO come from fs1prog.inc.
 
+; scratch buffers in the fixed zone 0D000h-0DBFFh
+; (above the string heap ceiling, below the shell
+; stack guard band).  Defined before the includes:
+; pasmo evaluates an equ expression at its definition
+; point, so a forward reference in an operand would
+; silently assemble with the unknown symbol as 0
+; (found in B36: gfx cells landed at 00EEh).
+linebuf         equ     0d000h
+tokbuf          equ     0d100h
+inbuf           equ     0d300h
+iobuf           equ     0d400h
+dirbuf_area     equ     0d500h
+idxbuf_area     equ     0d600h
+strbuf          equ     0d700h
+valbuf          equ     0d82ch
+inpbuf          equ     0d92ch
+fnamebuf        equ     0da2ch
+vstack          equ     0da54h
+fn_table        equ     0db00h
 DIRBUF          equ     dirbuf_area
 IDXBUF          equ     idxbuf_area
 
@@ -95,6 +114,13 @@ T_OR      equ 0b1h
 T_NOT     equ 0b2h
 T_MOD     equ 0b3h
 T_XOR     equ 0b4h
+T_PSET    equ 0b5h
+T_LINE    equ 0b6h
+T_CIRCLE  equ 0b7h
+T_SCREEN  equ 0b8h
+T_PLAY    equ 0b9h
+T_MUSIC   equ 0bah
+T_PAINT   equ 0bbh
 ; functions (0xc0..)
 F_ABS     equ 0c0h
 F_SGN     equ 0c1h
@@ -129,6 +155,9 @@ F_INPUTS  equ 0ddh      ; INPUT$
 F_SCMERR  equ 0deh
 F_SEVALS  equ 0dfh      ; SEVAL$ (unified ABI, B21)
 F_SCALLS  equ 0e0h      ; SCALL$
+F_POINT   equ 0e1h
+F_ARGC    equ 0e2h
+F_ARGS    equ 0e3h      ; ARG$
 
 ; variable types (entry +8): low bits = base type,
 ; 080h = array flag
@@ -639,6 +668,16 @@ kw_table:
         db F_SEVAL, "SEVAL", 0
         db F_SCALL, "SCALL", 0
         db F_SCMERR, "SCMERR", 0
+        db T_PSET, "PSET", 0
+        db T_LINE, "LINE", 0
+        db T_CIRCLE, "CIRCLE", 0
+        db T_SCREEN, "SCREEN", 0
+        db T_PLAY, "PLAY", 0
+        db T_MUSIC, "MUSIC", 0
+        db T_PAINT, "PAINT", 0
+        db F_POINT, "POINT", 0
+        db F_ARGC, "ARGC", 0
+        db F_ARGS, "ARG$", 0
         db 0
 
 ; ===============================================================
@@ -813,6 +852,7 @@ mv_cnt: dw 0
         include "ybcore.inc"
         include "ybstmt.inc"
         include "ybfile.inc"
+        include "ybgfx.inc"
 
 ; ===============================================================
 ; data
@@ -851,62 +891,53 @@ aman: ds 5
 rsign: db 0
 rexp: db 0
 prod: ds 8
-mb_x: db 0
-mb_y: db 0
-mb_p: db 0
-mb_i: db 0
-mb_j: db 0
 rman: ds 5
 qman: ds 5
-trunc_lost: db 0
 op_tmp: ds 5
 ntmp: ds 5
 ntmp2: ds 5
 sqg: ds 5
-argx: ds 5
-exr: ds 5
 loz: ds 5
 pwb: ds 5
 pwe: ds 5
-pow_neg: db 0
-cos_neg: db 0
-atn_rec: db 0
-atn_sign: db 0
-exp_n: db 0
-log_e: db 0
-p10_n: db 0
-num_sign: db 0
-num_frac: db 0
-num_seen: db 0
-num_dot: db 0
-num_d: db 0
-num_e: db 0
-num_esign: db 0
-num_x: db 0
-ts_out: dw 0
-ts_e: db 0
-ts_d: db 0
-digbuf: ds 8
-digptr: dw 0
-hor_ptr: dw 0
-hor_n: db 0
-hor_i: db 0
-hor_x: ds 5
-hor_tmp: ds 5
+; FP work cells below ride the free scratch tail past
+; fn_table (0DBB0h.., B36: keeps the body below the
+; 0x9000 SCMCORE seat); all are written before read.
+mb_x            equ     0dbddh
+mb_y            equ     0dbdeh
+mb_p            equ     0dbdfh
+mb_i            equ     0dbe0h
+mb_j            equ     0dbe1h
+trunc_lost      equ     0dbe2h
+argx            equ     0dbe3h
+exr             equ     0dbe8h
+pow_neg         equ     0dbb0h
+cos_neg         equ     0dbb1h
+atn_rec         equ     0dbb2h
+atn_sign        equ     0dbb3h
+exp_n           equ     0dbb4h
+log_e           equ     0dbb5h
+p10_n           equ     0dbb6h
+num_sign        equ     0dbb7h
+num_frac        equ     0dbb8h
+num_seen        equ     0dbb9h
+num_dot         equ     0dbbah
+num_d           equ     0dbbbh
+num_e           equ     0dbbch
+num_esign       equ     0dbbdh
+num_x           equ     0dbbeh
+ts_out          equ     0dbbfh
+ts_e            equ     0dbc1h
+ts_d            equ     0dbc3h
+digbuf          equ     0dbc5h
+digptr          equ     0dbcdh
+hor_ptr         equ     0dbcfh
+hor_n           equ     0dbd1h
+hor_i           equ     0dbd2h
+hor_x           equ     0dbd3h
+hor_tmp         equ     0dbd8h
 rnd_state: db 1, 2, 3, 4
 end_of_binary:
 
 ; scratch buffers live in the fixed zone 0D000h-0DBFFh (above
 ; the string heap ceiling, below the shell stack guard band)
-linebuf         equ     0d000h
-tokbuf          equ     0d100h
-inbuf           equ     0d300h
-iobuf           equ     0d400h
-dirbuf_area     equ     0d500h
-idxbuf_area     equ     0d600h
-strbuf          equ     0d700h
-valbuf          equ     0d82ch
-inpbuf          equ     0d92ch
-fnamebuf        equ     0da2ch
-vstack          equ     0da54h
-fn_table        equ     0db00h

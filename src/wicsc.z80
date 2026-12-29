@@ -136,6 +136,8 @@ RT_ARGC         equ     40
 RT_ARGCH        equ     41
 RT_FOPENA       equ     42
 RT_EXITN        equ     43
+RT_FUSE         equ     44
+RT_FFLUSH       equ     45
 
         org     04000h
         jp      wicsc_main
@@ -1839,8 +1841,12 @@ st_assign:
         call    parse_lvalue
         ld      a, 0e5h                 ; PUSH HL (address)
         call    emit_b
-        call    expect_eq
+        ld      a, (lval_kind)
+        push    af                      ; RHS array elements
+        call    expect_eq               ; overwrite lval_kind
         call    parse_expr              ; value -> HL
+        pop     af
+        ld      (lval_kind), a
         jp      emit_store
 
 ; emit_store: generated HL = value, address pushed.
@@ -2183,6 +2189,12 @@ pp_name:
         ld      hl, fn_exit
         call    name_is
         jp      c, pf_exit
+        ld      hl, fn_fuse
+        call    name_is
+        jp      c, pf_fuse
+        ld      hl, fn_fflush
+        call    name_is
+        jp      c, pf_fflush
         ; variable or array element
         call    find_slot               ; A = index
         push    af
@@ -2427,6 +2439,14 @@ pf_exit:
         call    fn_arg1
         ld      a, RT_EXITN
         jp      emit_call_rt
+pf_fuse:
+        call    fn_arg1
+        ld      a, RT_FUSE
+        jp      emit_call_rt
+pf_fflush:
+        call    opt_empty_parens
+        ld      a, RT_FFLUSH
+        jp      emit_call_rt
 ; FOPENA(n,"r"|"w"): open argv[n] (spec 1.6).
 pf_fopena:
         call    skip_sp
@@ -2554,6 +2574,10 @@ fn_fopena:
         db      "FOPENA", 0
 fn_exit:
         db      "EXIT", 0
+fn_fuse:
+        db      "FUSE", 0
+fn_fflush:
+        db      "FFLUSH", 0
 
 ; name_is: HL = NUL-terminated name; carry if namebuf
 ; equals it.
@@ -3662,6 +3686,7 @@ test_src:
         db      "40 REPEAT:R=R+2:UNTIL R>=70 OR R<0", 0ah
         db      "50 DIM A(3),C(2):A(0)=5:A(1)=PEEK(&H4000)", 0ah
         db      "60 DIM8 B(3):B(0)=65:R=R+B(0)-60", 0ah
+        db      "65 K=1000+B(0):R=R+(K=1065)", 0ah
         db      "70 GOSUB 300", 0ah
         db      "80 DATA 3,-4,$10,'A'", 0ah
         db      "90 READ X,Y:RESTORE 80:READ X", 0ah

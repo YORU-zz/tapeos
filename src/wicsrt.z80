@@ -140,6 +140,8 @@ exit_code:
         jp      rt_argch                 ; 41 HL = n, DE = i
         jp      rt_fopena                ; 42 HL = n, A mode
         jp      rt_exitn                 ; 43 HL = exit code
+        jp      rt_fuse                  ; 44 HL = handle -> HL
+        jp      rt_fflush                ; 45 -> HL = 1 / 0
 
 ; ---------------------------------------------------------------
 ; entry / exit
@@ -153,8 +155,10 @@ rt_start:
         ld      (data_ptr), hl
         xor     a
         ld      (prt_mode), a
-        ld      (file_open), a
+        ld      (file_mask), a
         ld      (prt_open), a
+        ld      (cur_handle), a
+        ld      (cap_state), a
         ld      (err_code), a
         ld      hl, 0
         ld      (line_no), hl
@@ -191,18 +195,123 @@ rt_exit:
         jp      rt_unwind
 
 close_all_files:
-        ld      a, (file_open)
-        or      a
-        jr      nz, caf_close
         ld      a, (prt_open)
         or      a
-        ret     z
-caf_close:
+        jr      z, caf_user
+        call    cf_select_a
+        call    cf_flush_close           ; close PRT.TXT
+caf_user:
+        ld      a, (file_mask)
+        or      a
+        jr      z, caf_done
+        bit     0, a
+        jr      z, caf_h2
+        ld      a, 1
+        call    cf_select_a
+        call    cf_flush_close
+        ld      a, (file_mask)
+caf_h2:
+        bit     1, a
+        jr      z, caf_done
+        ld      a, 2
+        call    cf_select_a
+        call    cf_flush_close
+caf_done:
         xor     a
-        ld      (file_open), a
+        ld      (file_mask), a
         ld      (prt_open), a
         ld      (prt_mode), a
+        ld      (cur_handle), a
+        ret
+
+; cf_select_a: A = handle -> make it current in CFIO.
+; Preserves BC, DE, HL.
+cf_select_a:
+        push    bc
+        push    de
+        push    hl
+        ld      e, a
+        ld      d, 0
+        xor     a                       ; cf_ctl select
+        call    CFIO_BASE + 22
+        pop     hl
+        pop     de
+        pop     bc
+        ret
+
+; cf_flush_close: flush then close the current handle.
+; A plain CFIO close does not commit a staged FS2
+; write (found in B36: single-open FCLOSE lost the
+; directory entry; FFLUSH before it committed), so
+; every WICS close flushes first (read: no-op).
+cf_flush_close:
+        ld      a, 4                    ; cf_ctl flush
+        call    CFIO_BASE + 22
         jp      CFIO_BASE + 7           ; close
+
+; cf_cap2_setup: before the first open of a run, raise
+; CFIO to parallel-open cap 2 (B36).  The context-slot
+; workspace (one slot, size from cf_ctl query) is taken
+; from the DIM heap, so a program that never opens a
+; file pays nothing.  Any failure (old CFIO, heap too
+; small, set-cap refused) leaves cap_state = 1 and the
+; old single-open behaviour.  Preserves BC, DE, HL.
+cf_cap2_setup:
+        push    bc
+        push    de
+        push    hl
+        ld      a, (cap_state)
+        or      a
+        jr      nz, ccs_done
+        ld      a, 1
+        ld      (cap_state), a          ; fallback until set
+        ld      a, (CFIO_BASE + 2)
+        cp      3
+        jr      c, ccs_done             ; CFIO too old
+        ld      a, 2                    ; cf_ctl query
+        call    CFIO_BASE + 22          ; DE = slot size
+        ld      hl, (heap_ptr)
+        ld      a, h
+        or      l
+        jr      z, ccs_done
+        push    hl                      ; workspace base
+        add     hl, de
+        jr      c, ccs_pop
+        ld      de, HEAPTOP + 1
+        or      a
+        sbc     hl, de
+        jr      nc, ccs_pop             ; heap too small
+        add     hl, de                  ; HL = workspace end
+        push    hl
+        ld      de, 09000h
+        or      a
+        sbc     hl, de
+        pop     hl
+        jr      c, ccs_ok               ; ends below CFIO seat
+        push    hl
+        ld      hl, (heap_ptr)
+        ld      de, 0ce00h
+        or      a
+        sbc     hl, de
+        pop     hl
+        jr      c, ccs_pop              ; overlaps CFIO seat
+ccs_ok:
+        ld      (heap_ptr), hl
+        pop     hl                      ; HL = workspace
+        ld      de, 2
+        ld      a, 1                    ; cf_ctl set cap/ws
+        call    CFIO_BASE + 22
+        jr      c, ccs_done
+        ld      a, 2
+        ld      (cap_state), a
+        jr      ccs_done
+ccs_pop:
+        pop     hl
+ccs_done:
+        pop     hl
+        pop     de
+        pop     bc
+        ret
 
 ; ---------------------------------------------------------------
 ; RST 28H face: C = function 0-27 -> IOCS dispatch.
@@ -267,8 +376,14 @@ out_char:
         ld      a, (prt_mode)
         or      a
         jr      z, oc_screen
+        ld      a, (prt_open)
+        call    cf_select_a             ; PRT.TXT current
         ld      a, b
         call    CFIO_BASE + 13          ; putc
+        ld      a, (cur_handle)
+        or      a
+        jr      z, oc_done
+        call    cf_select_a             ; user file back
         jr      oc_done
 oc_screen:
         ld      a, b
@@ -913,28 +1028,36 @@ rt_exitn:                               ; HL = exit code
         jp      rt_unwind
 
 ; ---------------------------------------------------------------
-; files (CFIO, single open) and PRMODE
+; files (CFIO, cap-2 parallel open) and PRMODE
 ; ---------------------------------------------------------------
 rt_fopen:                               ; HL name, A 'r'/'w'
-        push    bc                      ; -> HL = 1 / 0
+        push    bc                      ; -> HL = handle / 0
         push    de
         ld      (fopen_name), hl
         ld      (fopen_mode), a
-        ld      a, (file_open)
-        or      a
-        jr      nz, rfo_fail            ; already open
-        ld      a, (prt_open)
-        or      a
-        jr      nz, rfo_fail            ; PRT.TXT holds CFIO
         call    cfio_ensure
         jr      c, rfo_fail
+        call    cf_cap2_setup
         ld      hl, (fopen_name)
         ld      a, (fopen_mode)
-        call    CFIO_BASE + 4           ; open
+        call    CFIO_BASE + 4           ; open -> HL handle
         jr      c, rfo_fail
+        ld      a, l
+        ld      (cur_handle), a
+        dec     a
+        ld      b, a
         ld      a, 1
-        ld      (file_open), a
-        ld      hl, 1
+        jr      z, rfo_mask
+rfo_shift:
+        add     a, a
+        djnz    rfo_shift
+rfo_mask:
+        ld      hl, file_mask
+        or      (hl)
+        ld      (hl), a
+        ld      a, (cur_handle)
+        ld      l, a
+        ld      h, 0
         jr      rfo_done
 rfo_fail:
         ld      hl, 0
@@ -943,28 +1066,105 @@ rfo_done:
         pop     bc
         ret
 
-rt_fclose:                              ; -> HL = 1
+rt_fuse:                                ; HL = handle
+        push    bc                      ; -> HL = handle / 0
+        push    de
+        ld      a, h
+        or      a
+        jr      nz, rfu_fail
+        ld      a, l
+        or      a
+        jr      nz, rfu_sel
+        ld      a, (cur_handle)         ; FUSE(0) = query
+        ld      l, a
+        ld      h, 0
+        jr      rfu_done
+rfu_sel:
+        cp      3
+        jr      nc, rfu_fail
+        ld      (fuse_req), a
+        dec     a
+        jr      z, rfu_bit1
+        ld      a, 2
+        jr      rfu_mask
+rfu_bit1:
+        ld      a, 1
+rfu_mask:
+        ld      hl, file_mask
+        and     (hl)
+        jr      z, rfu_fail
+        ld      a, (fuse_req)
+        ld      (cur_handle), a
+        call    cf_select_a
+        ld      a, (cur_handle)
+        ld      l, a
+        ld      h, 0
+        jr      rfu_done
+rfu_fail:
+        ld      hl, 0
+rfu_done:
+        pop     de
+        pop     bc
+        ret
+
+rt_fflush:                              ; -> HL = 1 / 0
         push    bc
         push    de
-        ld      a, (file_open)
+        ld      a, (cur_handle)
         or      a
-        jr      z, rfc_done             ; nothing to close;
-        xor     a                       ;   PRT.TXT is not
-        ld      (file_open), a          ;   fclose's to close
-        call    CFIO_BASE + 7           ; close
-rfc_done:
+        jr      z, rff_fail
+        call    cf_select_a
+        ld      a, 4                    ; cf_ctl flush
+        call    CFIO_BASE + 22
+        jr      c, rff_fail
         ld      hl, 1
+        jr      rff_done
+rff_fail:
+        ld      hl, 0
+rff_done:
+        pop     de
+        pop     bc
+        ret
+
+rt_fclose:                              ; -> HL = 1 / 0
+        push    bc
+        push    de
+        ld      a, (cur_handle)
+        or      a
+        jr      z, rfc_none
+        ld      (fuse_req), a
+        call    cf_select_a
+        call    cf_flush_close           ; close
+        ld      a, (fuse_req)
+        dec     a
+        jr      z, rfc_bit1
+        ld      a, 0fdh
+        jr      rfc_mask
+rfc_bit1:
+        ld      a, 0feh
+rfc_mask:
+        ld      hl, file_mask
+        and     (hl)
+        ld      (hl), a
+        xor     a
+        ld      (cur_handle), a
+        ld      hl, 1
+        jr      rfc_done
+rfc_none:
+        ld      hl, 0
+rfc_done:
         pop     de
         pop     bc
         ret
 
 rt_fget:                                ; -> HL byte / -1
-        ld      a, (file_open)
+        ld      a, (cur_handle)
         or      a
         ld      hl, 0ffffh
         ret     z
         push    bc
         push    de
+        call    cf_select_a
         call    CFIO_BASE + 10          ; getc
         pop     de
         pop     bc
@@ -973,11 +1173,12 @@ rt_fget:                                ; -> HL byte / -1
 rt_fput:                                ; HL byte -> 1 / 0
         push    bc
         push    de
-        ld      e, l                    ; save byte before
-        ld      a, (file_open)          ; HL is overwritten
-        or      a                       ; by the fail value
+        ld      e, l
+        ld      a, (cur_handle)
+        or      a
         ld      hl, 0
         jr      z, rfp_done
+        call    cf_select_a
         ld      a, e
         call    CFIO_BASE + 13          ; putc -> byte / -1
         ld      a, h
@@ -992,9 +1193,11 @@ rfp_done:
 
 ; prmode: HL = 0 screen, nonzero = PRINT to PRT.TXT.
 ; -> HL = 1 if the requested state holds, 0 if it
-; could not be entered (a user file is open, or CFIO
-; / the PRT.TXT open failed); the previous state is
-; kept then.  PRMODE 0 with PRT.TXT open closes it.
+; could not be entered (both CFIO handles busy, or
+; CFIO / the PRT.TXT open failed); the previous state
+; is kept then.  With cap 2 PRMODE coexists with one
+; user file (B36); PRINT selects PRT.TXT per character
+; and restores the user handle.  PRMODE 0 closes it.
 rt_prmode:
         push    bc
         push    de
@@ -1004,27 +1207,35 @@ rt_prmode:
         ld      a, (prt_open)
         or      a
         jr      nz, rpm_ok              ; already on
-        ld      a, (file_open)
-        or      a
-        jr      nz, rpm_fail            ; disabled while open
         call    cfio_ensure
         jr      c, rpm_fail
+        call    cf_cap2_setup
         ld      hl, msg_prtfile
         ld      a, 'w'
-        call    CFIO_BASE + 4           ; open
+        call    CFIO_BASE + 4           ; open -> HL handle
         jr      c, rpm_fail
-        ld      a, 1
+        ld      a, l
         ld      (prt_open), a
+        ld      a, 1
         ld      (prt_mode), a
+        ld      a, (cur_handle)
+        or      a
+        jr      z, rpm_ok
+        call    cf_select_a             ; user file back
         jr      rpm_ok
 rpm_off:
         ld      a, (prt_open)
         or      a
         jr      z, rpm_ok               ; already off
+        call    cf_select_a
+        call    cf_flush_close           ; close
         xor     a
         ld      (prt_open), a
         ld      (prt_mode), a
-        call    CFIO_BASE + 7           ; close
+        ld      a, (cur_handle)
+        or      a
+        jr      z, rpm_ok
+        call    cf_select_a
 rpm_ok:
         ld      hl, 1
         jr      rpm_done
@@ -1034,6 +1245,7 @@ rpm_done:
         pop     de
         pop     bc
         ret
+
 
 ; ---------------------------------------------------------------
 ; screen miscellany, FOR/NEXT step, line tracking
@@ -1326,7 +1538,13 @@ err_code:
         db      0
 prt_mode:
         db      0
-file_open:
+file_mask:
+        db      0
+cur_handle:
+        db      0
+cap_state:
+        db      0
+fuse_req:
         db      0
 prt_open:
         db      0
