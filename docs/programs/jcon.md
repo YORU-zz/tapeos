@@ -11,7 +11,6 @@ SKK 方式のかな漢字変換ができます。IME は
 ## 使い方
 
 ```
-n i
 r hooksv
 g 4000
 r jcon
@@ -100,9 +99,11 @@ ASCII／半角カナは 1 セルです。漢字 ROM は
 割当ては共有名のまま残るため MDV／KSCED と
 相互に再利用できます。ファイルも無ければ
 〓表示・かな確定のみに縮退します。
-uni3.d88 には JCON／JCONTST のみ収録し、
-IME／.KJDICT／.MISAKI8 は作業盤の空きを
-保つため入れていません。
+uni3.d88 には JCON／IME を収録し、
+.KJDICT／.MISAKI8 は作業盤の空きを保つため
+入れていません（辞書は uni2.d88 `SHARE/.KJDICT`、
+フォントは uni.d88 `SHARE/.MISAKI8`。実証
+JCONTST は fd.d88 `BIN/JCONTST`）。
 
 影バッファ（80×25 セル分、4,000 バイト）は名前付き
 セグメント `JCONSHDW` で、MM プールを
@@ -146,7 +147,6 @@ Enter 確定、^G 取消です。辞書が無い場合は
 ## 実証
 
 ```
-n i
 r hooksv
 g 4000
 r jcon
@@ -163,4 +163,4 @@ g 4000
 形式は GETLIN 1 回で変換確定した行を
 検査します（要 IME＋.KJDICT 割当て）。
 証拠ブロックは 0xE680 に残ります。
-uni3.d88 に収録されています。
+fd.d88 `BIN/JCONTST` に収録されています。

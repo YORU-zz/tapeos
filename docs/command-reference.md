@@ -809,7 +809,7 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 ### IME：ローマ字→半角カタカナ入力
 
 - HOOKSV 導入後（プールは自動伸長）、`r ime` → `g 4000` で常駐し（HOOKSV 無しでは旧方式フォールバック）、ESC（Ctrl+ESCも同コード）でかなモードをトグルします。かなモードでは標準シェルの行入力でも KEYIN を使うプログラムでもローマ字が半角カタカナ（0xA1〜0xDF）になります。`g 4000 off` でフック解除、`g 4000 query` で状態表示です。引数規約適合です。
-- HOOKSV の KEYIN／CONOUT 段（優先度100）として登録され、GETLIN は空いていれば単一所有します（JCON 所有時は段のみ登録し所有者を表示）。半角カタカナの表示（VRAM直書き）と行入力への取り込みが可能です。GETLIN 所有中は GTLEDIT の行内編集は使えず、ESC は消費されます。変換表は EMM 名前領域 `IMEDICT` へも書かれます（EMM無しでも変換は働きます）。X1 classic のみです。
+- HOOKSV の KEYIN 段（優先度100）／CONOUT 段（優先度40、JCON の 50 より下流で SJIS 第2バイトを横取りしない）として登録され、GETLIN は空いていれば単一所有します（JCON 所有時は段のみ登録し所有者を表示）。半角カタカナの表示（VRAM直書き）と行入力への取り込みが可能です。GETLIN 所有中は GTLEDIT の行内編集は使えず、ESC は消費されます。変換表は EMM 名前領域 `IMEDICT` へも書かれます（EMM無しでも変換は働きます）。X1 classic のみです。
 - 詳細：[programs/ime.md](programs/ime.md)
 
 ### GRAMON／GRAMOFF：グラフィック面の表示切替

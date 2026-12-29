@@ -84,6 +84,18 @@
 ;      position, IOCS 36 CURGET agrees.  Without
 ;      the .CFPTOVL overlay the defined error 1
 ;      also passes
+; Destructive argument forms (B39, 2026-12-30; the
+; plain form never writes a device medium):
+;   +24 HDW: /DEV/HD0 write 600 pattern bytes at
+;      sector 0, close, reopen and verify them.
+;      Destroys the first sectors of the HD image:
+;      scratch media only.  Stage reached at +26.
+;   +25 MTW: /DEV/MT0 descriptor query, read block
+;      0 (4096 bytes), arm 2 blocks, write the same
+;      block back (close zero-pads block 1), reopen
+;      and verify block 0 plus the zero padding and
+;      EOF.  Erases the tape: scratch media only.
+;      Stage reached at +27.
 ; Prints CFIOTST PASS / FAIL and leaves an evidence
 ; block at 0xE680: "CFVT", version, fail count,
 ; then one pass flag per group, +12 the last CFIO
@@ -117,7 +129,7 @@ start:
         ret     c
         ld      hl, STATUS
         ld      de, STATUS + 1
-        ld      bc, 24
+        ld      bc, 31
         ld      (hl), 0
         ldir
         ld      hl, msg_magic
@@ -131,6 +143,12 @@ start:
         ld      a, (CFIO_BASE + 2)
         cp      3
         jp      c, finish               ; need version 3
+        ld      hl, word_hdw
+        call    t_arg_is
+        jp      z, t_hdw_main
+        ld      hl, word_mtw
+        call    t_arg_is
+        jp      z, t_mtw_main
         call    t_legacy
         jr      c, g1f
         ld      a, 1
@@ -357,6 +375,325 @@ rp_eof:
         ret
 rp_bad:
         scf
+        ret
+
+
+; -------------------------------------------------
+; destructive argument forms (HDW / MTW)
+; t_arg_is: HL = word -> Z if argv[0] equals it
+; (case-insensitive, the JCONTST shape).
+t_arg_is:
+        ld      (t_word), hl
+        call    get_argc
+        or      a
+        jr      z, tai_no
+        xor     a
+        call    arg_nth
+        ld      de, (t_word)
+tai_loop:
+        ld      a, (de)
+        or      a
+        jr      z, tai_end
+        ld      b, a
+        ld      a, (hl)
+        cp      'a'
+        jr      c, tai_cmp
+        cp      'z' + 1
+        jr      nc, tai_cmp
+        sub     020h
+tai_cmp:
+        cp      b
+        jr      nz, tai_no
+        inc     hl
+        inc     de
+        jr      tai_loop
+tai_end:
+        ld      a, (hl)
+        or      a
+        ret
+tai_no:
+        or      1
+        ret
+
+; read_pat_noeof: HL = count, A = seed.  Like
+; read_pat but the stream continues past the count
+; (raw device streams have no EOF there).
+read_pat_noeof:
+        ld      (t_count), hl
+        ld      (t_seed), a
+        ld      hl, 0
+        ld      (t_idx), hl
+rpne_lp:
+        ld      hl, (t_idx)
+        ld      de, (t_count)
+        or      a
+        sbc     hl, de
+        ret     nc
+        call    CFIO_BASE + 10          ; getc
+        ret     c
+        ld      b, a
+        push    bc
+        ld      hl, (t_idx)
+        ld      a, (t_seed)
+        call    pat
+        pop     bc
+        cp      b
+        jr      nz, rpne_bad
+        ld      hl, (t_idx)
+        inc     hl
+        ld      (t_idx), hl
+        jr      rpne_lp
+rpne_bad:
+        scf
+        ret
+
+; save area for MTW: the second half of t_ws (the
+; first 4096 bytes are the CFIO stage buffer).
+T_SAVE          equ     t_ws + 4096
+
+; read_saved: HL = count; getc into T_SAVE.
+read_saved:
+        ld      (t_count), hl
+        ld      hl, 0
+        ld      (t_idx), hl
+rs_lp:
+        ld      hl, (t_idx)
+        ld      de, (t_count)
+        or      a
+        sbc     hl, de
+        ret     nc
+        call    CFIO_BASE + 10
+        ret     c
+        ld      b, a
+        ld      hl, T_SAVE
+        ld      de, (t_idx)
+        add     hl, de
+        ld      (hl), b
+        ld      hl, (t_idx)
+        inc     hl
+        ld      (t_idx), hl
+        jr      rs_lp
+
+; write_saved: HL = count; putc from T_SAVE.
+write_saved:
+        ld      (t_count), hl
+        ld      hl, 0
+        ld      (t_idx), hl
+ws_lp:
+        ld      hl, (t_idx)
+        ld      de, (t_count)
+        or      a
+        sbc     hl, de
+        ret     nc
+        ld      hl, T_SAVE
+        ld      de, (t_idx)
+        add     hl, de
+        ld      a, (hl)
+        call    CFIO_BASE + 13          ; putc
+        jr      nc, ws_ok
+        ld      hl, (t_idx)
+        ld      (STATUS + 29), hl       ; failing index
+        scf
+        ret
+ws_ok:
+        ld      hl, (t_idx)
+        inc     hl
+        ld      (t_idx), hl
+        jr      ws_lp
+
+; verify_saved: HL = count; getc must equal T_SAVE.
+verify_saved:
+        ld      (t_count), hl
+        ld      hl, 0
+        ld      (t_idx), hl
+vs_lp:
+        ld      hl, (t_idx)
+        ld      de, (t_count)
+        or      a
+        sbc     hl, de
+        ret     nc
+        call    CFIO_BASE + 10
+        ret     c
+        ld      b, a
+        ld      hl, T_SAVE
+        ld      de, (t_idx)
+        add     hl, de
+        ld      a, (hl)
+        cp      b
+        jr      nz, vs_bad
+        ld      hl, (t_idx)
+        inc     hl
+        ld      (t_idx), hl
+        jr      vs_lp
+vs_bad:
+        scf
+        ret
+
+; verify_zero: HL = count; getc must be zero.
+verify_zero:
+        ld      (t_count), hl
+        ld      hl, 0
+        ld      (t_idx), hl
+vz_lp:
+        ld      hl, (t_idx)
+        ld      de, (t_count)
+        or      a
+        sbc     hl, de
+        ret     nc
+        call    CFIO_BASE + 10
+        ret     c
+        or      a
+        jr      nz, vs_bad
+        ld      hl, (t_idx)
+        inc     hl
+        ld      (t_idx), hl
+        jr      vz_lp
+
+; HDW: raw HD write/read round trip (scratch only).
+t_hdw_main:
+        ld      a, 1
+        ld      (STATUS + 26), a        ; stage 1 query
+        ld      hl, t_ws
+        ld      a, 8                    ; HD descriptor
+        call    CFIO_BASE + 22
+        jp      c, dw_finish
+        ld      a, (t_ws)
+        cp      'H'
+        jp      nz, dw_finish
+        ld      a, (t_ws + 1)
+        cp      'D'
+        jp      nz, dw_finish
+        ld      a, 2
+        ld      (STATUS + 26), a        ; stage 2 write
+        ld      hl, name_hd0
+        ld      a, 'w'
+        call    t_open
+        jp      c, dw_finish
+        ld      hl, 600
+        ld      a, 05ah
+        call    write_pat
+        jp      c, dw_close_fail
+        call    t_close_cur
+        jp      c, dw_finish
+        ld      a, 3
+        ld      (STATUS + 26), a        ; stage 3 verify
+        ld      hl, name_hd0
+        ld      a, 'r'
+        call    t_open
+        jp      c, dw_finish
+        ld      hl, 600
+        ld      a, 05ah
+        call    read_pat_noeof
+        jp      c, dw_close_fail
+        call    t_close_cur
+        jp      c, dw_finish
+        ld      a, 1
+        ld      (STATUS + 24), a
+        jp      dw_finish
+dw_close_fail:
+        call    t_close_cur
+        jp      dw_finish
+
+; MTW: tape stream read/write/read round trip.
+t_mtw_main:
+        ld      a, 1
+        ld      (STATUS + 27), a        ; stage 1 query
+        ld      hl, t_ws                ; stage buffer
+        ld      a, 6
+        call    CFIO_BASE + 22
+        jp      c, dw_finish
+        ld      hl, t_ws
+        ld      a, 5                    ; tape descriptor
+        call    CFIO_BASE + 22
+        jp      c, dw_finish
+        ld      a, (t_ws)
+        cp      'M'
+        jp      nz, dw_finish
+        ld      a, (t_ws + 1)
+        cp      'T'
+        jp      nz, dw_finish
+        ld      a, (t_ws + 11)          ; total high
+        or      a
+        jr      nz, mtw_total_ok
+        ld      a, (t_ws + 10)          ; total low
+        cp      2
+        jp      c, dw_finish            ; need 2 blocks
+mtw_total_ok:
+        ld      a, 2
+        ld      (STATUS + 27), a        ; stage 2 read
+        ld      hl, name_mt0
+        ld      a, 'r'
+        call    t_open
+        jp      c, dw_finish
+        ld      hl, 4096
+        call    read_saved
+        jp      c, dw_close_fail
+        call    t_close_cur
+        jp      c, dw_finish
+        ld      a, 3
+        ld      (STATUS + 27), a        ; stage 3 write
+        ld      de, 2                   ; arm 2 blocks
+        ld      a, 7
+        call    CFIO_BASE + 22
+        jp      c, dw_finish
+        ld      a, 1
+        ld      (STATUS + 28), a        ; armed
+        ld      hl, name_mt0
+        ld      a, 'w'
+        call    t_open
+        jp      c, dw_finish
+        ld      a, 2
+        ld      (STATUS + 28), a        ; write open
+        ld      hl, 4096
+        call    write_saved
+        jp      c, dw_close_fail
+        ld      a, 3
+        ld      (STATUS + 28), a        ; written
+        call    t_close_cur             ; zero-pads blk 1
+        jp      c, dw_finish
+        ld      a, 4
+        ld      (STATUS + 28), a        ; closed
+        ld      a, 4
+        ld      (STATUS + 27), a        ; stage 4 verify
+        ld      hl, name_mt0
+        ld      a, 'r'
+        call    t_open
+        jp      c, dw_finish
+        ld      hl, 4096
+        call    verify_saved
+        jp      c, dw_close_fail
+        ld      hl, 4096
+        call    verify_zero
+        jp      c, dw_close_fail
+        call    CFIO_BASE + 10          ; EOF expected
+        jp      nc, dw_close_fail
+        call    t_close_cur
+        jp      c, dw_finish
+        xor     a                       ; clear stage
+        ld      h, a
+        ld      l, a
+        ld      a, 6
+        call    CFIO_BASE + 22
+        jp      c, dw_finish
+        ld      a, 1
+        ld      (STATUS + 25), a
+        jp      dw_finish
+
+; destructive-form finish: pass flag +24/+25.
+dw_finish:
+        ld      a, (CFIO_BASE + 3)
+        ld      (STATUS + 12), a
+        ld      a, (STATUS + 24)
+        ld      hl, STATUS + 25
+        or      (hl)
+        xor     1
+        ld      (STATUS + 5), a         ; fail count
+        or      a
+        ld      hl, msg_pass
+        jr      z, dw_print
+        ld      hl, msg_fail
+dw_print:
+        call    C_PRTMSG
         ret
 
 ; -------------------------------------------------
@@ -1609,6 +1946,10 @@ msg_banner:
         db      "CFIOTST - CFIO PARALLEL OPEN CHECK", 0dh, 0ah, 0
 msg_magic:
         db      "CFVT"
+word_hdw:
+        db      "HDW", 0
+word_mtw:
+        db      "MTW", 0
 msg_pass:
         db      "CFIOTST PASS", 0dh, 0ah, 0
 msg_fail:
@@ -1666,6 +2007,8 @@ t_seed:
 t_idx:
         dw      0
 t_count:
+        dw      0
+t_word:
         dw      0
 t_ws:
         ds      CTXSZ * 3               ; cap 4 workspace

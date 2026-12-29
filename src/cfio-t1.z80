@@ -185,7 +185,13 @@ cft1_pad:
         inc     a
         ld      (cf_name10 + 1), a
         cp      16
-        ret     c
+        jr      nc, cft1_flush_blk
+        or      a                       ; partial block held
+        ret                             ; (ret c here made
+                                        ; every first record
+                                        ; flush report an
+                                        ; error - B39)
+cft1_flush_blk:
         xor     a
         ld      (cf_name10 + 1), a
         ld      hl, (cf_name10 + 2)

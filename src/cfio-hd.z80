@@ -35,6 +35,7 @@ IOCS_BASE       equ     0e400h
 ; survive the CFIO seat load itself.
 hd_call:
         jp      hb_iface
+HB_WIDE         equ     1               ; info32/read32/write32
         include "src/hdbody.inc"
 
 ; hd_info32: -> capacity stored at cf_name10+5,

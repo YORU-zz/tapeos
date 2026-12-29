@@ -3042,7 +3042,13 @@ cf_ovl_disp:
         inc     hl
         ld      d, (hl)
         ex      de, hl
-        cp      4               ; id >= 13: table = magic
+        cp      8               ; id >= 15: table = magic
+                                ; (11-14: ensure routines;
+                                ; cp 4 sent HD/LO ensure
+                                ; addresses to the magic
+                                ; path, so HD0/LO0 overlay
+                                ; loads always failed -
+                                ; found 2026-12-30, B39)
         jr      c, cf_ovl_call2
         call    cf_ensure_go
         jr      cf_ovl_ensured

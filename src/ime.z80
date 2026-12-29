@@ -8,8 +8,13 @@
 ; (recommended), R IME, then
 ;   G 4000          install the resident body and
 ;                   register with the hook manager
-;                   (spec 2.15): KEYIN / CONOUT
-;                   stages at priority 100 (id 'I')
+;                   (spec 2.15): KEYIN stage at
+;                   priority 100, CONOUT stage at
+;                   priority 40 (id 'I'; below
+;                   JCON's 50 so SJIS trail bytes
+;                   in 0A1h-0DFh reach JCON instead
+;                   of being taken for halfwidth
+;                   katakana here - B39, 2026-12-30)
 ;                   plus GETLIN single ownership
 ;                   when free. Without HOOKSV the
 ;                   legacy self-patch fallback is
@@ -185,7 +190,8 @@ im_entry_is:
         ret
 
 ; ime_hook: register with HOOKSV when resident
-; (KEYIN/CONOUT priority 100, GETLIN ownership when
+; (KEYIN priority 100, CONOUT priority 40 below
+; JCON, GETLIN ownership when
 ; free - an existing owner such as JCON keeps it and
 ; the IME stages serve its GETLIN through the KEYIN
 ; chain). Without HOOKSV, legacy self-patch of the
@@ -220,7 +226,7 @@ ime_hook:
         add     hl, de
         ld      b, IME_ID
         ld      c, HOOK_CONOUT
-        ld      d, 100
+        ld      d, 40                   ; below JCON (50)
         call    hook_register
         jr      c, ih_conout_err
         ld      (ime_next_out), hl

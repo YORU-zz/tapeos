@@ -18,7 +18,6 @@ cursor_hook（4、チェーン）で、残り3件は
 ## 使い方
 
 ```
-n i
 r hooksv
 g 4000
 ```
@@ -55,8 +54,10 @@ cursor_hook 席、POLLVEC のいずれかがメインメモリ
 再導入が要ります。
 
 IME／stdio／JCON は登録者として移行済みです
-（IME 優先度100、stdio 優先度200、JCON
-CONOUT 優先度50）。HOOKSV より先に旧方式で
+（IME KEYIN 優先度100／CONOUT 優先度40、
+stdio 優先度200、JCON CONOUT 優先度50。
+IME の CONOUT が JCON より下流なのは SJIS
+第2バイトの横取り防止、2026-12-30 B39）。HOOKSV より先に旧方式で
 自前パッチした層が居ると、それがチェーンの底
 として保存されてしまうため、導入順序は
 HOOKSV を先にしてください。理由は仕様 §2.15 の
@@ -101,7 +102,6 @@ CONOUT／GETLIN の席か POLLVEC がプール内を
 ## 実証
 
 ```
-n i
 r hooksv
 g 4000
 r hooktst
@@ -115,5 +115,5 @@ g 4000
 自前 JP 席の登録と拒否行列、自前 JP 席の
 単一所有）を検証し、`HOOKTST PASS` と
 表示します。証拠ブロックは 0xE680 に
-残ります。uni3.d88 に収録されています。
+残ります。fd.d88 `BIN/HOOKTST` に収録されています。
 実機未検証です。

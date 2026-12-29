@@ -65,10 +65,18 @@
 ; input LF is kept as part of the line).
 ;
 ; Capacities: HEAD/TAIL use the work area
-; 0xC000..0xE3FF (9216 bytes); TAIL keeps the
-; retained tail there, HEAD's delay forms keep
-; the delayed tail at 0xD000..0xE3FF (5120
-; bytes), and -o output is buffered up to 9216
+; 0x6000..0x83FF (9216 bytes, clear of the CFIO
+; seat 0x9000..0xCFFF and the module seat
+; 0xD000; the original 0xC000/0xD000 placement
+; sat inside the CFIO seat, and the ring index
+; advance stored the sbc difference instead of
+; index+1, so byte-ring forms read and wrote
+; below the work area - both found 2026-12-30,
+; B39);
+; TAIL keeps the retained tail there, HEAD's
+; delay forms keep the delayed tail at
+; 0x7000..0x83FF (5120 bytes), and -o output
+; is buffered up to 9216
 ; bytes (4096 in HEAD delay / TAIL keep forms);
 ; exceeding it is a fatal TOO LARGE error with
 ; no output.  SORT (2026-12-26) first sums the
@@ -99,12 +107,12 @@ C_DREAD         equ     IOCS_BASE + 3 * 15
 C_MINFO         equ     IOCS_BASE + 3 * 31
 CFIO_BASE       equ     09000h
 DIRBUF          equ     08e00h
-WORK            equ     0c000h
-WORKEND         equ     0e400h
+WORK            equ     06000h
+WORKEND         equ     08400h
 WORKCAP         equ     WORKEND - WORK
-DELAY           equ     0d000h
+DELAY           equ     07000h
 DELAYCAP        equ     WORKEND - DELAY
-OUTBUF          equ     0c000h
+OUTBUF          equ     06000h
 C_DWRITE        equ     IOCS_BASE + 3 * 16
 C_RREAD         equ     IOCS_BASE + 3 * 24
 C_RWRITE        equ     IOCS_BASE + 3 * 25
@@ -1116,7 +1124,10 @@ ring_push:
         ld      de, (ring_cap)
         or      a
         sbc     hl, de
-        jp      c, rp_w_ok
+        jp      nc, rp_w_wrap
+        add     hl, de                  ; undo the sbc
+        jp      rp_w_ok
+rp_w_wrap:
         ld      hl, 0
 rp_w_ok:
         ld      (ring_w), hl
@@ -1135,7 +1146,10 @@ rp_full:
         ld      de, (ring_cap)
         or      a
         sbc     hl, de
-        jp      c, rp_s_ok
+        jp      nc, rp_s_wrap
+        add     hl, de                  ; undo the sbc
+        jp      rp_s_ok
+rp_s_wrap:
         ld      hl, 0
 rp_s_ok:
         ld      (ring_start), hl
@@ -1199,7 +1213,10 @@ ring_flush:
         ld      de, (ring_cap)
         or      a
         sbc     hl, de
-        jp      c, rf_ok
+        jp      nc, rf_wrap
+        add     hl, de                  ; undo the sbc
+        jp      rf_ok
+rf_wrap:
         ld      hl, 0
 rf_ok:
         ld      (ring_start), hl

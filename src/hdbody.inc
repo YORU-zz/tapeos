@@ -14,11 +14,18 @@
 ; attached (XMIL_HDD_IMAGE), no install step.
 ; Entry hb_iface: A = function (0 info -> HL =
 ; capacity capped 65535, 1 read / 2 write DE =
-; block HL = buffer; functions 3-6 of the
-; resident contract are not embedded and fail
-; with error 5 -- the 32-bit surface stays with
-; the HDDRV resident / hddlib); read/write
-; preserve BC/DE/HL;
+; block HL = buffer, 3 probe, 4 info32 -> HL =
+; capacity low / DE = high, 5 read32 / 6 write32
+; DE = block low, BC = block high, HL = buffer;
+; functions 3-6 were missing until 2026-12-30
+; (B39): .CFHDOVL called info32/read32/write32
+; on this embedded body and always got error 5,
+; so /DEV/HD0 never opened.  The wide surface
+; (3-6) is assembled only when the includer
+; defines HB_WIDE (.CFHDOVL does): the FS2 module
+; seat (3968) has no room for it and the file
+; layer needs only 0-2.  Read/write preserve
+; BC/DE/HL;
 ; errors carry + A (1 no device, 2 range, 3
 ; timeout, 4 check condition, 5 unknown function).
 ; Same contract as hddlib.inc.  The including
@@ -52,9 +59,27 @@ hb_self:
         or      a
         jr      z, hb_fn_info
         dec     a
+        IF      DEFINED HB_WIDE
+        jp      z, hb_fn_read
+        ELSE
         jr      z, hb_fn_read
+        ENDIF
         dec     a
+        IF      DEFINED HB_WIDE
+        jp      z, hb_fn_write
+        ELSE
         jr      z, hb_fn_write
+        ENDIF
+        IF      DEFINED HB_WIDE
+        sub     1                       ; a = fn - 3 (after two dec)
+        jp      z, hb_fn_probe
+        dec     a
+        jp      z, hb_fn_info32
+        dec     a
+        jp      z, hb_fn_read32
+        dec     a
+        jp      z, hb_fn_write32
+        ENDIF
         ld      a, 5
         jr      hb_if_err
 hb_if_ok:
@@ -66,14 +91,10 @@ hb_if_err:
         pop     ix
         ret
 
-; info: HL = capacity capped at 65535.
-; Preserves BC/DE.  READ CAPACITY each call (no
-; cache: the embedded body is trimmed; range
-; rejection on read/write is the device's CHECK
-; CONDITION, error 4, not the resident's 2).
-hb_fn_info:
-        push    bc
-        push    de
+; hb_cap_query: READ CAPACITY; reply (last LBA
+; BE32, block size BE32) lands in the CDB area.
+; Carry + A on error.  Destroys AF/BC/DE/HL.
+hb_cap_query:
         ld      (ix + 0), 025h          ; READ CAPACITY
         ld      b, 9
         push    ix
@@ -89,7 +110,17 @@ hb_info_zero:
         ld      (ix + 11), h
         ld      (ix + 12), 2            ; 8-byte phase
         ld      (ix + 13), 1            ; target -> initiator
-        call    hb_txn
+        jp      hb_txn
+
+; info: HL = capacity capped at 65535.
+; Preserves BC/DE.  READ CAPACITY each call (no
+; cache: the embedded body is trimmed; range
+; rejection on read/write is the device's CHECK
+; CONDITION, error 4, not the resident's 2).
+hb_fn_info:
+        push    bc
+        push    de
+        call    hb_cap_query
         jr      c, hb_info_err
         ld      a, (ix + 0)
         or      (ix + 1)
@@ -110,6 +141,56 @@ hb_info_err:
         pop     de
         pop     bc
         jr      hb_if_err
+
+        IF      DEFINED HB_WIDE
+; info32: HL = capacity low, DE = high. BC kept.
+hb_fn_info32:
+        push    bc
+        call    hb_cap_query
+        jr      c, hb_info32_err
+        ld      h, (ix + 2)
+        ld      l, (ix + 3)
+        ld      d, (ix + 0)
+        ld      e, (ix + 1)
+        inc     hl                      ; last LBA + 1
+        ld      a, h
+        or      l
+        jr      nz, hb_info32_done
+        inc     de
+hb_info32_done:
+        pop     bc
+        jp      hb_if_ok
+hb_info32_err:
+        pop     bc
+        jp      hb_if_err
+
+; probe: TEST UNIT READY. Preserves BC/DE/HL.
+hb_fn_probe:
+        push    bc
+        push    de
+        push    hl
+        ld      (ix + 0), 0             ; opcode 00
+        ld      b, 5
+        push    ix
+        pop     hl
+        inc     hl
+hb_probe_zero:
+        ld      (hl), 0
+        inc     hl
+        djnz    hb_probe_zero
+        ld      (ix + 12), 0            ; no data phase
+        call    hb_txn
+        jr      c, hb_probe_err
+        pop     hl
+        pop     de
+        pop     bc
+        jp      hb_if_ok
+hb_probe_err:
+        pop     hl
+        pop     de
+        pop     bc
+        jp      hb_if_err
+        ENDIF
 
 hb_fn_read:
         ld      a, 008h                 ; READ
@@ -146,9 +227,45 @@ hb_rw_err:
         pop     bc
         jp      hb_if_err
 
-; hb_txn: one SASI transaction. CDB at +8, length
-; code +20 (0 none, 1 = 256 bytes, 2 = 8 bytes),
-; direction +21, buffer +18. Destroys AF/BC/DE/HL.
+        IF      DEFINED HB_WIDE
+; read32/write32: DE = block low, BC = block
+; high (SASI LBA is 21 bits: CDB byte 1 holds
+; block bits 16-20), HL = buffer.  Preserves
+; BC/DE/HL; range rejection is the device's
+; CHECK CONDITION, as with read/write.
+hb_fn_read32:
+        ld      a, 008h                 ; READ
+        ld      (ix + 13), 1            ; target -> initiator
+        jr      hb_fn_rw32
+hb_fn_write32:
+        ld      a, 00ah                 ; WRITE
+        ld      (ix + 13), 0            ; initiator -> target
+hb_fn_rw32:
+        ld      (ix + 0), a             ; CDB opcode
+        ld      a, c
+        and     01fh                    ; LBA[20:16]
+        ld      (ix + 1), a
+        ld      (ix + 2), d
+        ld      (ix + 3), e
+        ld      (ix + 4), 1
+        ld      (ix + 5), 0
+        push    bc
+        push    de
+        push    hl
+        ld      (ix + 10), l
+        ld      (ix + 11), h
+        ld      (ix + 12), 1            ; 256-byte phase
+        call    hb_txn
+        jr      c, hb_rw_err
+        pop     hl
+        pop     de
+        pop     bc
+        jp      hb_if_ok
+        ENDIF
+
+; hb_txn: one SASI transaction. CDB at +0, length
+; code +12 (0 none, 1 = 256 bytes, 2 = 8 bytes),
+; direction +13, buffer +10. Destroys AF/BC/DE/HL.
 ; Carry + A: 1 no device, 3 timeout, 4 CHECK
 ; CONDITION (status byte at +7).
 hb_txn:
@@ -160,15 +277,13 @@ hb_txn:
         scf
         ret
 hb_txn_sel:
-        ld      d, 002h                 ; wait BSY = 0
-        ld      e, 0
+        ld      de, 00200h              ; wait BSY = 0
         call    hb_wait
         jp      c, hb_txn_timeout
         ld      bc, 00e02h
         ld      a, 1                    ; SEL
         out     (c), a
-        ld      d, 01dh                 ; REQ+C/D, I/O=MSG=0
-        ld      e, 005h
+        ld      de, 01d05h              ; REQ+C/D, I/O=MSG=0
 hbp8:    call    hb_wait
 hbp19:   jp      c, hb_txn_timeout
         ; send CDB (6 bytes, 10 for READ CAPACITY)
@@ -192,9 +307,14 @@ hb_txn_cdb_lp:
         out     (c), a
         pop     bc
         djnz    hb_txn_cdb_lp
-        ; data phase (length code 1 or 2 always)
-        ld      d, 005h                 ; REQ, C/D = 0
-        ld      e, 001h
+        ; data phase (length code 0 none, 1 = 256
+        ; bytes, 2 = 8 bytes)
+        IF      DEFINED HB_WIDE
+        ld      a, (ix + 12)
+        or      a
+        jr      z, hb_txn_status
+        ENDIF
+        ld      de, 00501h              ; REQ, C/D = 0
 hbp10:   call    hb_wait
 hbp20:   jr      c, hb_txn_timeout
         ld      l, (ix + 10)
@@ -226,8 +346,7 @@ hb_txn_next:
         pop     bc
         djnz    hb_txn_data
 hb_txn_status:
-        ld      d, 01dh                 ; REQ+C/D+I/O, MSG=0
-        ld      e, 00dh
+        ld      de, 01d0dh              ; REQ+C/D+I/O, MSG=0
 hbp12:   call    hb_wait
 hbp21:   jr      c, hb_txn_timeout
         ld      bc, 00e00h
