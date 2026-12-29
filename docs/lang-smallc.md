@@ -477,7 +477,7 @@ E2、未使用 extern は可、です。
 - `int fclose(int h)`：閉じます。成功で 0、失敗で -1 です。
 - `int fgetc(int h)`：1 バイトを返します。EOF・エラーで -1 です。
 - `int fputc(int c, int h)`：1 バイト書きます。書いたバイト、失敗で -1 を返します。
-- `int fflush(int h)`：閉じずに書き出します。成功で 0、失敗で -1 を返します。CFIO 版5以降（cf_ctl flush）が必要で、旧版 CFIO や `.CFIO` 不在では -1 です。意味論は CC stdio の `fflush` と同じです（TOSD／FS1 はスナップショット確定＋追記継続、外来形式の部分レコードは拒否）。
+- `int fflush(int h)`：閉じずに書き出します。成功で 0、失敗で -1 を返します。CFIO 版5以降（cf_ctl flush）が必要で、旧版 CFIO や `.CFIO` 不在では -1 です。意味論は CC stdio の `fflush` と同じです（TOSD／FS1 はスナップショット確定＋追記継続、外来形式の部分レコードは拒否）。2026-12-30（棚卸しB41）に機上 SCC でコンパイルした試験プログラムで実走確認しました（書込み→fflush→追記→fflush→close→読戻し一致。実機未検証）。
 - `char *fgets(char *buf, int n, int h)`：最大 `n-1` バイトを読み、改行は保持して止まり、NUL 終端して `buf` を返します。1文字も読めず EOF のときと `.CFIO` 不在では 0（`NULL`）です。`n<=0` は 0、`n==1` は空文字列を入れて `buf` を返します。
 - `int fputs(char *s, int h)`：文字列を書きます。成功で 0、`.CFIO` 不在と書込失敗で -1 です（2026-12-29、B35。以前は書込失敗でも 0 を返していました。ISO C の「非負」とは異なります）。
 - `int fread(char *ptr, int size, int n, int fp)`／`int fwrite(char *ptr, int size, int n, int fp)`（SCC／SCI 共通）：CC stdio と同じ形で、最大 `n` 個の `size` バイト項目を読み／書き、完了した項目数を返します。末尾の半端な項目は書き込まれ／書かれますが数には入りません（CC 版と同じ）。`size`／`n` が 0、`fp` が 0、`.CFIO` 不在、最初の項目が完了する前の EOF・エラーでは 0 です。
