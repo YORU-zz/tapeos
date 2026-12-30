@@ -121,7 +121,11 @@
 ;                value). Empty / not found: carry
 ;                + A = 6. (D is the high byte of
 ;                the bottom in DE; the stage count
-;                is in B.)
+;                is in B.) Resources 8-12 are the
+;                declared interrupt/RST vectors
+;                (RST08/RST28/IRQ30/IRQ38/NMI66,
+;                B43): number query only, never
+;                patched, stage/acquire refused (2).
 ;   9 stage register / single acquire
 ;                C = resource, B = id,
 ;                D = priority, HL = entry.

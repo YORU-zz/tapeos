@@ -409,7 +409,12 @@ hkl_eol:
         ld      (hk_res), a
         cp      8
         jp      c, hkl_loop
-        ret
+        ; declared vector resources 8..12 (B43): the
+        ; RST / interrupt entries are queryable
+        ; declared resources (function 8), never
+        ; patched; LIST shows owner + JP operand
+        ld      hl, msg_vec
+        jp      C_PRTMSG
 
 word_stop:      db      "STOP", 0
 word_list:      db      "LIST", 0
@@ -425,6 +430,11 @@ msg_ksingle:    db      "SINGLE ", 0
 msg_kdecl:      db      "DECL   ", 0
 msg_colon:      db      ": ", 0
 msg_empty:      db      "(EMPTY)", 0
+msg_vec:        db      "8 DECL   0008 KERN RST08", 13, 10
+                db      "9 DECL   0028 WICS RST28", 13, 10
+                db      "A DECL   0030 DBG IRQ30", 13, 10
+                db      "B DECL   0038 DBG IRQ38", 13, 10
+                db      "C DECL   0066 DBG NMI66", 13, 10, 0
 hk_base:        dw      0
 hk_dptr:        dw      0
 hk_seat:        dw      0
@@ -510,6 +520,8 @@ inst_patches:
         dw      hp74 + 1 - inst_body
         dw      hp75 + 1 - inst_body
         dw      hp76 + 1 - inst_body
+        dw      hp77 + 1 - inst_body
+        dw      hp79 + 1 - inst_body
         dw      0
 
 inst_name:      db      "HOOKSV    "
@@ -1211,9 +1223,11 @@ hk_res_query:
         ld      a, c
         cp      0ffh
         jr      z, hrq_search
-        cp      8
+        cp      13
 hp57:    jp      nc, hk_e6
         ld      (ix + 5), a             ; resource
+        cp      8
+hp79:    jp      nc, hrq_vec
         jr      hrq_have
 hrq_search:
         ld      (ix + 5), l             ; address
@@ -1254,6 +1268,63 @@ hrq_out:
         inc     a                       ; kind
         or      a
 hp62:    jp      hk_if_out
+; hrq_vec: declared vector resource (ix+5) = 8..12.
+; -> A = 3 (declared), B = owner, C = resource,
+; HL = vector address, DE = JP operand when the
+; entry is a JP instruction, else 0. Never patched;
+; stage register / release refuse it (hk_res_kind
+; bounds resources to 0..7), and function 7 still
+; refuses seats below 0100h, so the vectors cannot
+; be re-registered as managed seats (B43).
+hrq_vec:
+        ld      a, (ix + 5)
+        sub     8                       ; 0..4
+        ld      e, a
+        add     a, a
+        add     a, e                    ; *3
+        ld      e, a
+        ld      d, 0
+        push    ix
+        pop     hl
+        ld      bc, hk_vec_tab - hk_body
+        add     hl, bc
+        add     hl, de                  ; table entry
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      b, (hl)                 ; owner
+        ex      de, hl                  ; hl = address
+        push    bc
+        ld      a, (hl)
+        cp      0c3h
+        jr      nz, hrq_vnojp
+        inc     hl
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        dec     hl
+        dec     hl
+        jr      hrq_vout
+hrq_vnojp:
+        ld      de, 0
+hrq_vout:
+        pop     bc
+        ld      c, (ix + 5)
+        ld      a, 3
+        or      a
+hp77:    jp      hk_if_out
+hk_vec_tab:
+        dw      0008h
+        db      'K'                     ; kernel RST 08H
+        dw      0028h
+        db      'W'                     ; WICS / MZ RST 28H
+        dw      0030h
+        db      'D'                     ; debug session IRQ
+        dw      0038h
+        db      'D'
+        dw      0066h
+        db      'D'                     ; NMI
 
 ; hk_recompute: rewrite every head / next
 ; trampoline operand and patch or restore every

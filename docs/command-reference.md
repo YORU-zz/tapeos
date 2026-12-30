@@ -203,7 +203,7 @@ TapeOS の標準シェル組み込みコマンドと、ディスク上の全プ�
 | DIR | TOSD ディスクと dd-mmap セグメント（MM0:/EM0:/GR0:/EM1:/SG0:/SYS:）の一覧（ドライブ・パターン指定可、裸のディレクトリ名は中身一覧、`-r` 再帰） | shell.d88、fd.d88、root.d88、tools.d88、cc2.d88、cc3.d88、tos.d88 | [programs/dir.md](programs/dir.md) |
 | CFILER | C 実装の簡易ファイルマネージャー（hjkl 移動、Enter 実行して戻る、v／e／c／r／d／u、階層対応。`-l` 一覧のみ） | cdev.d88 | [programs/cfiler.md](programs/cfiler.md) |
 | PWD／CWD／CD／MKDIR／DELDIR | TOS 標準名のカレントディレクトリ表示・変更、ディレクトリ作成・空目次削除（FSUTIL 本体の標準名版） | tos.d88、tos.cmt | [programs/pwd.md](programs/pwd.md)、[programs/cwd.md](programs/cwd.md)、[programs/mkdir.md](programs/mkdir.md)、[programs/deldir.md](programs/deldir.md) |
-| DATE／TIME／CAL | 日時・時刻・カレンダー表示（RTC、X1専用） | DATE／TIME は shell.d88、fd.d88、uni.d88。CAL は fd.d88、uni.d88、tools.d88（TSCM モジュール系で .TSCMOVL が増え shell.d88 から移動） | [programs/datetime.md](programs/datetime.md) |
+| DATE／TIME／CAL | 日時・時刻・カレンダー表示（RTC、X1専用） | DATE／TIME は shell.d88、fd.d88、uni.d88。CAL は uni3.d88（2026-12-30 B43 で fd.d88 から移動）（TSCM モジュール系で .TSCMOVL が増え shell.d88 から移動） | [programs/datetime.md](programs/datetime.md) |
 | DIFF／PATCH | unified diff の作成と適用（GNU diff/patch と相互運用） | shell.d88、fd.d88 | [programs/diffpatch.md](programs/diffpatch.md) |
 | RCS | 単一ファイルの版管理（ci/co/log、アーカイブ FILE,V） | fd.d88、uni3.d88 | [programs/rcs.md](programs/rcs.md) |
 | FDIR | 外来形式ディスクの一覧（FAT／CP/M／Hu-BASIC、FD／RD0／RD1、ページング） | fd.d88、root.d88、tos.d88、uni.d88 | [programs/fdir.md](programs/fdir.md) |
@@ -285,7 +285,7 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 
 ### DIFF／PATCH：差分作成と適用
 
-- DIFF は `g 4000 [-v] [-u] [0|1] OLD NEW [-o OUT]` で unified diff を画面（`-o` でファイル）へ出します。PATCH は `g 4000 [-v] [0|1] FILE PATCHFILE [-o OUT]` で適用し、既定は上書きです。GNU diff のパッチを適用でき、DIFF の出力は GNU patch で適用できます。文脈・削除行は全照合し、合わなければ何も書かずに `PATCH FAILED` で終わります（fuzz／オフセット探索なし、複数ファイル分は拒否）。引数形式ではバナーを出さず（`-v` でバナーと結果、`-V` はバナーのみ）、引数なしは対話形式です。終了コードは DIFF が 0＝同一／1＝差異／2＝エラー、PATCH が 0＝適用／1＝適用失敗／2＝エラーです。入力は各 8,192 バイト・512 行までです。
+- DIFF は `g 4000 [-v] [-u] [0|1] OLD NEW [-o OUT]` で unified diff を画面（`-o` でファイル）へ出します。PATCH は `g 4000 [-v] [0|1] FILE PATCHFILE [-o OUT]` で適用し、既定は上書きです。GNU diff のパッチを適用でき、DIFF の出力は GNU patch で適用できます。文脈・削除行は全照合し、合わなければ何も書かずに `PATCH FAILED` で終わります（fuzz／オフセット探索なし、複数ファイル分は拒否）。引数形式ではバナーを出さず（`-v` でバナーと結果、`-V` はバナーのみ）、引数なしは対話形式です。終了コードは DIFF が 0＝同一／1＝差異／2＝エラー、PATCH が 0＝適用／1＝適用失敗／2＝エラーです。入力は各 10,240 バイト・512 行までです。出力は予約区間へセクタ単位でストリーミングし（最大 24,576 バイト予約）、失敗時は予約を破棄して旧ファイルを無傷に保ちます（2026-12-30、棚卸しB43）。
 - 詳細：[programs/diffpatch.md](programs/diffpatch.md)
 
 ### RCS：単一ファイルの版管理
@@ -523,7 +523,7 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 
 ### KANJI：漢字表示
 
-- 美咲フォント（8×8ドット、JIS X 0208）を使った日本語表示のデモです。固定の2行（「王将」「こんにちは、王将の世界へようこそ」）を2倍で描きます。フォントファイル `.MISAKI8` が FD（ドライブ0）に必要です。引数形式 `g 4000 <フォントファイル名>` で別のフォントファイルを指定できます。X1専用です。
+- 美咲フォント（8×8ドット、JIS X 0208）を使った日本語表示のデモです。固定の2行（「王将」「こんにちは、王将の世界へようこそ」）を2倍で描きます。フォントファイル `.MISAKI8` が FD（ドライブ0）に必要です。引数形式 `g 4000 <フォントファイル名>` で別のフォントファイルを指定できます。X1専用です。GRAM 所有権層と協調し、所有者 `'N'` で取得して表示と所有を残します（他所有者中は `GRAM HELD BY x` で描画しません。解放は GRAMOFF。2026-12-30、棚卸しB43）。
 - 詳細：[programs/kanji.md](programs/kanji.md)
 
 ### EP56TEST：IOCS 診断テスト
@@ -630,7 +630,7 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 
 ### KSCED：漢字表示対応スクリーンエディタ
 
-- SCED と同じソースの漢字表示対応ビルドです（ロードマップ227、全角かな入力は228、SKK方式かな漢字変換は229）。SJIS の日本語文書を漢字グリフで表示し、移動・削除・置換・行分割／結合はペア単位で行います。表示・入力・変換はオーバーレイ `.KJOVL` が担い、フォントは MDV と同じ EMM プール名前確保 `MDVFONT` を共有し、辞書は `.KJDICT` ファイルを EMM プール名前確保 `.KJDICT` へ遅延ロードして常駐させます。`.KJOVL`／`.MISAKI8`／`.EPOOL` が無い環境では半角2セル表示に落ちますが、ペア単位編集のまま編集・保存できます。現行 10,223 バイトです。
+- SCED と同じソースの漢字表示対応ビルドです（ロードマップ227、全角かな入力は228、SKK方式かな漢字変換は229）。SJIS の日本語文書を漢字グリフで表示し、移動・削除・置換・行分割／結合はペア単位で行います。表示・入力・変換はオーバーレイ `.KJOVL` が担い、フォントは MDV と同じ EMM プール名前確保 `MDVFONT` を共有し、辞書は `.KJDICT` ファイルを EMM プール名前確保 `.KJDICT` へ遅延ロードして常駐させます。`.KJOVL`／`.MISAKI8`／`.EPOOL` が無い環境では半角2セル表示に落ちますが、ペア単位編集のまま編集・保存できます。フォールバック理由はステータス行に表示されます（`NO.KJOVL`／`HALF: GRAM HELD BY x`／`HALF: NO EPOOL`／`HALF: NO.MISAKI8`／`HALF: POOL FULL` 等。2026-12-30、棚卸しB43）。現行 10,223 バイトです。
 - 起動は `r ksced`／`g 4000 [NAME]` で、操作は SCED と同一です。ファイル上限は 20,480 バイトです（.EPOOL 常駐域との競合回避）。NORMAL の `Z` で SKK ローマ字変換の出力先を半角カタカナ→全角ひらがな→全角カタカナと循環切替できます（`.KJOVL` が無い環境では半角のまま）。INSERT で SKK 有効時に大文字を打つと読み入力（▽）が始まり、`SPACE` で変換・候補送り、`Enter` で確定、`ESC` で取消／読みへ戻る、という SKK 方式の作法でかな漢字変換できます（送り仮名は読み途中の大文字で指定。辞書が無い環境では `NO DICT` 表示でかな入力のみ継続）。
 - 詳細：[programs/ksced.md](programs/ksced.md)
 
@@ -815,7 +815,7 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 ### GRAMON／GRAMOFF：グラフィック面の表示切替
 
 - グラフィック面（GRAM／GVRAM）は非表示がデフォルトで、ブート時に確立されます（ロードマップ86、GVRAM表示規約）。GRAM へ描画するプログラムは自分で表示を有効化し、標準シェルへ戻る前に非表示へ戻します（MDV／KSCED は開始で有効化・終了で非表示。K コマンド／KANJI は表示デモのため有効のまま残します）。
-- `r gramon` → `g 4000` で表示、`r gramoff` → `g 4000` で非表示に戻します。引数は取りません。標準シェルへ戻った後も状態が残るのがこの2コマンドの目的です。
+- `r gramon` → `g 4000` で表示、`r gramoff` → `g 4000` で非表示に戻します。引数は取りません。標準シェルへ戻った後も状態が残るのがこの2コマンドの目的です。GRAM 所有権層と協調します（2026-12-30、棚卸しB43）：GRAMOFF は KANJI 所有 `'N'` の面だけ解放して消し、他所有者は `GRAM HELD BY x` で拒否。GRAMON は格納系所有者 `'T'`／`'R'`／`'D'` の面を表示せず拒否し、表示系所有者は表示して `GRAM OWNER: x` を追加表示します。
 - 詳細：[programs/gramon.md](programs/gramon.md)
 
 ### WIDTH：テキスト桁数／画面幅・行数の切替
@@ -946,7 +946,7 @@ FS1 ボリューム（interface-spec §3.7.9、名前10文字・階層1段階・
 - 原作第21話の縦シューティングの再現で、MATCH3 に続く2本目の展示ゲームです。描画20fps（3フレームで1描画）、自機は2ドット単位移動＋専用描画、敵座標は固定小数点（整数11ビット＋小数5ビット、GRAMアドレス形式合わせ）、効果音は3フレーム毎にパターンを進める簡易PSGドライバ形（SEDRV ティックをロジック1回に1回、多声割当て）です。面構成は第20話の320×200・左240×200ゲーム＋右80×200スコアで、GGDRV のダブルバッファ＋差分描画を使います。
 - PCG字形は `PCG_DEF` で定義し、素のX1でもラスタ同期ライタでPCG表示になります（定義失敗時のみ内蔵グリフ＋色の代替表示）。SEDRV常駐時のみ効果音（発射／撃墜／被弾／レベルアップ）、無ければ無音です。敵3種・敵弾・残機3・スコア・レベル制は再現側の味付けです。
 - ツールデータ `VSDATA`（第25話、RGEDIT で編集、仕様§2.20）が FD0／RD0 にあれば読み込み、マップ背景スクロール・シナリオ出現（終了後は乱数出現へ復帰）・チップPCG定義試行・効果音パラメータ再生・MMLDRV常駐時のBGMループに使います。無ければ従来動作です。画面右に `DATA:`／`MML:` 状態を表示します。
-- `r vshoot` → `g 4000` で起動（SPACE開始、矢印／HJKL移動、SPACE発射、M消音、Q終了）、`g 4000 TEST` で自己検証11群（`VSHOOT TEST PASS`、証拠0xE680「VST1」）、`g 4000 AUTO` でスクリプト再生デモです。背景と弾はGRAM取得時にグラフィック描画、他所有者時はテキスト形式へ縮小します。fd.d88に収録（SEDRV／MMLDRV／VSDATA と同じ盤で、効果音も BGM も1枚完結）。
+- `r vshoot` → `g 4000` で起動（SPACE開始、矢印／HJKL移動、SPACE発射、M消音、Q終了）、`g 4000 TEST` で自己検証11群（`VSHOOT TEST PASS`、証拠0xE680「VST1」）、`g 4000 AUTO` でスクリプト再生デモです。背景と弾はGRAM取得時にグラフィック描画（背景マップは2ドット／ステップのドット単位スムーズスクロール。2026-12-30、棚卸しB43）、他所有者時はテキスト形式へ縮小します。fd.d88に収録（SEDRV／MMLDRV／VSDATA と同じ盤で、効果音も BGM も1枚完結）。
 - 詳細：[programs/vshoot.md](programs/vshoot.md)
 
 ### CALC：表計算

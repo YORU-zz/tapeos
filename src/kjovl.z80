@@ -545,8 +545,14 @@ ovst_fail:
 ; ---------------------------------------------------------------
 ovl_setup:
         ld      (ov_cbtab), hl          ; (228) callbacks
+        xor     a
+        ld      (ov_reason), a          ; (B43) fallback reason
         call    gr_acquire             ; (203) GRAMSV layer
-        jp      c, ovs_fail            ; held by another: fallback
+        jr      nc, ovs_acq
+        ld      (ov_reason_ch), a       ; owner token
+        ld      a, 1                    ; GRAM held
+        jp      ov_fail_r
+ovs_acq:
         xor     a
         ld      (ov_tab), a
         ld      (ov_tab + 1), a
@@ -565,7 +571,8 @@ ovl_setup:
         ld      (ov_sdrv), a
         ld      a, 0                    ; any service: forces
         call    ov_svc                  ; EPADR + cold init
-        jp      c, ovs_fail
+        ld      a, 2                    ; no pool
+        jp      c, ov_fail_r
         ld      hl, ov_lname
         call    ov_lfind
         jr      c, ovs_new
@@ -582,34 +589,41 @@ ovl_setup:
         jp      z, ovs_ready
         ; content lost or stale: reload into the extent
         call    ov_ffind
-        jp      c, ovs_fail
+        ld      a, 3                    ; no font file
+        jp      c, ov_fail_r
         jp      ovs_load2
 ovs_new:
         ; the font file must exist before anything is
         ; allocated (a fontless disk leaves the pool
         ; exactly as it was)
         call    ov_ffind
-        jp      c, ovs_fail
+        ld      a, 3                    ; no font file
+        jp      c, ov_fail_r
         ld      a, (ov_lempty)
         cp      0ffh
-        jp      z, ovs_fail             ; ledger full
+        ld      a, 4                    ; ledger / pool full
+        jp      z, ov_fail_r
         ld      (ov_lslot), a
         ld      a, 4                    ; service 4: user start
         call    ov_svc
-        jp      c, ovs_fail
+        ld      a, 4
+        jp      c, ov_fail_r
         ld      hl, ov_key
         call    ov_call                 ; -> A = user slot
-        jp      c, ovs_fail
+        ld      a, 4
+        jp      c, ov_fail_r
         inc     a                       ; owner = slot + 1
         ld      (ov_own), a
         ld      a, 6                    ; service 6: allocate
         call    ov_svc
-        jp      c, ovs_fail
+        ld      a, 4
+        jp      c, ov_fail_r
         ld      hl, FNT_PAGES
         ld      a, (ov_own)
         ld      c, 0
         call    ov_call                 ; -> HL = head page
-        jp      c, ovs_fail
+        ld      a, 4
+        jp      c, ov_fail_r
         ld      (ov_head), hl
         ; ledger entry: name, key, head, size, flags, slot
         ld      a, (ov_lslot)
@@ -652,9 +666,11 @@ ovs_new:
         call    ov_setbase
 ovs_load2:
         call    ov_stream
-        jp      c, ovs_fail
+        ld      a, 4
+        jp      c, ov_fail_r
         call    ov_magic
-        jr      nz, ovs_fail
+        ld      a, 4
+        jr      nz, ov_fail_r
 ovs_ready:
         ld      hl, (ov_base)           ; remember the font
         ld      (ov_fbase), hl          ; base: dictionary
@@ -682,7 +698,15 @@ ovs_ready:
         xor     a
         or      a
         ret
+ov_fail_r:
+        ld      (ov_reason), a
 ovs_fail:
+        ld      a, (ov_reason)
+        or      a
+        jr      nz, ovs_rel
+        ld      a, 5
+        ld      (ov_reason), a
+ovs_rel:
         call    gr_release             ; (203) ours only
         scf
         ret
@@ -2845,6 +2869,27 @@ okc_hira:
         db      "KANA HIRA", 0
 okc_kata:
         db      "KANA KATA", 0
+; (B43) fallback reason strings, indexed by
+; ov_reason - 1: 1 GRAM held, 2 no pool, 3 no
+; font, 4 pool/ledger full, 5 other setup fail.
+ov_rmsgs:
+        dw      ov_rmsg1, ov_rmsg2, ov_rmsg3
+        dw      ov_rmsg4, ov_rmsg5
+ov_rmsg1:
+        db      "HALF: GRAM HELD BY "
+ov_reason_ch:
+        db      "?", 0
+ov_rmsg2:
+        db      "HALF: NO EPOOL", 0
+ov_rmsg3:
+        db      "HALF: NO .MISAKI8", 0
+ov_rmsg4:
+        db      "HALF: POOL FULL", 0
+ov_rmsg5:
+        db      "HALF: KJ SETUP FAIL", 0
+ov_rmsg_end:
+ov_reason:
+        db      0
 
 ; ---------------------------------------------------------------
 ; OVL_KEY (229): INSERT control keys while a conversion
@@ -3503,6 +3548,42 @@ ovl_stat:
         jr      z, cvs_build            ; our own buffer
         jp      cvs_clrgly              ; real message wins
 cvs_idle:
+        ld      a, (KJ_STATE)
+        or      a
+        jr      nz, cvs_idle_live
+        ld      a, (ov_reason)          ; (B43) fallback:
+        or      a                       ; show why, every
+        jr      z, cvs_idle_live        ; redraw, unless a
+        call    cv_get_msgptr           ; real one-shot
+        ld      a, d                    ; message is up
+        or      e
+        jr      z, cvs_reason
+        ld      hl, ov_rmsg1
+        or      a
+        sbc     hl, de
+        jr      c, cvs_rchk2            ; de past start
+        jr      z, cvs_reason           ; ours
+        jr      cvs_clrgly              ; before: real msg
+cvs_rchk2:
+        ld      hl, ov_rmsg_end
+        or      a
+        sbc     hl, de
+        jr      nc, cvs_reason          ; ours: re-assert
+        jr      cvs_clrgly              ; past ours: real
+cvs_reason:
+        ld      a, (ov_reason)
+        dec     a
+        add     a, a
+        ld      e, a
+        ld      d, 0
+        ld      hl, ov_rmsgs
+        add     hl, de
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        call    cv_set_msgptr
+        jr      cvs_clrgly
+cvs_idle_live:
         call    cv_get_msgptr
         ld      hl, cv_statbuf
         or      a

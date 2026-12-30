@@ -210,7 +210,10 @@ TSCMSH は `.SHBODY`（必須。無ければ `NO .SHBODY` で
 - ファイル（FD／RD、FS0／FS2階層、CP/M・FAT12・
   Hu-BASIC外来形式）：ファイル原始手続きと `chdir`。
   DOS-FAT16／S-OS／minix-fs（FSMOD形式）は原始手続きからは
-  届かず、外部コマンド（DIR／COPY／FSUTIL等）経由です。
+  届かず、外部コマンド（DIR／COPY／FSUTIL等）経由です
+  （CFIO の fmt_kind 拡張か TSCM 側 FSMOD 経路追加が
+  要る別項目で、`.TSCMOVL` 席と FSMVEN の競合も
+  含みます。2026-12-30、棚卸しB43で空きセル明記）。
 - EMM：SEGADR（`seg-peek`／`seg-poke`）で生アクセス、
   名前層とRAMDISK構成は RESCTL（TSCMSHでは `i`／`n`／`z`
   組み込み、TSCMでは `(exec-program "RESCTL" "i")` 形式）。
@@ -221,7 +224,13 @@ TSCMSH は `.SHBODY`（必須。無ければ `NO .SHBODY` で
   HDDRV）はメインメモリプール常駐で、TSCMのアリーナ
   （0x8400–0xCE7F）と物理的に重なるため共存できません。
   導入済み常駐体がある状態でTSCM／TSCMSHを起動すると
-  アリーナが常駐体を上書きします。照会だけなら
+  アリーナが常駐体を上書きします。起動時に KEYIN／
+  CONOUT／GETLIN 席と POLLVEC がプールを指していれば
+  `WARNING: POOL RESIDENT OVERWRITTEN BY ARENA` を
+  表示します（実行は止めません。2026-12-30、棚卸し
+  B43）。本格共存（HOOKSV STOP／START＋プール像の
+  EMM スナップショット＋POLLVEC 退避／復元）は
+  後続項目です。照会だけなら
   `(syscall ...)` と共有セルの `peek` で届きます。
 - HD（SASI HDD）は `HD0:` ファイル層自体が未実装で、
   ブロックドライバ層のみです。
@@ -233,7 +242,7 @@ TSCM は大きなプログラムで、実行中は以下の領域を使います
 | 領域 | 用途 |
 |---|---|
 | 0x4000–0x7D8C | TSCM 常駐イメージ（15,749バイト、スタック640バイト含む。2026-12-25 reader/printerを`.TSCMOVL`モジュール14へ、12-26 B29でautoload等をモジュール15・16へ追い出し） |
-| 0x7D90–0xB67F | cons アリーナ（容量3,644セル） |
+| 0x7E70–0xB67F | cons アリーナ（容量3,588セル。2026-12-30 B43 の常駐上書き警告で 3,612 から減少） |
 | 0xB680–0xCE7F | GCビットマップ（0xB680–0xB93F）、atomアリーナ（576個、0xB940–0xCB3F）、文字列アリーナ（768バイト、0xCB40–0xCE3F） |
 | 0xCE80–0xCFFF | スクリプト／ファイルバッファ384バイト（自動読み込みと引数スクリプトは EMM 分割評価で最大16KB。単一トップレベル形式は384バイト以下） |
 | 0xEFA0–0xFFFF | `.TSCMOVL` オーバーレイ席（DBGOVL／FSMVENと相互退避。裏付けはEMM→GRAM→ディスク再読込み。dd-mmap 台帳では `.OVLSEAT` 種別2席で、常駐ローダーが世代・参照規律を保持し、手動 `OVLMGR swap TSCOVL … .OVLSEAT` はヘッダ一致で採用。台帳なしは従来どおり） |

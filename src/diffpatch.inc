@@ -53,9 +53,15 @@
 ; 1 = different, 2 = error. PATCH 0 = applied,
 ; 1 = patch did not apply, 2 = error.
 ;
-; Limits: each input file at most 8192 bytes and
-; 512 lines; the patched result at most 8192
-; bytes. Lines end at LF; a CR before the LF is
+; Limits: each input file at most 10240 bytes and
+; 512 lines (B43: raised from 8192). The output
+; (patch text / patched result) streams to a
+; reserved extent sector by sector, so it is
+; bounded by the reservation (24576 bytes worst
+; case, less on a nearly full volume), not by a
+; RAM buffer; a failed patch aborts the
+; reservation and the old file stays intact.
+; Lines end at LF; a CR before the LF is
 ; not part of the line (CRLF input reads clean,
 ; output is LF). A final line without LF is kept
 ; as such. Native formats only (TOSD legacy / FS1
@@ -67,11 +73,17 @@
 ; committed last, so a failed write leaves the
 ; old file intact.
 ;
-; Memory: program below DIRBUF 0x6800; OPSBUF
-; 0x6B00 (edit script, 1024 ops), line tables
+; Memory: program below 0x6200; DP table 0x6200
+; (37 x 37, DPMAX 36 - the LCS middle cap fell
+; from 60 to pay for the larger file buffers;
+; a larger middle is the coarser delete-all /
+; insert-all block, still a valid patch), DIRBUF
+; 0x6800, OPSBUF 0x6B00 (edit script, 1024 ops),
+; output staging sector 0x6F00, line tables
 ; 0x7000 / 0x7800 (512 x 4 bytes), file buffers
-; 0x8000 / 0xA000 (8192 each), output / DP table
-; 0xC000 (8192). Assemble from the tapeos/
+; 0x8000 / 0xA800 (10240 each, ending at the
+; EPOOL seat 0xD000 - the old OUTBUF at 0xC000
+; overwrote it). Assemble from the tapeos/
 ; directory.
 
 IOCS_BASE       equ     0e400h
@@ -82,12 +94,13 @@ OPSBUF          equ     06b00h
 ATAB            equ     07000h
 BTAB            equ     07800h
 ABUF            equ     08000h
-BBUF            equ     0a000h
-OUTBUF          equ     0c000h
-DPBUF           equ     0c000h
-MAXSIZE         equ     8192
+BBUF            equ     0a800h
+OUTSTG          equ     06f00h
+DPBUF           equ     06200h
+MAXSIZE         equ     10240
+OUTMAX          equ     24576
 MAXLINES        equ     512
-DPMAX           equ     60
+DPMAX           equ     36
 
         org     04000h
         jp      dp_main
@@ -128,6 +141,7 @@ dp_usage:
 ; dp_exit: A = exit code -> ARGBUF+63 (spec 1.6)
 dp_exit:
         push    af
+        call    out_abort               ; no-op if none held
         call    C_ARGADR
         ld      de, 63
         add     hl, de
@@ -429,12 +443,17 @@ load_file:
         ld      hl, (ld_size)
         call    units_of
         ld      (ld_units), hl
+        or      a
+        ret
+; ld_read: direct record read of the resolved file
+; (no FS service: safe between ALLOC and COMMIT).
+ld_read:
         ld      hl, (ld_start)
         ld      (t_rec), hl
         ld      hl, (ld_buf)
         ld      (t_buf), hl
         ld      a, (ld_units)
-        ld      (t_chunk), a            ; units <= 32
+        ld      (t_chunk), a            ; units <= 40
         call    move_chunk_read
         jr      c, lf_ioerr
         or      a
@@ -471,7 +490,18 @@ lf_err:
 ; error print "PATH: reason" and jump to exit 2.
 load_or_die:
         call    load_file
+        jr      c, lod_err
+        call    ld_read
         ret     nc
+        jr      lod_err
+resolve_or_die:
+        call    load_file
+        ret     nc
+        jr      lod_err
+read_or_die:
+        call    ld_read
+        ret     nc
+lod_err:
         push    af
         ld      hl, (ld_path)
         call    print_str
@@ -612,7 +642,9 @@ uo_exact:
 ; ---------------------------------------------------------------
 ; write_file: (wr_path) -> output path text (0 =
 ; (wr_desc) already resolved, the in-place form),
-; (wr_size), (wr_load); data at OUTBUF. carry =
+; (wr_size), (wr_load); data at OUTSTG (only the
+; empty-patch form still uses this; real output
+; streams, see out_open). carry =
 ; error, A = 1 no TOSD, 2 damaged, 3 directory
 ; full, 4 disk full, 5 I/O, 6 bad name,
 ; 7 directory, 8 path on a FS0 volume.  The old
@@ -636,7 +668,7 @@ wf_prep:
         ld      (wr_units), hl
         ld      hl, (wr_start)
         ld      (t_rec), hl
-        ld      hl, OUTBUF
+        ld      hl, OUTSTG
         ld      (t_buf), hl
         ld      a, (wr_units)
         ld      (t_chunk), a
@@ -670,6 +702,7 @@ wf_err:
 write_or_die:
         call    write_file
         ret     nc
+wod_report:
         push    af
         ld      hl, (wr_path)
         ld      a, h
@@ -761,6 +794,7 @@ dp_reserve:
         ld      hl, (wr_size)
         call    units_of
         ld      (wr_units), hl
+        ld      (wr_resv), hl
         ld      a, h
         or      l
         jr      z, dp_zero
@@ -771,15 +805,20 @@ dp_reserve:
         jp      c, dp_ioerr
         ld      hl, (DIRBUF + 6)
         ld      (wr_start), hl
-        ld      de, (wr_units)
-        add     hl, de
+        ex      de, hl
+        ld      hl, (fs_cap)
+        or      a
+        sbc     hl, de                  ; append space
         jp      c, dp_diskfull
-        ld      de, (fs_cap)
+        jp      z, dp_diskfull
+        ld      de, (wr_units)
         or      a
         sbc     hl, de
-        jp      z, dp_ok
-        jp      c, dp_ok
-        jp      dp_diskfull
+        jp      nc, dp_ok               ; whole request fits
+        add     hl, de                  ; avail < request:
+        ld      (wr_units), hl          ; reserve what is
+        ld      (wr_resv), hl           ; there (streaming)
+        jp      dp_ok
 dp_zero:
         ld      hl, (fs_dstart)
         ld      (wr_start), hl
@@ -793,18 +832,23 @@ dp_fs1:
         ld      (dp_ptr), hl
         ld      a, b
         ld      (dp_left), a
+        ld      hl, 0
+        ld      (dp_bestsz), hl
 dp_scan:
         ld      hl, (dp_ptr)
         inc     hl
         inc     hl
         ld      e, (hl)
         inc     hl
-        ld      d, (hl)
-        ex      de, hl
-        ld      de, (wr_units)
+        ld      d, (hl)                 ; de = extent size
+        ld      hl, (dp_bestsz)
         or      a
         sbc     hl, de
-        jr      nc, dp_found
+        jr      nc, dp_scan_next        ; not larger
+        ld      (dp_bestsz), de
+        ld      hl, (dp_ptr)
+        ld      (dp_best), hl
+dp_scan_next:
         ld      hl, (dp_ptr)
         ld      de, 4
         add     hl, de
@@ -813,7 +857,30 @@ dp_scan:
         dec     a
         ld      (dp_left), a
         jr      nz, dp_scan
-        jr      dp_diskfull
+        ld      hl, (dp_bestsz)
+        ld      a, h
+        or      l
+        jp      z, dp_diskfull
+        ld      de, (wr_units)
+        or      a
+        sbc     hl, de
+        jr      nc, dp_carve             ; whole request fits
+        add     hl, de                  ; reserve the largest
+        ld      (wr_units), hl
+        ld      (wr_resv), hl
+dp_carve:
+        ld      hl, (dp_best)
+        ld      (dp_ptr), hl
+        ld      de, IDXBUF + 8
+        or      a
+        sbc     hl, de
+        srl     h
+        rr      l
+        srl     h
+        rr      l                       ; best index
+        ld      a, (IDXBUF + 4)
+        sub     l                       ; extents from best on
+        ld      (dp_left), a
 dp_found:
         ld      hl, (dp_ptr)
         ld      e, (hl)
@@ -902,7 +969,7 @@ dst_abort:
         ld      a, (dst_mode)
         cp      1
         ret     nz
-        ld      hl, (wr_units)
+        ld      hl, (wr_resv)
         ld      a, h
         or      l
         ret     z
@@ -911,7 +978,7 @@ dst_abort:
         ld      (fs_drv), a
         call    fs_begin
         ret     c
-        ld      de, (wr_units)
+        ld      de, (wr_resv)
         ld      hl, (wr_start)
         call    fs_free_extent
         jp      flush_fd
@@ -934,9 +1001,9 @@ dst_commit:
         ld      bc, 10
         ldir
         call    find_entry
-        jr      nc, dc_slot
+        jp      nc, dc_slot
         call    find_free
-        jr      c, dc_err
+        jp      c, dc_err
 dc_slot:
         ld      (dp_ptr), hl
         ex      de, hl
@@ -965,18 +1032,18 @@ dc_slot:
         inc     hl
         ld      (hl), d
         call    dir_save_n
-        jr      c, dc_err
+        jp      c, dc_err
         xor     a
         ld      (wr_active), a
         ld      a, (dst_mode)
         cp      1
-        jr      z, dc_fs1
+        jp      z, dc_fs1
         ld      hl, (wr_units)
         ld      a, h
         or      l
-        jr      z, dc_done
+        jp      z, dc_done
         call    dir_load0
-        jr      c, dc_err
+        jp      c, dc_err
         ld      hl, (wr_start)
         ld      de, (wr_units)
         add     hl, de
@@ -984,16 +1051,30 @@ dc_slot:
         xor     a
         ld      (dirblk), a
         call    dir_save_n
-        jr      c, dc_err
+        jp      c, dc_err
         jr      dc_done
 dc_fs1:
+        ld      hl, (wr_resv)           ; return unused tail
+        ld      de, (wr_units)
+        or      a
+        sbc     hl, de
+        jp      z, dc_old
+        jp      c, dc_old
+        ex      de, hl                  ; de = tail units
+        ld      hl, (wr_start)
+        push    de
+        ld      de, (wr_units)
+        add     hl, de
+        pop     de
+        call    fs_free_extent
+dc_old:
         ld      a, (wr_old_exists)
         or      a
-        jr      z, dc_done
+        jp      z, dc_done
         ld      hl, (wr_old_size)
         ld      a, h
         or      l
-        jr      z, dc_done
+        jp      z, dc_done
         call    units_of
         ex      de, hl
         ld      hl, (wr_old_start)
@@ -1038,18 +1119,36 @@ dp_prepare_v1:
         ld      (F2PB + F2_SIZE + 2), hl
         ld      hl, (wr_load)
         ld      (F2PB + F2_LOAD), hl
-        ld      a, 1                    ; no-reuse
+        ld      a, 3                    ; no-reuse + reserve-max
+        ld      hl, (wr_size)
+        ld      a, h
+        or      l
+        ld      a, 3
+        jr      nz, dp_alloc
+        ld      a, 1                    ; empty: exact only
+dp_alloc:
         ld      (F2PB + F2_FLAG), a
         rst     008h
         db      054h                    ; FS2_ALLOC
         jp      c, dp_diskfull
         ld      hl, (F2PB + F2_START)
         ld      (wr_start), hl
+        ld      hl, (F2PB + F2_SIZE + 1) ; reserved sectors
+        ld      (wr_resv), hl
+        ld      (wr_units), hl
+        ld      hl, F2PB                ; save PB: input
+        ld      de, pb_save             ; resolves/reads run
+        ld      bc, 44                  ; between ALLOC and
+        ldir                            ; COMMIT (B43)
         ld      a, 1
         ld      (wr_active), a
         or      a
         ret
 dp_commit_v1:
+        ld      hl, pb_save
+        ld      de, F2PB
+        ld      bc, 44
+        ldir
         ld      hl, (wr_size)
         ld      (F2PB + F2_SIZE), hl
         ld      hl, 0
@@ -1058,7 +1157,7 @@ dp_commit_v1:
         ld      (F2PB + F2_LOAD), hl
         rst     008h
         db      055h                    ; FS2_COMMIT
-        jr      c, dc_err
+        jp      c, dc_err
         xor     a
         ld      (wr_active), a
         or      a
@@ -1749,21 +1848,185 @@ le_cmp:
         ret
 
 ; ---------------------------------------------------------------
-; output sink: screen or OUTBUF accumulation
+; output sink: screen, or a reserved extent written
+; sector by sector through the OUTSTG staging sector
+; (B43 streaming output; the old OUTBUF accumulation
+; capped the result at the input cap and overwrote
+; the EPOOL seat). out_open reserves OUTMAX bytes
+; (FS2 reserve-max, FS0 append space, FS1 largest
+; free extent, each capped by what is there) before
+; anything is emitted; out_close commits the actual
+; size and returns the unused tail; out_abort frees
+; the reservation, so a failed patch writes nothing
+; visible and the old file stays intact.
 ; ---------------------------------------------------------------
-; out_init_screen / out_init_buf
 out_init_screen:
         xor     a
         ld      (out_mode), a
         ld      (out_err), a
         ret
-out_init_buf:
+; out_open: (wr_path) / (wr_desc) / (wr_load) preset
+; by the caller, as write_file. carry + A = write
+; error code on failure.
+out_resolve:
+        ld      hl, (wr_path)
+        ld      a, h
+        or      l
+        ret     z
+        ld      a, (dp_drv)
+        ld      de, desc_out
+        call    opp_resolve
+        jp      c, wf_reserr            ; shared mapping
+        ld      hl, desc_out
+        ld      (wr_desc), hl
+        or      a
+        ret
+out_prepare:
+        ld      hl, OUTMAX
+        ld      (wr_size), hl
+        call    dst_prepare
+        ret     c
         ld      a, 1
         ld      (out_mode), a
         xor     a
         ld      (out_err), a
-        ld      hl, OUTBUF
-        ld      (out_ptr), hl
+        ld      (out_pos), a
+        ld      hl, 0
+        ld      (out_total), hl
+        ld      (out_unit), hl
+        ret
+out_resolve_or_die:
+        call    out_resolve
+        ret     nc
+        jp      wod_report
+out_prepare_or_die:
+        call    out_prepare
+        ret     nc
+        jp      wod_report
+; out_close: flush the partial sector, commit the
+; actual size. carry + A = 5 on I/O / commit error.
+out_close:
+        ld      a, (out_pos)
+        or      a
+        jr      z, oc_commit
+        call    out_flush
+        ret     c
+oc_commit:
+        ld      hl, (out_total)
+        ld      (wr_size), hl
+        call    units_of
+        ld      (wr_units), hl          ; actual units
+        jp      dst_commit
+; out_close_or_die / out_abort
+out_close_or_die:
+        call    out_close
+        ret     nc
+        jp      wod_report
+out_abort:
+        xor     a
+        ld      (out_mode), a
+        jp      dst_abort
+; out_flush: write the staging sector (zero-padded
+; past out_pos) to wr_start + out_unit.
+out_flush:
+        ld      hl, OUTSTG
+        ld      a, (out_pos)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
+        ld      a, 0
+        ld      b, a
+        ld      a, (out_pos)
+        ld      c, a
+        xor     a
+        sub     c                       ; 256 - pos (0 if full)
+        jr      z, of_write
+        ld      b, a
+of_pad:
+        ld      (hl), 0
+        inc     hl
+        djnz    of_pad
+of_write:
+        ld      hl, (out_unit)
+        ld      de, (wr_resv)
+        or      a
+        sbc     hl, de
+        jr      nc, of_full             ; past reservation
+        ld      hl, (wr_start)
+        ld      de, (out_unit)
+        add     hl, de
+        ex      de, hl                  ; de = record
+        ld      hl, OUTSTG
+        ld      a, (t_drv)
+        call    sec_write
+        jr      c, of_io
+        ld      hl, (out_unit)
+        inc     hl
+        ld      (out_unit), hl
+        xor     a
+        ld      (out_pos), a
+        ret
+of_full:
+        ld      a, 1
+        ld      (out_err), a
+        ld      a, 5
+        scf
+        ret
+of_io:
+        ld      a, 1
+        ld      (out_err), a
+        ld      a, 5
+        scf
+        ret
+; out_unemit_lf: the "\ No newline" marker: drop a
+; trailing LF from the output if one is there.
+out_unemit_lf:
+        ld      hl, (out_total)
+        ld      a, h
+        or      l
+        ret     z
+        ld      a, (out_pos)
+        or      a
+        jr      nz, ou_stg
+        ; staging just flushed: read the sector back
+        ld      hl, (out_unit)
+        dec     hl
+        ld      (out_unit), hl
+        ld      de, (wr_start)
+        add     hl, de
+        ex      de, hl
+        ld      hl, OUTSTG
+        ld      a, (t_drv)
+        call    sec_read
+        ret     c
+        ld      a, (OUTSTG + 255)
+        cp      0ah
+        jr      nz, ou_keep256
+        ld      a, 255
+        ld      (out_pos), a
+        jr      ou_dec
+ou_keep256:
+        xor     a
+        ld      (out_pos), a             ; still full: the
+        ld      hl, (out_unit)          ; next flush rewrites
+        inc     hl                      ; this same sector
+        ld      (out_unit), hl
+        ret
+ou_stg:
+        ld      hl, OUTSTG - 1
+        ld      a, (out_pos)
+        ld      e, a
+        ld      d, 0
+        add     hl, de                  ; last byte
+        ld      a, (hl)
+        cp      0ah
+        ret     nz
+        ld      hl, out_pos
+        dec     (hl)
+ou_dec:
+        ld      hl, (out_total)
+        dec     hl
+        ld      (out_total), hl
         ret
 ; emit_byte: A
 emit_byte:
@@ -1777,20 +2040,21 @@ emit_byte:
         ld      a, (out_err)
         or      a
         jr      nz, eb_done
-        ld      hl, (out_ptr)
-        ld      de, OUTBUF + MAXSIZE
-        push    hl
-        or      a
-        sbc     hl, de
-        pop     hl
-        jr      nc, eb_over
+        ld      hl, OUTSTG
+        ld      a, (out_pos)
+        ld      e, a
+        ld      d, 0
+        add     hl, de
         ld      (hl), b
+        ld      hl, out_pos
+        inc     (hl)
+        ld      hl, (out_total)
         inc     hl
-        ld      (out_ptr), hl
-        jr      eb_done
-eb_over:
-        ld      a, 1
-        ld      (out_err), a
+        ld      (out_total), hl
+        ld      a, (out_pos)
+        or      a
+        jr      nz, eb_done             ; not full yet
+        call    out_flush               ; pos wrapped: full
         jr      eb_done
 eb_screen:
         ld      a, b
@@ -1888,29 +2152,90 @@ en_lp:
         djnz    en_lp
         ret
 
+; resolve_inputs / open_output / read_inputs:
+; resolve both inputs first, then ALLOC the output
+; reservation, then read directly: FS services
+; between ALLOC and COMMIT would clobber the PB /
+; pool-overlapping buffers (B43).
+resolve_inputs:
+        ld      hl, name_a
+        ld      (ld_path), hl
+        ld      hl, desc_a
+        ld      (ld_desc), hl
+        call    resolve_or_die
+        ld      hl, (ld_size)
+        ld      (size_a), hl
+        ld      hl, (ld_load)
+        ld      (load_a), hl
+        ld      hl, (ld_start)
+        ld      (start_a), hl
+        ld      hl, (ld_units)
+        ld      (units_a), hl
+        ld      hl, name_b
+        ld      (ld_path), hl
+        ld      hl, desc_b
+        ld      (ld_desc), hl
+        call    resolve_or_die
+        ld      hl, (ld_size)
+        ld      (size_b), hl
+        ld      hl, (ld_start)
+        ld      (start_b), hl
+        ld      hl, (ld_units)
+        ld      (units_b), hl
+        ret
+open_output:
+        ld      a, (dp_outgiven)
+        or      a
+        jr      z, oo_maybe_inplace
+        ld      hl, name_out
+        ld      (wr_path), hl
+        ld      hl, 0
+        ld      (wr_load), hl
+        jp      out_resolve_or_die
+oo_maybe_inplace:
+        IF      DP_MODE = 1
+        ld      hl, 0
+        ld      (wr_path), hl            ; in place
+        ld      hl, desc_a
+        ld      (wr_desc), hl
+        ld      hl, (load_a)
+        ld      (wr_load), hl
+        jp      out_resolve_or_die
+        ELSE
+        ret                             ; screen
+        ENDIF
+read_inputs:
+        ld      hl, name_a
+        ld      (ld_path), hl
+        ld      a, (desc_a)
+        ld      (t_drv), a
+        ld      hl, (start_a)
+        ld      (ld_start), hl
+        ld      hl, (units_a)
+        ld      (ld_units), hl
+        ld      hl, ABUF
+        ld      (ld_buf), hl
+        call    read_or_die
+        ld      hl, name_b
+        ld      (ld_path), hl
+        ld      a, (desc_b)
+        ld      (t_drv), a
+        ld      hl, (start_b)
+        ld      (ld_start), hl
+        ld      hl, (units_b)
+        ld      (ld_units), hl
+        ld      hl, BBUF
+        ld      (ld_buf), hl
+        jp      read_or_die
+
         IF      DP_MODE = 0
 ; ---------------------------------------------------------------
 ; DIFF
 ; ---------------------------------------------------------------
 diff_run:
-        ld      hl, name_a
-        ld      (ld_path), hl
-        ld      hl, desc_a
-        ld      (ld_desc), hl
-        ld      hl, ABUF
-        ld      (ld_buf), hl
-        call    load_or_die
-        ld      hl, (ld_size)
-        ld      (size_a), hl
-        ld      hl, name_b
-        ld      (ld_path), hl
-        ld      hl, desc_b
-        ld      (ld_desc), hl
-        ld      hl, BBUF
-        ld      (ld_buf), hl
-        call    load_or_die
-        ld      hl, (ld_size)
-        ld      (size_b), hl
+        call    resolve_inputs
+        call    open_output
+        call    read_inputs
         ; index A
         ld      hl, ABUF
         ld      (ix_buf), hl
@@ -1945,13 +2270,8 @@ diff_run:
         ld      a, (dp_outgiven)
         or      a
         jr      z, df_same_msg
-        call    out_init_buf            ; empty patch file
-        ld      hl, name_out
-        ld      (wr_path), hl
-        ld      hl, 0
-        ld      (wr_size), hl
-        ld      (wr_load), hl
-        call    write_or_die
+        call    out_prepare_or_die
+        call    out_close_or_die        ; empty patch file
 df_same_msg:
         ld      hl, msg_same
         call    prt_verb
@@ -1961,7 +2281,7 @@ df_differ:
         ld      a, (dp_outgiven)
         or      a
         jr      z, df_screen
-        call    out_init_buf
+        call    out_prepare_or_die
         jr      df_emit
 df_screen:
         call    out_init_screen
@@ -1973,16 +2293,7 @@ df_emit:
         ld      a, (dp_outgiven)
         or      a
         jr      z, df_exit1
-        ld      hl, (out_ptr)
-        ld      de, OUTBUF
-        or      a
-        sbc     hl, de
-        ld      (wr_size), hl
-        ld      hl, name_out
-        ld      (wr_path), hl
-        ld      hl, 0
-        ld      (wr_load), hl
-        call    write_or_die
+        call    out_close_or_die
         ld      hl, msg_differ
         call    prt_verb
 df_exit1:
@@ -1994,6 +2305,7 @@ dp_toomany:
         ld      a, 2
         jp      dp_exit
 dp_outfull:
+        call    out_abort
         ld      hl, msg_outfull
         call    C_PRTMSG
         ld      a, 2
@@ -2724,26 +3036,9 @@ de_r_zero:
 ; PATCH
 ; ---------------------------------------------------------------
 patch_run:
-        ld      hl, name_a
-        ld      (ld_path), hl
-        ld      hl, desc_a
-        ld      (ld_desc), hl
-        ld      hl, ABUF
-        ld      (ld_buf), hl
-        call    load_or_die
-        ld      hl, (ld_size)
-        ld      (size_a), hl
-        ld      hl, (ld_load)
-        ld      (load_a), hl
-        ld      hl, name_b
-        ld      (ld_path), hl
-        ld      hl, desc_b
-        ld      (ld_desc), hl
-        ld      hl, BBUF
-        ld      (ld_buf), hl
-        call    load_or_die
-        ld      hl, (ld_size)
-        ld      (size_b), hl
+        call    resolve_inputs
+        call    open_output
+        call    read_inputs
         ld      hl, ABUF
         ld      (ix_buf), hl
         ld      hl, (size_a)
@@ -2756,7 +3051,7 @@ patch_run:
         ld      (na), hl
         ld      a, (ix_noeol)
         ld      (noeol_a), a
-        call    out_init_buf
+        call    out_prepare_or_die
         ld      hl, 0
         ld      (pa_cur), hl
         ld      (pa_hunks), hl
@@ -2798,17 +3093,7 @@ pa_loop:
         jp      z, pa_multifile
         jr      pa_loop
 pa_marker:
-        ld      hl, (out_ptr)
-        ld      de, OUTBUF
-        or      a
-        sbc     hl, de
-        jr      z, pa_loop
-        ld      hl, (out_ptr)
-        dec     hl
-        ld      a, (hl)
-        cp      0ah
-        jr      nz, pa_loop
-        ld      (out_ptr), hl
+        call    out_unemit_lf
         jr      pa_loop
 pa_maybe_hunk:
         ld      hl, (pl_ptr)
@@ -2843,38 +3128,19 @@ pa_write:
         ld      a, (out_err)
         or      a
         jr      nz, dp_outfull
-        ld      hl, (out_ptr)
-        ld      de, OUTBUF
-        or      a
-        sbc     hl, de
-        ld      (wr_size), hl
-        ld      a, (dp_outgiven)
-        or      a
-        jr      z, pa_inplace
-        ld      hl, name_out
-        ld      (wr_path), hl
-        ld      hl, 0
-        ld      (wr_load), hl
-        jr      pa_dowrite
-pa_inplace:
-        ld      hl, 0
-        ld      (wr_path), hl            ; in place
-        ld      hl, desc_a
-        ld      (wr_desc), hl
-        ld      hl, (load_a)
-        ld      (wr_load), hl
-pa_dowrite:
-        call    write_or_die
+        call    out_close_or_die
         ld      hl, msg_patched
         call    prt_verb
         xor     a
         jp      dp_exit
 pa_failed:
+        call    out_abort
         ld      hl, msg_patchfail
         call    C_PRTMSG
         ld      a, 1
         jp      dp_exit
 pa_multifile:
+        call    out_abort
         ld      hl, msg_multifile
         call    C_PRTMSG
         ld      a, 1
@@ -2885,6 +3151,7 @@ dp_toomany:
         ld      a, 2
         jp      dp_exit
 dp_outfull:
+        call    out_abort
         ld      hl, msg_outfull
         call    C_PRTMSG
         ld      a, 2
@@ -3049,17 +3316,7 @@ pa_body_more:
         jr      pa_bad
 pa_body_marker:
         ; strip LF from previous output line, keep going
-        ld      hl, (out_ptr)
-        ld      de, OUTBUF
-        or      a
-        sbc     hl, de
-        jr      z, pa_body_lp
-        ld      hl, (out_ptr)
-        dec     hl
-        ld      a, (hl)
-        cp      0ah
-        jr      nz, pa_body_lp
-        ld      (out_ptr), hl
+        call    out_unemit_lf
         jr      pa_body_lp
 pa_ctx_empty:
         ; content is empty; A line must be empty too
@@ -3354,13 +3611,13 @@ msg_outq:       db      "OUTPUT (EMPTY=SAME FILE)? ", 0
 msg_colon:      db      ": ", 0
 msg_notosd:     db      "NO TOSD DISK", 13, 10, 0
 msg_notfound:   db      "NO FILE", 13, 10, 0
-msg_toobig:     db      "TOO BIG (MAX 8192 BYTES)", 13, 10, 0
+msg_toobig:     db      "TOO BIG (MAX 10240 BYTES)", 13, 10, 0
 msg_ioerr:      db      "DISK ERROR", 13, 10, 0
 msg_damaged:    db      "DAMAGED INDEX (READ-ONLY)", 13, 10, 0
 msg_dirfull:    db      "DIRECTORY FULL", 13, 10, 0
 msg_diskfull:   db      "DISK FULL", 13, 10, 0
 msg_toomany:    db      "TOO MANY LINES (MAX 512)", 13, 10, 0
-msg_outfull:    db      "RESULT TOO BIG (MAX 8192 BYTES)", 13, 10, 0
+msg_outfull:    db      "RESULT TOO BIG FOR RESERVED SPACE", 13, 10, 0
 msg_same:       db      "NO DIFFERENCES", 13, 10, 0
 msg_differ:     db      "DIFFER", 13, 10, 0
 msg_patched:    db      "PATCHED", 13, 10, 0
@@ -3417,6 +3674,8 @@ wr_old_size:    dw      0
 dst_mode:       db      0
 dp_ptr:         dw      0
 dp_left:        db      0
+dp_best:        dw      0
+dp_bestsz:      dw      0
 ix_buf:         dw      0
 ix_size:        dw      0
 ix_tab:         dw      0
@@ -3440,7 +3699,15 @@ le_aptr:        dw      0
 le_alen:        dw      0
 out_mode:       db      0
 out_err:        db      0
-out_ptr:        dw      0
+out_pos:        db      0
+out_total:      dw      0
+out_unit:       dw      0
+wr_resv:        dw      0
+pb_save:        ds      44
+start_a:        dw      0
+start_b:        dw      0
+units_a:        dw      0
+units_b:        dw      0
 pd_started:     db      0
 ops_n:          dw      0
 of_cnt:         dw      0

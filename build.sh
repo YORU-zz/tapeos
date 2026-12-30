@@ -532,6 +532,10 @@ for n in ("diff", "patch", "rcs"):
     sz = os.path.getsize(f"build/{n}.bin")
     assert sz <= 0x2800, f"{n}.bin too big: {sz}"
     print(f"{n}.bin: {sz} bytes (cap 10240) PASS")
+# B43: DIFF image must end below its DP table at 0x6200
+sz = os.path.getsize("build/diff.bin")
+assert sz <= 0x2200, f"diff.bin overlaps DPBUF 0x6200: {sz}"
+print(f"diff.bin: {sz} bytes (DPBUF cap 8704) PASS")
 PYEOF
 "$PASMO" src/fcopy.z80 build/fcopy.bin build/fcopy.lst
 "$PASMO" src/fnew.z80 build/fnew.bin build/fnew.lst
@@ -1850,8 +1854,8 @@ python3 - <<'PYEOF'
 import os
 for name in ("tscm", "tscmsh"):
     n = os.path.getsize("build/%s.bin" % name)
-    assert 0x4000 + n <= 0x7e10, "%s overlaps cons arena: %d" % (name, n)
-    print("%s.bin: %d bytes (load 0x4000, cons arena 0x7e10) PASS" % (name, n))
+    assert 0x4000 + n <= 0x7e70, "%s overlaps cons arena: %d" % (name, n)
+    print("%s.bin: %d bytes (load 0x4000, cons arena 0x7e70) PASS" % (name, n))
 PYEOF
 # YAHBI: the Hu-BASIC compatible interpreter (roadmap 57).
 # One source, two forms: the TOSD program (STANDALONE=0) and
@@ -2288,7 +2292,6 @@ build/sar.bin /BIN/SAR 0x4000
 build/fsutil.bin /BIN/FSUTIL 0x4000
 build/date.bin /BIN/DATE 0x4000
 build/time.bin /BIN/TIME 0x4000
-build/cal.bin /BIN/CAL 0x4000
 build/diff.bin /BIN/DIFF 0x4000
 build/patch.bin /BIN/PATCH 0x4000
 build/rmm.bin /BIN/RMM 0x4000
@@ -3914,7 +3917,6 @@ build/rebuild.bin /BIN/REBUILD 0x4000
 build/tshell.bin /BIN/TISH 0x4000
 build/tvi.bin /BIN/TVI 0x4000
 build/date.bin /BIN/DATE 0x4000
-build/time.bin /BIN/TIME 0x4000
 build/cal.bin /BIN/CAL 0x4000
 build/help.bin /BIN/HELP 0x4000
 build/kanji.bin /BIN/KANJI 0x4000

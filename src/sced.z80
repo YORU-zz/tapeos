@@ -1070,7 +1070,6 @@ pair_walk:
         ld      hl, pw_len
         cp      (hl)
         jr      c, pw_go
-        jr      z, pw_go
         ld      a, (pw_len)             ; clamp pos to len
         ld      (pw_pos), a
 pw_go:
@@ -1116,17 +1115,14 @@ pw_end:
         ld      hl, pw_len
         cp      (hl)
         ret     nz                      ; pos < len: done
-        ld      a, (pw_len)             ; pos == len
-        ld      (pw_prev), a
+        ld      (pw_prev), a            ; pos == len
         ld      (pw_dcol), a            ; width = bytes
         ret
 
 ; walk_wline: a = byte position -> pair_walk on WLINE.
 walk_wline:
-        push    af
-        ld      a, (wlen)
-        ld      b, a
-        pop     af
+        ld      hl, wlen
+        ld      b, (hl)
         ld      hl, WLINE
         jp      pair_walk
 
@@ -1161,13 +1157,14 @@ snap_bcol:
 ; cur_pair_len: a = character length at (b_col)
 ; (0 at or past the line end).
 cur_pair_len:
+        ld      a, (b_col)
+        ld      c, a
         ld      a, (wlen)
-        ld      hl, b_col
-        sub     (hl)
+        sub     c
         ret     z
         jr      c, cpl_0
         ld      b, a
-        ld      a, (b_col)
+        ld      a, c
         ld      e, a
         ld      d, 0
         ld      hl, WLINE
@@ -1292,6 +1289,8 @@ kj_init:
         ld      (kj_oldst), a
         ld      hl, 0
         ld      (kj_state), hl          ; state/ovl = 0
+        ld      a, ' '                  ; (B43) undo the
+        ld      (name_kjovl + 6), a     ; reason-msg NUL
         ; NAMEBUF is scratch here: every caller has
         ; already copied the file name into b_name
         ld      hl, name_kjovl
@@ -1326,6 +1325,14 @@ kji_done:
         ld      (msgattr), a
         pop     hl
         ld      (msgptr), hl
+        ld      a, (kj_ovl)             ; (B43) no overlay:
+        or      a                       ; say why halfwidth
+        jr      nz, kji_trans
+        xor     a
+        ld      (name_kjovl + 6), a
+        ld      hl, name_kjovl - 3      ; "NO .KJOVL"
+        ld      (msgptr), hl
+kji_trans:
         ld      a, (kj_oldst)
         ld      b, a
         ld      a, (kj_state)
@@ -1334,7 +1341,7 @@ kji_done:
         xor     a
         ld      (b_left), a
         ld      (ostate + S_LEFT), a
-        ld      a, (kj_oldst)
+        ld      a, b
         or      a
         ret     z                       ; was fallback
         ld      a, (kj_state)
@@ -1348,6 +1355,7 @@ kji_done:
 ; startup init has run, so the argument open at
 ; startup does not trigger a double load.)
 
+        db      "NO "
 name_kjovl:
         db      ".KJOVL    "
 
@@ -5369,14 +5377,14 @@ msg_noemm:
 msg_ram:
         db      "NO EMM - RAM MODE 6KB X2", 0
         endif
-msg_full:
-        db      "FULL", 0
 msg_lines:
         db      "LINES", 0
 msg_long:
         db      "TOO LONG", 0
 msg_linefull:
-        db      "LINE FULL", 0
+        db      "LINE "
+msg_full:
+        db      "FULL", 0
 msg_oldest:
         db      "OLDEST", 0
 msg_skkon:
@@ -5389,8 +5397,12 @@ msg_unsaved:
         db      "UNSAVED (:W/:Q!)", 0
 msg_nocmd:
         db      "BAD CMD", 0
+        if      KJ_ED_F
+msg_notfound    equ     msg_noemm + 4
+        else
 msg_notfound:
         db      "NOT FOUND", 0
+        endif
 msg_toobig:
         db      "FILE TOO BIG", 0
 msg_dirfull:

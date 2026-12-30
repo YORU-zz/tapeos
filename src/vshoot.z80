@@ -2167,23 +2167,13 @@ gr_map_due:
         jr      nz, gmd_due
         or      a
         jr      z, gmd_keep             ; no data either way
+        ; (B43) dot-unit scroll: the GRAM map moves
+        ; 2 dots every logic step, so it is due
+        ; whenever the frame advanced
         ld      hl, (frame_no)
-        srl     h
-        rr      l
-        srl     h
-        rr      l                       ; frame / 4
-        ld      a, l
-        and     31
-        ld      (gr_tmp), a
-        ld      hl, (prev_map_frame)
-        srl     h
-        rr      l
-        srl     h
-        rr      l
-        ld      a, l
-        and     31
-        ld      hl, gr_tmp
-        cp      (hl)
+        ld      de, (prev_map_frame)
+        or      a
+        sbc     hl, de
         jr      nz, gmd_due
 gmd_keep:
         scf
@@ -2194,12 +2184,24 @@ gmd_due:
 
 ; gr_map: draw (gr_erase = 0) or erase (1) the
 ; VSDATA map tiles as chip bitmaps at the scroll
-; position of gr_map_frame (one row per four
-; steps, cell-aligned; the text form's cadence).
+; position of gr_map_frame. (B43) Dot-unit smooth
+; scroll: the row advances one cell per four
+; steps as before, and within the cell the whole
+; map is shifted up by (frame & 3) * 2 dots, so
+; the background moves 2 dots per logic step
+; instead of jumping 8. Destination y wraps
+; negative / past 199 and gr_byte clips it; one
+; extra row at the bottom fills the gap. The
+; text form stays cell-aligned (PCG cells cannot
+; shift by dots).
 ; Tile colour is the text form's ((tile & 6) + 1).
 ; An all-zero chip is an invisible tile (the
 ; editor's choice, as in the text form's tile 0).
 gr_map:
+        ld      a, (gr_map_frame)
+        and     3
+        add     a, a                    ; sub-cell dots 0/2/4/6
+        ld      (gr_sub), a
         ld      hl, (gr_map_frame)
         srl     h
         rr      l
@@ -2212,7 +2214,7 @@ gr_map:
         ld      (vs_row), a
 gm_row:
         ld      a, (vs_row)
-        cp      GAME_H
+        cp      GAME_H + 1              ; + bottom fill row
         ret     nc
         ld      hl, vsd_scroll
         add     a, (hl)
@@ -2275,6 +2277,8 @@ gm_write:
         add     a, a                    ; row * 8
         ld      hl, gr_trow
         add     a, (hl)                 ; dot y
+        ld      hl, gr_sub
+        sub     (hl)                    ; (B43) dot shift
         ld      e, a
         ld      a, (vs_cell)
         ld      d, a
@@ -3941,6 +3945,7 @@ vsd_scen_i:     db      0
 vsd_drv:        db      0
 vsd_left:       db      0
 vsd_scroll:     db      0
+gr_sub:         db      0
 mml_ok:         db      0
 wait_div:       db      0
 gram_ok:        db      0

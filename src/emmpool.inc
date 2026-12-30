@@ -32,7 +32,10 @@
 ;
 ; Service table (version byte, count byte, then words):
 ;   0 query   1 init (A=0 cold / 1 rescan)   2 report
-;   3 settings (unsupported in v1: error 9)
+;   3 settings (B43: A = 0FFh get, else set A;
+;     bit0 = auto-reap on user end; -> A = old /
+;     current, B = known mask 01h; unknown bits
+;     and other A values are error 2)
 ;   4 user start   5 user end   6 allocate   7 free
 ;   8 read   9 write   10 resolve   11 info   12 reap
 ; Errors: carry set + A = code:
@@ -119,7 +122,7 @@ EPO_SYS         equ     0ffh            ; system / reserved
 
 ep_table:
         db      EP_VERSION, 13
-        dw      ep_query, ep_init, ep_report, ep_ret9
+        dw      ep_query, ep_init, ep_report, ep_settings
         dw      ep_ustart, ep_uend, ep_alloc, ep_free
         dw      ep_read, ep_write, ep_resolve, ep_info
         dw      ep_reap
@@ -134,19 +137,45 @@ nm_table:
         dw      nm_find, nm_ensure, nm_alloc, nm_free
         dw      nm_query, nm_resolve, nm_release
 
-ep_ret9:                                ; service 3 (settings)
-        ld      a, 9
+; Service 3: settings (B43). The settings byte is
+; EP_STATE+3 (zeroed by ep_setmagic on cold init /
+; rescan). Bit0: user end (service 5) first reaps
+; every extent the user holds (service 12 rules:
+; named extents lose their ledger entries too)
+; instead of failing busy. A = 0FFh
+; reads, A = 0/1 writes; -> A = current / old
+; value, B = known-bits mask (01h).
+ep_settings:
+        ld      (EP_TMPB), a
+        call    ep_ckinit
+        ret     c
+        ld      a, (EP_TMPB)
+        cp      0ffh
+        jr      z, eps_get
+        cp      2
+        jr      nc, eps_bad
+        ld      c, a
+        ld      hl, EP_STATE + 3
+        ld      a, (hl)
+        ld      (hl), c
+        jr      eps_out
+eps_get:
+        ld      a, (EP_STATE + 3)
+eps_out:
+        ld      b, 1
+        or      a
+        ret
+eps_bad:
+        ld      a, 2
         scf
         ret
 
 ep_ckinit:                              ; carry + A=8 if no pool
-        ld      a, (EP_STATE)
-        cp      'E'
-        jr      nz, epck_no
-        ld      a, (EP_STATE + 1)
-        cp      'P'
+        ld      hl, (EP_STATE)
+        ld      de, 05045h              ; "EP"
+        or      a
+        sbc     hl, de
         ret     z
-epck_no:
         ld      a, 8
         scf
         ret
@@ -311,6 +340,21 @@ ep_xnext:
         ld      bc, 9
         add     hl, bc
         ret
+; ep_xown: A = slot -> HL = &extent+4, A = owner.
+; Preserves BC/DE (ep_xptr clobbers DE only, and
+; the inc walk keeps it).
+ep_xown:
+        call    ep_xptr
+        inc     hl
+        inc     hl
+        inc     hl
+        inc     hl
+        ld      a, (hl)
+        ret
+; ep_curptr: HL = extent entry of (EP_CUR).
+ep_curptr:
+        ld      a, (EP_CUR)
+        jp      ep_xptr
 
 ; ep_unused: A = slot -> carry set if unused (start=0FFFFh)
 ep_unused:
@@ -609,14 +653,10 @@ epco_fail:
         ret
 
 ep_setmagic:
-        ld      a, 'E'
-        ld      (EP_STATE), a
-        ld      a, 'P'
-        ld      (EP_STATE + 1), a
-        ld      a, EP_VERSION
-        ld      (EP_STATE + 2), a
-        xor     a
-        ld      (EP_STATE + 3), a
+        ld      hl, 05045h              ; "EP"
+        ld      (EP_STATE), hl
+        ld      hl, EP_VERSION          ; +2 version, +3
+        ld      (EP_STATE + 2), hl      ; settings = 0
         ret
 
 ; ---------------------------------------------------------------
@@ -694,12 +734,8 @@ ezh_lp:
 ; DE = page size (4096). Works before init (fresh probe).
 ; ---------------------------------------------------------------
 ep_query:
-        ld      a, (EP_STATE)
-        cp      'E'
-        jr      nz, epq_probe
-        ld      a, (EP_STATE + 1)
-        cp      'P'
-        jr      nz, epq_probe
+        call    ep_ckinit
+        jr      c, epq_probe
         ld      hl, (EP_CAP)
         jr      epq_ok
 epq_probe:
@@ -748,10 +784,7 @@ epr_lp:
         cp      0ffh
         jr      z, epr_done
         ld      (EP_CUR), a
-        call    ep_xptr
-        ld      de, 4
-        add     hl, de                  ; +4 owner
-        ld      a, (hl)
+        call    ep_xown                 ; +4 owner
         or      a
         jr      nz, epr_next
         dec     hl
@@ -768,8 +801,7 @@ epr_lp:
         ld      b, d
         ld      c, e                    ; largest = size
 epr_next:
-        ld      a, (EP_CUR)
-        call    ep_xptr
+        call    ep_curptr
         ld      de, 9
         add     hl, de                  ; +9 sort-next
         ld      a, (hl)
@@ -898,15 +930,20 @@ ep_uend:
         jr      nc, epue_bad
         inc     a
         ld      e, a                    ; owner byte
+        ld      a, (EP_STATE + 3)       ; settings bit0:
+        and     1                       ; auto-reap first
+        jr      z, epue_scan
+        ld      a, e
+        push    de
+        call    ep_reap
+        pop     de
+epue_scan:
         xor     a
         ld      b, EP_MAXEXT
 epue_lp:
         push    af
         push    bc
-        call    ep_xptr
-        ld      bc, 4
-        add     hl, bc
-        ld      a, (hl)
+        call    ep_xown
         cp      e
         jr      z, epue_busy
         pop     bc
@@ -959,10 +996,7 @@ epal_lp:
         cp      0ffh
         jp      z, epal_err3            ; nothing fits
         ld      (EP_CUR), a
-        call    ep_xptr
-        ld      de, 4
-        add     hl, de                  ; +4 owner
-        ld      a, (hl)
+        call    ep_xown                 ; +4 owner
         or      a
         jp      nz, epal_next
         dec     hl
@@ -987,8 +1021,7 @@ epal_lp:
         pop     de
 epal_fit:
         ; region start -> EP_KEYSRC, size -> EP_DESC
-        ld      a, (EP_CUR)
-        call    ep_xptr
+        call    ep_curptr
         ld      e, (hl)
         inc     hl
         ld      d, (hl)
@@ -1039,8 +1072,7 @@ epal_hdr:
         ; the id is read back from the entry itself:
         ; ep_setfree (remainder) zeroes EP_TOT, which
         ; also carried the id on the way in
-        ld      a, (EP_CUR)
-        call    ep_xptr
+        call    ep_curptr
         ld      bc, 6
         add     hl, bc                  ; +6 id
         ld      e, (hl)
@@ -1050,8 +1082,7 @@ epal_hdr:
         or      a
         ret
 epal_next:
-        ld      a, (EP_CUR)
-        call    ep_xptr
+        call    ep_curptr
         ld      de, 9
         add     hl, de
         ld      a, (hl)
@@ -1174,10 +1205,7 @@ epco_w:
         ld      a, (EP_CUR)
         cp      0ffh
         jp      z, epco_chk
-        call    ep_xptr
-        ld      bc, 4
-        add     hl, bc
-        ld      a, (hl)                 ; owner
+        call    ep_xown                 ; owner
         or      a
         jp      nz, epco_next
         ld      a, (EP_CUR)
@@ -1186,14 +1214,10 @@ epco_w:
         cp      0ffh
         jp      z, epco_chk
         ld      (EP_TMP2), a            ; next slot
-        call    ep_xptr
-        ld      bc, 4
-        add     hl, bc
-        ld      a, (hl)
+        call    ep_xown
         or      a
         jr      nz, epco_next           ; next not free
-        ld      a, (EP_CUR)
-        call    ep_xptr
+        call    ep_curptr
         ld      e, (hl)
         inc     hl
         ld      d, (hl)
@@ -1232,8 +1256,7 @@ epco_w:
         ld      a, (hl)
         ld      (EP_SV0), a
         pop     de
-        ld      a, (EP_CUR)
-        call    ep_xptr
+        call    ep_curptr
         ld      bc, 2
         add     hl, bc                  ; cur +2 count
         ld      a, (hl)

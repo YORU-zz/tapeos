@@ -45,6 +45,8 @@ DIRREC          equ     32
 ; message from the current font name, then let an
 ; argument replace the font name before cmd_kanji runs.
 kanji_main:
+        call    gr_acquire_n            ; GRAM ownership (B43)
+        ret     c                       ; held: message shown
         call    compose_err
         call    get_argc                ; hl = argc
         ld      a, l
@@ -232,9 +234,70 @@ wr_att2:
 ; simply returns. err_exit (a glyph fetch failed mid-draw)
 ; also just returns - the partial picture stays on screen.
 shell_loop:
+        ; font failure leaves no picture: release the
+        ; 'N' claim taken at entry (success marker
+        ; KFSIG is written only on the draw path)
+        ld      a, (KFSIG)
+        cp      'M'
+        ret     z                       ; drawn: keep 'N'
+        xor     a
+        ld      (0e6f0h), a
+        ld      (0e6f1h), a
+        ld      (0e6f2h), a
         ret
 err_exit:
         ret
+
+; gr_acquire_n (B43): GRAM ownership layer cell
+; arbitration, token 'N' (kaNji demo; 'K' is KSCED).
+; The demo leaves the picture displayed under its
+; claim; GRAMOFF releases 'N' and hides the plane.
+; Another owner: print GRAM HELD BY x and refuse
+; (carry) without touching the plane. The dd-mmap
+; store 'D' evacuates first (SYS_GRAM_EVICT).
+gr_acquire_n:
+        ld      a, (0e6f3h)
+        cp      'G'
+        jr      nz, gan_init
+        ld      a, (0e6f4h)
+        cp      'R'
+        jr      z, gan_cells
+gan_init:
+        xor     a
+        ld      (0e6f0h), a
+        ld      (0e6f1h), a
+        ld      (0e6f2h), a
+        ld      a, 'G'
+        ld      (0e6f3h), a
+        ld      a, 'R'
+        ld      (0e6f4h), a
+gan_cells:
+        rst     008h
+        db      063h                    ; SYS_GRAM_EVICT
+        ld      a, (0e6f0h)
+        or      a
+        jr      z, gan_take
+        cp      'N'
+        jr      z, gan_ok
+        ld      (msg_held_ch), a
+        ld      hl, msg_held
+        call    C_PRTMSG
+        scf
+        ret
+gan_take:
+        ld      a, 'N'
+        ld      (0e6f0h), a
+        ld      a, 1
+        ld      (0e6f1h), a
+        xor     a
+        ld      (0e6f2h), a
+gan_ok:
+        or      a
+        ret
+msg_held:
+        db      "GRAM HELD BY "
+msg_held_ch:
+        db      "?", 13, 10, 0
 
 ; Roadmap 163-S1: cmd_kanji.inc reaches the FS1 layer
 ; through the shell service table (SVC_FS_BEGINFD /

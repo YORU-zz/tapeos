@@ -164,7 +164,7 @@ C_SHLSVC        equ     IOCS_BASE + 3 * 33
 ; B22 (2026-12-26): Single core-resident, FP5 storage
 ; (numtower full build).  BCD deferred / Double reserved:
 ; honest E_BIG.  NUM_NO_SINGLE is no longer defined here.
-CONS_BASE       equ     07e10h
+CONS_BASE       equ     07e70h
 ; TSCMSH stdio wiring (2026-12-16): the exec-program
 ; redirect/pipe body (handler template + file-direct
 ; capture/feed) was paid for by raising the cons base
@@ -249,6 +249,9 @@ CONS_BASE       equ     07e10h
 ; the nt modules grows the resident stub/BSS block by
 ; 127 bytes (15,755 -> 15,882); cons base
 ; 0x7d90 -> 0x7e10, cap 3644 -> 3612 cells.
+; Ninth rebalance (2026-12-30, B43): the pool-resident
+; overwrite warning grows the image past 0x7e10; cons
+; base 0x7e10 -> 0x7e70, cap 3612 -> 3588 cells.
 CONS_END        equ     0b680h
 GC_MAP_BASE     equ     0b680h
 ATOM_BASE       equ     0b940h
@@ -309,6 +312,8 @@ IDXBUF          equ     tscm_loadbuf + 256
 ; entry
 ; ===============================================================
 tscm_main:
+        call    pool_resident_warn      ; (B43) arena vs
+                                        ; pool residents
         ld      (host_sp), sp
         ld      sp, tscm_stktop
         ld      (save_sp), sp
@@ -1898,6 +1903,42 @@ msg_banner:     db      "TSCM - TINY SCHEME (STANDALONE)", 10, 0
         ENDIF
 msg_prompt:     db      "tscm> ", 0
 msg_nofile:     db      "NO FILE", 10, 0
+msg_poolwarn:   db      "WARNING: POOL RESIDENT OVERWRITTEN BY ARENA", 10, 0
+; pool_resident_warn (B43): the cons/atom/string
+; arenas cover the MM pool (09000h-0cfffh), so a
+; resident layer whose seat points into the pool
+; (HOOKSV stages: IME / JCON / stdio, RMM poll
+; modules: SEDRV / MMLDRV / BLINK) is destroyed by
+; running TSCM. That used to be silent; now it is
+; at least announced before the overwrite, while
+; CONOUT still reaches the resident. Full
+; coexistence (HOOKSV STOP/START around a pool
+; snapshot to EMM) is the recorded empty cell.
+pool_resident_warn:
+        ld      hl, pool_seats
+prw_lp:
+        ld      e, (hl)
+        inc     hl
+        ld      d, (hl)
+        inc     hl
+        ld      a, d
+        or      e
+        ret     z
+        inc     de                      ; JP operand hi
+        inc     de
+        ld      a, (de)
+        cp      090h
+        jr      c, prw_lp
+        cp      0d0h
+        jr      nc, prw_lp
+        ld      hl, msg_poolwarn
+        jp      con_puts
+pool_seats:
+        dw      IOCS_BASE + 3 * 1       ; KEYIN
+        dw      IOCS_BASE + 3 * 2       ; CONOUT
+        dw      IOCS_BASE + 3 * 5       ; GETLIN
+        dw      0e353h - 1              ; POLLVEC cell
+        dw      0
 msg_formlong:   db      "FORM TOO LONG", 10, 0
 msg_noshbody:   db      "NO .SHBODY", 10, 0
 tscm_msg_err:        db      "ERR ", 0
